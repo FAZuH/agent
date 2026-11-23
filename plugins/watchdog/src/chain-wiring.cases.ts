@@ -1225,16 +1225,67 @@ describe("the host's own rules", () => {
     expect(posted).toHaveLength(0)
   })
 
-  test("a host with no permission query authorizes nothing", async () => {
+  test("a host with no permission query still reviews, and the human decides", async () => {
     arm()
     nodes("human")
     const host = fakeHost()
     delete host.ctx.permission.check
     await plugin.setup(host.ctx)
-    await expect(gate(host.hooks)({ sessionID: "ses_w21", tool: "shell", input: { command: "ls" }, id: "call_21" })).rejects.toThrow(
-      /did not run/,
-    )
-    expect(posted).toHaveLength(0)
+    const pending = gate(host.hooks)({ sessionID: "ses_w21", tool: "shell", input: { command: "ls" }, id: "call_21" })
+    await cardsOpen(1)
+    expect(posted).toHaveLength(1)
+    await host.push({ type: "form.replied", data: { id: posted[0].card.id, answer: { decision: "allow" } } })
+    await pending
+  })
+
+  test("a host ask after admission is answered by the chain's human stage", async () => {
+    arm()
+    nodes("supervisor,human")
+    const host = fakeHost({ generate: (request) => allowReply(request.prompt) })
+    await plugin.setup(host.ctx)
+    const callID = "call_w90"
+    await gate(host.hooks)({ sessionID: "ses_w90", tool: "shell", input: { command: "ls" }, id: callID })
+    // The host applies its own rules only after execute.before: the ask arrives
+    // at evaluate, on the same call id, and the release must not stand for it.
+    const event: any = {
+      sessionID: "ses_w90",
+      agent: "build",
+      action: "shell",
+      resources: ["ls"],
+      source: { type: "tool", messageID: "msg_w90", id: callID },
+      // The host's own vocabulary for its ask, which is what 2.4.0 sends.
+      effect: "ask",
+    }
+    const running = host.permissionHooks.evaluate!(event)
+    await cardsOpen(1)
+    expect(posted).toHaveLength(1)
+    await host.push({ type: "form.replied", data: { id: posted[0].card.id, answer: { decision: "allow" } } })
+    await running
+    expect(event.effect).toBe("allow")
+    expect(chainRow((row: any) => row.stage === "human" && row.verdict === "propagate")).toBeDefined()
+  })
+
+  test("a human who refuses the host ask stops the call", async () => {
+    arm()
+    nodes("supervisor,human")
+    const host = fakeHost({ generate: (request) => allowReply(request.prompt) })
+    await plugin.setup(host.ctx)
+    const callID = "call_w91"
+    await gate(host.hooks)({ sessionID: "ses_w91", tool: "shell", input: { command: "ls" }, id: callID })
+    const event: any = {
+      sessionID: "ses_w91",
+      agent: "build",
+      action: "shell",
+      resources: ["ls"],
+      source: { type: "tool", messageID: "msg_w91", id: callID },
+      effect: "propagate",
+    }
+    const running = host.permissionHooks.evaluate!(event)
+    await cardsOpen(1)
+    await host.push({ type: "form.replied", data: { id: posted[0].card.id, answer: { decision: "deny" } } })
+    await running
+    expect(event.effect).toBe("deny")
+    expect(String(event.message)).toContain("did not run")
   })
 
   test("immediate routing: a host ask goes straight to the human, skipping the supervisor", async () => {

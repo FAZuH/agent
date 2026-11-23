@@ -25,9 +25,10 @@ failures. Those failures did not reproduce in four later runs, and each failing
 file passed in isolation. That is consistent with test-state leakage. No
 product defect was identified. None of these checks proves host behavior.
 
-- Authority, routing, and coverage. Admission, node selection, host rules, and
-  the `execute.before` boundary have code and tests in `chain.ts`, `index.ts`,
-  `chain.test.ts`, `chain-wiring.test.ts`, and `session-ban-host.test.ts`.
+- Authority, routing, and coverage. Admission, node selection, host rules, the
+  `execute.before` boundary, and the host ask routed from `evaluate` to the Human
+  stage have code and tests in `chain.ts`, `index.ts`, `chain.test.ts`,
+  `chain-wiring.test.ts`, and `session-ban-host.test.ts`.
 - Transient generation, context, and result protocol. Snapshot building, role
   filtering, generation, reply parsing, repair, and failure categories have
   code and tests in `context.ts`, `chain.ts`, `context.test.ts`, and
@@ -63,9 +64,12 @@ product defect was identified. None of these checks proves host behavior.
   `chainStatus()` reports `off` and `chainEnabled()` is false. No gate file,
   `CAPABILITY-REPORT.md`, or `EVIDENCE.md` is tracked in the repo. All built
   behavior stays off. Do not fabricate a passing gate.
-- Tool-surface coverage is unverified. Only `execute.before` is gated. Native,
-  plugin, MCP (a tool-connector protocol), and code-mode reachability is
-  unmeasured (`c4_native_coverage`).
+- Tool-surface coverage is unverified. Only `execute.before` gates a call, and the
+  host applies its own rules afterwards: a permission `evaluate` hook runs for a
+  call after admission, may run more than once (a `read` produced an
+  `external_directory` check then a `read` check), and carries the host's effect,
+  `allow` or `ask`, never a deny. Native, plugin, MCP (a tool-connector protocol),
+  and code-mode reachability is unmeasured (`c4_native_coverage`).
 - Parent context and transcript isolation are unverified. The host projection
   of inherited context is unmeasured, and synthetic user-role messages cannot
   be told from real ones.

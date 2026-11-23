@@ -58,6 +58,12 @@ unanswered card, a released hold, or a completed decision. Release re-reads the
 host rules, effective bans, and abort marks, and an abort that landed during a
 pending stage or check outranks whatever the late reply says.
 
+The host applies its own permission rules after admission, so a release is
+provisional: an ask those rules raise lands at `evaluate` and is routed back to
+the Human stage for the same item, which answers the host. A host that exposes no
+rule query is recorded once and left to its own rules: a missing query is
+neither permission nor a refusal.
+
 An abort cancels its subtree's queued reviews and settles in-flight ones
 unresolved. Repair and retry rounds are ordinary in-flight asks under this rule:
 their late answers arrive for entries that are already settled and decide

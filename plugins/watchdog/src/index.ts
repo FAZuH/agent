@@ -31,7 +31,7 @@ import type { TaskRecord } from "./session-ban.ts"
 import { cfgBool, cfgNum, cfgStr, featureOn, featureStored, keySource, loadState, logCall, pluginEnabled, readLog, saveState, spend, supervisorBatchMax, supervisorBatchMs, supervisorNonBlocking, supervisorStandalone, FEATURES, USD_PER_MILLION_TOKENS, type JevState } from "../../../lib/jev/state.ts"
 import { attachCardEvents, cardRouteActiveNow, heldQuestionCards, markCardRouteActive, onBeforeExecute, questionCardsOn, releaseHeldCard, resetCardRoute, type CardDeps, type GateDecision } from "./question-cards.ts"
 import { resourcesOf } from "./actions.ts"
-import { attachChain, auditSession, budgetKey, chainStateHome, CHAIN_BUDGET_FILE, CHAIN_DEFAULTS, CHAIN_GATE_FILE, CHAIN_GATE_PASSED, type ChainEvent, type ChainHandle, type ChainHistory, type ChainLedger, type ChainLimits, type ChainNodes, type LedgerEntry, type NodeVerdict, type ReviewItem } from "./chain.ts"
+import { attachChain, auditSession, budgetKey, chainStateHome, CHAIN_BUDGET_FILE, CHAIN_DEFAULTS, CHAIN_GATE_FILE, CHAIN_GATE_PASSED, type ChainDecision, type ChainEvent, type ChainHandle, type ChainHistory, type ChainLedger, type ChainLimits, type ChainNodes, type LedgerEntry, type NodeVerdict, type ReviewItem } from "./chain.ts"
 import * as WATCHDOG_CONFIG from "./watchdog-config.ts"
 import { CHAIN_LOG_HOOKS, JEV_LOG_HOOKS } from "./feature-families.ts"
 import { rowSummary } from "./gui-filter.ts"
@@ -1127,7 +1127,7 @@ interface ChainRuntime {
    * Reviews in flight, keyed by their own handle. Each records the exact prompt
    * it composed and the projection the filter produced for it.
    */
-  reviews: Map<string, { itemIDs: string[]; prompt: string; projection: string; filtered: number }>
+  reviews: Map<string, { itemIDs: string[]; prompt: string; projection: string; filtered: number; shape: "parts" | "text" }>
   /** Held cards, keyed by form id. The payload is kept so a reopen re-posts it. */
   cards: Map<string, { itemID: string; sessionID: string; card: CardInput; resolve: (answer: ChainAnswer) => void }>
   /** Set when a later setup replaced this runtime: nothing it started may release. */
@@ -1141,6 +1141,12 @@ interface ChainRuntime {
   lostSignal: { promise: Promise<void>; resolve: () => void }
   stream: { return?: () => unknown } | null
   filterReady: boolean
+  /**
+   * Released calls by identity, holding the item id `admit` returned. The host
+   * applies its rules after `execute.before`, so an ask arrives at `evaluate`
+   * and this is how that ask finds the item its human stage decides.
+   */
+  released: Map<string, string>
 }
 
 /**
@@ -1315,6 +1321,62 @@ async function runChainJudge(
   } finally {
     if (chainCalls.get(key) === record) chainCalls.delete(key)
   }
+}
+
+/**
+ * Record a released call so the host's later ask can find it. The identity is
+ * the one `callIdentity` builds from the call, which the evaluate event carries
+ * under `source.id`; bounded, because a release whose next boundary never
+ * reports an ask leaves one entry.
+ */
+function rememberReleased(runtime: ChainRuntime, event: ChainEvent, itemID: string): void {
+  const identity = callIdentity(event)
+  if (!identity || !itemID) return
+  if (runtime.released.size >= 256) {
+    const oldest = runtime.released.keys().next()
+    if (!oldest.done) runtime.released.delete(oldest.value)
+  }
+  runtime.released.set(identity, itemID)
+}
+
+/**
+ * The host's own answer, when it asks for a human on a call this chain already
+ * released. `execute.before` runs before the host applies its rules, so an ask
+ * cannot be seen there; it arrives here. The chain does not let its release stand
+ * in for that ask: the human stage decides on the chain's own card, and this
+ * answers the host with the human's answer. True means the call was refused.
+ */
+async function reconcileHostAsk(runtime: ChainRuntime, event: any): Promise<boolean> {
+  // The host's own vocabulary here is allow | ask (a deny never reaches a
+  // plugin): the ask arrives as "ask", and "propagate" is accepted for a host
+  // that speaks the plugin's vocabulary instead.
+  const hostEffect = String(event?.effect ?? "")
+  if (hostEffect !== "ask" && hostEffect !== "propagate") return false
+  const identity = callIdentity({ sessionID: event?.sessionID, id: event?.source?.id })
+  if (!identity) return false
+  const itemID = runtime.released.get(identity)
+  if (!itemID) return false
+  runtime.released.delete(identity)
+  const refuse = (message: string): boolean => {
+    event.effect = "deny"
+    event.message = message
+    return true
+  }
+  if (runtime.replaced || !runtime.chain) return refuse("watchdog chain: the review was replaced, so the call did not run.")
+  let decision: ChainDecision
+  try {
+    decision = await runtime.chain.routeToHuman(itemID)
+  } catch {
+    logCall({ hook: "hook_watchdog_chain", event: "chain_ask_unanswered", error: "the human stage failed" })
+    return refuse("watchdog chain: the host asked for a human and the review could not answer, so the call did not run.")
+  }
+  if (decision.allow) {
+    // The human answered the ask on the chain's card, so the host has nothing
+    // left to prompt for.
+    event.effect = "allow"
+    return false
+  }
+  return refuse(decision.message ?? "watchdog chain: the call did not run.")
 }
 
 /** Why the Jev hook refuses a call whose host identity it cannot claim. */
@@ -1608,6 +1670,7 @@ function newChainRuntime(): ChainRuntime {
     lostSignal: { promise, resolve: release },
     stream: null,
     filterReady: false,
+    released: new Map(),
   }
 }
 
@@ -1863,12 +1926,31 @@ function enforcementPosture(): string[] {
   return active
 }
 
+/** One row per process: the host cannot be asked for its rules. */
+let hostRulesUnreadLogged = false
+
+function noteHostRulesUnread(): void {
+  if (hostRulesUnreadLogged) return
+  hostRulesUnreadLogged = true
+  logCall({
+    hook: "hook_watchdog_chain",
+    event: "chain_host_rules_unread",
+    detail: "the host exposes no permission rule query; an ask it raises later is routed to the human stage at evaluate",
+  })
+}
+
 /**
  * Host rules, host asks and effective bans, read before routing and again at
  * release. Bans are read once more after the awaited permission check: a ban
- * applied while that check was in flight must still stop the call. The pinned
- * plugin types expose no permission query, so `permission.check` is probed and
- * a host without it cannot be authorized (#19 must pin the real surface).
+ * applied while that check was in flight must still stop the call.
+ *
+ * The host exposes no rule query on the shipped versions: OpenCode 2.4.0's
+ * permission domain is `{assert, get, hook, list, reply}`, where `assert`
+ * re-enters this plugin's own evaluate hook and `get` needs a requestID. The
+ * host applies its own rules after `execute.before` and hands the result to
+ * `evaluate`, so this check cannot outrun them either way: an explicit deny never
+ * reaches a plugin, and an ask is routed back to the human stage from `evaluate`.
+ * The unreadable query is recorded once, not refused.
  */
 async function chainHostCheck(ctx: any, item: ReviewItem): Promise<{ ok: boolean; reason?: string; humanOnly?: boolean }> {
   // A recovery that could not read the record store leaves aborted sessions
@@ -1886,7 +1968,10 @@ async function chainHostCheck(ctx: any, item: ReviewItem): Promise<{ ok: boolean
   const before = banReason()
   if (before) return { ok: false, reason: before }
   const check = ctx?.permission?.check
-  if (typeof check !== "function") return { ok: false, reason: "the host permission rules cannot be read" }
+  if (typeof check !== "function") {
+    noteHostRulesUnread()
+    return { ok: true }
+  }
   let effect = ""
   try {
     const result = await check.call(ctx.permission, { sessionID: item.sessionID, action: item.action, resources: item.resources })
@@ -2000,7 +2085,8 @@ function chainGenerationFilter(runtime: ChainRuntime, event: any): void {
   const handle = [...runtime.reviews.keys()].find((key) => runtime.reviews.get(key)?.prompt === text)
   const review = handle ? runtime.reviews.get(handle) : undefined
   if (!review) return
-  event.messages = [{ role: "user", content: review.prompt }]
+  review.shape = Array.isArray((newest as any)?.content) ? "parts" : "text"
+  event.messages = [{ role: "user", content: review.shape === "parts" ? [{ type: "text", text: review.prompt }] : review.prompt }]
   review.projection = JSON.stringify(event.messages)
   review.filtered += 1
 }
@@ -2018,8 +2104,11 @@ async function attachChainFilter(ctx: any, runtime: ChainRuntime): Promise<boole
 }
 
 /** The projection a filtered review must have: its own prompt as the only message. */
-function reviewProjection(prompt: string): string {
-  return JSON.stringify([{ role: "user", content: prompt }])
+function reviewProjection(prompt: string, shape: "parts" | "text"): string {
+  // A host that carries message text as parts rejects a string `content` with
+  // `content.map is not a function`; the projection has to be written in the
+  // shape the host itself sent, and the check compares against that same shape.
+  return JSON.stringify([{ role: "user", content: shape === "parts" ? [{ type: "text", text: prompt }] : prompt }])
 }
 
 /**
@@ -2035,14 +2124,28 @@ async function chainGenerate(runtime: ChainRuntime, ctx: any, request: { session
   if (typeof generate !== "function") throw new Error("no session.generate")
   const handle = `rv_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`
   const prompt = `${request.prompt}\n\nReview handle: ${handle}`
-  const review = { itemIDs: request.items.map((item) => item.id), prompt, projection: "", filtered: 0 }
+  const review = { itemIDs: request.items.map((item) => item.id), prompt, projection: "", filtered: 0, shape: "parts" as "parts" | "text" }
   runtime.reviews.set(handle, review)
   try {
-    const result = await generate.call(ctx.session, { sessionID: request.sessionID, prompt })
+    let result: any
+    try {
+      result = await generate.call(ctx.session, { sessionID: request.sessionID, prompt })
+    } catch (error) {
+      // Fixed category only: a host error can carry the prompt, and the audit is
+      // read by operators and models alike.
+      logCall({ hook: "hook_watchdog_chain", event: "chain_generate_failed", detail: "the host refused session.generate" })
+      throw error
+    }
     if (runtime.replaced) throw new Error("the review runtime was replaced")
-    if (review.filtered < 1 || review.projection !== reviewProjection(prompt)) throw new Error("the generation filter did not rewrite the review projection")
+    if (review.filtered < 1 || review.projection !== reviewProjection(prompt, review.shape)) {
+      logCall({ hook: "hook_watchdog_chain", event: "chain_generate_failed", detail: "the generation filter did not rewrite the review projection" })
+      throw new Error("the generation filter did not rewrite the review projection")
+    }
     const text = typeof result === "string" ? result : result?.data?.text ?? result?.text
-    if (typeof text !== "string" || !text.trim()) throw new Error("no text")
+    if (typeof text !== "string" || !text.trim()) {
+      logCall({ hook: "hook_watchdog_chain", event: "chain_generate_failed", detail: "the review generation returned no text" })
+      throw new Error("no text")
+    }
     return text
   } finally {
     runtime.reviews.delete(handle)
@@ -2867,6 +2970,11 @@ export default {
             event.message = HANDOVER_REFUSAL
             return
           }
+          // The host's own ask, for a call the chain released before it could be
+          // seen. It is answered here, at the boundary the host applies its rules
+          // on, before any gate of this plugin decides the call again.
+          const chain = chainRuntime
+          if (chain && !chain.replaced && (await reconcileHostAsk(chain, event))) return
           return await runJevJudge(judge, event, generation)
         })
         // The host took the hook: from here this surface can refuse a call. A
@@ -3103,7 +3211,10 @@ export default {
               logCall({ hook: "hook_watchdog_chain", sessionID: auditSession(sessionID), error: "the review failed" })
               throw new Error("watchdog chain: the review failed; the call did not run.")
             }
-            if (decision.allow) return
+            if (decision.allow) {
+              rememberReleased(runtime, event, decision.itemID)
+              return
+            }
             // The verdict is one row and its containment is another: an abort of the
             // selected session and its owned descendants, or — for a deny that
             // arrived while the call was queued — that call alone.

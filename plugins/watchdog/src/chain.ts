@@ -290,6 +290,14 @@ export interface ChainDecision {
 export interface ChainHandle {
   admit(event: ChainEvent): Promise<ChainDecision>
   /**
+   * The human stage for a call this runtime already released, used when the
+   * host's own rules ask for a human after admission. The host applies its rules
+   * after `execute.before`, so an ask is only knowable at `evaluate`; the caller
+   * hands that ask back by the item id `admit` returned and the human decides on
+   * the chain's own card, which is the point of the surface.
+   */
+  routeToHuman(itemID: string): Promise<ChainDecision>
+  /**
    * End every wait this runtime owns. A replaced runtime can no longer review,
    * so a call waiting for capacity or inside a batch window resolves unresolved
    * instead of hanging on a slot or a window that nothing will close.
@@ -678,6 +686,22 @@ export function attachChain(deps: ChainDeps): ChainHandle {
   // A retired runtime owns nothing: every wait it started has to end.
   let retired = false
   const alive = (): boolean => !retired && deps.live()
+
+  /**
+   * The items this runtime released, by id, so a host ask discovered after
+   * admission can still reach the human stage. Bounded: a released call whose
+   * next boundary never reports an ask leaves one entry, and the oldest goes
+   * when the cap is reached.
+   */
+  const releasedItems = new Map<string, ReviewItem>()
+  const RELEASED_CAP = 256
+  const rememberReleased = (item: ReviewItem): void => {
+    if (releasedItems.size >= RELEASED_CAP) {
+      const oldest = releasedItems.keys().next()
+      if (!oldest.done) releasedItems.delete(oldest.value)
+    }
+    releasedItems.set(item.id, item)
+  }
 
   const limits = (): ChainLimits => {
     const raw = deps.limits()
@@ -1270,6 +1294,9 @@ export function attachChain(deps: ChainDeps): ChainHandle {
           ...(reason ? { reason: clip(reason, 400) } : {}),
         })
         release(key, item.id)
+        // A release is provisional against a host ask that this boundary cannot
+        // see yet: keep the item so that ask can still reach the human stage.
+        if (verdict === "allow") rememberReleased(item)
         return { allow: verdict === "allow", verdict, itemID: item.id, ...(verdict === "allow" ? {} : { message: messageFor(item, verdict) }) }
       }
 
@@ -1501,6 +1528,64 @@ export function attachChain(deps: ChainDeps): ChainHandle {
       }
 
       return await review()
+    },
+    async routeToHuman(itemID: string): Promise<ChainDecision> {
+      const item = releasedItems.get(itemID)
+      if (!item) {
+        return { allow: false, verdict: "unresolved", itemID, message: "watchdog chain: nothing can authorize this call, so it did not run." }
+      }
+      releasedItems.delete(itemID)
+      const key = budgetKey(item.sessionID)
+      const stoppedNow = (): boolean => cancelled.has(key) || deps.aborted?.(item.sessionID) === true
+      const refuse = (reason: string): ChainDecision => {
+        deps.audit({
+          event: "chain_decision",
+          itemID: item.id,
+          sessionID: item.display.sessionID,
+          tool: item.display.tool,
+          action: item.display.action,
+          stage: "final",
+          verdict: "deny",
+          reason,
+        })
+        return { allow: false, verdict: "deny", itemID: item.id, message: messageFor(item, "deny") }
+      }
+      if (stoppedNow()) return refuse("the session was aborted before the host ask reached the human")
+      if (!deps.nodes().human) return refuse("the host asked for a human and the human stage is disabled")
+      let history: ChainHistory = { complete: false, bounded: false, entries: [], current: null }
+      try {
+        history = userHistory(await deps.history(item.sessionID))
+      } catch {
+        history = { complete: false, bounded: false, entries: [], current: null }
+      }
+      const brief = humanBrief(item, history)
+      if (!brief.fits) return refuse("the host asked for a human and this action cannot be shown on a card")
+      deps.audit({
+        event: "chain_stage",
+        itemID: item.id,
+        sessionID: item.display.sessionID,
+        tool: item.display.tool,
+        action: item.display.action,
+        stage: "human",
+        verdict: "propagate",
+        reason: "the host asked for a human after admission",
+      })
+      const answer = await node(() => deps.human(item, brief.text))
+      if (stoppedNow()) return refuse("the session was aborted during the human stage")
+      if (answer === "allow") {
+        deps.audit({
+          event: "chain_decision",
+          itemID: item.id,
+          sessionID: item.display.sessionID,
+          tool: item.display.tool,
+          action: item.display.action,
+          stage: "final",
+          verdict: "allow",
+          reason: "the human authorized the host ask",
+        })
+        return { allow: true, verdict: "allow", itemID: item.id }
+      }
+      return refuse(answer === "abort" ? "the human aborted the call" : "the human did not authorize the host ask")
     },
   }
 }
