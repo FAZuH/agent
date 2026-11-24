@@ -73,44 +73,51 @@ a new instruction file needs no config change, only a deploy. The two always-on
 skills, `terse` and `antislop-copywriting`, are linked into that directory from
 their deployed `SKILL.md`, so their bodies load without a `skill` call.
 
-From an upstream, installed through the
-[`skills`](https://github.com/vercel-labs/skills) CLI into `~/.agents/skills/`.
-Never hand-edit these copies; update them from their owner. The CLI takes
-upstream `HEAD` and cannot pin a ref, so these move on their own.
+From an upstream, vendored under `skills/external/` and `skills/bonus/`. Each
+category has a committed `skills-lock.json`. `sync.sh` deploys the vendored
+copies. The install fetches nothing from upstream. Refresh with
+`scripts/update-external-skills refresh [external|bonus|all]` and check that
+each directory and lock entry agrees with `scripts/update-external-skills
+check`. A refresh takes upstream `HEAD`. The committed lock records what was
+vendored. Never hand-edit a vendored copy.
 
-- [mattpocock/skills](https://github.com/mattpocock/skills): 18 engineering
+- [mattpocock/skills](https://github.com/mattpocock/skills): 17 engineering
   skills: `ask-matt`, `code-review`, `codebase-design`, `diagnosing-bugs`,
   `domain-modeling`, `grill-with-docs`, `implement`,
   `improve-codebase-architecture`, `prototype`, `research`,
-  `resolving-merge-conflicts`, `setup-matt-pocock-skills`, `tdd`, `to-spec`,
-  `to-tickets`, `triage`, `wayfinder`, `wizard`.
+  `setup-matt-pocock-skills`, `tdd`, `to-spec`, `to-tickets`, `triage`,
+  `wayfinder`, `wizard`.
 - [mattpocock/skills](https://github.com/mattpocock/skills): 7 productivity
   skills: `grill-me`, `grilling`, `handoff`, `teach`, `to-questionnaire`,
   `wait-what`, `writing-for-agents`.
-- [Agents365-ai/365-skills](https://github.com/Agents365-ai/365-skills):
-  `mermaid-skill`.
 - [AminBlg/SimpleEnglish](https://github.com/AminBlg/SimpleEnglish):
   `simple-english`.
 - [FAZuH/bgrun](https://github.com/FAZuH/bgrun): the `bgrun` skill and the
   `bgrun` CLI, which runs a command as a systemd user unit.
 - [vercel/board](https://github.com/vercel/board): the `board` skill for
   channels, threads, tasks, and waits. Loaded on demand, not in every session.
+- [miqdadbadjuber/anti-slop](https://github.com/miqdadbadjuber/anti-slop): 4
+  skills: `antislop`, `antislop-code`, `antislop-copywriting`,
+  `antislop-layoutmobile`.
+- [vectorize-io/hindsight](https://github.com/vectorize-io/hindsight):
+  `hindsight-docs`.
 
-Add `-b` to also install the bonus items: `anti-slop` for filtering generic AI
-output, `ffmpeg-skill` for editing media locally, and REA for reverse
-engineering and authorized security work:
+Add `-b` to also deploy the bonus items: `security-audit` for security review,
+`ffmpeg-skill` for editing media locally, and REA for reverse engineering and
+authorized security work:
 
 ```bash
 ./install.sh -b
 ```
 
-Both skills come from an upstream:
+`security-audit` is vendored from
+[cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill).
+The other two keep their own install paths:
 
-- [miqdadbadjuber/anti-slop](https://github.com/miqdadbadjuber/anti-slop): 6
-  skills: `antislop`, `antislop-code`, `antislop-copywriting`, `antislop-human`,
-  `antislop-layoutmobile`, `antislop-ui`.
 - [kajisho5/ffmpeg-skill](https://github.com/kajisho5/ffmpeg-skill):
-  `ffmpeg-skill`, copied by hand and checked with its own doctor script.
+  `ffmpeg-skill`, cloned at a pinned commit and checked with its doctor script.
+  The CLI can install it, but the manual path keeps a 13 MB copy and an
+  install-time doctor gate. Moving it into `skills/bonus/` is a separate change.
 
 REA is an npm package with its own installer, so the bonus install runs
 `rea setup --client opencode --yes` at the pinned version. Setup registers
@@ -127,12 +134,13 @@ JavaScript, Electron, and .NET inspection need none of them.
 
 ### Pinned versions
 
-`install.sh` pins everything it fetches outside the `skills` CLI: the CLI's and
-REA's npm versions, and the bgrun and ffmpeg-skill commits. The
-pin block sits at the top of `install.sh`. To move one, load the `update-pins`
-skill: it checks each remote, shows the diff between the pinned and current
-commit, and only edits after you approve. `uninstall.sh` mirrors the npm pins
-because a newer CLI cannot remove what it did not write.
+Pins live with the tool that fetches each item. `SKILLS_CLI_VERSION` sits at the
+top of `scripts/update-external-skills`. `uninstall.sh` mirrors it to remove
+legacy global copies. `REA_AGENTS_VERSION`, `BGRUN_REV`, and `FFMPEG_SKILL_REV`
+sit in the pin block at the top of `install.sh`. `uninstall.sh` mirrors
+`REA_AGENTS_VERSION`. Load the `update-pins` skill to move one. It checks each
+remote, shows the diff, and edits only after you approve. `uninstall.sh` mirrors
+the npm pins because a newer CLI cannot remove what it did not write.
 
 ### Uninstall
 
@@ -142,12 +150,12 @@ because a newer CLI cannot remove what it did not write.
 ```
 
 The default removes the sync-managed skills, agents, plugins, commands,
-instructions, and scripts, and uninstalls the local `agent` Cargo package. It
-keeps OpenCode, the external skills, operating-system packages, and the
-checkout. It also keeps the global config's `instructions` entry, so a reinstall
-needs no re-wiring. Add `--external-packages` to remove `bgrun` too,
-`--external-skills` to remove the external skills listed under Install, or
-`--instructions` to drop the entry.
+instructions, scripts, and vendored skills, and uninstalls the local `agent`
+Cargo package. It keeps OpenCode, operating-system packages, and the checkout.
+It also keeps the global config's `instructions` entry, so a reinstall needs no
+re-wiring. Add `--external-packages` to remove `bgrun` too, `--external-skills`
+to remove legacy global copies that an older installer wrote (plus the REA
+registration), or `--instructions` to drop the entry.
 
 ## Usage
 
@@ -165,8 +173,8 @@ this checkout, so no remote push is needed. `main` is not the promotion source.
 `sync.sh` updates the clone and reconciles links in the global config. `list`
 shows managed links beside private entries, `diff` compares the clone with the
 promoted branch, and `remove` unlinks managed items. Use `-t` to filter by
-`tags.conf`, `-n` for a dry run, and `-f` to adopt colliding real entries. Run
-`./sync.sh --help` for the full command set.
+`tags.conf`, `-x` to exclude tagged items, `-n` for a dry run, and `-f` to adopt
+colliding real entries. Run `./sync.sh --help` for the full command set.
 
 `sync.sh deploy -n` materializes the promoted `deploy` ref in a temporary tree.
 Its table shows what promotion ships, not what the working tree holds. A
@@ -213,7 +221,7 @@ No deploy step restarts OpenCode. Two limits remain:
 
 ## Docs
 
-- [Skills](docs/skills.md): all 55 skills, one line each
+- [Skills](docs/skills.md): repo, external, and bonus skills, one line each
 - [Skill Guide](docs/skill-guide.md): which skills to load at each phase of a change
 - [Agents](docs/agents.md): all 10 agent definitions, by role
 - [Plugins](docs/plugins.md): the OpenCode plugins, plus the command definitions in `commands/`
