@@ -57,6 +57,8 @@ export interface WatchdogSettingsInfo {
     supervisorBatchMs: number
     chain: boolean
     askMode: "judged" | "immediate"
+    judgeAsk: boolean
+    judgeFailureVerdict: "propagate" | "allow" | "abort"
   }
   effective: {
     timing: "blocking" | "nonblocking"
@@ -68,6 +70,8 @@ export interface WatchdogSettingsInfo {
     nodes: { jev: boolean; parent: boolean; supervisor: boolean; human: boolean }
     chain: boolean
     askMode: "judged" | "immediate"
+    judgeAsk: boolean
+    judgeFailureVerdict: "propagate" | "allow" | "abort"
   }
   envOverrides: string[]
   receiptsWebhookPresent: boolean

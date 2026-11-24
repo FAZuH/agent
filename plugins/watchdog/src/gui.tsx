@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createSignal, onCleanup } from "solid-js"
 import { MenuItem, Panel, Plugin, Style } from "@opencode/plugin/gui"
-import { createJevView, type Approval, type ToolBanInfo, type SettingsInfo } from "./gui-controller.ts"
+import { createJevView, type AbortOperationInfo, type Approval, type ToolBanInfo, type SettingsInfo } from "./gui-controller.ts"
 import { createWatchdogView, type WatchdogStatusInfo, type WatchdogSettingsInfo, type WatchdogOperationInfo } from "./watchdog-controller.ts"
 import { JEV_FEATURES } from "./feature-families.ts"
 import { Contract } from "../../../lib/jev/rpc.ts"
@@ -253,6 +253,9 @@ function JevView(props: { ctx: any; server: any; sessionID: string }) {
     rows: [] as Array<Record<string, unknown>>,
     approvals: [] as Approval[],
     toolBans: [] as ToolBanInfo[],
+    operations: [] as AbortOperationInfo[],
+    operationsReadable: true,
+    operationsReason: undefined as string | undefined,
     loading: true,
     busy: undefined as string | undefined,
     error: undefined as string | undefined,
@@ -290,6 +293,8 @@ function JevView(props: { ctx: any; server: any; sessionID: string }) {
       stopSession: (input) => rpc.stopSession(input),
       liftToolBan: (input) => rpc.liftToolBan(input),
       liftToolBanAndResume: (input) => rpc.liftToolBanAndResume(input),
+      abortOperations: (input) => rpc.abortOperations(input),
+      releaseOperation: (input) => rpc.releaseOperation(input),
       subscribe: (listener) => rpc.events.on("changed", (event: any) => listener({ reason: String(event?.data?.reason ?? "") })),
     },
     {
@@ -307,6 +312,11 @@ function JevView(props: { ctx: any; server: any; sessionID: string }) {
   // the Watchdog page, so neither page lists the other's hooks.
   const features = () => (status()?.features ?? []).filter((feature: any) => (JEV_FEATURES as readonly string[]).includes(feature.key))
   const running = (key: string) => state().busy === key
+  // Session-ban coverage is an abort-operation projection, not a read of the
+  // raw session-ban store. Only unreleased operations still cover a session.
+  const activeSessionBans = () => state().operations.filter((operation) => typeof operation.released !== "number")
+  const coveringSessionBans = (ids: string[]) =>
+    activeSessionBans().filter((operation) => operation.scope.some((id) => ids.includes(id)))
   const recent = () =>
     filterRows(state().rows, { hook: hookFilter(), badge: badgeFilter(), query: query() }).slice(0, limit())
   const hooks = () => distinctHooks(state().rows)
@@ -476,6 +486,41 @@ function JevView(props: { ctx: any; server: any; sessionID: string }) {
               </For>
             </Show>
           </div>
+          <Show when={!state().operationsReadable}>
+            <div class="fazuh-jev-alert" role="alert">
+              <span>
+                Session-ban coverage could not be read: {state().operationsReason ?? "the abort operation log is unavailable"}. No session-ban lift is claimed.
+              </span>
+            </div>
+          </Show>
+          <Show when={activeSessionBans().length > 0 || state().operationsReadable}>
+            <div class="fazuh-jev-tool-bans">
+              <span class="fazuh-jev-bulk-label">Session bans (abort operations)</span>
+              <div data-slot="settings-row-description">Coverage comes from abort operations, not the raw session-ban store. Release one operation at a time.</div>
+              <For each={activeSessionBans()} fallback={<span class="fazuh-jev-empty">No active abort operations recorded.</span>}>
+                {(operation) => (
+                  <div class="fazuh-jev-tool-ban" data-component="settings-row">
+                    <div data-slot="settings-row-copy">
+                      <div data-slot="settings-row-title">Session ban (abort operation) · {operation.sessionID} · {operation.id}</div>
+                      <div data-slot="settings-row-description">
+                        Active abort operation covering {operation.scope.length} session(s). Releasing this operation lifts its ban; another covering operation may keep it in force.
+                      </div>
+                    </div>
+                    <div data-slot="settings-row-control" class="fazuh-jev-actions">
+                      <ui.Button
+                        size="small"
+                        disabled={!!state().busy}
+                        busy={running(`liftSessionBan:${operation.id}`)}
+                        onClick={() => void controller.liftSessionBan(operation.id)}
+                      >
+                        Lift session ban
+                      </ui.Button>
+                    </div>
+                  </div>
+                )}
+              </For>
+            </div>
+          </Show>
           <Show when={state().toolBans.length > 0}>
             <div class="fazuh-jev-tool-bans">
               <span class="fazuh-jev-bulk-label">Tool bans</span>
@@ -484,7 +529,15 @@ function JevView(props: { ctx: any; server: any; sessionID: string }) {
                   <div class="fazuh-jev-tool-ban" data-component="settings-row">
                     <div data-slot="settings-row-copy">
                       <div data-slot="settings-row-title">Tool ban · {toolBan.sessionID}{toolBan.tool ? ` · ${toolBan.tool}` : ""}</div>
-                      <div data-slot="settings-row-description">Tool calls are blocked in this session. Lifting the ban also clears its session ban.</div>
+                      <div data-slot="settings-row-description">
+                        Tool ban: active in the persisted ban list. A lift also clears the legacy session ban, but a durable abort ban blocks the whole lift.{" "}
+                        <Show
+                          when={coveringSessionBans([toolBan.sessionID, ...toolBan.subagents]).length > 0}
+                          fallback={<>Session ban: no active abort operation covers this session.</>}
+                        >
+                          Session ban: covered by {coveringSessionBans([toolBan.sessionID, ...toolBan.subagents]).length} active abort operation(s).
+                        </Show>
+                      </div>
                     </div>
                     <div data-slot="settings-row-control" class="fazuh-jev-actions">
                       <ui.Button
@@ -1002,6 +1055,21 @@ function WatchdogView(props: { ctx: any; server: any; sessionID: string }) {
                     options={[["judged", "Judged"], ["immediate", "Immediate"]]}
                     disabled={off()}
                     onSelect={(v) => put("askMode", v)}
+                  />
+                  <BoolField
+                    title="Judge host asks"
+                    description={`Watchdog decides a call the host already asks about; off leaves the ask to the native prompt and ignores ask routing.${overridden("judgeAsk") ? " Environment override active." : ""}`}
+                    checked={cfg.effective.judgeAsk}
+                    disabled={off()}
+                    onToggle={() => put("judgeAsk", !cfg.effective.judgeAsk)}
+                  />
+                  <SelectField
+                    title="Failed judge answer"
+                    description={`What an answer that failed, was malformed, or was uncertain resolves to: propagate hands it to the next node up to you, allow lets the call stand as an opt-in that weakens fail-closed, abort stops the session.${overridden("judgeFailureVerdict") ? " Environment override active." : ""}`}
+                    value={cfg.effective.judgeFailureVerdict}
+                    options={[["propagate", "Propagate"], ["allow", "Allow"], ["abort", "Abort"]]}
+                    disabled={off()}
+                    onSelect={(v) => put("judgeFailureVerdict", v)}
                   />
                   <BoolField title="Jev review node" description={`Model review of producing-session calls.${overridden("nodes") ? " Environment override active." : ""}`} checked={cfg.effective.nodes.jev} disabled={off()} onToggle={() => toggleNode("jev")} />
                   <BoolField title="Parent review node" description={`Review of subagent sessions.${overridden("nodes") ? " Environment override active." : ""}`} checked={cfg.effective.nodes.parent} disabled={off()} onToggle={() => toggleNode("parent")} />

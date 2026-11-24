@@ -850,6 +850,8 @@ export interface ReleaseOutcome {
   already: boolean
   operation: AbortOperation | null
   ban: { cleared: number; kept: number; failed: number }
+  /** Tool bans lifted for this operation's uncovered scope. */
+  toolBansCleared: number
   /** Scope sessions another active operation still covers. */
   covered: string[]
   continued: "sent" | "prevented" | "not-requested" | "unsupported" | "already"
@@ -864,6 +866,12 @@ export interface ReleaseIO {
    * another family's row; `failed` leaves the session blocked.
    */
   unban(sessionID: string, operation: string): "cleared" | "kept" | "absent" | "failed"
+  /**
+   * Lift the tool ban an abort placed. The scope is already narrowed to sessions
+   * this operation uncovers, so a tool ban another active operation still owns
+   * is never reached. Without a host binding nothing is lifted.
+   */
+  unbanTool?(sessionID: string): number
   /** Clear the in-process abort marks and the review chain's cancelled marks. */
   unmark(sessionIDs: string[]): void
   /** Start one new turn on the selected session. `refused` is a host throw or decline. */
@@ -898,6 +906,7 @@ export async function releaseOperation(io: ReleaseIO, request: ReleaseRequest): 
     already: false,
     operation: null,
     ban: { cleared: 0, kept: 0, failed: 0 },
+    toolBansCleared: 0,
     covered: [],
     continued: request?.continue ? "prevented" : "not-requested",
     incomplete: [],
@@ -948,6 +957,18 @@ export async function releaseOperation(io: ReleaseIO, request: ReleaseRequest): 
       status: "failed",
       detail: `${ban.failed} restriction row(s) could not be cleared; those sessions stay blocked`,
     })
+  }
+  // The abort placed a tool ban as its second enforcement layer. Release clears
+  // that layer over the same uncovered scope: a ban left behind outlives the
+  // operation that placed it and blocks every later tool call. A failing store
+  // is not allowed to undo a release that already reached disk.
+  let toolBansCleared = 0
+  if (io.unbanTool) {
+    for (const sessionID of uncovered) {
+      try {
+        toolBansCleared += io.unbanTool(sessionID)
+      } catch {}
+    }
   }
   // Marks follow the rows, not the coverage: a session the records still cover
   // keeps every in-process signal, and an uncovered one keeps none.
@@ -1008,6 +1029,7 @@ export async function releaseOperation(io: ReleaseIO, request: ReleaseRequest): 
     cleared: ban.cleared,
     kept: ban.kept,
     failed: ban.failed,
+    toolBansCleared,
     continued,
     durable,
     already,
@@ -1019,6 +1041,7 @@ export async function releaseOperation(io: ReleaseIO, request: ReleaseRequest): 
     already,
     operation: durable ? { ...operation, released: releasedAt, ...(continuedAt ? { continuedAt } : {}) } : operation,
     ban,
+    toolBansCleared,
     covered,
     continued,
     incomplete,

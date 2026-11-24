@@ -333,6 +333,47 @@ test("liftToolBanAndResume still clears both bans when no resume dep is wired", 
   expect(cleared).toEqual(["ses_no_resume"])
 })
 
+test("the tool-ban lift settles the session ban first, so a refusal leaves both bans", async () => {
+  const order: string[] = []
+  const handlers = jevRpcHandlers({
+    liftToolBan: async () => {
+      order.push("tool")
+      return 1
+    },
+    clearSessionBan: () => {
+      order.push("session")
+      return "refused"
+    },
+  })
+  const result = await (handlers as any).liftToolBan({ sessionID: "ses_two_bans" })
+  expect(result.ok).toBe(false)
+  expect(order).toEqual(["session"])
+  expect(result.error).toContain("a durable abort ban is in place")
+})
+
+test("releasing a session ban does not lift the tool ban", async () => {
+  let toolLifts = 0
+  const handlers = jevRpcHandlers({
+    liftToolBan: async () => {
+      toolLifts++
+      return 1
+    },
+    releaseOperation: async () => ({
+      ok: true,
+      durable: true,
+      receipt: true,
+      already: false,
+      ban: { cleared: 1, kept: 0, failed: 0 },
+      covered: ["ses_release_only"],
+      continued: "not-requested",
+      incomplete: [],
+    }),
+  })
+  const result = await (handlers as any).releaseOperation({ operationID: "op_release_only" })
+  expect(result.ok).toBe(true)
+  expect(toolLifts).toBe(0)
+})
+
 test("an abort operation reports coverage, durability and incompleteness separately", async () => {
   const handlers = jevRpcHandlers({
     enforcedBy: () => ["chain", "cards"],

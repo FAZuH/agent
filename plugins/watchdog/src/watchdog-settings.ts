@@ -16,7 +16,7 @@
  */
 
 import { cfgStr, loadState, readRawState, saveState, setFeatureConfig, watchdogMap, type WatchdogSettings } from "../../../lib/jev/state.ts"
-import { nextWatchdogSettings, watchdogAskMode, watchdogChain, watchdogEnvOverrides, watchdogLimits, watchdogNodes } from "./watchdog-config.ts"
+import { nextWatchdogSettings, watchdogAskMode, watchdogChain, watchdogEnvOverrides, watchdogJudgeAsk, watchdogJudgeFailureVerdict, watchdogLimits, watchdogNodes } from "./watchdog-config.ts"
 
 export interface WatchdogSettingsResult {
   ok: boolean
@@ -47,6 +47,8 @@ export const WATCHDOG_SETTING_KEYS = [
   "supervisorBatchMs",
   "chain",
   "askMode",
+  "judgeAsk",
+  "judgeFailureVerdict",
 ] as const
 
 /** The receipts webhook's presence, never its value. */
@@ -81,6 +83,8 @@ export function watchdogSnapshot() {
       supervisorBatchMs: stored.supervisorBatchMs,
       chain: stored.chain,
       askMode: stored.askMode,
+      judgeAsk: stored.judgeAsk,
+      judgeFailureVerdict: stored.judgeFailureVerdict,
     },
     effective: {
       timing: effective.timing,
@@ -92,6 +96,8 @@ export function watchdogSnapshot() {
       nodes: { jev: nodes.jev, parent: nodes.parent, supervisor: nodes.supervisor, human: nodes.human },
       chain: watchdogChain(),
       askMode: watchdogAskMode(),
+      judgeAsk: watchdogJudgeAsk(),
+      judgeFailureVerdict: watchdogJudgeFailureVerdict(),
     },
     envOverrides: watchdogEnvOverrides(),
     receiptsWebhookPresent: receiptsWebhookPresent(),

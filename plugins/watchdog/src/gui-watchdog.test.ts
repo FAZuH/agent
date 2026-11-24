@@ -151,9 +151,18 @@ test("the chain switch and the ask routing are the page's two activation setting
   expect(gui).toMatch(/title="Ask routing"[\s\S]{0,400}?value=\{cfg\.effective\.askMode\}/)
   expect(gui).toMatch(/options=\{\[\["judged", "Judged"\], \["immediate", "Immediate"\]\]\}/)
   expect(gui).toMatch(/onSelect=\{\(v\) => put\("askMode", v\)\}/)
-  // Both sit under the page's own off state, like every other control.
+  // Both sit under the page's own off state, like every other control; the two
+  // judge controls above the node switches join them.
   const block = gui.slice(gui.indexOf('title="Review chain"'), gui.indexOf('title="Jev review node"'))
-  expect(block.match(/disabled=\{off\(\)\}/g) ?? []).toHaveLength(2)
+  expect(block.match(/disabled=\{off\(\)\}/g) ?? []).toHaveLength(4)
+})
+
+test("the judge controls sit beside ask routing and write the effective value back", () => {
+  expect(gui).toMatch(/title="Judge host asks"[\s\S]{0,400}?checked=\{cfg\.effective\.judgeAsk\}/)
+  expect(gui).toMatch(/title="Judge host asks"[\s\S]{0,500}?put\("judgeAsk", !cfg\.effective\.judgeAsk\)/)
+  expect(gui).toMatch(/title="Failed judge answer"[\s\S]{0,400}?value=\{cfg\.effective\.judgeFailureVerdict\}/)
+  expect(gui).toMatch(/options=\{\[\["propagate", "Propagate"\], \["allow", "Allow"\], \["abort", "Abort"\]\]\}/)
+  expect(gui).toMatch(/onSelect=\{\(v\) => put\("judgeFailureVerdict", v\)\}/)
 })
 
 test("the review line names the operator switch, and the gate state only when the switch lets it be read", () => {
@@ -186,10 +195,16 @@ test("the settings contract carries the switch and the ask mode, persisted and e
     expect(settings[side].properties.askMode.enum).toEqual(["judged", "immediate"])
     expect(settings[side].required).toContain("chain")
     expect(settings[side].required).toContain("askMode")
+    expect(settings[side].properties.judgeAsk.type).toBe("boolean")
+    expect(settings[side].properties.judgeFailureVerdict.enum).toEqual(["propagate", "allow", "abort"])
+    expect(settings[side].required).toContain("judgeAsk")
+    expect(settings[side].required).toContain("judgeFailureVerdict")
   }
   const key = (Contract.methods.setWatchdogSetting.input.properties as any).key
   expect(key.enum).toContain("chain")
   expect(key.enum).toContain("askMode")
+  expect(key.enum).toContain("judgeAsk")
+  expect(key.enum).toContain("judgeFailureVerdict")
 })
 
 test("the status contract carries the pending review rows, and the contract has the reopen method", () => {

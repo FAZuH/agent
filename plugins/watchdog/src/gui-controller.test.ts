@@ -1,6 +1,6 @@
 /** Controller and log-filter behaviour for the Jev panel. No host, no network. */
 import { describe, expect, test } from "bun:test"
-import { createJevView, type JevRPC, type JevViewState, type StopSessionResult } from "./gui-controller.ts"
+import { createJevView, type JevRPC, type JevViewState, type SessionBanReleaseResult, type StopSessionResult } from "./gui-controller.ts"
 import { filterRows, rowBadge, distinctHooks, distinctBadges } from "./gui-filter.ts"
 
 const row = (over: Record<string, unknown> = {}) => ({ hook: "hook_tool_risk", verdict: "DENY", ts: "2026-01-01T00:00:00Z", subject: "shell: rm -rf build", ...over })
@@ -28,6 +28,8 @@ function harness() {
   let statusCalls = 0
   let approvalCalls = 0
   let states: JevViewState[] = []
+  const releaseCalls: Array<{ operationID: string }> = []
+  let releaseResult: SessionBanReleaseResult = { ok: true, ban: { cleared: 1, kept: 0, failed: 0 }, covered: [] }
   const rpc: JevRPC = {
     status: async () => { statusCalls++; return {} as any },
     log: async (input) => { calls.push(input); return { rows: [row()] } },
@@ -40,7 +42,10 @@ function harness() {
     setFeature: async () => ({ ok: true }),
     liftToolBan: async () => ({ ok: true, count: 0 }),
     liftToolBanAndResume: async () => ({ ok: true, count: 0 }),
+    listToolBans: async () => ({ toolBans: [] }),
     stopSession: async () => stopResult(),
+    abortOperations: async () => ({ ok: true, operations: [] }),
+    releaseOperation: async (input) => { releaseCalls.push(input); return releaseResult },
     subscribe: (fn) => { listener = fn; return () => { listener = undefined } },
   }
   const warnings: string[] = []
@@ -58,6 +63,8 @@ function harness() {
     errors,
     fire: () => listener?.(),
     states: () => states,
+    releaseCalls,
+    setReleaseResult: (result: SessionBanReleaseResult) => { releaseResult = result },
     counts: () => ({ status: statusCalls, approvals: approvalCalls, log: calls.length }),
   }
 }
@@ -221,5 +228,74 @@ describe("JevView controller", () => {
     const view = createJevView(rpc, { update: () => {}, error: () => {}, warning: () => {} })
     await (view as any).liftToolBanAndResume("ses_batch_01")
     expect(seen).toEqual(["ses_batch_01"])
+  })
+
+  test("load exposes active abort operations as the session-ban state", async () => {
+    const h = harness()
+    const operation = {
+      id: "op_bans_1",
+      sessionID: "ses_block",
+      scope: ["ses_block", "ses_child"],
+      source: "human",
+      cause: "operator abort",
+      at: 5,
+      incomplete: [],
+    }
+    h.rpc.abortOperations = async () => ({ ok: true, operations: [operation] })
+    await h.view.load()
+    const last = h.states()[h.states().length - 1]!
+    expect(last.operations).toEqual([operation])
+    expect(last.operationsReadable).toBe(true)
+  })
+
+  test("an unreadable abort log is a state, never an empty session-ban list", async () => {
+    const h = harness()
+    h.rpc.abortOperations = async () => ({ ok: false, reason: "corrupt", operations: [] })
+    await h.view.load()
+    const last = h.states()[h.states().length - 1]!
+    expect(last.operations).toEqual([])
+    expect(last.operationsReadable).toBe(false)
+    expect(last.operationsReason).toBe("corrupt")
+  })
+
+  test("a session-ban lift releases one operation without requesting a continuation", async () => {
+    const h = harness()
+    await h.view.liftSessionBan("op_bans_1")
+    expect(h.releaseCalls).toEqual([{ operationID: "op_bans_1" }])
+    expect(h.errors).toEqual([])
+    expect(h.warnings).toEqual([])
+  })
+
+  test("a refused session-ban lift reports the operation's reason and claims nothing cleared", async () => {
+    const h = harness()
+    h.setReleaseResult({ ok: false, reason: "the record could not be verified", ban: { cleared: 0, kept: 0, failed: 0 }, covered: [] })
+    await h.view.liftSessionBan("op_bans_refused")
+    expect(h.errors).toEqual(["The session-ban lift could not be verified: the record could not be verified. Nothing was assumed cleared."])
+    expect(h.warnings).toEqual([])
+  })
+
+  test("a session-ban lift that leaves coverage warns about the other operation", async () => {
+    const h = harness()
+    h.setReleaseResult({ ok: true, ban: { cleared: 1, kept: 1, failed: 0 }, covered: ["ses_child"] })
+    await h.view.liftSessionBan("op_bans_covered")
+    expect(h.errors).toEqual([])
+    expect(h.warnings).toHaveLength(1)
+    expect(h.warnings[0]).toContain("still covered by another active operation")
+  })
+
+  test("a server without the release route says the session-ban lift is unavailable", async () => {
+    const h = harness()
+    h.rpc.releaseOperation = undefined
+    await h.view.liftSessionBan("op_bans_no_route")
+    expect(h.releaseCalls).toEqual([])
+    expect(h.errors).toEqual(["The session-ban lift is not available in this process."])
+  })
+
+  test("a tool-ban lift still forwards the session to the shared handler", async () => {
+    const seen: string[] = []
+    const h = harness()
+    h.rpc.liftToolBan = async (input) => { seen.push(input.sessionID); return { ok: true, count: 1 } }
+    await h.view.liftToolBan("ses_banned")
+    expect(seen).toEqual(["ses_banned"])
   })
 })

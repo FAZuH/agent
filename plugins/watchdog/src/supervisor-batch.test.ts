@@ -1,6 +1,6 @@
 /**
  * Pure non-blocking batch decisions: mode resolution, per-session queue,
- * flush triggers and fail-closed verdict normalization. No ctx, no timer,
+ * flush triggers and four-verdict normalization. No ctx, no timer,
  * no model.
  *
  *   bun test plugins/watchdog/src/supervisor-batch.test.ts
@@ -77,19 +77,63 @@ describe("batch session targeting", () => {
   })
 })
 
-describe("fail-closed batch verdict", () => {
-  test("only the exact allow passes", () => {
+describe("four-verdict batch normalization", () => {
+  const failureDefaults = ["propagate", "allow", "abort"] as const
+
+  test("each recognized lowercase verdict keeps its own meaning", () => {
     expect(normalizeBatchVerdict("allow")).toBe("allow")
+    expect(normalizeBatchVerdict("propagate")).toBe("propagate")
+    expect(normalizeBatchVerdict("interrupt")).toBe("interrupt")
+    expect(normalizeBatchVerdict("abort")).toBe("abort")
   })
 
-  test("blocking verdicts, wrong case, padding and unknown shapes abort", () => {
-    expect(normalizeBatchVerdict("propagate")).toBe("abort")
-    expect(normalizeBatchVerdict("deny")).toBe("abort")
-    expect(normalizeBatchVerdict("abort")).toBe("abort")
-    expect(normalizeBatchVerdict("ALLOW")).toBe("abort")
-    expect(normalizeBatchVerdict(" allow")).toBe("abort")
-    expect(normalizeBatchVerdict(null)).toBe("abort")
-    expect(normalizeBatchVerdict({ value: "allow" })).toBe("abort")
+  test("the failure default never overrides a recognized verdict", () => {
+    for (const fallback of failureDefaults) {
+      expect(normalizeBatchVerdict("allow", fallback)).toBe("allow")
+      expect(normalizeBatchVerdict("propagate", fallback)).toBe("propagate")
+      expect(normalizeBatchVerdict("interrupt", fallback)).toBe("interrupt")
+      expect(normalizeBatchVerdict("abort", fallback)).toBe("abort")
+    }
+  })
+
+  test("failed, malformed, unknown, wrong-case and padded answers propagate by default", () => {
+    const unrecognized: unknown[] = [
+      undefined,
+      null,
+      "",
+      "deny",
+      "ALLOW",
+      "Allow",
+      "Interrupt",
+      " allow",
+      "allow ",
+      "allow\n",
+      42,
+      true,
+      { value: "allow" },
+      ["allow"],
+    ]
+    for (const raw of unrecognized) {
+      expect(normalizeBatchVerdict(raw)).toBe("propagate")
+    }
+  })
+
+  test("a failure default of allow weakens fail-closed for unrecognized answers only", () => {
+    expect(normalizeBatchVerdict(undefined, "allow")).toBe("allow")
+    expect(normalizeBatchVerdict("deny", "allow")).toBe("allow")
+    expect(normalizeBatchVerdict("ALLOW", "allow")).toBe("allow")
+    expect(normalizeBatchVerdict("interrupt", "allow")).toBe("interrupt")
+  })
+
+  test("a failure default of abort keeps unrecognized answers containing", () => {
+    expect(normalizeBatchVerdict(undefined, "abort")).toBe("abort")
+    expect(normalizeBatchVerdict("garbage", "abort")).toBe("abort")
+    expect(normalizeBatchVerdict("PROPAGATE", "abort")).toBe("abort")
+  })
+
+  test("an unsupported failure default falls back to propagate", () => {
+    expect(normalizeBatchVerdict("deny", "interrupt" as never)).toBe("propagate")
+    expect(normalizeBatchVerdict(null, "bogus" as never)).toBe("propagate")
   })
 })
 

@@ -616,8 +616,10 @@ export const Contract = {
               supervisorBatchMs: { type: "number" },
               chain: { type: "boolean" },
               askMode: { type: "string", enum: ["judged", "immediate"] },
+              judgeAsk: { type: "boolean" },
+              judgeFailureVerdict: { type: "string", enum: ["propagate", "allow", "abort"] },
             },
-            required: ["nodes", "timing", "sessionCap", "jevBatchMax", "jevBatchMs", "supervisorBatchMax", "supervisorBatchMs", "chain", "askMode"],
+            required: ["nodes", "timing", "sessionCap", "jevBatchMax", "jevBatchMs", "supervisorBatchMax", "supervisorBatchMs", "chain", "askMode", "judgeAsk", "judgeFailureVerdict"],
             additionalProperties: false,
           },
           effective: {
@@ -642,8 +644,10 @@ export const Contract = {
               },
               chain: { type: "boolean" },
               askMode: { type: "string", enum: ["judged", "immediate"] },
+              judgeAsk: { type: "boolean" },
+              judgeFailureVerdict: { type: "string", enum: ["propagate", "allow", "abort"] },
             },
-            required: ["timing", "sessionCap", "jevBatchMax", "jevBatchMs", "supervisorBatchMax", "supervisorBatchMs", "nodes", "chain", "askMode"],
+            required: ["timing", "sessionCap", "jevBatchMax", "jevBatchMs", "supervisorBatchMax", "supervisorBatchMs", "nodes", "chain", "askMode", "judgeAsk", "judgeFailureVerdict"],
             additionalProperties: false,
           },
           envOverrides: { type: "array", items: { type: "string" } },
@@ -671,7 +675,7 @@ export const Contract = {
         properties: {
           key: {
             type: "string",
-            enum: ["on", "nodes", "timing", "sessionCap", "jevBatchMax", "jevBatchMs", "supervisorBatchMax", "supervisorBatchMs", "chain", "askMode"],
+            enum: ["on", "nodes", "timing", "sessionCap", "jevBatchMax", "jevBatchMs", "supervisorBatchMax", "supervisorBatchMs", "chain", "askMode", "judgeAsk", "judgeFailureVerdict"],
           },
           value: { type: ["boolean", "string", "number"] },
         },

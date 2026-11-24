@@ -18,6 +18,7 @@
 import { loadState, type WatchdogSettings } from "../../../lib/jev/state.ts"
 import { normalizeAction } from "./actions.ts"
 import { CHAIN_DEFAULTS, CHAIN_ENABLE_SWITCH, type ChainLimits, type ChainNodes } from "./chain.ts"
+import type { BatchFailureVerdict } from "./supervisor-batch.ts"
 
 /** Admission pacing, from the environment until the Watchdog page (#18) owns it. */
 export const CHAIN_CAP_ENV = "WATCHDOG_CHAIN_CAP"
@@ -31,6 +32,8 @@ export const CHAIN_TRANSPORT_ATTEMPTS_ENV = "WATCHDOG_CHAIN_TRANSPORT_ATTEMPTS"
 export const CHAIN_TRANSPORT_BACKOFF_ENV = "WATCHDOG_CHAIN_TRANSPORT_BACKOFF_MS"
 export const CHAIN_NODES_ENV = "WATCHDOG_CHAIN_NODES"
 export const CHAIN_ASK_MODE_ENV = "WATCHDOG_CHAIN_ASK_MODE"
+export const CHAIN_JUDGE_ASK_ENV = "WATCHDOG_CHAIN_JUDGE_ASK"
+export const CHAIN_JUDGE_FAILURE_VERDICT_ENV = "WATCHDOG_CHAIN_JUDGE_FAILURE_VERDICT"
 
 /**
  * The chain's pacing settings. An unset or unusable variable falls to the
@@ -124,6 +127,29 @@ export function watchdogAskMode(): "judged" | "immediate" {
   return loadState().watchdog.askMode
 }
 
+/**
+ * Whether watchdog judges a host ask. `true` keeps the chain card and `askMode`;
+ * `false` leaves the ask to the native host prompt and ignores `askMode`. A set
+ * environment literal wins and an unusable value falls to the persisted value.
+ */
+export function watchdogJudgeAsk(): boolean {
+  const env = process.env[CHAIN_JUDGE_ASK_ENV]?.trim()
+  if (env === "1" || env === "true") return true
+  if (env === "0" || env === "false") return false
+  return loadState().watchdog.judgeAsk
+}
+
+/**
+ * The verdict a malformed, failed, or uncertain nonblocking judge answer
+ * resolves to; `normalizeBatchVerdict` takes it as its failure default. A set
+ * environment literal wins and an unusable value falls to the persisted value.
+ */
+export function watchdogJudgeFailureVerdict(): BatchFailureVerdict {
+  const env = process.env[CHAIN_JUDGE_FAILURE_VERDICT_ENV]?.trim()
+  if (env === "allow" || env === "propagate" || env === "abort") return env
+  return loadState().watchdog.judgeFailureVerdict
+}
+
 /** The env override names active right now, so the page can mark them. */
 export function watchdogEnvOverrides(): string[] {
   const pairs: Array<[string, string]> = [
@@ -135,6 +161,8 @@ export function watchdogEnvOverrides(): string[] {
     [CHAIN_BATCH_MS_ENV, "supervisorBatchMs"],
     [CHAIN_NODES_ENV, "nodes"],
     [CHAIN_ASK_MODE_ENV, "askMode"],
+    [CHAIN_JUDGE_ASK_ENV, "judgeAsk"],
+    [CHAIN_JUDGE_FAILURE_VERDICT_ENV, "judgeFailureVerdict"],
   ]
   const on = pairs.filter(([env]) => process.env[env]?.trim()).map(([, field]) => field)
   // The switch wins whenever it is set, whatever it holds, so its marker is a
@@ -171,6 +199,10 @@ export function nextWatchdogSettings(stored: WatchdogSettings, key: string, valu
       return typeof value === "boolean" ? { ...stored, chain: value } : null
     case "askMode":
       return value === "judged" || value === "immediate" ? { ...stored, askMode: value } : null
+    case "judgeAsk":
+      return typeof value === "boolean" ? { ...stored, judgeAsk: value } : null
+    case "judgeFailureVerdict":
+      return value === "propagate" || value === "allow" || value === "abort" ? { ...stored, judgeFailureVerdict: value } : null
     case "sessionCap":
     case "jevBatchMax":
     case "jevBatchMs":

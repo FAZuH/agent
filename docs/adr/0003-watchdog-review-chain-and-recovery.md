@@ -1,6 +1,7 @@
 # ADR 0003: Watchdog review chain, bounded speculation, and operation-scoped recovery
 
 - Status: accepted (2026-11-21)
+- Amended by [ADR 0005](0005-nonblocking-verdicts-and-ask-routing.md)
 - Scope: Watchdog review, admission, enforcement, and recovery
 - Supersedes: [ADR 0002: Jev supervisor for held permission checks](0002-jev-supervisor-for-held-asks.md)
 

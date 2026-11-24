@@ -244,6 +244,10 @@ export interface WatchdogSettings {
   chain: boolean
   /** Ask routing: judged runs the stages before the human card, immediate skips to it. */
   askMode: "judged" | "immediate"
+  /** Whether watchdog judges a host ask; false sends it to the native host prompt. */
+  judgeAsk: boolean
+  /** Verdict for a malformed, failed, or uncertain nonblocking judge answer. */
+  judgeFailureVerdict: "propagate" | "allow" | "abort"
 }
 
 /**
@@ -282,6 +286,8 @@ export const DEFAULTS: JevState = {
     supervisorBatchMs: 0,
     chain: false,
     askMode: "judged",
+    judgeAsk: true,
+    judgeFailureVerdict: "propagate",
   },
   logMax: 500,
 }
@@ -334,6 +340,9 @@ export function watchdogMap(raw: unknown): WatchdogSettings {
     supervisorBatchMs: count(stored.supervisorBatchMs, DEFAULTS.watchdog.supervisorBatchMs, 0),
     chain: stored.chain === true,
     askMode: stored.askMode === "immediate" ? "immediate" : "judged",
+    judgeAsk: stored.judgeAsk !== false,
+    judgeFailureVerdict:
+      stored.judgeFailureVerdict === "allow" || stored.judgeFailureVerdict === "abort" ? stored.judgeFailureVerdict : "propagate",
   }
 }
 

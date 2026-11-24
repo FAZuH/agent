@@ -24,7 +24,8 @@ process.env.OPENCODE_JEV_SESSION_BAN_DIR = BAN_DIR
 const { loadState, saveState, readRawState, STATE_FILE, APPROVALS_FILE, DEFAULTS } = await import("../../../lib/jev/state.ts")
 const { recordApproval, readApprovals } = await import("../../../lib/jev/approve.ts")
 const { watchdogSnapshot, applyWatchdogSetting, applyWatchdogSecret, watchdogMigrationReport } = await import("./watchdog-settings.ts")
-const { watchdogLimits, watchdogNodes, watchdogEnvOverrides, watchdogChain, watchdogAskMode } = await import("./watchdog-config.ts")
+const { watchdogLimits, watchdogNodes, watchdogEnvOverrides, watchdogChain, watchdogAskMode, watchdogJudgeAsk, watchdogJudgeFailureVerdict } = await import("./watchdog-config.ts")
+type BatchFailureVerdict = import("./supervisor-batch.ts").BatchFailureVerdict
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 
@@ -68,6 +69,8 @@ test("a stored watchdog scope is read back exactly as saved", () => {
     supervisorBatchMs: 60,
     chain: true,
     askMode: "immediate",
+    judgeAsk: false,
+    judgeFailureVerdict: "abort",
   }
   saveState({ watchdog: tuned })
   expect(loadState().watchdog).toEqual(tuned)
@@ -91,6 +94,8 @@ test("a corrupt or partial watchdog object defaults per field and never throws t
   expect(state.watchdog.jevBatchMs).toBe(DEFAULTS.watchdog.jevBatchMs)
   // The one field stated validly keeps its rounded value.
   expect(state.watchdog.supervisorBatchMs).toBe(12)
+  expect(state.watchdog.judgeAsk).toBe(true)
+  expect(state.watchdog.judgeFailureVerdict).toBe("propagate")
 })
 
 test("unknown node names are dropped by the migration reader", () => {
@@ -164,11 +169,11 @@ test("clearing a secret is a documented write, not a refusal", () => {
 })
 
 test("the migration report carries counts only: no values, no secrets", () => {
-  expect(watchdogMigrationReport(undefined)).toEqual({ present: false, stored: 0, defaulted: 10, invalid: 0 })
+  expect(watchdogMigrationReport(undefined)).toEqual({ present: false, stored: 0, defaulted: 12, invalid: 0 })
   const tuned = { ...DEFAULTS.watchdog, sessionCap: 9 }
-  expect(watchdogMigrationReport(tuned)).toEqual({ present: true, stored: 10, defaulted: 0, invalid: 0 })
-  expect(watchdogMigrationReport({ sessionCap: 9 })).toEqual({ present: true, stored: 1, defaulted: 9, invalid: 0 })
-  expect(watchdogMigrationReport({ sessionCap: -4, on: "yes" })).toEqual({ present: true, stored: 0, defaulted: 8, invalid: 2 })
+  expect(watchdogMigrationReport(tuned)).toEqual({ present: true, stored: 12, defaulted: 0, invalid: 0 })
+  expect(watchdogMigrationReport({ sessionCap: 9 })).toEqual({ present: true, stored: 1, defaulted: 11, invalid: 0 })
+  expect(watchdogMigrationReport({ sessionCap: -4, on: "yes" })).toEqual({ present: true, stored: 0, defaulted: 10, invalid: 2 })
 })
 
 test("effective values: env wins when set, the persisted value takes over when it is unset", () => {
@@ -349,5 +354,100 @@ test("the snapshot carries chain and askMode, persisted and effective, and marks
 
 test("the snapshot's migration report matches what the state file actually holds", () => {
   preEighteenState()
-  expect(watchdogSnapshot().migration).toEqual({ present: false, stored: 0, defaulted: 10, invalid: 0 })
+  expect(watchdogSnapshot().migration).toEqual({ present: false, stored: 0, defaulted: 12, invalid: 0 })
+})
+
+test("judge ask and failure verdict persist with their defaults and refuse other values", () => {
+  preEighteenState()
+  expect(loadState().watchdog.judgeAsk).toBe(true)
+  expect(loadState().watchdog.judgeFailureVerdict).toBe("propagate")
+  expect(applyWatchdogSetting({ key: "judgeAsk", value: "yes" }).ok).toBe(false)
+  expect(applyWatchdogSetting({ key: "judgeFailureVerdict", value: "interrupt" }).ok).toBe(false)
+  expect(readRawState()?.watchdog).toBeUndefined()
+  expect(applyWatchdogSetting({ key: "judgeAsk", value: false }).ok).toBe(true)
+  expect(applyWatchdogSetting({ key: "judgeFailureVerdict", value: "abort" }).ok).toBe(true)
+  const stored = loadState().watchdog
+  expect(stored.judgeAsk).toBe(false)
+  expect(stored.judgeFailureVerdict).toBe("abort")
+  expect(applyWatchdogSetting({ key: "judgeAsk", value: true }).ok).toBe(true)
+  expect(applyWatchdogSetting({ key: "judgeFailureVerdict", value: "allow" }).ok).toBe(true)
+  expect(loadState().watchdog.judgeAsk).toBe(true)
+  expect(loadState().watchdog.judgeFailureVerdict).toBe("allow")
+})
+
+test("judge ask and failure verdict migrate per field from a partial or corrupt scope", () => {
+  writeFileSync(
+    STATE_FILE,
+    JSON.stringify({ enabled: true, watchdog: { judgeAsk: "no", judgeFailureVerdict: "interrupt", sessionCap: 6 } }),
+  )
+  const watchdog = loadState().watchdog
+  expect(watchdog.judgeAsk).toBe(true)
+  expect(watchdog.judgeFailureVerdict).toBe("propagate")
+  expect(watchdog.sessionCap).toBe(6)
+  writeFileSync(
+    STATE_FILE,
+    JSON.stringify({ enabled: true, watchdog: { judgeAsk: false, judgeFailureVerdict: "allow" } }),
+  )
+  const kept = loadState().watchdog
+  expect(kept.judgeAsk).toBe(false)
+  expect(kept.judgeFailureVerdict).toBe("allow")
+})
+
+test("judge ask precedence: a set environment literal wins, an unusable value falls to the persisted one", () => {
+  saveState({ watchdog: { ...DEFAULTS.watchdog, judgeAsk: false } })
+  expect(watchdogJudgeAsk()).toBe(false)
+  try {
+    process.env.WATCHDOG_CHAIN_JUDGE_ASK = "1"
+    expect(watchdogJudgeAsk()).toBe(true)
+    expect(watchdogEnvOverrides()).toContain("judgeAsk")
+    process.env.WATCHDOG_CHAIN_JUDGE_ASK = "0"
+    expect(watchdogJudgeAsk()).toBe(false)
+    process.env.WATCHDOG_CHAIN_JUDGE_ASK = "sometimes"
+    expect(watchdogJudgeAsk()).toBe(false)
+  } finally {
+    delete process.env.WATCHDOG_CHAIN_JUDGE_ASK
+  }
+  expect(watchdogJudgeAsk()).toBe(false)
+  expect(watchdogEnvOverrides()).not.toContain("judgeAsk")
+})
+
+test("failure verdict precedence: a set environment literal wins, an unusable value falls to the persisted one", () => {
+  saveState({ watchdog: { ...DEFAULTS.watchdog, judgeFailureVerdict: "allow" } })
+  const typed: BatchFailureVerdict = watchdogJudgeFailureVerdict()
+  expect(typed).toBe("allow")
+  try {
+    process.env.WATCHDOG_CHAIN_JUDGE_FAILURE_VERDICT = "abort"
+    expect(watchdogJudgeFailureVerdict()).toBe("abort")
+    expect(watchdogEnvOverrides()).toContain("judgeFailureVerdict")
+    process.env.WATCHDOG_CHAIN_JUDGE_FAILURE_VERDICT = "interrupt"
+    expect(watchdogJudgeFailureVerdict()).toBe("allow")
+  } finally {
+    delete process.env.WATCHDOG_CHAIN_JUDGE_FAILURE_VERDICT
+  }
+  expect(watchdogJudgeFailureVerdict()).toBe("allow")
+  expect(watchdogEnvOverrides()).not.toContain("judgeFailureVerdict")
+})
+
+test("the snapshot carries the judge controls, persisted and effective, and marks their env overrides", () => {
+  saveState({ watchdog: { ...DEFAULTS.watchdog, judgeAsk: false, judgeFailureVerdict: "abort" } })
+  const snapshot = watchdogSnapshot()
+  expect(snapshot.persisted.judgeAsk).toBe(false)
+  expect(snapshot.persisted.judgeFailureVerdict).toBe("abort")
+  expect(snapshot.effective.judgeAsk).toBe(false)
+  expect(snapshot.effective.judgeFailureVerdict).toBe("abort")
+  expect(snapshot.envOverrides).not.toContain("judgeAsk")
+  expect(snapshot.envOverrides).not.toContain("judgeFailureVerdict")
+
+  try {
+    process.env.WATCHDOG_CHAIN_JUDGE_ASK = "1"
+    process.env.WATCHDOG_CHAIN_JUDGE_FAILURE_VERDICT = "propagate"
+    const overridden = watchdogSnapshot()
+    expect(overridden.effective.judgeAsk).toBe(true)
+    expect(overridden.effective.judgeFailureVerdict).toBe("propagate")
+    expect(overridden.envOverrides).toContain("judgeAsk")
+    expect(overridden.envOverrides).toContain("judgeFailureVerdict")
+  } finally {
+    delete process.env.WATCHDOG_CHAIN_JUDGE_ASK
+    delete process.env.WATCHDOG_CHAIN_JUDGE_FAILURE_VERDICT
+  }
 })

@@ -17,10 +17,11 @@ process.env.JEV_STATE_HOME = scratch
 process.env.JEV_SECRET_DIR = join(scratch, "secrets")
 process.env.OPENCODE_JEV_SESSION_BAN_DIR = join(scratch, "session-ban")
 
-const { default: plugin, supervisorConfigured, supervisorState, formatAlert, buildAlertForm, alertUser, allResourcesTrusted, hostEffect } = await import("./index.ts")
+const { default: plugin, supervisorConfigured, supervisorState, formatAlert, buildAlertForm, alertUser, allResourcesTrusted, hostEffect, noteLateHostAsk, takeLateHostAsk } = await import("./index.ts")
+const { setHold, isHeld, heldCall } = await import("./deferred-holds.ts")
 const state = await import("../../../lib/jev/state.ts")
 const { supervisorHandoff } = await import("./supervisor-host.ts")
-const { banTool, unbanTool } = await import("../../../lib/jev/tool-ban.ts")
+const { banTool, unbanTool, readToolBans } = await import("../../../lib/jev/tool-ban.ts")
 const { resetCardRoute, markCardRouteActive } = await import("./question-cards.ts")
 const { jevRpcHandlers } = await import("./gui-rpc.ts")
 
@@ -486,6 +487,349 @@ describe("supervisor mode wiring", () => {
       setMode({})
     }
   })
+
+  /**
+   * A nonblocking harness whose supervisor model answers from a stub, so the
+   * verdict is the test's own (`allow` by default) and its prompt is inspectable.
+   */
+  const judgingHarness = async (choice: "allow" | "propagate" = "allow") => {
+    const { resetCardRoute } = await import("./question-cards.ts")
+    resetCardRoute()
+    let evaluate: any
+    const prompts: string[] = []
+    const ctx: any = {
+      location: { directory: scratch },
+      permission: { hook: async (name: string, cb: any) => { if (name === "evaluate" && !evaluate) evaluate = cb }, reply: async () => {}, list: async () => [] },
+      event: { subscribe: () => ({ async *[Symbol.asyncIterator]() {} }) },
+      tool: { transform: async () => {}, hook: async () => {} },
+      session: { hook: async () => {}, context: async () => [], interrupt: async () => {}, synthetic: async () => {}, get: async () => ({}) },
+      experimental: {
+        generate: {
+          text: async (payload: any) => {
+            prompts.push(String(payload?.prompt ?? ""))
+            return {
+              text: JSON.stringify({
+                answers: {
+                  supervisor: {
+                    type: "choice",
+                    choice,
+                    probabilities:
+                      choice === "allow"
+                        ? { allow: 0.9, propagate: 0.04, interrupt: 0.03, abort: 0.03 }
+                        : { allow: 0.04, propagate: 0.9, interrupt: 0.03, abort: 0.03 },
+                    confidence: 0.9,
+                    reason: "the recorded calls are routine work for the task",
+                  },
+                },
+              }),
+            }
+          },
+        },
+      },
+      command: { transform: async () => {} },
+    }
+    await plugin.setup(ctx)
+    return { evaluate: (event: any) => evaluate(event), prompts }
+  }
+
+  const heldEntry = (sessionID: string, action = "edit", resources = ["src/held.ts"]): SupervisorCall => ({
+    sessionID,
+    action,
+    resources,
+    subject: { action, resources },
+    text: `${action}: ${resources.join(" | ")}`,
+  })
+
+  test("a deferred hold refuses the next call and the judge sees the held call", async () => {
+    setMode({ nonBlocking: true, batchMax: 1, model: "commandcode/deepseek/deepseek-v4.1-flash" })
+    const sessionID = "ses_deferred_enforced"
+    const watchdog = state.loadState().watchdog
+    try {
+      setWatchdogOn(true)
+      const h = await judgingHarness("allow")
+      setHold(sessionID, heldEntry(sessionID))
+      const event: any = {
+        source: { type: "tool", messageID: "msg_deferred", id: "call_deferred" },
+        action: "shell",
+        sessionID,
+        resources: ["src/new.ts"],
+        effect: "allow",
+      }
+      await h.evaluate(event)
+      expect(event.effect).toBe("deny")
+      expect(String(event.message)).toContain("hold")
+      await waitFor(() => decisionRows(sessionID).length === 1)
+      expect(decisionRows(sessionID)[0].resolution).toBe("allow")
+      const judged = h.prompts.join("\n")
+      expect(judged).toContain("src/held.ts")
+      expect(judged).not.toContain("src/new.ts")
+      expect(isHeld(sessionID)).toBe(false)
+    } finally {
+      setHold(sessionID, null)
+      state.saveState({ watchdog })
+      setMode({})
+    }
+  })
+
+  test("with Watchdog off a deferred hold refuses nothing and stays on disk", async () => {
+    setMode({ nonBlocking: true, batchMax: 10, batchMs: 60000 })
+    const sessionID = "ses_deferred_off"
+    const watchdog = state.loadState().watchdog
+    try {
+      const h = await judgingHarness("allow")
+      setWatchdogOn(false)
+      setHold(sessionID, heldEntry(sessionID))
+      const event: any = {
+        source: { type: "tool", messageID: "msg_deferred_off", id: "call_deferred_off" },
+        action: "shell",
+        sessionID,
+        resources: ["src/new.ts"],
+        effect: "allow",
+      }
+      await h.evaluate(event)
+      expect(event.effect).toBe("allow")
+      expect(isHeld(sessionID)).toBe(true)
+      expect(heldCall(sessionID)?.action).toBe("edit")
+    } finally {
+      setHold(sessionID, null)
+      state.saveState({ watchdog })
+      setMode({})
+    }
+  })
+
+  test("a late host ask converts the settled verdict to propagate", async () => {
+    setMode({ nonBlocking: true, batchMax: 1, model: "commandcode/deepseek/deepseek-v4.1-flash" })
+    const sessionID = "ses_late_ask"
+    const watchdog = state.loadState().watchdog
+    try {
+      setWatchdogOn(true)
+      const h = await judgingHarness("allow")
+      const event: any = {
+        source: { type: "tool", messageID: "msg_late_ask", id: "call_late_ask" },
+        action: "shell",
+        sessionID,
+        resources: ["src/ask.ts"],
+        effect: "ask",
+      }
+      await h.evaluate(event)
+      expect(event.effect).toBe("allow")
+      await waitFor(() => decisionRows(sessionID).length === 1)
+      expect(decisionRows(sessionID)[0].resolution).toBe("propagate")
+      // The forced verdict skips the model entirely.
+      expect(h.prompts).toHaveLength(0)
+      expect(isHeld(sessionID)).toBe(true)
+    } finally {
+      setHold(sessionID, null)
+      state.saveState({ watchdog })
+      setMode({})
+    }
+  })
+
+  test("without a host ask the judge's own allow stands", async () => {
+    setMode({ nonBlocking: true, batchMax: 1, model: "commandcode/deepseek/deepseek-v4.1-flash" })
+    const sessionID = "ses_no_late_ask"
+    const watchdog = state.loadState().watchdog
+    try {
+      setWatchdogOn(true)
+      const h = await judgingHarness("allow")
+      const event: any = {
+        source: { type: "tool", messageID: "msg_no_late_ask", id: "call_no_late_ask" },
+        action: "shell",
+        sessionID,
+        resources: ["src/allow.ts"],
+        effect: "allow",
+      }
+      await h.evaluate(event)
+      await waitFor(() => decisionRows(sessionID).length === 1)
+      expect(decisionRows(sessionID)[0].resolution).toBe("allow")
+      expect(h.prompts).toHaveLength(1)
+      expect(isHeld(sessionID)).toBe(false)
+    } finally {
+      setHold(sessionID, null)
+      state.saveState({ watchdog })
+      setMode({})
+    }
+  })
+
+  test("judgeAsk off leaves a host ask on the native prompt", async () => {
+    setMode({ nonBlocking: true })
+    const sessionID = "ses_judge_ask_off"
+    const watchdog = state.loadState().watchdog
+    try {
+      state.saveState({ watchdog: { ...watchdog, judgeAsk: false } })
+      const h = await judgingHarness("allow")
+      const event: any = {
+        source: { type: "tool", messageID: "msg_judge_ask_off", id: "call_judge_ask_off" },
+        action: "shell",
+        sessionID,
+        resources: ["src/ask.ts"],
+        effect: "ask",
+      }
+      await h.evaluate(event)
+      expect(event.effect).toBe("ask")
+      expect(h.prompts).toHaveLength(0)
+      expect(decisionRows(sessionID)).toHaveLength(0)
+    } finally {
+      state.saveState({ watchdog })
+      setMode({})
+    }
+  })
+
+  test("judgeAsk off leaves a blocking host ask on the native prompt, and on keeps the card route", async () => {
+    const base = state.loadState()
+    state.saveState({
+      enabled: true,
+      features: { ...base.features, hook_tool_risk: true, hook_supervisor: false },
+      config: { ...base.config, hook_tool_risk: { ...base.config.hook_tool_risk, questionCards: true, actions: "shell,edit" } },
+    })
+    try {
+      const h = await harness()
+      state.saveState({ watchdog: { ...base.watchdog, judgeAsk: false } })
+      const off: any = {
+        source: { type: "tool", messageID: "msg_ask_block_off", id: "call_ask_block_off" },
+        action: "shell",
+        sessionID: "ses_judge_ask_block_off",
+        resources: ["src/a.ts"],
+        effect: "ask",
+      }
+      await h.evaluate(off)
+      expect(off.effect).toBe("ask")
+
+      state.saveState({ watchdog: { ...base.watchdog, judgeAsk: true } })
+      const on: any = {
+        source: { type: "tool", messageID: "msg_ask_block_on", id: "call_ask_block_on" },
+        action: "shell",
+        sessionID: "ses_judge_ask_block_on",
+        resources: ["src/a.ts"],
+        effect: "ask",
+      }
+      await h.evaluate(on)
+      // The card route owns the ask: evaluate forces the call open and the card decides.
+      expect(on.effect).toBe("allow")
+    } finally {
+      state.saveState({ features: base.features, config: base.config, watchdog: base.watchdog })
+    }
+  })
+
+  test("a refused ask call leaves no stale mark on the session", async () => {
+    setMode({ nonBlocking: true, batchMax: 1, model: "commandcode/deepseek/deepseek-v4.1-flash" })
+    const sessionID = "ses_stale_ask"
+    const watchdog = state.loadState().watchdog
+    try {
+      setWatchdogOn(true)
+      const h = await judgingHarness("allow")
+      // An ask with no action cannot be claimed: evaluate refuses it before the
+      // nonblocking branch, so nothing is recorded and nothing may be marked.
+      const refused: any = {
+        source: { type: "tool", messageID: "msg_stale_ask", id: "call_stale_ask" },
+        action: "",
+        sessionID,
+        resources: ["src/a.ts"],
+        effect: "ask",
+      }
+      await h.evaluate(refused)
+      expect(refused.effect).toBe("deny")
+      expect(decisionRows(sessionID)).toHaveLength(0)
+
+      const allowed: any = {
+        source: { type: "tool", messageID: "msg_stale_ok", id: "call_stale_ok" },
+        action: "shell",
+        sessionID,
+        resources: ["src/ok.ts"],
+        effect: "allow",
+      }
+      await h.evaluate(allowed)
+      expect(allowed.effect).toBe("allow")
+      await waitFor(() => decisionRows(sessionID).length === 1)
+      expect(decisionRows(sessionID)[0].resolution).toBe("allow")
+      expect(h.prompts).toHaveLength(1)
+      expect(isHeld(sessionID)).toBe(false)
+    } finally {
+      setHold(sessionID, null)
+      state.saveState({ watchdog })
+      setMode({})
+    }
+  })
+
+  test("an entry-refused ask call leaves no stale mark on the session", async () => {
+    setMode({ nonBlocking: true, batchMax: 1, model: "commandcode/deepseek/deepseek-v4.1-flash" })
+    const sessionID = "ses_stale_abort"
+    const watchdog = state.loadState().watchdog
+    const { markAbortStarted, resetAbortMarks } = await import("./abort.ts")
+    try {
+      setWatchdogOn(true)
+      markAbortStarted([sessionID])
+      const h = await judgingHarness("allow")
+      const refused: any = {
+        source: { type: "tool", messageID: "msg_stale_abort", id: "call_stale_abort" },
+        action: "shell",
+        sessionID,
+        resources: ["src/a.ts"],
+        effect: "ask",
+      }
+      await h.evaluate(refused)
+      expect(refused.effect).toBe("deny")
+      expect(decisionRows(sessionID)).toHaveLength(0)
+
+      resetAbortMarks()
+      const allowed: any = {
+        source: { type: "tool", messageID: "msg_stale_abort_ok", id: "call_stale_abort_ok" },
+        action: "shell",
+        sessionID,
+        resources: ["src/ok.ts"],
+        effect: "allow",
+      }
+      await h.evaluate(allowed)
+      expect(allowed.effect).toBe("allow")
+      await waitFor(() => decisionRows(sessionID).length === 1)
+      expect(decisionRows(sessionID)[0].resolution).toBe("allow")
+      expect(h.prompts).toHaveLength(1)
+      expect(isHeld(sessionID)).toBe(false)
+    } finally {
+      resetAbortMarks()
+      setHold(sessionID, null)
+      state.saveState({ watchdog })
+      setMode({})
+    }
+  })
+
+  test("a runtime reset clears a pending late-ask mark", async () => {
+    setMode({ nonBlocking: true, batchMax: 1, batchMs: 60000, model: "commandcode/deepseek/deepseek-v4.1-flash" })
+    const sessionID = "ses_reset_mark"
+    const watchdog = state.loadState().watchdog
+    try {
+      setWatchdogOn(true)
+      const h = await judgingHarness("allow")
+      noteLateHostAsk(sessionID)
+      // A config change rotates the runtime key; the next call rebuilds the
+      // runtime, which must drop the mark with the batch it belonged to.
+      setMode({ nonBlocking: true, batchMax: 1, batchMs: 60001, model: "commandcode/deepseek/deepseek-v4.1-flash" })
+      const event: any = {
+        source: { type: "tool", messageID: "msg_reset_mark", id: "call_reset_mark" },
+        action: "shell",
+        sessionID,
+        resources: ["src/ok.ts"],
+        effect: "allow",
+      }
+      await h.evaluate(event)
+      await waitFor(() => decisionRows(sessionID).length === 1)
+      expect(decisionRows(sessionID)[0].resolution).toBe("allow")
+      expect(h.prompts).toHaveLength(1)
+      expect(isHeld(sessionID)).toBe(false)
+    } finally {
+      setHold(sessionID, null)
+      state.saveState({ watchdog })
+      setMode({})
+    }
+  })
+
+  test("the late-ask mark is consumed exactly once", () => {
+    noteLateHostAsk("ses_marker")
+    expect(takeLateHostAsk("ses_marker")).toBe(true)
+    expect(takeLateHostAsk("ses_marker")).toBe(false)
+    noteLateHostAsk("")
+    expect(takeLateHostAsk("")).toBe(false)
+  })
 })
 
 describe("native evaluate path host effects", () => {
@@ -795,11 +1139,86 @@ describe("tool ban bypass + listTool bans", () => {
     resetCardRoute()
     setFlagOff()
   })
+
+  test("with Watchdog off a stored tool ban does not refuse a call", async () => {
+    const sessionID = "ses_wd_off_ban"
+    setFlagOn()
+    setWatchdogOn(false)
+    resetCardRoute()
+    markCardRouteActive()
+    banTool(sessionID, [], "ban left behind by a released abort")
+    try {
+      const evaluate = await bannedEvaluate(sessionID)
+      const event = bannedEvent(sessionID)
+      await evaluate(event)
+      expect(event.effect).toBe("allow")
+    } finally {
+      unbanTool(sessionID)
+      resetCardRoute()
+      setFlagOff()
+    }
+  })
+
+  test("turning Watchdog back on resumes a tool ban without rewriting its state", async () => {
+    const sessionID = "ses_wd_resume_ban"
+    setFlagOn()
+    setWatchdogOn(false)
+    resetCardRoute()
+    markCardRouteActive()
+    banTool(sessionID, [], "ban left behind by a released abort")
+    const record = readToolBans().find((row) => row.sessionID === sessionID)
+    try {
+      const evaluate = await bannedEvaluate(sessionID)
+      const off = bannedEvent(sessionID, "call_off")
+      await evaluate(off)
+      expect(off.effect).toBe("allow")
+
+      setWatchdogOn(true)
+      const on = bannedEvent(sessionID, "call_on")
+      await evaluate(on)
+      expect(on.effect).toBe("deny")
+      expect(String(on.message)).toContain("Lift tool ban")
+      expect(readToolBans().find((row) => row.sessionID === sessionID)).toEqual(record)
+    } finally {
+      unbanTool(sessionID)
+      resetCardRoute()
+      setFlagOff()
+    }
+  })
 })
+
+async function bannedEvaluate(sessionID: string): Promise<(event: any) => Promise<void>> {
+  let evaluate: any
+  const ctx: any = {
+    location: { directory: scratch },
+    permission: { hook: async (name: string, cb: any) => { if (name === "evaluate" && !evaluate) evaluate = cb }, reply: async () => {}, list: async () => [] },
+    event: { subscribe: () => ({ async *[Symbol.asyncIterator]() {} }) },
+    tool: { transform: async () => {}, hook: async () => {} },
+    session: { hook: async () => {}, context: async () => [], interrupt: async () => {}, synthetic: async () => {}, get: async () => ({}) },
+    command: { transform: async () => {} },
+  }
+  await plugin.setup(ctx)
+  expect(typeof evaluate).toBe("function")
+  return evaluate
+}
+
+function bannedEvent(sessionID: string, id = "call_ban"): any {
+  return { source: { type: "tool", messageID: `msg_${id}`, id }, action: "shell", sessionID, resources: ["src/config.ts"], effect: "allow" }
+}
+
+function setWatchdogOn(on: boolean) {
+  const b = state.loadState()
+  state.saveState({ watchdog: { ...b.watchdog, on } })
+}
 
 function setFlagOn() {
   const b = state.loadState()
-  state.saveState({ enabled: true, features: { ...b.features, hook_tool_risk: true }, config: { ...b.config, hook_tool_risk: { ...b.config.hook_tool_risk, questionCards: true } } })
+  state.saveState({
+    enabled: true,
+    watchdog: { ...b.watchdog, on: true },
+    features: { ...b.features, hook_tool_risk: true },
+    config: { ...b.config, hook_tool_risk: { ...b.config.hook_tool_risk, questionCards: true } },
+  })
 }
 function setTrusted(v: string) {
   const b = state.loadState()

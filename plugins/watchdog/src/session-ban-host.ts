@@ -140,6 +140,8 @@ export interface HostOptions {
   store?: Partial<typeof fsStore>
   /** The switch, re-read per call: turning it off stops enforcement at once. */
   enabled?: () => boolean
+  /** Whether stored session bans vote in the evaluator (#24). The state is kept either way. */
+  banEnforced?: () => boolean
   /** The evaluator. Injected only to count invocations; the real table by default. */
   evaluate?: (input: AdmissionInput, records: TaskRecord[], sessionBan?: SessionBan) => AdmissionDecision
   now?: () => number
@@ -598,7 +600,8 @@ export function createAdmissionHost(options: HostOptions = {}): AdmissionHost {
     // A session ban whose durable write failed still holds in this process. It is
     // newer than whatever the disk carries, so it wins while it is present.
     const held = sessionBans.get(parentID)
-    if (!ok || !read.snap) return { ok: false, audit, records: sealed, ...(held ? { sessionBan: held } : {}) }
+    const enforced = options.banEnforced?.() ?? true
+    if (!ok || !read.snap) return { ok: false, audit, records: sealed, ...(enforced && held ? { sessionBan: held } : {}) }
     const records = Object.values(read.snap.tasks)
     // A tombstone whose durable write failed still holds. The disk record is the
     // base; the in-memory seal replaces it for this process, and adds itself
@@ -608,7 +611,7 @@ export function createAdmissionHost(options: HostOptions = {}): AdmissionHost {
       if (at >= 0 && records[at].abortedAt == null) records[at] = rec
       else if (at < 0) records.push(rec)
     }
-    return { ok: true, audit, records, sessionBan: held ?? read.snap.sessionBan }
+    return { ok: true, audit, records, ...(enforced ? { sessionBan: held ?? read.snap.sessionBan } : {}) }
   }
 
   // ——— 2. enforcement ———

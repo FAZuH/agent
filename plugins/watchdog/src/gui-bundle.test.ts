@@ -65,6 +65,20 @@ test("the shipped GUI offers both tool-ban actions and friendly audit labels", (
   expect(code).toContain("Decision note")
 })
 
+test("the shipped GUI offers both ban kinds and both lift paths", () => {
+  const code = readFileSync(join(import.meta.dir, "../dist/gui-experimental.cjs"), "utf8")
+  expect(code).toContain("Session bans (abort operations)")
+  expect(code).toContain("Session ban (abort operation) ·")
+  expect(code).toContain("Lift session ban")
+  expect(code).toContain("No active abort operations recorded.")
+  expect(code).toContain("Session-ban coverage could not be read")
+  expect(code).toContain("Coverage comes from abort operations, not the raw session-ban store")
+  expect(code).toContain("Session ban: covered by")
+  expect(code).toContain("abortOperations")
+  expect(code).toContain("releaseOperation")
+  expect(code).toContain("liftSessionBan")
+})
+
 test("the shipped GUI registers the Watchdog page as its own panel with its own launcher", () => {
   const panels: any[] = []
   const menus: any[] = []
@@ -189,6 +203,17 @@ test("the shipped Watchdog page carries the review switch and the ask-routing co
   // `wired` as the registration: the built file must carry both, in that order.
   // (The bundle at HEAD carries neither, so this pin fails on stale source.)
   expect(code).toMatch(/"passed"&&[A-Za-z_$]+\.chain\.wired/)
+})
+
+test("the shipped Watchdog page carries the judge ask switch and the failure-verdict control", () => {
+  const code = readFileSync(join(import.meta.dir, "../dist/gui-experimental.cjs"), "utf8")
+  expect(code).toContain("Judge host asks")
+  expect(code).toContain("Failed judge answer")
+  // The bindings travel: the controls read the effective value, which is what
+  // the environment override would win with.
+  expect(code).toContain("effective.judgeAsk")
+  expect(code).toContain("effective.judgeFailureVerdict")
+  expect(code).toMatch(/onSelect:\w+=>\w+\("judgeFailureVerdict",\w+\)/)
 })
 
 test("the shipped Watchdog page lists pending human reviews, marks interrupted ones, and reopens through the contract", () => {

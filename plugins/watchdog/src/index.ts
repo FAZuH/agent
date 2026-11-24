@@ -24,6 +24,7 @@ import { expandFileRefs, loadRules, ruleApplies, type Rule } from "./rules.ts"
 import { clearBanOrUnknown, HANDOVER_REFUSAL, revokeOpenPrompts, start as startSessionBan, type AbortReceipt, type AbortRequest, type SessionBanHandle } from "./session-ban-host.ts"
 import { attachSupervisor, SUPERVISOR_HOLD_REASON, supervisorHandoff, type SupervisorCall, type SupervisorHostHandle, type SupervisorResolution } from "./supervisor-host.ts"
 import { createBatchRunner, resolveSupervisorMode, type BatchRunner, type SupervisorMode } from "./supervisor-batch.ts"
+import { heldCall, isHeld, setHold } from "./deferred-holds.ts"
 import { clearSubtreeBan, readSnapshot, writeSubtreeBan, type SnapshotRead } from "./session-ban-state.ts"
 import { abortNotice, abortStarted, abortSubtree, appendAbortRecord, awaitReleaseHold, clearAbortMarks, containDeny, durabilitySentence, markAbortStarted, readAbortRecords, reconcileAbortRecords, recoveryCovers, recoveryReason, releaseHoldOpen, releaseOperation, releaseWhenClear, replaceAbortRecord, retainUncoveredAbortMarks, type AbortIO, type AbortOutcome, type AbortSource, type RecoveryBlock, type ReleaseIO, type ReleaseOutcome } from "./abort.ts"
 import { enqueueAbortDelivery, queueAbortDelivery, receiptTransport, type DeliveryIO } from "./delivery.ts"
@@ -741,7 +742,7 @@ async function decideForCard(
   const standalone = mode === "standalone"
   // A tool ban is blocked even if a trusted-path/grant early-return would
   // otherwise allow. Gated so flag-off stays byte-identical.
-  if (cardRouteActiveNow() && isToolBanned(sessionID)) {
+  if (watchdogOn() && cardRouteActiveNow() && isToolBanned(sessionID)) {
     return { effect: "deny", message: "jev: this session is blocked until Lift tool ban.", resources }
   }
   const standard = featureOn("hook_tool_standard")
@@ -846,6 +847,13 @@ function supervisorPlan(sessionID: string, reason: string): JevPlan {
 }
 
 /**
+ * The refusal a deferred nonblocking hold gives the session's next call. It
+ * names the hold, not a verdict: the call it blocks is not the one being judged.
+ */
+const DEFERRED_HOLD_REFUSAL =
+  "jev supervisor: an earlier verdict left a hold on this session, so this call did not run. The hold clears when the reviewer settles the held call."
+
+/**
  * Score one permission event and propose what its call is worth. Nothing here
  * changes the outcome of the call: the returned plan is applied by the
  * settlement, after it has re-compared the setup generation, so a verdict that
@@ -899,14 +907,44 @@ async function evaluatePermission(ctx: any, event: any): Promise<JevPlan> {
   // scorer: one later supervisor call judges the whole per-session batch.
   if (mode === "nonBlocking") {
     if (!supervisorBatch) return supervisorPlan(sessionID, "no batch runner available")
+    // A deferred hold refuses the session's next call and records the call the
+    // hold was placed on, so the next judge judges that call. Off refuses
+    // nothing: the record waits, it is not deleted.
+    if (watchdogOn() && isHeld(sessionID)) {
+      const held = heldCall(sessionID)
+      return {
+        apply: (target) => {
+          logCall({
+            hook: "hook_supervisor",
+            sessionID,
+            tool: action,
+            blocked: DEFERRED_HOLD_REFUSAL,
+            detail: "a deferred hold refused the call; the held call is judged instead",
+          })
+          if (held) supervisorBatch?.record(held)
+          if (target) {
+            target.effect = "deny"
+            target.message = DEFERRED_HOLD_REFUSAL
+          }
+        },
+        settle: () => {},
+      }
+    }
     const info = callInfo(ctx, event)
     if (!info) return supervisorPlan(sessionID, "no call metadata to judge")
+    // The host's own ask for this call, read before any await. The mark is
+    // written only in the block that records the call, so a refusal or a plan
+    // that never applies leaves no stale mark on the session.
+    const hostAsked = String(event?.effect ?? "") === "ask"
     const { subject, text } = await withInput(info)
     // Reading the input is an await; the restriction may have landed inside it.
     const scoredRefusal = await refuseNow("an abort landed while the batch entry was prepared")
     if (scoredRefusal) return scoredRefusal
     return {
             apply: (target) => {
+        // Before `record`: a full batch flushes inside it, and the flush
+        // consumes the mark.
+        if (hostAsked && supervisorBatch) noteLateHostAsk(sessionID)
         supervisorBatch?.record({ ...info, subject, text })
         if (target) target.effect = "allow"
       },
@@ -921,7 +959,7 @@ async function evaluatePermission(ctx: any, event: any): Promise<JevPlan> {
 
   // A tool ban is denied before any other shortcut,
   // including trusted paths. Gated on the card route so flag-off is byte-identical.
-  if (cardRouteActiveNow() && isToolBanned(sessionID)) {
+  if (watchdogOn() && cardRouteActiveNow() && isToolBanned(sessionID)) {
     return refusePlan(sessionID, action, "jev: this session is blocked until Lift tool ban.", "the tool is banned in this session")
   }
   // Trusted paths keep the host's own effect: Jev never examines a call whose
@@ -1117,6 +1155,25 @@ let supervisorHost: SupervisorHostHandle | null = null
 let supervisorBatch: BatchRunner | null = null
 let supervisorRuntimeKey = ""
 let batchFeedCtx: any = null
+
+/**
+ * Sessions whose recorded nonblocking call reached a host `ask` at `evaluate`.
+ * The host exposes no permission rule query, so the settle cannot detect that
+ * ask again: the marker converts the judge's verdict to `propagate` up to Human
+ * instead of `interrupt` or `abort`, and the settle consumes it.
+ */
+const lateHostAsk = new Set<string>()
+
+/** Remember that this session's recorded call saw a host ask. */
+export function noteLateHostAsk(sessionID: string): void {
+  const id = String(sessionID ?? "")
+  if (id) lateHostAsk.add(id)
+}
+
+/** One verdict consumes the mark, so a later window judges on its own answer. */
+export function takeLateHostAsk(sessionID: string): boolean {
+  return lateHostAsk.delete(String(sessionID ?? ""))
+}
 
 type ChainAnswer = "allow" | "deny" | "abort" | "unavailable"
 
@@ -1733,6 +1790,15 @@ function chainGate(): ChainStatus {
 }
 
 /**
+ * The Watchdog page's own switch (#24). Off means stored tool and session bans
+ * enforce nothing: their state stays on disk and resumes on the next call once
+ * the switch is on. Read per call so the toggle needs no restart.
+ */
+function watchdogOn(): boolean {
+  return loadState().watchdog.on
+}
+
+/**
  * Both activation conditions, with the cause when they fail. The switch is
  * env-first then persisted and read per call, so a page toggle takes effect on
  * the next call with no restart. The gate file is the second condition and is
@@ -1866,6 +1932,8 @@ function blockedFor(sessionID: string): string | null {
   const gate = abortRecoveryGate
   if (gate && recoveryCovers(gate, sessionID)) return recoveryReason(gate)
   if (abortStarted(sessionID)) return ABORT_MARK_REASON
+  // #24: a durable ban is a stored ban. Off leaves it in place but never votes it.
+  if (!watchdogOn()) return null
   const read = readSnapshot(sessionID)
   if (!read.ok && read.reason !== "missing") return "the session ban state is unreadable, so this call is not admitted"
   if (read.ok && read.snap?.sessionBan?.kind === "subtree") {
@@ -1883,6 +1951,7 @@ function blockedFor(sessionID: string): string | null {
  * by an approval.
  */
 function parentBanReason(sessionID: string): string | null {
+  if (!watchdogOn()) return null
   const read = readSnapshot(sessionID)
   if (!read.ok) return null
   return read.snap?.sessionBan?.kind === "parent" ? "this session is under an active session ban, so this call is not admitted" : null
@@ -1959,6 +2028,7 @@ async function chainHostCheck(ctx: any, item: ReviewItem): Promise<{ ok: boolean
   const blocked = blockedFor(item.sessionID)
   if (blocked) return { ok: false, reason: blocked }
   const banReason = (): string => {
+    if (!watchdogOn()) return ""
     if (isToolBanned(item.sessionID)) return "this session has a tool ban"
     const read = readSnapshot(item.sessionID)
     if (!read.ok && read.reason !== "missing") return "the session ban state is unreadable"
@@ -2365,6 +2435,7 @@ function releaseIO(ctx: any, runtime: ChainRuntime | null): ReleaseIO {
   const released = read.ok ? read.records.filter((record) => typeof record.operation.released === "number").map((record) => record.operation.id) : undefined
   return {
     unban: (sessionID, operation) => clearSubtreeBan(sessionID, operation, released),
+    unbanTool: (sessionID) => unbanTool(sessionID),
     unmark: (sessionIDs) => {
       clearAbortMarks(sessionIDs)
       current()?.chain?.unmarkAborted(sessionIDs)
@@ -2541,6 +2612,9 @@ function resetSupervisorRuntime(): void {
     supervisorHost.close()
     supervisorHost = null
   }
+  // A mark names a call in the batch this reset just dropped; keeping it would
+  // force the next generation's unrelated batch to `propagate`.
+  lateHostAsk.clear()
   supervisorRuntimeKey = ""
 }
 
@@ -2572,6 +2646,28 @@ function attachSupervisorHost(ctx: any): boolean {
         banTool(sessionID, [], reason)
         logCall({ hook: "hook_supervisor", sessionID, detail: "session ban held; tool ban placed" })
       },
+      // The Watchdog switch gates batch effects, not the audit: off places no
+      // ban, no hold and no interrupt, and the stored state stays as it was.
+      enforced: () => watchdogOn(),
+      failureVerdict: () => WATCHDOG_CONFIG.watchdogJudgeFailureVerdict(),
+      // Session-only: no ban record and no resume.
+      interruptSession: async (sessionID) => {
+        try {
+          await ctx?.session?.interrupt?.({ sessionID })
+        } catch {}
+      },
+      notifySession: async (sessionID, text) => {
+        const send = ctx?.session?.synthetic
+        if (typeof send !== "function") return
+        try {
+          await send.call(ctx.session, { sessionID, text, delivery: "queue" })
+        } catch {}
+      },
+      notifyParent: async (sessionID, text) => {
+        const parentID = await directParentOf(ctx, sessionID)
+        if (parentID) await deliveryIO(ctx).notice(parentID, text)
+      },
+      holdNextCall: (sessionID, call) => setHold(sessionID, call),
     })
     return Boolean(supervisorHost)
   } catch (error) {
@@ -2615,6 +2711,9 @@ function ensureSupervisorRuntime(ctx: any, mode: SupervisorMode): boolean {
     supervisorBatch.close()
     supervisorBatch = null
   }
+  // The key rotation drops the batch the marks named; they must not force the
+  // next window.
+  lateHostAsk.clear()
   if (!attachSupervisorHost(ctx)) {
     supervisorRuntimeKey = ""
     return false
@@ -2624,8 +2723,14 @@ function ensureSupervisorRuntime(ctx: any, mode: SupervisorMode): boolean {
       batchMs: supervisorBatchMs(),
       batchMax: supervisorBatchMax(),
       onFlush: (batch) => {
+        // Consumed here whether or not a host is attached: a mark is one
+        // window's fact, and leaving it would force a later window.
+        const forced = takeLateHostAsk(batch.sessionID) ? "propagate" : undefined
         const host = supervisorHost
-        if (host) void host.judgeBatch(batch.calls)
+        if (!host) return
+        // A host ask raised on a recorded call outranks the judge: the verdict
+        // becomes `propagate` up to Human.
+        void host.judgeBatch(batch.calls, forced)
       },
     })
     wireBatchSessionEnd(ctx)
@@ -2956,6 +3061,10 @@ export default {
           }
         }
         const permissionRegistration = await ctx.permission.hook("evaluate", async (event: any) => {
+          // Ask routing (ADR 0005): with watchdog judging off, a host ask stays
+          // on the native prompt. No chain card, no Jev judge, no batch record;
+          // a host deny never reaches a plugin either way.
+          if (String(event?.effect ?? "") === "ask" && !WATCHDOG_CONFIG.watchdogJudgeAsk()) return
           // A retired generation still owes this call a judgment: the host may
           // dispatch it to the old callback and never to the new one, and this
           // event is not guaranteed to be replayed. It is handed to the live
@@ -3068,6 +3177,7 @@ export default {
         // The handle is what `/jev-abort` reaches: a disposer alone leaves no
         // route from a decision to a stopped task.
         const handle = await startSessionBan(ctx, () => featureOn("hook_session_ban"), {
+          banEnforced: () => watchdogOn(),
           holdMs: Math.max(1, Math.round(cfgNum("hook_session_ban", "holdMs"))),
           graceMs: Math.max(0, Math.round(cfgNum("hook_session_ban", "bindGraceMs"))),
           capMs: Math.max(1, Math.round(cfgNum("hook_session_ban", "admissionWindowMs"))),

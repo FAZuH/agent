@@ -149,7 +149,7 @@ writeFileSync(join(XDG, "opencode", "service.json"), JSON.stringify({ url: `http
 
 const { default: plugin } = await import("./index.ts")
 const state = await import("../../../lib/jev/state.ts")
-const { banTool } = await import("../../../lib/jev/tool-ban.ts")
+const { banTool, unbanTool } = await import("../../../lib/jev/tool-ban.ts")
 const { budgetKey, chainStateHome, CHAIN_BUDGET_FILE, CHAIN_GATE_FILE, CHAIN_GATE_PASSED } = await import("./chain.ts")
 const { readAbortRecords, appendAbortRecord, resetAbortMarks, RELEASE_CONTINUE_TEXT } = await import("./abort.ts")
 const { setReceiptTransport, readDeliveryRows, DELIVERY_FILE } = await import("./delivery.ts")
@@ -223,6 +223,9 @@ beforeEach(() => {
   state.saveState({
     enabled: true,
     logMax: 5000,
+    // Ban refusals need the Watchdog page switch on (#24); cases that test the
+    // off posture pin it back to false themselves.
+    watchdog: { ...base.watchdog, on: true },
     config: { ...base.config, hook_tool_risk: { ...base.config.hook_tool_risk, questionCards: false } },
   })
   marker = `m_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
@@ -7060,6 +7063,10 @@ describe("watchdog page settings (ticket #18)", () => {
   test("watchdogStatus reports the capability verdict, live counts, and durable ledger", async () => {
     arm()
     nodes("human")
+    // This case reads the page switch off while a review is live: the status must
+    // still carry the real counts in that posture (#24 only gates ban refusals).
+    const base = state.loadState()
+    state.saveState({ watchdog: { ...base.watchdog, on: false } })
     const host = fakeHost()
     await plugin.setup(host.ctx)
     const handlers = host.calls.rpc[0].handlers
@@ -7276,6 +7283,166 @@ describe("watchdog page settings (ticket #18)", () => {
     expect(outcome).toBeUndefined()
     const decision = since().find((row) => row.event === "chain_decision")
     expect(decision?.verdict).toBe("allow")
+  })
+})
+
+describe("Watchdog off means unenforced bans (issue #24)", () => {
+  const SESSION = "ses_i24_banned"
+  const writeBan = () => expect(writeSubtreeBan(SESSION, "operator abort", 1)).toBe(true)
+  const switchTo = (on: boolean) => {
+    const base = state.loadState()
+    state.saveState({ watchdog: { ...base.watchdog, on } })
+  }
+
+  /** The live session-ban provider, with the chain off so it is the only vote. */
+  async function provider(): Promise<Host> {
+    delete process.env.WATCHDOG_CHAIN
+    state.setFeature("hook_session_ban", true)
+    const host = fakeHost()
+    await plugin.setup(host.ctx)
+    expect(typeof host.permissionHooks.evaluate).toBe("function")
+    return host
+  }
+
+  async function admit(host: Host, tag: string): Promise<{ event: any; decision: any }> {
+    await host.subagent().execute(
+      { prompt: "summarize the parser" },
+      { sessionID: SESSION, messageID: `msg_${tag}`, id: `call_${tag}`, agent: "general" },
+    )
+    const event = assertCall(SESSION, `msg_${tag}`, `call_${tag}`)
+    const decision = await host.permissionHooks.evaluate!(event)
+    return { event, decision }
+  }
+
+  test("with Watchdog off a durable session ban does not refuse an admission", async () => {
+    switchTo(false)
+    writeBan()
+    const banBefore = readSnapshot(SESSION).snap?.sessionBan
+    try {
+      const host = await provider()
+      const { event, decision } = await admit(host, "i24_off")
+      expect(decision.effect).toBe("allow")
+      expect(event.effect).toBe("allow")
+      expect(readSnapshot(SESSION).snap?.sessionBan).toEqual(banBefore)
+    } finally {
+      state.setFeature("hook_session_ban", false)
+    }
+  })
+
+  test("turning Watchdog back on resumes the same durable session ban", async () => {
+    switchTo(false)
+    writeBan()
+    const banBefore = readSnapshot(SESSION).snap?.sessionBan
+    try {
+      const host = await provider()
+      const off = await admit(host, "i24_off2")
+      expect(off.decision.effect).toBe("allow")
+      expect(off.event.effect).toBe("allow")
+
+      switchTo(true)
+      const on = await admit(host, "i24_on")
+      expect(on.decision.effect).toBe("deny")
+      expect(String(on.event.message)).toContain("session-ban:")
+      expect(readSnapshot(SESSION).snap?.sessionBan).toEqual(banBefore)
+    } finally {
+      state.setFeature("hook_session_ban", false)
+    }
+  })
+
+  test("with Watchdog off a durable session ban does not refuse the card route", async () => {
+    switchTo(false)
+    writeBan()
+    process.env.JEV_API_KEY = "i24-test-key"
+    delete process.env.WATCHDOG_CHAIN
+    const base = state.loadState()
+    state.saveState({
+      ...base,
+      endpoint: `http://127.0.0.1:${server.port}/decisions`,
+      model: "test-model",
+      config: { ...base.config, hook_tool_risk: { ...base.config.hook_tool_risk, questionCards: true } },
+    })
+    state.setFeature("hook_tool_risk", true)
+    try {
+      const host = fakeHost()
+      await plugin.setup(host.ctx)
+      const outcome = await settle(
+        latestCardGate(host.hooks)({ sessionID: SESSION, tool: "shell", input: { command: "ls" }, id: "call_i24_card_off" }),
+      )
+      expect(outcome).toBe("allowed")
+    } finally {
+      delete process.env.JEV_API_KEY
+      state.setFeature("hook_tool_risk", false)
+      resetCardRoute()
+    }
+  })
+
+  test("with Watchdog off a stored tool ban does not refuse the card route", async () => {
+    switchTo(false)
+    banTool(SESSION, [], "ban left behind by a released abort")
+    process.env.JEV_API_KEY = "i24-test-key"
+    delete process.env.WATCHDOG_CHAIN
+    const base = state.loadState()
+    state.saveState({
+      ...base,
+      endpoint: `http://127.0.0.1:${server.port}/decisions`,
+      model: "test-model",
+      config: { ...base.config, hook_tool_risk: { ...base.config.hook_tool_risk, questionCards: true } },
+    })
+    state.setFeature("hook_tool_risk", true)
+    try {
+      const host = fakeHost()
+      await plugin.setup(host.ctx)
+      const outcome = await settle(
+        latestCardGate(host.hooks)({ sessionID: SESSION, tool: "shell", input: { command: "ls" }, id: "call_i24_tool_off" }),
+      )
+      expect(outcome).toBe("allowed")
+    } finally {
+      delete process.env.JEV_API_KEY
+      unbanTool(SESSION)
+      state.setFeature("hook_tool_risk", false)
+      resetCardRoute()
+    }
+  })
+
+  test("with Watchdog on the card route still refuses a stored tool ban", async () => {
+    switchTo(true)
+    banTool(SESSION, [], "ban left behind by a released abort")
+    delete process.env.WATCHDOG_CHAIN
+    const base = state.loadState()
+    state.saveState({ config: { ...base.config, hook_tool_risk: { ...base.config.hook_tool_risk, questionCards: true } } })
+    state.setFeature("hook_tool_risk", true)
+    try {
+      const host = fakeHost()
+      await plugin.setup(host.ctx)
+      await expect(
+        latestCardGate(host.hooks)({ sessionID: SESSION, tool: "shell", input: { command: "ls" }, id: "call_i24_tool_on" }),
+      ).rejects.toThrow(/Lift tool ban/)
+      expect(posted).toHaveLength(0)
+    } finally {
+      unbanTool(SESSION)
+      state.setFeature("hook_tool_risk", false)
+      resetCardRoute()
+    }
+  })
+
+  test("with Watchdog on the card route still refuses the durable session ban", async () => {
+    switchTo(true)
+    writeBan()
+    delete process.env.WATCHDOG_CHAIN
+    const base = state.loadState()
+    state.saveState({ config: { ...base.config, hook_tool_risk: { ...base.config.hook_tool_risk, questionCards: true } } })
+    state.setFeature("hook_tool_risk", true)
+    try {
+      const host = fakeHost()
+      await plugin.setup(host.ctx)
+      await expect(
+        latestCardGate(host.hooks)({ sessionID: SESSION, tool: "shell", input: { command: "ls" }, id: "call_i24_card_on" }),
+      ).rejects.toThrow(/durable abort ban/)
+      expect(posted).toHaveLength(0)
+    } finally {
+      state.setFeature("hook_tool_risk", false)
+      resetCardRoute()
+    }
   })
 })
 

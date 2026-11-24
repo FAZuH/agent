@@ -1,6 +1,7 @@
 # ADR 0004: Chain activation as persisted state, and ask routing as a setting
 
 - Status: accepted (2026-11-23)
+- Amended by [ADR 0005](0005-nonblocking-verdicts-and-ask-routing.md)
 - Scope: Watchdog review activation and host-ask routing
 - Amends: [ADR 0003: Watchdog review chain, bounded speculation, and operation-scoped recovery](0003-watchdog-review-chain-and-recovery.md)
 
