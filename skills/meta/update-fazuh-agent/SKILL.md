@@ -66,7 +66,8 @@ fall back to a guessed directory.
 
    Note the paths that need different handling: `install.sh` and `uninstall.sh`
    (version pins moved upstream with the pull), `scripts/` (Rust workspace, needs
-   checks).
+   checks), and `scripts/update-external-skills` plus the `skills/external/` and
+   `skills/bonus/` locks (vendored skills).
 
 7. **Run the read-only test check** when the pull touched `scripts/`,
    `plugins/`, or the Rust workspace: `./dev.sh test` from the checkout. `all`
@@ -94,12 +95,12 @@ fall back to a guessed directory.
    managed item that differs was edited outside the promoted branch. Report
    the path instead of overwriting it.
 
-10. **Reinstall only when the pull really needs it.** `./install.sh` refreshes
-    the external skills and cargo packages, `./install.sh -b` adds the bonus
-    ones. Skip it for a routine pull: the step-8 deploy is the normal case.
-    Run it when the pull changed `install.sh` itself, when a new external
-    or bonus item was added, or when the user asks. Moving a pin forward
-    is the `update-pins` skill's job, not this one.
+10. **Reinstall only when the pull really needs it.** `./install.sh` deploys the
+    vendored skills. `./install.sh -b` adds the bonus ones. Skip it for a routine
+    pull: the step-8 deploy is the normal case. Run it when the pull changed
+    `install.sh` itself, `scripts/update-external-skills`, or a `skills-lock.json`,
+    when a new external or bonus item was added, or when the user asks. Moving a
+    pin forward is the `update-pins` skill's job, not this one.
 
 11. **Report**: commits pulled, what was deployed, checks run, what
     still needs a restart, what was skipped and why.
@@ -118,8 +119,8 @@ link enters a running server's glob snapshot only after the config changes next.
 - Never discard work: no `reset --hard`, no `clean`, no `stash`, no checkout of
   tracked files. A dirty worktree stops the run.
 - Never force a pull and never resolve a divergence on your own.
-- Never run the full installer without asking first. It reinstalls unpinned
-  external skills at whatever upstream `HEAD` is that day.
+- Never run the full installer without asking first. It promotes the whole
+  config, not just the changed item.
 - Never commit or push from this skill. The user commits reviewed work to
   `deploy`; this skill only pulls, deploys, and verifies.
 - Stop and report on any failing check, missing pointer file, or item that
