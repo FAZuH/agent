@@ -11,6 +11,9 @@ REMOVE_EXTERNAL_PACKAGES=0
 REMOVE_EXTERNAL_SKILLS=0
 REMOVE_INSTRUCTIONS=0
 
+# Legacy: global copies an older install.sh wrote with the skills CLI. Nothing
+# installs these now (they deploy from skills/external and skills/bonus through
+# sync.sh); the list only lets --external-skills clean a machine that has them.
 EXTERNAL_SKILLS=(
   mermaid-skill
   ask-matt code-review codebase-design diagnosing-bugs domain-modeling
@@ -26,8 +29,8 @@ EXTERNAL_SKILLS=(
   ffmpeg-skill
 )
 
-# Must match the pins in install.sh; a newer CLI cannot remove what it did not
-# write. The update-pins skill moves both together.
+# Must match the skills CLI pin in scripts/update-external-skills: a newer CLI
+# cannot remove what it did not write. REA_AGENTS_VERSION matches install.sh.
 SKILLS_CLI_VERSION="1.7.0"
 REA_AGENTS_VERSION="6.4.0"
 
@@ -38,16 +41,17 @@ Usage: ${0##*/} [--dry-run] [--external-packages] [--external-skills]
 Remove this repository's installed files from the current user account.
 
 Default:
-  - Remove sync-managed skills, agents, plugins, commands, and scripts.
+  - Remove sync-managed skills, agents, plugins, commands, and scripts,
+    including the vendored skills.
   - Uninstall the local Cargo package 'agent'.
-  - Keep OpenCode, bgrun, external skills, OS packages, and this
-    checkout.
+  - Keep OpenCode, bgrun, OS packages, and this checkout.
 
 Options:
   --dry-run              Show what would be removed without changing files.
   --external-packages    Also uninstall bgrun from this installer.
-  --external-skills      Also remove the external skills installed by install.sh,
-                         including the REA registration and skill.
+  --external-skills      Also remove legacy global skill copies an older
+                         install.sh left in ~/.agents/skills, including the REA
+                         registration and skill.
   --instructions         Also stop the global OpenCode config from loading
                          ~/.config/opencode/instructions/*.md. The default
                          keeps the config entry and the instruction files, so

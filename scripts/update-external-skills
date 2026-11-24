@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# Vendor the pinned upstream skills into skills/external and skills/bonus.
+# npx writes .agents/skills/<name> plus skills-lock.json inside the category
+# dir; the skill dirs move up one level and the lock stays, so sync.sh deploys
+# the vendored copies with no install-time fetch.
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+# A deployed copy in ~/.local/bin sits outside the checkout, so fall back to the
+# repo pointer sync.sh writes on deploy.
+if [[ ! -d "$ROOT/skills" ]]; then
+  pointer="$HOME/.config/opencode/.agent-repo"
+  if [[ ! -f "$pointer" ]]; then
+    printf 'error: cannot find the agent checkout; run this from a repo clone\n' >&2
+    exit 1
+  fi
+  ROOT="$(cat "$pointer")"
+fi
+
+# Pinned skills CLI. uninstall.sh mirrors this to remove legacy global copies;
+# move both with the update-pins skill.
+SKILLS_CLI_VERSION="1.7.0"
+
+# label|source|clone-timeout-ms|skill...
+EXTERNAL_SOURCES=(
+  'mattpocock-engineering|https://github.com/mattpocock/skills/tree/main/skills/engineering|0|ask-matt code-review codebase-design diagnosing-bugs domain-modeling grill-with-docs implement improve-codebase-architecture prototype research setup-matt-pocock-skills tdd to-spec to-tickets triage wayfinder wizard'
+  'mattpocock-productivity|https://github.com/mattpocock/skills/tree/main/skills/productivity|0|grill-me grilling handoff teach to-questionnaire wait-what writing-for-agents'
+  'simple-english|AminBlg/SimpleEnglish|0|simple-english'
+  'bgrun|FAZuH/bgrun|0|bgrun'
+  'board|vercel/board|0|board'
+  'anti-slop|miqdadbadjuber/anti-slop|0|antislop antislop-code antislop-copywriting antislop-layoutmobile'
+  'hindsight|https://github.com/vectorize-io/hindsight|900000|hindsight-docs'
+)
+
+BONUS_SOURCES=(
+  'cloudflare-security-audit|cloudflare/security-audit-skill|0|security-audit'
+)
+
+usage() {
+  cat <<EOF
+Usage: ${0##*/} refresh [external|bonus|all]
+       ${0##*/} check
+
+refresh  re-download the pinned copies with skills@$SKILLS_CLI_VERSION
+check    verify every skill dir and skills-lock.json entry agree
+EOF
+}
+
+refresh_category() { # <category> <sources-array-name>
+  local cat="$1" dir entry label source timeout skills skill src
+  local -n _srcs="$2"
+  dir="$ROOT/skills/$cat"
+  mkdir -p "$dir"
+  for entry in "${_srcs[@]}"; do
+    IFS='|' read -r label source timeout skills <<<"$entry"
+    printf 'refreshing %s: %s\n' "$label" "$source"
+    (
+      cd "$dir"
+      if [[ "$timeout" == 0 ]]; then
+        npx --yes "skills@$SKILLS_CLI_VERSION" add "$source" --skill $skills --copy -y
+      else
+        SKILLS_CLONE_TIMEOUT_MS="$timeout" npx --yes "skills@$SKILLS_CLI_VERSION" add "$source" --skill $skills --copy -y
+      fi
+    ) || { printf 'error: npx add failed for %s (%s)\n' "$label" "$source" >&2; return 1; }
+
+    for skill in $skills; do
+      src="$dir/.agents/skills/$skill"
+      if [[ ! -d "$src" ]]; then
+        printf 'error: %s produced no dir for skill %s\n' "$label" "$skill" >&2
+        return 1
+      fi
+      if [[ -e "$dir/$skill" || -L "$dir/$skill" ]]; then
+        if [[ ! -f "$dir/$skill/SKILL.md" ]]; then
+          printf 'error: %s exists without SKILL.md, refusing to replace it\n' "$dir/$skill" >&2
+          return 1
+        fi
+        rm -rf -- "$dir/$skill"
+      fi
+      mv -- "$src" "$dir/$skill"
+    done
+  done
+  rm -rf -- "$dir/.agents"
+  printf 'refreshed skills/%s (%s sources)\n' "$cat" "${#_srcs[@]}"
+}
+
+check_category() { # <category> <sources-array-name>
+  local cat="$1" dir entry label source timeout skills skill fail=0
+  local -n _srcs="$2"
+  dir="$ROOT/skills/$cat"
+  local expected=()
+  printf '\nskills/%s\n' "$cat"
+  for entry in "${_srcs[@]}"; do
+    IFS='|' read -r label source timeout skills <<<"$entry"
+    for skill in $skills; do expected+=("$skill"); done
+  done
+  for skill in "${expected[@]}"; do
+    if [[ -f "$dir/$skill/SKILL.md" ]]; then
+      printf '  [ok]      %s\n' "$skill"
+    else
+      printf '  [MISSING] %s/SKILL.md\n' "$skill"
+      fail=1
+    fi
+  done
+  python3 - "$dir" "${expected[@]}" <<'PY' || fail=1
+import json, os, sys
+
+d, expected = sys.argv[1], set(sys.argv[2:])
+path = os.path.join(d, "skills-lock.json")
+try:
+    with open(path) as f:
+        lock = json.load(f)
+except FileNotFoundError:
+    print("  [MISSING] skills-lock.json")
+    sys.exit(1)
+except json.JSONDecodeError as e:
+    print(f"  [BAD]     skills-lock.json: {e}")
+    sys.exit(1)
+
+entries = lock.get("skills", {})
+bad = False
+for name in sorted(expected - set(entries)):
+    print(f"  [MISSING] lock entry {name}")
+    bad = True
+for name in sorted(entries):
+    if name not in expected:
+        print(f"  [EXTRA]   lock entry {name}")
+        bad = True
+    if not os.path.isfile(os.path.join(d, name, "SKILL.md")):
+        print(f"  [MISSING] dir {name} for lock entry")
+        bad = True
+for name in sorted(os.listdir(d)):
+    sub = os.path.join(d, name, "SKILL.md")
+    if os.path.isfile(sub) and name not in expected:
+        print(f"  [EXTRA]   dir {name}")
+        bad = True
+if not bad:
+    print(f"  [ok]      skills-lock.json ({len(entries)} entries)")
+sys.exit(1 if bad else 0)
+PY
+  return "$fail"
+}
+
+case "${1:-}" in
+  refresh)
+    case "${2:-all}" in
+      external) refresh_category external EXTERNAL_SOURCES ;;
+      bonus) refresh_category bonus BONUS_SOURCES ;;
+      all)
+        refresh_category external EXTERNAL_SOURCES
+        refresh_category bonus BONUS_SOURCES
+        ;;
+      *) usage >&2; exit 2 ;;
+    esac
+    ;;
+  check)
+    fail=0
+    check_category external EXTERNAL_SOURCES || fail=1
+    check_category bonus BONUS_SOURCES || fail=1
+    if ((fail == 0)); then
+      printf '\nskill dirs and locks agree\n'
+    else
+      printf '\nskill dirs and locks disagree\n' >&2
+    fi
+    exit "$fail"
+    ;;
+  -h|--help) usage ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

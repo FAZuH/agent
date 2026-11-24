@@ -18,11 +18,10 @@ DIGEST_MAIL=0
 DIGEST_PHONE=0
 TMP_DIR=""
 
-# Pinned versions of everything this script fetches: the skills and
-# rea-agents npm packages by version, and the git checkouts by
-# commit. Move a pin with the update-pins skill; it checks the remote and
-# reports the diff before editing.
-SKILLS_CLI_VERSION="1.7.0"
+# Pinned versions of everything this script fetches: the rea-agents npm
+# package by version, and the git checkouts by commit. The skills CLI pin
+# lives in scripts/update-external-skills. Move a pin with the update-pins
+# skill; it checks the remote and reports the diff before editing.
 BGRUN_REV="2d2c81818a6afeb1091c993b06f630b7727737b1"
 FFMPEG_SKILL_REV="df5d2736b171473742b86789e5179bdfb0976373"
 REA_AGENTS_VERSION="6.4.0"
@@ -100,7 +99,7 @@ ensure_instructions_config() { # [check]
 # deployed skill, so a skill update lands with no second step.
 SKILL_INSTRUCTION_LINKS=(
   "terse=$HOME/.config/opencode/skills/terse/SKILL.md"
-  "antislop-copywriting=$HOME/.agents/skills/antislop-copywriting/SKILL.md"
+  "antislop-copywriting=$HOME/.config/opencode/skills/antislop-copywriting/SKILL.md"
 )
 ensure_skill_instructions() { # [check]
   local pair name src dir tgt
@@ -154,12 +153,6 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
-
-install_skill() {
-  local repo="$1"
-  shift
-  npx --yes "skills@$SKILLS_CLI_VERSION" add "$repo" --global --agent opencode --yes "$@"
-}
 
 # Fetch one pinned commit into a fresh directory: a shallow clone of a branch
 # would drift off the pin on every run.
@@ -250,7 +243,7 @@ required_packages() {
 opencode::the harness every skill runs in
 git::the install itself
 cargo::bgrun, octask
-npx::the skills CLI
+npx::rea-agents and scripts/update-external-skills
 rsync::install.sh digest deploy
 python3::install.sh, skill-doctor
 zele:npm i -g zele:the fazuh-email skill and mail search
@@ -411,11 +404,6 @@ while IFS=: read -r tool package skill; do
   command -v "$tool" >/dev/null 2>&1 || die "missing $tool${package:+ — install it with: $package}"
 done < <(required_packages)
 check_opencode
-npx_err="$(mktemp)" || die "could not create a temp file"
-if ! npx --yes "skills@$SKILLS_CLI_VERSION" --help >/dev/null 2>"$npx_err"; then
-  die "npx skills@$SKILLS_CLI_VERSION is unavailable: $(head -c 200 "$npx_err" | tr '\n' ' ')"
-fi
-rm -f "$npx_err"
 info "required commands found"
 
 while IFS=: read -r tool package skill; do
@@ -424,27 +412,7 @@ while IFS=: read -r tool package skill; do
 done < <(optional_packages)
 check_mmdc
 
-step "Installing required skills"
-# Explicit names, never --skill '*': the wildcard follows upstream HEAD, so a
-# new upstream skill lands unlisted and unremovable. Add a name here, in
-# uninstall.sh EXTERNAL_SKILLS, and in the README together. `pr` is excluded on
-# purpose: this repo's pr-creator owns PR bodies.
-install_skill https://github.com/mattpocock/skills/tree/main/skills/engineering \
-  --skill ask-matt code-review codebase-design diagnosing-bugs domain-modeling \
-  grill-with-docs implement improve-codebase-architecture prototype research \
-  resolving-merge-conflicts setup-matt-pocock-skills tdd to-spec to-tickets \
-  triage wayfinder wizard
-install_skill https://github.com/mattpocock/skills/tree/main/skills/productivity \
-  --skill grill-me grilling handoff teach to-questionnaire wait-what writing-for-agents
-install_skill AminBlg/SimpleEnglish --skill simple-english
-install_skill FAZuH/bgrun --skill bgrun
-install_skill vercel/board --skill board
-# Not bonus: the install links @antislop-copywriting into the instructions, so a
-# default install that omits it leaves that link dangling.
-install_skill miqdadbadjuber/anti-slop --skill antislop antislop-code antislop-copywriting antislop-layoutmobile
-# The hindsight repo carries a full docs site; its clone blows past the skills
-# CLI's 300s default on a slow link and aborts the whole run, so raise the cap.
-SKILLS_CLONE_TIMEOUT_MS=900000 install_skill https://github.com/vectorize-io/hindsight --skill hindsight-docs
+step "Installing required tools"
 cargo install --git https://github.com/FAZuH/bgrun --rev "$BGRUN_REV"
 
 step "Installing repository packages"
@@ -472,7 +440,11 @@ if ((DIGEST_MAIL || DIGEST_PHONE)); then
 fi
 
 step "Deploying OpenCode configuration"
-"$ROOT/sync.sh" deploy
+if ((BONUS == 1)); then
+  "$ROOT/sync.sh" deploy
+else
+  "$ROOT/sync.sh" deploy -x bonus
+fi
 ensure_instructions_config
 ensure_skill_instructions
 
@@ -480,7 +452,6 @@ if ((BONUS == 1)); then
   step "Installing bonus skills"
   install_ffmpeg_skill
   install_rea
-  install_skill cloudflare/security-audit-skill --skill security-audit
 fi
 
 printf '\nInstallation complete. Deploy does not restart OpenCode.\n'

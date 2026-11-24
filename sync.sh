@@ -21,6 +21,7 @@ FORCE=0
 COMMAND=""
 REF_ARG=""
 TAGS_SEL=()
+TAGS_EXCL=()
 TAG_NAME=()
 TAG_PATS=()
 TOP_LIST=("${TOPS[@]}")
@@ -62,10 +63,10 @@ Deploy repo items into the global OpenCode config as symlinks into a local
 clone. Real files in the config dir stay machine-private.
 
 ${B}Usage:${R}
-  sync.sh deploy [-n|--dry-run] [-f|--force] [-t TAGS] [ref]   (default ref: deploy)
-  sync.sh list   [-t TAGS]
-  sync.sh diff   [-t TAGS] [ref]
-  sync.sh remove [-n|--dry-run] [-f|--force] [-t TAGS]
+  sync.sh deploy [-n|--dry-run] [-f|--force] [-t TAGS] [-x TAGS] [ref]   (default ref: deploy)
+  sync.sh list   [-t TAGS] [-x TAGS]
+  sync.sh diff   [-t TAGS] [-x TAGS] [ref]
+  sync.sh remove [-n|--dry-run] [-f|--force] [-t TAGS] [-x TAGS]
   sync.sh -h|--help
 
 ${B}Args:${R}
@@ -77,6 +78,8 @@ ${B}Options:${R}
   -t, --tags      select items tagged TAGS in $TAGS_CONF —
                   0 to N tags, comma-separated or repeated -t; no -t means all;
                   "all" is reserved and selects everything
+  -x, --exclude-tags  drop items tagged TAGS in $TAGS_CONF, same syntax as -t;
+                  an exclusion wins over -t
   -h, --help      this help
 EOF
 }
@@ -89,13 +92,22 @@ trim() { # <string> — strip leading/trailing whitespace
   printf '%s' "$s"
 }
 
-add_tags() { # <comma-list> — accumulate -t/--tags selections
-  local IFS=',' t
-  for t in $1; do
+add_tag_values() { # <array-name> <comma-list> — accumulate one tag option
+  local -n acc="$1"
+  local csv="$2" IFS=',' t
+  for t in $csv; do
     t="$(trim "$t")"
     [[ -z "$t" ]] && continue
-    TAGS_SEL+=("$t")
+    acc+=("$t")
   done
+}
+
+add_tags() { # <comma-list> — accumulate -t/--tags selections
+  add_tag_values TAGS_SEL "$1"
+}
+
+add_exclude_tags() { # <comma-list> — accumulate -x/--exclude-tags selections
+  add_tag_values TAGS_EXCL "$1"
 }
 
 # Format: one tag per line, tag=pattern,pattern,... Patterns match item paths
@@ -134,9 +146,10 @@ known_tags() {
   printf '%s' "${out:+$out, }"
 }
 
-validate_tag_selection() {
+validate_tags() { # <array-name> — every selected tag must exist in tags.conf
+  local -n sel="$1"
   local t i found
-  for t in "${TAGS_SEL[@]}"; do
+  for t in "${sel[@]}"; do
     [[ "$t" == "all" ]] && continue
     if [[ ${#TAG_NAME[@]} -eq 0 ]]; then
       die "unknown tag: $t — no tags defined in $TAGS_CONF"
@@ -166,9 +179,13 @@ item_tags() { # <src> — prints comma-joined tags matching this item
 
 item_selected() { # <src> — true when the item passes the tag filter
   local t it
+  it="$(item_tags "$1")"
+  for t in "${TAGS_EXCL[@]}"; do
+    [[ "$t" == "all" ]] && return 1
+    [[ ",$it," == *",$t,"* ]] && return 1
+  done
   [[ ${#TAGS_SEL[@]} -eq 0 ]] && return 0
   for t in "${TAGS_SEL[@]}"; do [[ "$t" == "all" ]] && return 0; done
-  it="$(item_tags "$1")"
   [[ -n "$it" ]] || return 1
   for t in "${TAGS_SEL[@]}"; do
     [[ ",$it," == *",$t,"* ]] && return 0
@@ -203,6 +220,10 @@ while [[ $# -gt 0 ]]; do
       [[ $# -ge 2 ]] || die "option $1 needs a value"
       add_tags "$2"; shift 2 ;;
     --tags=*) add_tags "${1#--tags=}"; shift ;;
+    -x|--exclude-tags)
+      [[ $# -ge 2 ]] || die "option $1 needs a value"
+      add_exclude_tags "$2"; shift 2 ;;
+    --exclude-tags=*) add_exclude_tags "${1#--exclude-tags=}"; shift ;;
     --*) usage; echo; die "unknown option: $1" ;;
     *)
       if [[ -z "$COMMAND" ]]; then
@@ -732,9 +753,13 @@ action_remove() {
 # ── dispatch ─────────────────────────────────────────────────────────────────
 load_tags_conf
 if [[ ${#TAGS_SEL[@]} -gt 0 ]]; then
-  validate_tag_selection
+  validate_tags TAGS_SEL
   warn_unused_patterns
   info "tag filter: ${TAGS_SEL[*]}"
+fi
+if [[ ${#TAGS_EXCL[@]} -gt 0 ]]; then
+  validate_tags TAGS_EXCL
+  info "tag exclusion: ${TAGS_EXCL[*]}"
 fi
 
 case "$COMMAND" in
