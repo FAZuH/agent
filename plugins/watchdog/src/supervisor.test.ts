@@ -10,27 +10,20 @@ import {
   DEFAULT_BUDGET,
   MIN_CONFIDENCE,
   SUPERVISOR_VERDICTS,
-  budgetExhausted,
-  canFetchEvidence,
   canRunRound,
   combineDecisions,
   elapsedSince,
   escalate,
   escalateIfIncomplete,
-  evidenceStepAllowed,
   makeRecord,
-  remainingEvidence,
-  remainingTime,
   startRound,
   stronger,
-  tickBudget,
-  useEvidence,
   validateDecision,
   type BudgetState,
   type SupervisorDecision,
 } from "./supervisor.ts"
 
-const fresh = (): BudgetState => ({ elapsedMs: 0, rounds: 0, evidenceCalls: 0 })
+const fresh = (): BudgetState => ({ elapsedMs: 0, rounds: 0 })
 const decision = (
   verdict: SupervisorDecision["verdict"],
   confidence = 0.9,
@@ -38,8 +31,8 @@ const decision = (
 ): SupervisorDecision => ({ verdict, confidence, reason })
 
 describe("approved constants", () => {
-  test("default budget is 30 s, 3 rounds and 6 evidence calls", () => {
-    expect(DEFAULT_BUDGET).toEqual({ timeoutMs: 30_000, maxRounds: 3, maxEvidenceCalls: 6 })
+  test("default budget is 30 s and 3 rounds", () => {
+    expect(DEFAULT_BUDGET).toEqual({ timeoutMs: 30_000, maxRounds: 3 })
   })
 
   test("verdict vocabulary is exactly the four approved values", () => {
@@ -184,48 +177,23 @@ describe("verdict precedence", () => {
 
 describe("budget arithmetic", () => {
   test("a fresh budget allows work", () => {
-    const state = fresh()
-    expect(canRunRound(state)).toBe(true)
-    expect(canFetchEvidence(state)).toBe(true)
-    expect(budgetExhausted(state)).toBe(false)
+    expect(canRunRound(fresh())).toBe(true)
   })
 
   test("startRound increments the round counter", () => {
     expect(startRound(fresh()).rounds).toBe(1)
   })
 
-  test("useEvidence increments the evidence counter", () => {
-    expect(useEvidence(fresh()).evidenceCalls).toBe(1)
-  })
-
   test("the round guard stops at the third round", () => {
-    const state: BudgetState = { elapsedMs: 0, rounds: 3, evidenceCalls: 0 }
-    expect(canRunRound(state)).toBe(false)
-    expect(budgetExhausted(state)).toBe(true)
+    expect(canRunRound({ elapsedMs: 0, rounds: 3 })).toBe(false)
   })
 
-  test("the evidence guard stops at the sixth call", () => {
-    const state: BudgetState = { elapsedMs: 0, rounds: 0, evidenceCalls: 6 }
-    expect(canFetchEvidence(state)).toBe(false)
-    expect(budgetExhausted(state)).toBe(true)
-  })
-
-  test("the deadline stops both guards", () => {
-    const state: BudgetState = { elapsedMs: DEFAULT_BUDGET.timeoutMs, rounds: 0, evidenceCalls: 0 }
-    expect(canRunRound(state)).toBe(false)
-    expect(canFetchEvidence(state)).toBe(false)
-    expect(budgetExhausted(state)).toBe(true)
-  })
-
-  test("a clock at the limit is exhausted but just under is not", () => {
-    const under: BudgetState = { elapsedMs: DEFAULT_BUDGET.timeoutMs - 1, rounds: 0, evidenceCalls: 0 }
-    expect(budgetExhausted(under)).toBe(false)
+  test("the deadline stops the round guard", () => {
+    expect(canRunRound({ elapsedMs: DEFAULT_BUDGET.timeoutMs, rounds: 0 })).toBe(false)
   })
 
   test("custom limits replace the defaults", () => {
-    const limits = { timeoutMs: 10_000, maxRounds: 1, maxEvidenceCalls: 2 }
-    expect(canRunRound({ elapsedMs: 0, rounds: 1, evidenceCalls: 0 }, limits)).toBe(false)
-    expect(canFetchEvidence({ elapsedMs: 0, rounds: 0, evidenceCalls: 2 }, limits)).toBe(false)
+    expect(canRunRound({ elapsedMs: 0, rounds: 1 }, { timeoutMs: 10_000, maxRounds: 1 })).toBe(false)
   })
 
   test("elapsedSince clamps a backwards clock to zero", () => {
@@ -245,13 +213,12 @@ describe("budget arithmetic", () => {
 
 describe("audit record", () => {
   test("makeRecord carries the decision and the budget state", () => {
-    const state: BudgetState = { elapsedMs: 1234, rounds: 2, evidenceCalls: 4 }
+    const state: BudgetState = { elapsedMs: 1234, rounds: 2 }
     expect(makeRecord(decision("deny", 0.8, "policy"), state)).toEqual({
       verdict: "deny",
       confidence: 0.8,
       reason: "policy",
       round: 2,
-      evidenceCalls: 4,
       elapsedMs: 1234,
     })
   })
@@ -285,51 +252,5 @@ describe("escalateIfIncomplete", () => {
 
   test("escalates when a complete snapshot has no usable entries", () => {
     expect(escalateIfIncomplete({ complete: true, entries: [] })?.reason).toBe("task history has no usable entries")
-  })
-})
-
-describe("evidence-step budget guards", () => {
-  test("tickBudget advances elapsed from the clock", () => {
-    expect(tickBudget(fresh(), 1000, 1250).elapsedMs).toBe(250)
-  })
-
-  test("tickBudget never moves elapsed backwards", () => {
-    const state: BudgetState = { elapsedMs: 500, rounds: 0, evidenceCalls: 0 }
-    expect(tickBudget(state, 1000, 1100).elapsedMs).toBe(500)
-  })
-
-  test("remainingEvidence counts calls left under the default limit", () => {
-    expect(remainingEvidence(fresh())).toBe(6)
-  })
-
-  test("remainingEvidence never goes negative", () => {
-    expect(remainingEvidence({ elapsedMs: 0, rounds: 0, evidenceCalls: 8 })).toBe(0)
-  })
-
-  test("remainingTime counts milliseconds left under the deadline", () => {
-    expect(remainingTime(fresh())).toBe(30_000)
-  })
-
-  test("remainingTime never goes negative", () => {
-    expect(remainingTime({ elapsedMs: 40_000, rounds: 0, evidenceCalls: 0 })).toBe(0)
-  })
-
-  test("evidenceStepAllowed refuses a step after the deadline even with calls left", () => {
-    expect(evidenceStepAllowed(fresh(), 0, DEFAULT_BUDGET.timeoutMs)).toBe(false)
-  })
-
-  test("evidenceStepAllowed refuses a step when calls are exhausted", () => {
-    const state: BudgetState = { elapsedMs: 0, rounds: 0, evidenceCalls: 6 }
-    expect(evidenceStepAllowed(state, 0, 0)).toBe(false)
-  })
-
-  test("evidenceStepAllowed permits a step inside both limits", () => {
-    expect(evidenceStepAllowed(fresh(), 0, 100)).toBe(true)
-  })
-
-  test("evidenceStepAllowed sees time spent in earlier evidence steps", () => {
-    const afterThree: BudgetState = { elapsedMs: 0, rounds: 0, evidenceCalls: 3 }
-    expect(evidenceStepAllowed(afterThree, 0, 29_000)).toBe(true)
-    expect(evidenceStepAllowed(afterThree, 0, 31_000)).toBe(false)
   })
 })

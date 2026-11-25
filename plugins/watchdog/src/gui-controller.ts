@@ -8,8 +8,6 @@ export interface JevStatus {
     protocol: string
     endpoint: string
     timeoutMs: number
-    maxRounds: number
-    maxEvidence: number
     askWaitMs: number
   }
   key: { present: boolean; from: string }

@@ -32,15 +32,17 @@ const status: WatchdogStatusInfo = {
 
 const settings: WatchdogSettingsInfo = {
   on: true,
-  persisted: { nodes: "", timing: "blocking", sessionCap: 4, jevBatchMax: 1, jevBatchMs: 0, supervisorBatchMax: 1, supervisorBatchMs: 0, chain: false, askMode: "judged", judgeAsk: true, judgeFailureVerdict: "propagate" },
+  persisted: { judgeMode: "blocking", judgeJev: false, judgeParent: false, judgeSupervisor: false, sessionCap: 4, jevBatchMax: 1, jevBatchMs: 0, supervisorBatchMax: 1, supervisorBatchMs: 0, chain: false, askMode: "judged", judgeAsk: true, judgeFailureVerdict: "propagate" },
   effective: {
-    timing: "blocking",
+    judgeMode: "blocking",
+    judgeJev: false,
+    judgeParent: false,
+    judgeSupervisor: false,
     sessionCap: 4,
     jevBatchMax: 1,
     jevBatchMs: 0,
     supervisorBatchMax: 1,
     supervisorBatchMs: 0,
-    nodes: { jev: true, parent: true, supervisor: true, human: true },
     chain: false,
     askMode: "judged",
     judgeAsk: true,
@@ -49,7 +51,7 @@ const settings: WatchdogSettingsInfo = {
   envOverrides: [],
   receiptsWebhookPresent: false,
   supervisorEndpointPresent: false,
-  migration: { present: false, stored: 0, defaulted: 12, invalid: 0 },
+  migration: { present: false, stored: 0, defaulted: 14, invalid: 0 },
 }
 
 const operations: WatchdogOperationInfo[] = [

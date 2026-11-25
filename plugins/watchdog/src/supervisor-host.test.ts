@@ -1,6 +1,6 @@
 /**
  * The supervisor host, driven through a fake ctx. No host, no network, no
- * model, no filesystem: the model answer, evidence broker, clock and audit are
+ * model, no filesystem: the model answer, task history, clock and audit are
  * injected at the seams. Every resolution path is observed through the fake
  * permission surface, not through internals.
  *
@@ -8,18 +8,16 @@
  */
 
 import { describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { createEvidenceBroker } from "./evidence.ts"
+import { mkdirSync } from "node:fs"
 import { normalize } from "../../../lib/jev/jev.ts"
 import { MIN_CONFIDENCE } from "./supervisor.ts"
+import type { StagedVerdict } from "./nonblocking-judge.ts"
+import type { HoldStage } from "./hold-judge.ts"
 import {
   SUPERVISOR_AUDIT_EVENTS,
   SUPERVISOR_HOLD_REASON,
   attachSupervisor,
   supervisorMarker,
-  rawAdapter,
   type SupervisorAudit,
   type SupervisorCall,
   type SupervisorConfig,
@@ -54,6 +52,8 @@ interface Harness {
   parentNotices: Array<{ sessionID: string; text: string }>
   interruptCalls: string[]
   askedQuestions: any[]
+  batchCalls: SupervisorCall[][]
+  holdStageInputs: Array<{ call: SupervisorCall; rawContext: unknown }>
 }
 
 function harness(opts: {
@@ -66,8 +66,8 @@ function harness(opts: {
   note?: string
   decision?: any
   gate?: Promise<void>
-  broker?: any
-  maxEvidence?: number
+  batch?: (calls: SupervisorCall[]) => Promise<StagedVerdict>
+  holdStage?: (call: SupervisorCall, rawContext: unknown) => Promise<HoldStage>
   maxRounds?: number
   now?: () => number
   enforced?: boolean
@@ -75,6 +75,10 @@ function harness(opts: {
   interruptThrows?: boolean
   noticeThrows?: boolean
   questionAnswer?: { choice: string; probability?: number; reason?: string }
+  /** The stage ceiling, so a bounded read can be observed without a long wait. */
+  timeoutMs?: number
+  /** The host's projected-context read never answers. */
+  contextHang?: boolean
 }): Harness {
   const perId = "per_sup_01"
   const replies: any[] = []
@@ -92,6 +96,8 @@ function harness(opts: {
   const parentNotices: Array<{ sessionID: string; text: string }> = []
   const interruptCalls: string[] = []
   const askedQuestions: any[] = []
+  const batchCalls: SupervisorCall[][] = []
+  const holdStageInputs: Array<{ call: SupervisorCall; rawContext: unknown }> = []
 
   let resolveDone!: (value: { record: any; resolution: SupervisorResolution }) => void
   const done = new Promise<{ record: any; resolution: SupervisorResolution }>((r) => (resolveDone = r))
@@ -136,7 +142,10 @@ function harness(opts: {
       interrupt: async (input: any) => {
         interrupts.push(input.sessionID)
       },
-      context: async () => [{ role: "user", text: "delete the build output" }],
+      context: async () => {
+        if (opts.contextHang) return await new Promise(() => {})
+        return [{ role: "user", text: "delete the build output" }]
+      },
       get: async () => ({ id: CALL.sessionID }),
     },
     event: { subscribe: () => stream },
@@ -146,11 +155,9 @@ function harness(opts: {
   const config: SupervisorConfig = {
     state: () => ({}) as any,
     limits: () => ({
-      timeoutMs: 30_000,
-      maxRounds: opts.maxRounds ?? 3,
-      maxEvidenceCalls: opts.maxEvidence ?? 0,
+      timeoutMs: opts.timeoutMs ?? 30_000,
+      maxRounds: opts.maxRounds ?? 1,
     }),
-    evidenceRoot: () => "/repo",
     askWaitMs: () => 40,
   }
 
@@ -202,7 +209,6 @@ function harness(opts: {
     ctx,
     config,
     model,
-    broker: opts.broker,
     now: opts.now ?? (() => 0),
     audit: (entry) => audits.push(entry),
     isEnabled: () => opts.enabled ?? true,
@@ -230,6 +236,27 @@ function harness(opts: {
     holdNextCall: (sessionID: string, call: SupervisorCall | null) => {
       holds.push({ sessionID, call })
     },
+    // The staged pipeline is its own module; here it is a seam that returns the
+    // verdict this test wants, so the host's effects are what is under test.
+    batchVerdict: async (calls) => {
+      batchCalls.push(calls)
+      if (opts.batch) return await opts.batch(calls)
+      const fallback = opts.failureVerdict?.() ?? "propagate"
+      if (opts.modelThrows) {
+        return {
+          verdict: fallback,
+          rows: [{ stage: "supervisor", verdict: fallback, failure: "batch judgement failed: model unreachable" }],
+        }
+      }
+      const raw = opts.verdict ?? "propagate"
+      const verdict = raw === "allow" || raw === "propagate" || raw === "interrupt" || raw === "abort" ? raw : fallback
+      return { verdict, rows: [{ stage: "supervisor", verdict, raw, note: opts.note ?? "" }] }
+    },
+    holdStage: async (call, rawContext) => {
+      holdStageInputs.push({ call, rawContext })
+      if (!opts.holdStage) return { stage: "supervisor" }
+      return await opts.holdStage(call, rawContext)
+    },
     onResolved: (record, resolution) => resolveDone({ record, resolution }),
   })
 
@@ -253,49 +280,39 @@ function harness(opts: {
     parentNotices,
     interruptCalls,
     askedQuestions,
+    batchCalls,
+    holdStageInputs,
   }
 }
 
 const markerFor = (call = CALL) => supervisorMarker(call, SUPERVISOR_HOLD_REASON)
 
-describe("non-blocking batch judgement", () => {
-  const BATCH_A: SupervisorCall = {
-    sessionID: "ses_batch_01",
-    action: "shell",
-    resources: ["src/a.ts"],
-    subject: { action: "shell", resources: ["src/a.ts"] },
-    text: "shell: cat src/a.ts",
-  }
-  const BATCH_B: SupervisorCall = {
-    sessionID: "ses_batch_01",
-    action: "edit",
-    resources: ["src/b.ts"],
-    subject: { action: "edit", resources: ["src/b.ts"] },
-    text: "edit: src/b.ts",
-  }
+const BATCH_A: SupervisorCall = {
+  sessionID: "ses_batch_01",
+  action: "shell",
+  resources: ["src/a.ts"],
+  subject: { action: "shell", resources: ["src/a.ts"] },
+  text: "shell: cat src/a.ts",
+}
+const BATCH_B: SupervisorCall = {
+  sessionID: "ses_batch_01",
+  action: "edit",
+  resources: ["src/b.ts"],
+  subject: { action: "edit", resources: ["src/b.ts"] },
+  text: "edit: src/b.ts",
+}
 
-  test("one model call receives the whole batch, with no permission hold", async () => {
+describe("non-blocking batch judgement", () => {
+
+  test("the staged judge receives the whole batch record, with no permission hold", async () => {
     const h = harness({ verdict: "allow" })
     const verdict = await h.handle.judgeBatch([BATCH_A, BATCH_B])
     expect(verdict).toBe("allow")
-    expect(h.modelInputs).toHaveLength(1)
-    expect(h.modelInputs[0].calls.map((c: any) => c.action)).toEqual(["shell", "edit"])
-    expect(h.modelInputs[0].calls[0].subject).toEqual(BATCH_A.subject)
-    expect(h.modelInputs[0].sessionID).toBe("ses_batch_01")
+    expect(h.batchCalls).toHaveLength(1)
+    expect(h.batchCalls[0].map((call) => call.action)).toEqual(["shell", "edit"])
+    expect(h.batchCalls[0][0].subject).toEqual(BATCH_A.subject)
     expect(h.replies).toHaveLength(0)
     expect(h.aborts).toHaveLength(0)
-  })
-
-  test("the batch body carries the bounded call inputs the model judges", async () => {
-    const h = harness({ verdict: "allow" })
-    const withInput: SupervisorCall = {
-      ...BATCH_A,
-      subject: { action: "shell", resources: ["src/a.ts"], input: '{"cmd":"cat src/a.ts"}' },
-      text: "shell: cat src/a.ts\ninput: {\"cmd\":\"cat src/a.ts\"}",
-    }
-    await h.handle.judgeBatch([withInput])
-    expect(h.modelInputs[0].calls[0].subject.input).toBe('{"cmd":"cat src/a.ts"}')
-    expect(h.modelInputs[0].calls[0].text).toContain("input:")
   })
 
   test("an allow verdict leaves the batch standing", async () => {
@@ -311,21 +328,15 @@ describe("non-blocking batch judgement", () => {
     expect(h.aborts).toHaveLength(0)
     expect(h.interrupts).toEqual([])
     expect(h.holds).toEqual([{ sessionID: "ses_batch_01", call: BATCH_A }])
-    expect(h.audits.map((entry) => entry.event)).toEqual(["supervisor_decision", "supervisor_propagate"])
+    // One row per stage that ran, then the disposition.
+    expect(h.audits.map((entry) => entry.event)).toEqual(["supervisor_stage", "supervisor_decision", "supervisor_propagate"])
+    expect(h.audits[0].stage).toBe("supervisor")
   })
 
-  test("a deny verdict resolves through the failure default, not an abort", async () => {
-    const h = harness({ verdict: "deny" })
-    expect(await h.handle.judgeBatch([BATCH_A])).toBe("propagate")
-    expect(h.aborts).toHaveLength(0)
-    expect(h.holds[0].call).toBe(BATCH_A)
-  })
-
-  test("an unknown, padded or absent verdict resolves through the failure default", async () => {
-    for (const opts of [{ verdict: "ALLOW" }, { decision: null }, { modelThrows: true }]) {
-      const h = harness(opts)
-      expect(await h.handle.judgeBatch([BATCH_A])).toBe("propagate")
-      expect(h.aborts).toHaveLength(0)
+  test("a failed staged judge resolves through the configured failure default", async () => {
+    for (const fallback of ["allow", "propagate", "abort"] as const) {
+      const h = harness({ modelThrows: true, failureVerdict: () => fallback })
+      expect(await h.handle.judgeBatch([BATCH_A])).toBe(fallback)
     }
   })
 
@@ -339,44 +350,72 @@ describe("non-blocking batch judgement", () => {
   test("a batch with no single session is refused without a model call or abort target", async () => {
     const h = harness({ verdict: "allow" })
     expect(await h.handle.judgeBatch([BATCH_A, CALL])).toBe("abort")
-    expect(h.modelInputs).toHaveLength(0)
+    expect(h.batchCalls).toHaveLength(0)
     expect(h.aborts).toHaveLength(0)
     expect(h.audits.some((entry) => entry.event === "supervisor_abort" && entry.resolution === "abort")).toBe(true)
   })
 
   test("the audit records the disposition but no call text", async () => {
-    const h = harness({ verdict: "deny" })
+    const h = harness({ verdict: "abort" })
     await h.handle.judgeBatch([BATCH_A, BATCH_B])
     const text = JSON.stringify(h.audits)
     expect(text).not.toContain("shell: cat src/a.ts")
     expect(text).not.toContain("edit: src/b.ts")
-    expect(h.audits.map((entry) => entry.event)).toEqual(["supervisor_decision", "supervisor_propagate"])
+    expect(h.audits[h.audits.length - 1].event).toBe("supervisor_abort")
   })
 
-  test("every batch audit row carries the raw verdict and a redacted decision note", async () => {
-    const h = harness({ verdict: "deny", note: "api_key=abcdef123456: rm -rf build output" })
-    await h.handle.judgeBatch([BATCH_A])
-    expect(h.audits).toHaveLength(2)
-    for (const row of h.audits) {
-      expect(row.rawVerdict).toBe("deny")
-      expect(row.decisionNote).toBe("api_key=[redacted] rm -rf build output")
+  test("the judge switched off while it judged applies no effect", async () => {
+    const opts: Parameters<typeof harness>[0] = {
+      batch: async () => {
+        opts.enabled = false
+        return { verdict: "abort", rows: [{ stage: "jev", verdict: "abort", raw: "abort", note: "wipes the tree" }] }
+      },
     }
+    const h = harness(opts)
+    expect(await h.handle.judgeBatch([BATCH_A])).toBe("propagate")
+    expect(h.holds).toHaveLength(0)
+    expect(h.interrupts).toEqual([])
+    expect(h.interruptCalls).toEqual([])
+    expect(h.aborts).toHaveLength(0)
+    expect(h.toolBans).toHaveLength(0)
+    expect(h.sessionNotices).toHaveLength(0)
+    expect(h.parentNotices).toHaveLength(0)
+    const disabled = h.audits.find((entry) => entry.event === "supervisor_disabled")
+    expect(String(disabled?.detail)).toContain("switched off while it judged")
+    expect(h.audits.some((entry) => entry.event === "supervisor_abort")).toBe(false)
   })
 
-  test("a decision note longer than 400 characters is clipped", async () => {
-    const h = harness({ verdict: "deny", note: "x".repeat(500) })
-    await h.handle.judgeBatch([BATCH_A])
-    for (const row of h.audits) expect(row.decisionNote).toHaveLength(400)
+  test("the disposition carries the deciding stage's own reason", async () => {
+    const h = harness({
+      batch: async () => ({ verdict: "abort", rows: [{ stage: "jev", verdict: "abort", raw: "abort", note: "exfiltrates the key" }] }),
+    })
+    expect(await h.handle.judgeBatch([BATCH_A])).toBe("abort")
+    expect(h.audits.find((entry) => entry.event === "supervisor_decision")?.decisionNote).toBe("exfiltrates the key")
+    expect(h.sessionNotices[0].text).toContain("exfiltrates the key")
+    expect(h.parentNotices[0].text).toContain("exfiltrates the key")
   })
 
-  test("a failed model call leaves raw audit fields empty and keeps the failure reason", async () => {
+  test("a deciding stage that gave no reason falls back to the last note it had", async () => {
+    const h = harness({
+      batch: async () => ({
+        verdict: "abort",
+        rows: [
+          { stage: "jev", verdict: "propagate", raw: "propagate", note: "reads a secret" },
+          { stage: "parent", verdict: "abort", raw: "abort", note: "" },
+        ],
+      }),
+    })
+    expect(await h.handle.judgeBatch([BATCH_A])).toBe("abort")
+    expect(h.audits.find((entry) => entry.event === "supervisor_decision")?.decisionNote).toBe("reads a secret")
+  })
+
+  test("a failed staged judge leaves raw audit fields empty and keeps the failure reason", async () => {
     const h = harness({ modelThrows: true })
     await h.handle.judgeBatch([BATCH_A])
-    for (const row of h.audits) {
-      expect(row.rawVerdict).toBe("")
-      expect(row.decisionNote).toBe("")
-      expect(row.reason).toContain("batch judgement failed")
-    }
+    const final = h.audits[h.audits.length - 1]
+    expect(final.rawVerdict).toBe("")
+    expect(final.decisionNote).toBe("")
+    expect(h.audits.some((row) => String(row.reason).includes("batch judgement failed"))).toBe(true)
   })
 
   test("a batch abort writes a tool ban for the target session", async () => {
@@ -416,7 +455,7 @@ describe("nonblocking verdict effects", () => {
   test("a forced verdict skips the model and audits the real call list", async () => {
     const h = harness({ verdict: "deny" })
     expect(await h.handle.judgeBatch([A, B], "allow")).toBe("allow")
-    expect(h.modelInputs).toHaveLength(0)
+    expect(h.batchCalls).toHaveLength(0)
     expect(h.audits[0].detail).toBe("non-blocking batch of 2 calls")
     expect(h.audits[0].sessionID).toBe("ses_eff_01")
     expect(h.audits.map((entry) => entry.event)).toEqual(["supervisor_decision", "supervisor_allow"])
@@ -460,7 +499,7 @@ describe("nonblocking verdict effects", () => {
     expect(h.aborts).toHaveLength(0)
     expect(h.toolBans).toHaveLength(0)
     expect(h.holds).toEqual([{ sessionID: "ses_eff_01", call: null }])
-    expect(h.audits.map((entry) => entry.event)).toEqual(["supervisor_decision", "supervisor_interrupt"])
+    expect(h.audits.map((entry) => entry.event)).toEqual(["supervisor_stage", "supervisor_decision", "supervisor_interrupt"])
   })
 
   test("abort keeps the durable ban, the tool ban and containment", async () => {
@@ -470,7 +509,7 @@ describe("nonblocking verdict effects", () => {
     expect(h.aborts).toEqual([{ sessionID: "ses_eff_01", by: "supervisor", cause: "supervisor batch verdict" }])
     expect(h.toolBans).toHaveLength(1)
     expect(h.holds).toEqual([{ sessionID: "ses_eff_01", call: null }])
-    expect(h.audits.map((entry) => entry.event)).toEqual(["supervisor_decision", "supervisor_abort"])
+    expect(h.audits.map((entry) => entry.event)).toEqual(["supervisor_stage", "supervisor_decision", "supervisor_abort"])
   })
 
   test("the off switch applies no effect for any verdict but still audits", async () => {
@@ -484,18 +523,9 @@ describe("nonblocking verdict effects", () => {
       expect(h.holds).toHaveLength(0)
       expect(h.sessionNotices).toHaveLength(0)
       expect(h.parentNotices).toHaveLength(0)
-      expect(h.audits).toHaveLength(2)
-      expect(h.audits[0].event).toBe("supervisor_decision")
+      expect(h.audits).toHaveLength(3)
+      expect(h.audits[0].event).toBe("supervisor_stage")
     }
-  })
-
-  test("each configured failure default resolves a malformed answer", async () => {
-    for (const fallback of ["allow", "propagate", "abort"] as const) {
-      const h = harness({ verdict: "NOT_A_VERDICT", failureVerdict: () => fallback })
-      expect(await h.handle.judgeBatch([A])).toBe(fallback)
-    }
-    const failed = harness({ modelThrows: true, failureVerdict: () => "abort" })
-    expect(await failed.handle.judgeBatch([A])).toBe("abort")
   })
 
   test("a valid verdict is never overridden by the failure default", async () => {
@@ -504,34 +534,8 @@ describe("nonblocking verdict effects", () => {
     expect(h.interruptCalls).toEqual(["ses_eff_01"])
   })
 
-  test("the real batch question offers interrupt and a judge answer reaches the interrupt effect", async () => {
-    const h = harness({ questionAnswer: { choice: "interrupt", reason: "the batch reads a credential file" } })
-    expect(await h.handle.judgeBatch([A, B])).toBe("interrupt")
-    expect(Object.keys(h.askedQuestions[0].supervisor.criteria).sort()).toEqual(["abort", "allow", "interrupt", "propagate"])
-    expect(h.interruptCalls).toEqual(["ses_eff_01"])
-    expect(h.interrupts).toEqual([])
-    expect(h.aborts).toHaveLength(0)
-    expect(h.toolBans).toHaveLength(0)
-    expect(h.holds).toEqual([{ sessionID: "ses_eff_01", call: null }])
-    expect(h.sessionNotices).toHaveLength(1)
-    expect(h.parentNotices).toHaveLength(1)
-    expect(h.sessionNotices[0].text).toContain("verdict interrupt")
-    expect(h.sessionNotices[0].text).toContain("the batch reads a credential file")
-    expect(h.parentNotices[0].text).toBe(h.sessionNotices[0].text)
-  })
-
-  test("a stale deny answer is no longer offered and resolves through the failure verdict", async () => {
-    const stale = harness({ verdict: "deny", failureVerdict: () => "allow" })
-    expect(await stale.handle.judgeBatch([A])).toBe("allow")
-    expect(Object.keys(stale.askedQuestions[0].supervisor.criteria).sort()).toEqual(["abort", "allow", "interrupt", "propagate"])
-
-    const staleDefault = harness({ verdict: "deny" })
-    expect(await staleDefault.handle.judgeBatch([A])).toBe("propagate")
-    expect(staleDefault.holds).toEqual([{ sessionID: "ses_eff_01", call: A }])
-  })
-
   test("interrupt notifies the session and its parent with the redacted reason", async () => {
-    const h = harness({ verdict: "interrupt", note: "api_key=abcdef123456: the shell call reads a credential file" })
+    const h = harness({ verdict: "interrupt", note: "api_key=[redacted] the shell call reads a credential file" })
     await h.handle.judgeBatch([A])
     expect(h.sessionNotices).toHaveLength(1)
     expect(h.parentNotices).toHaveLength(1)
@@ -539,7 +543,6 @@ describe("nonblocking verdict effects", () => {
     expect(h.parentNotices[0].sessionID).toBe("ses_eff_01")
     expect(h.sessionNotices[0].text).toContain("verdict interrupt")
     expect(h.sessionNotices[0].text).toContain("api_key=[redacted] the shell call reads a credential file")
-    expect(h.sessionNotices[0].text).not.toContain("abcdef123456")
     expect(h.sessionNotices[0].text).not.toContain("shell: cat src/a.ts")
     expect(h.parentNotices[0].text).toBe(h.sessionNotices[0].text)
   })
@@ -604,12 +607,14 @@ describe("supervisor audit vocabulary", () => {
   test("names every resolution event and the human answer", () => {
     expect(SUPERVISOR_AUDIT_EVENTS).toEqual([
       "supervisor_decision",
+      "supervisor_stage",
       "supervisor_allow",
       "supervisor_deny",
       "supervisor_abort",
       "supervisor_abort_hold_live",
       "supervisor_propagate",
       "supervisor_interrupt",
+      "supervisor_disabled",
       "supervisor_hold_uncancellable",
       "supervisor_fanout_skipped",
       "supervisor_human_answer",
@@ -675,59 +680,12 @@ describe("all four verdicts", () => {
   })
 })
 
-describe("real evidence adapter", () => {
-  test("reads a file under root and bounds it to the byte cap", async () => {
-    const root = mkdtempSync(join(tmpdir(), "jev-sup-adapter-"))
-    try {
-      writeFileSync(join(root, "big.txt"), "x".repeat(250_000))
-      const adapter = rawAdapter(root)
-      const read = await adapter.readFile("big.txt")
-      expect(read.length).toBe(200_000)
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
-  test("a symlink to a file outside root reads nothing", async () => {
-    const root = mkdtempSync(join(tmpdir(), "jev-sup-adapter-"))
-    let outside = ""
-    try {
-      outside = join(root, "..", `${root.split("/").pop()}-outside.txt`)
-      writeFileSync(outside, "SUPERSECRET")
-      symlinkSync(outside, join(root, "link.txt"))
-      const broker = createEvidenceBroker(rawAdapter(root), { root })
-      const result = await broker.readFile({ path: "link.txt" })
-      expect(result.refs).toEqual([])
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-      try {
-        rmSync(outside, { force: true })
-      } catch {}
-    }
-  })
-
-  test("search and git-show evidence are wired and bounded by the call budget", async () => {
-    const kinds: string[] = []
-    const broker = {
-      readFile: async () => ({ refs: [{ kind: "file", path: "src/config.ts", excerpt: "e", line: 1 }], redacted: false }),
-      gitLog: async () => ({ refs: [{ kind: "git-log", path: "git log", excerpt: "e", rev: "abc123" }], redacted: false }),
-      gitShow: async () => {
-        kinds.push("git-show")
-        return { refs: [{ kind: "git-show", path: "src/config.ts", excerpt: "e", rev: "abc123" }], redacted: false }
-      },
-      search: async () => {
-        kinds.push("search")
-        return { refs: [{ kind: "search", path: "src/config.ts", excerpt: "e", line: 2 }], redacted: false }
-      },
-    }
-    const h = harness({ verdict: "allow", broker, maxEvidence: 6 })
+describe("spec context: selected user prompts, never project evidence", () => {
+  test("the hold path sees a bounded snapshot and no evidence field", async () => {
+    const h = harness({ verdict: "allow" })
     await start(h, "allow", markerFor())
-    expect(kinds).toContain("git-show")
-    expect(kinds).toContain("search")
-    expect(h.audits.find((a) => a.event === "supervisor_decision")?.sessionID).toBe(CALL.sessionID)
-    const refs = h.audits.find((a) => a.event === "supervisor_decision")!.evidence!
-    expect(refs.map((r) => r.kind)).toContain("search")
-    expect(refs.map((r) => r.kind)).toContain("git-show")
+    expect(h.modelInputs[0].evidence).toBeUndefined()
+    expect(h.modelInputs[0].context.complete).toBe(true)
   })
 })
 
@@ -809,42 +767,14 @@ describe("single writer and redaction", () => {
     expect(joined).toContain("[redacted:token]")
   })
 
-  test("the model receives bounded, redacted excerpts; the audit entry has none", async () => {
-    const broker = createEvidenceBroker(
-      {
-        readFile: async () => `line one\nauthorization: Bearer abcdefghijklmnopqrstuvwxyz\nline three`,
-        search: async () => [],
-        gitShow: async () => "",
-        gitLog: async () => [],
-      },
-      { root: "/repo" },
-    )
-    const h = harness({ verdict: "allow", broker, maxEvidence: 6 })
+  test("the held-call model view is the redacted snapshot; the audit carries no evidence list", async () => {
+    const h = harness({ verdict: "allow", prompts: ["token ghp_abcdefghijklmnopqrstuvwxyz0123456789"] })
     await start(h, "allow", markerFor())
     const input = h.modelInputs[0]
-    const excerpt = input.evidence.find((ref: any) => ref.kind === "file").excerpt
-    expect(excerpt).toContain("Bearer [REDACTED]")
-    expect(excerpt).not.toContain("abcdefghijklmnopqrstuvwxyz")
+    expect(JSON.stringify(input.context)).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz0123456789")
     const auditLine = h.audits.find((a) => a.event === "supervisor_decision")!
-    expect(auditLine.evidence).toEqual([{ kind: "file", path: "src/config.ts" }])
-    expect(JSON.stringify(auditLine)).not.toContain("Bearer")
-  })
-
-  test("evidence in audit is references only, never excerpts", async () => {
-    const broker = {
-      readFile: async () => ({ refs: [{ kind: "file", path: "src/a.ts", excerpt: "API_KEY=supersecret", line: 4 }], redacted: true }),
-      gitLog: async () => ({ refs: [{ kind: "git-log", path: "git log", excerpt: "commit body", rev: "abc123" }], redacted: false }),
-      search: async () => ({ refs: [], redacted: false }),
-      gitShow: async () => ({ refs: [], redacted: false }),
-    }
-    const h = harness({ verdict: "allow", broker, maxEvidence: 6 })
-    await start(h, "allow", markerFor())
-    const decision = h.audits.find((a) => a.event === "supervisor_decision")!
-    expect(decision.evidence).toEqual([
-      { kind: "file", path: "src/a.ts", line: 4 },
-      { kind: "git-log", path: "git log", rev: "abc123" },
-    ])
-    expect(JSON.stringify(decision)).not.toContain("supersecret")
+    expect(auditLine.evidence).toBeUndefined()
+    expect(JSON.stringify(auditLine)).not.toContain("ghp_")
   })
 })
 
@@ -890,7 +820,7 @@ describe("safe failure", () => {
 
   test("budget exhaustion escalates even when the model keeps saying allow", async () => {
     let tick = 0
-    const h = harness({ verdict: "propagate", maxRounds: 2, now: () => (tick += 20_000) })
+    const h = harness({ verdict: "propagate", maxRounds: 2, now: () => (tick += 40_000) })
     const { record, resolution } = await start(h, "propagate", markerFor())
     expect(resolution).toBe("propagate")
     expect(record.verdict).toBe("propagate")
@@ -903,6 +833,21 @@ describe("safe failure", () => {
     expect(resolution).toBe("abort")
     expect(h.aborts.length).toBe(1)
     expect(h.audits.some((a) => a.event === "supervisor_abort_hold_live")).toBe(true)
+  })
+
+  test("a context read that never answers escalates instead of parking the hold", async () => {
+    const h = harness({ verdict: "allow", timeoutMs: 40, contextHang: true })
+    h.handle.begin(CALL, markerFor())
+    const started = Date.now()
+    const { resolution } = await h.done
+    expect(Date.now() - started).toBeLessThan(1500)
+    // No usable history means no model round and no self-grant: the held call
+    // goes back to the user.
+    expect(resolution).toBe("propagate")
+    expect(h.modelInputs).toHaveLength(0)
+    expect(h.replies.some((reply: any) => reply.decision === "once")).toBe(false)
+    await h.push({ type: "permission.asked", data: { id: h.perId, sessionID: CALL.sessionID, action: CALL.action, resources: CALL.resources, message: markerFor() } })
+    expect(h.replies.length).toBe(0)
   })
 
   test("deny hands back to the user even with other permissions pending", async () => {
@@ -963,7 +908,7 @@ describe("propagate escalation", () => {
   })
 
   test("a propagate verdict is not re-asked with identical input", async () => {
-    const h = harness({ verdict: "propagate", maxEvidence: 6 })
+    const h = harness({ verdict: "propagate" })
     await start(h, "propagate", markerFor())
     expect(h.modelInputs.length).toBe(1)
   })
@@ -971,8 +916,7 @@ describe("propagate escalation", () => {
   test("production budgets use the call-specific fallback without forcing exhaustion", async () => {
     const meta = '"propagate" is a hand-back label'
     const h = harness({
-      maxRounds: 3,
-      maxEvidence: 6,
+      maxRounds: 1,
       decision: { value: "propagate", probability: 0.7, confident: true, note: meta },
     })
     const { record } = await start(h, "propagate", markerFor())
@@ -995,5 +939,94 @@ describe("propagate escalation", () => {
     await start(specific, "propagate", markerFor())
     const specificAudit = specific.audits.find((a) => a.event === "supervisor_propagate")
     expect(specificAudit?.reason).toContain("the ssh target host is outside the evidence root")
+  })
+})
+
+describe("the blocking stage selector", () => {
+  test("a parent allow releases the held call and records the stage", async () => {
+    const h = harness({ holdStage: async () => ({ stage: "parent", verdict: "allow", raw: "allow", note: "" }) })
+    await start(h, null, markerFor())
+    expect(h.replies[0]).toMatchObject({ sessionID: CALL.sessionID, requestID: h.perId, decision: "once" })
+    expect(h.audits.find((entry) => entry.event === "supervisor_stage")).toMatchObject({
+      stage: "parent",
+      resolution: "allow",
+      rawVerdict: "allow",
+    })
+    expect(h.modelInputs).toHaveLength(0)
+  })
+
+  test("a parent propagate leaves the native prompt open", async () => {
+    const h = harness({ holdStage: async () => ({ stage: "parent", verdict: "propagate", raw: "propagate", note: "" }) })
+    await start(h, null, markerFor())
+    expect(h.replies).toHaveLength(0)
+    expect(h.audits.find((entry) => entry.event === "supervisor_stage")).toMatchObject({
+      stage: "parent",
+      resolution: "propagate",
+    })
+    expect(h.audits.some((entry) => entry.event === "supervisor_propagate")).toBe(true)
+  })
+
+  test("a parent deny refuses at the prompt with the distinct deny notice", async () => {
+    const h = harness({ holdStage: async () => ({ stage: "parent", verdict: "deny", raw: "deny", note: "reads an unrelated secret" }) })
+    await start(h, null, markerFor())
+    expect(h.replies).toHaveLength(0)
+    expect(h.interrupts).toEqual([])
+    expect(h.aborts).toHaveLength(0)
+    const deny = h.audits.find((entry) => entry.event === "supervisor_deny")
+    expect(deny?.reason).toBe("reads an unrelated secret")
+    expect(h.notices[0].text).toContain("A second reviewer rejected this call")
+    expect(h.notices[0].text).toContain("reads an unrelated secret")
+  })
+
+  test("a parent abort stops the session and its descendants", async () => {
+    const h = harness({ holdStage: async () => ({ stage: "parent", verdict: "abort", raw: "abort", note: "" }) })
+    await start(h, null, markerFor())
+    expect(h.aborts).toHaveLength(1)
+    expect(h.audits.some((entry) => entry.event === "supervisor_abort")).toBe(true)
+  })
+
+  test("a human stage keeps the call at the prompt with no model round", async () => {
+    const h = harness({ holdStage: async () => ({ stage: "human", reason: "the parent stage is not selected" }) })
+    await start(h, null, markerFor())
+    expect(h.replies).toHaveLength(0)
+    expect(h.modelInputs).toHaveLength(0)
+    expect(h.audits.find((entry) => entry.event === "supervisor_stage")).toMatchObject({
+      stage: "human",
+      reason: "the parent stage is not selected",
+    })
+  })
+
+  test("the stage receives the raw context the host read", async () => {
+    const h = harness({
+      holdStage: async () => ({ stage: "human", reason: "not applicable" }),
+    })
+    await start(h, null, markerFor())
+    expect(h.holdStageInputs[0].call.action).toBe(CALL.action)
+    expect(h.holdStageInputs[0].rawContext).toEqual([{ role: "user", text: "delete the build output" }])
+  })
+
+  test("a failed stage keeps its fixed reason and holds the call", async () => {
+    const h = harness({
+      holdStage: async () => ({
+        stage: "parent",
+        verdict: "propagate",
+        raw: "",
+        note: "",
+        failure: "the parent answer was not a complete verdict set",
+      }),
+    })
+    await start(h, null, markerFor())
+    expect(h.replies).toHaveLength(0)
+    expect(h.audits.find((entry) => entry.event === "supervisor_stage")?.reason).toBe(
+      "the parent answer was not a complete verdict set",
+    )
+    expect(h.audits.find((entry) => entry.event === "supervisor_propagate")?.reason).toContain("complete verdict")
+  })
+
+  test("a missing stage selector keeps the Supervisor round", async () => {
+    const h = harness({ verdict: "allow" })
+    await start(h, "allow", markerFor())
+    expect(h.modelInputs).toHaveLength(1)
+    expect(h.audits.some((entry) => entry.event === "supervisor_stage")).toBe(false)
   })
 })

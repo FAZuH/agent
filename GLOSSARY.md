@@ -24,6 +24,18 @@ _Avoid_: Parent, additional judge after Parent.
 The person who supplies exact-action approval when required.
 _Avoid_: Automated approver.
 
+**Judge**:
+A review role that returns a verdict: Jev, Parent, or Supervisor.
+_Avoid_: Watchdog, enforcement owner.
+
+**Judge mode**:
+The one timing choice for every judge: blocking or nonblocking.
+_Avoid_: Supervisor mode, timing flag.
+
+**Judge flag**:
+An independent enablement for one judge: Jev, Parent, or Supervisor.
+_Avoid_: Node list, hook switch.
+
 **Verdict**:
 A review outcome of allow, deny, propagate, or abort.
 _Avoid_: Enforcement action as a synonym for the source verdict.
@@ -63,6 +75,10 @@ _Avoid_: Resume, clear all bans.
 **Review item**:
 One proposed action requiring an individual verdict.
 _Avoid_: Batch.
+
+**Selected context**:
+The genuine user prompts and the exact action given to a filtered judge.
+_Avoid_: Evidence bundle, full history.
 
 **Bounded speculation**:
 Permission-compliant execution with at most a limited number of unresolved review items per producing session.

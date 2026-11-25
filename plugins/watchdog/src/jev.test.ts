@@ -1553,6 +1553,30 @@ describe("opencode protocol", () => {
     await expect(ask({ task: "x" }, { pick: choice }, { state: openState(), log: false })).rejects.toThrow(/generate\.text/)
   })
 
+  test("a host call that never answers ends at the configured timeout", async () => {
+    const ctx: any = { experimental: { generate: { text: () => new Promise(() => {}) } } }
+    const started = Date.now()
+    await expect(
+      ask({ task: "x" }, { pick: choice }, { ctx, state: openState(), log: false, timeoutMs: 40 }),
+    ).rejects.toMatchObject({ kind: "timeout" })
+    expect(Date.now() - started).toBeLessThan(2000)
+  })
+
+  test("a zero timeout still waits for a slow host", async () => {
+    const ctx: any = {
+      experimental: {
+        generate: {
+          text: async () => {
+            await new Promise((resolve) => setTimeout(resolve, 60))
+            return { text: JSON.stringify({ answers: { pick: { type: "choice", choice: "b", probabilities: { a: 0.09, b: 0.85, c: 0.06 } } } }) }
+          },
+        },
+      },
+    }
+    const result = await ask({ task: "x" }, { pick: choice }, { ctx, state: openState(), log: false, timeoutMs: 0, thresholds })
+    expect(result.decisions[0].value).toBe("b")
+  })
+
   test("requires a model but not an endpoint", async () => {
     const { ctx } = host({ pick: { type: "choice", choice: "b", probabilities: { a: 0.09, b: 0.85, c: 0.06 } } })
     await expect(

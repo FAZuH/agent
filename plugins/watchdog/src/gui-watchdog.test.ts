@@ -151,10 +151,10 @@ test("the chain switch and the ask routing are the page's two activation setting
   expect(gui).toMatch(/title="Ask routing"[\s\S]{0,400}?value=\{cfg\.effective\.askMode\}/)
   expect(gui).toMatch(/options=\{\[\["judged", "Judged"\], \["immediate", "Immediate"\]\]\}/)
   expect(gui).toMatch(/onSelect=\{\(v\) => put\("askMode", v\)\}/)
-  // Both sit under the page's own off state, like every other control; the two
-  // judge controls above the node switches join them.
-  const block = gui.slice(gui.indexOf('title="Review chain"'), gui.indexOf('title="Jev review node"'))
-  expect(block.match(/disabled=\{off\(\)\}/g) ?? []).toHaveLength(4)
+  // Both sit under the page's own off state, like every other control: the two
+  // judge mode/host controls and the three stage flags join them.
+  const block = gui.slice(gui.indexOf('title="Review chain"'), gui.indexOf('title="Admission cap"'))
+  expect(block.match(/disabled=\{off\(\)\}/g) ?? []).toHaveLength(8)
 })
 
 test("the judge controls sit beside ask routing and write the effective value back", () => {

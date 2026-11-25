@@ -76,6 +76,7 @@ function makeChain(over: Record<string, any> = {}) {
     ...(over.ledger ? { ledger: over.ledger } : {}),
     ...(over.ledgerError ? { ledgerError: over.ledgerError } : {}),
     ...(over.schedule ? { schedule: over.schedule } : {}),
+    ...(over.judgeDeadlineMs ? { judgeDeadlineMs: over.judgeDeadlineMs } : {}),
     history: async (sessionID: string) => {
       log.history.push(sessionID)
       return call(over.history ?? HISTORY, sessionID)
@@ -1072,6 +1073,19 @@ describe("generation boundary", () => {
         if (sessionID === "ses_parent_08") return "not a context"
         return HISTORY
       },
+      human: "deny",
+    })
+    const decision = await chain.admit(EVENT)
+    expect(decision.verdict).toBe("deny")
+    expect(log.parent).toHaveLength(0)
+    expect(log.human).toHaveLength(1)
+  })
+
+  test("an empty Parent context is unavailable review, never an empty history", async () => {
+    const { chain, log } = makeChain({
+      linkage: { parentID: "ses_parent_09" },
+      jev: "propagate",
+      history: async (sessionID: string) => (sessionID === "ses_parent_09" ? [] : HISTORY),
       human: "deny",
     })
     const decision = await chain.admit(EVENT)
@@ -2292,5 +2306,161 @@ describe("pending human reviews (#22)", () => {
     expect(typeof entry?.at).toBe("number")
     human.answer("deny")
     await held
+  })
+})
+
+describe("host reads", () => {
+  test("a history read that never answers cannot park the review", async () => {
+    const { chain, log } = makeChain({ judgeDeadlineMs: () => 40, history: () => new Promise(() => {}) })
+    const started = Date.now()
+    const decision = await chain.admit(CALL("ses_read_hang"))
+    expect(Date.now() - started).toBeLessThan(1500)
+    // The unreadable history is the existing failure: no automated stage may
+    // judge it, and a card cannot show the exact action either, so the call is
+    // refused unresolved rather than parked.
+    expect(log.generate).toHaveLength(0)
+    expect(log.parent).toHaveLength(0)
+    expect(log.human).toHaveLength(0)
+    expect(decision).toMatchObject({ allow: false, verdict: "unresolved" })
+    expect(String(decision.message)).toContain("did not run")
+  })
+
+  test("a lineage read that never answers leaves the Parent stage unavailable", async () => {
+    const { chain, log } = makeChain({
+      nodes: { jev: false, parent: true, supervisor: false },
+      judgeDeadlineMs: () => 40,
+      linkage: () => new Promise(() => {}),
+    })
+    const started = Date.now()
+    await chain.admit(CALL("ses_lineage_hang"))
+    expect(Date.now() - started).toBeLessThan(1500)
+    expect(log.parent).toHaveLength(0)
+    const rows = log.audit.filter((row: any) => row.event === "chain_stage" && row.stage === "parent")
+    expect(rows.map((row: any) => row.verdict)).toEqual(["unavailable"])
+    expect(String(rows[0].reason)).toContain("lineage")
+    // A subagent is never handed to the Supervisor instead.
+    expect(log.generate).toHaveLength(0)
+    expect(log.human).toHaveLength(1)
+  })
+
+  test("a lineage read that lands after the deadline never starts the Parent stage", async () => {
+    const { chain, log } = makeChain({
+      nodes: { jev: false, parent: true, supervisor: false },
+      judgeDeadlineMs: () => 40,
+      linkage: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 150))
+        return { parentID: "ses_late_parent" }
+      },
+    })
+    await chain.admit(CALL("ses_lineage_late"))
+    expect(log.parent).toHaveLength(0)
+    // Let the abandoned read land: the stage stays unavailable and nothing runs.
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    expect(log.parent).toHaveLength(0)
+    expect(log.generate).toHaveLength(0)
+    expect(log.human).toHaveLength(1)
+  })
+
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+  test("a permission check that never answers denies the call", async () => {
+    const { chain, log } = makeChain({ judgeDeadlineMs: () => 40, precheck: () => new Promise(() => {}) })
+    const started = Date.now()
+    const decision = await chain.admit(CALL("ses_pre_hang"))
+    expect(Date.now() - started).toBeLessThan(1500)
+    // The host's own rules could not be read, so nothing may authorize the call.
+    expect(decision).toMatchObject({ allow: false, verdict: "deny" })
+    expect(String(decision.message)).toContain("did not run")
+    expect(log.jev).toHaveLength(0)
+    expect(log.generate).toHaveLength(0)
+    expect(log.human).toHaveLength(0)
+  })
+
+  test("a permission check that lands after the deadline cannot release the call", async () => {
+    const { chain, log } = makeChain({
+      judgeDeadlineMs: () => 40,
+      precheck: async () => {
+        await sleep(150)
+        return { ok: true }
+      },
+    })
+    const decision = await chain.admit(CALL("ses_pre_late"))
+    expect(decision).toMatchObject({ allow: false, verdict: "deny" })
+    // Let the late allow land: it re-opens nothing.
+    await sleep(250)
+    expect(log.jev).toHaveLength(0)
+    expect(log.generate).toHaveLength(0)
+    expect(log.recheck).toHaveLength(0)
+  })
+
+  test("a recheck that never answers denies at the release boundary", async () => {
+    const { chain, log } = makeChain({ judgeDeadlineMs: () => 40, jev: "allow", recheck: () => new Promise(() => {}) })
+    const started = Date.now()
+    const decision = await chain.admit(CALL("ses_re_hang"))
+    expect(Date.now() - started).toBeLessThan(1500)
+    expect(decision).toMatchObject({ allow: false, verdict: "deny" })
+    expect(log.recheck).toHaveLength(1)
+  })
+
+  test("a recheck that lands after the deadline cannot release the call", async () => {
+    const { chain, log } = makeChain({
+      judgeDeadlineMs: () => 40,
+      jev: "allow",
+      recheck: async () => {
+        await sleep(150)
+        return { ok: true }
+      },
+    })
+    const decision = await chain.admit(CALL("ses_re_late"))
+    expect(decision).toMatchObject({ allow: false, verdict: "deny" })
+    await sleep(250)
+    // One attempt: the abandoned answer never becomes a second release.
+    expect(log.recheck).toHaveLength(1)
+    expect(decision.allow).toBe(false)
+  })
+
+  test("the Parent stage spends one deadline across its lineage, context and generation", async () => {
+    const { chain, log } = makeChain({
+      nodes: { jev: false, parent: true, supervisor: false },
+      judgeDeadlineMs: () => 40,
+      linkage: { parentID: "ses_parent_slow" },
+      history: async (sessionID: string) => {
+        if (sessionID === "ses_parent_slow") {
+          await sleep(30)
+          return HISTORY
+        }
+        return HISTORY
+      },
+      parentGenerate: async (request: any) => {
+        await sleep(30)
+        return allowAll(request)
+      },
+    })
+    const started = Date.now()
+    await chain.admit(CALL("ses_parent_slow"))
+    // One 40ms budget for the stage, not a fresh 40ms per step: the generation
+    // starts with what the context read left and cannot answer in it.
+    expect(Date.now() - started).toBeLessThan(200)
+    expect(log.parent).toHaveLength(1)
+    const rows = log.audit.filter((row: any) => row.event === "chain_stage" && row.stage === "parent")
+    expect(rows.map((row: any) => row.verdict)).toEqual(["unavailable"])
+  })
+
+  test("a parent context read that lands after the deadline never starts a generation", async () => {
+    const { chain, log } = makeChain({
+      nodes: { jev: false, parent: true, supervisor: false },
+      judgeDeadlineMs: () => 40,
+      linkage: { parentID: "ses_parent_hang" },
+      history: async (sessionID: string) => {
+        if (sessionID !== "ses_parent_hang") return HISTORY
+        await new Promise((resolve) => setTimeout(resolve, 150))
+        return HISTORY
+      },
+    })
+    await chain.admit(CALL("ses_pctx_late"))
+    expect(log.parent).toHaveLength(0)
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    expect(log.parent).toHaveLength(0)
+    expect(log.human).toHaveLength(1)
   })
 })

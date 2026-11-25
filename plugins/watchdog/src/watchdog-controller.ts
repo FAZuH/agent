@@ -48,8 +48,10 @@ export interface WatchdogStatusInfo {
 export interface WatchdogSettingsInfo {
   on: boolean
   persisted: {
-    nodes: string
-    timing: "blocking" | "nonblocking"
+    judgeMode: "blocking" | "nonblocking"
+    judgeJev: boolean
+    judgeParent: boolean
+    judgeSupervisor: boolean
     sessionCap: number
     jevBatchMax: number
     jevBatchMs: number
@@ -61,13 +63,15 @@ export interface WatchdogSettingsInfo {
     judgeFailureVerdict: "propagate" | "allow" | "abort"
   }
   effective: {
-    timing: "blocking" | "nonblocking"
+    judgeMode: "blocking" | "nonblocking"
+    judgeJev: boolean
+    judgeParent: boolean
+    judgeSupervisor: boolean
     sessionCap: number
     jevBatchMax: number
     jevBatchMs: number
     supervisorBatchMax: number
     supervisorBatchMs: number
-    nodes: { jev: boolean; parent: boolean; supervisor: boolean; human: boolean }
     chain: boolean
     askMode: "judged" | "immediate"
     judgeAsk: boolean

@@ -24,18 +24,22 @@ import { expandFileRefs, loadRules, ruleApplies, type Rule } from "./rules.ts"
 import { clearBanOrUnknown, HANDOVER_REFUSAL, revokeOpenPrompts, start as startSessionBan, type AbortReceipt, type AbortRequest, type SessionBanHandle } from "./session-ban-host.ts"
 import { attachSupervisor, SUPERVISOR_HOLD_REASON, supervisorHandoff, type SupervisorCall, type SupervisorHostHandle, type SupervisorResolution } from "./supervisor-host.ts"
 import { createBatchRunner, resolveSupervisorMode, type BatchRunner, type SupervisorMode } from "./supervisor-batch.ts"
+import { judgeEngine, type JudgeEngine } from "./judge-route.ts"
+import { resolveHoldStage } from "./hold-judge.ts"
+import { judgeStagedBatch, type JevAnswer, type StagedJudgeDeps, type StagedVerdict } from "./nonblocking-judge.ts"
 import { heldCall, isHeld, setHold } from "./deferred-holds.ts"
 import { clearSubtreeBan, readSnapshot, writeSubtreeBan, type SnapshotRead } from "./session-ban-state.ts"
 import { abortNotice, abortStarted, abortSubtree, appendAbortRecord, awaitReleaseHold, clearAbortMarks, containDeny, durabilitySentence, markAbortStarted, readAbortRecords, reconcileAbortRecords, recoveryCovers, recoveryReason, releaseHoldOpen, releaseOperation, releaseWhenClear, replaceAbortRecord, retainUncoveredAbortMarks, type AbortIO, type AbortOutcome, type AbortSource, type RecoveryBlock, type ReleaseIO, type ReleaseOutcome } from "./abort.ts"
 import { enqueueAbortDelivery, queueAbortDelivery, receiptTransport, type DeliveryIO } from "./delivery.ts"
 import type { TaskRecord } from "./session-ban.ts"
-import { cfgBool, cfgNum, cfgStr, featureOn, featureStored, keySource, loadState, logCall, pluginEnabled, readLog, saveState, spend, supervisorBatchMax, supervisorBatchMs, supervisorNonBlocking, supervisorStandalone, FEATURES, USD_PER_MILLION_TOKENS, type JevState } from "../../../lib/jev/state.ts"
+import { cfgBool, cfgNum, cfgStr, featureOn, featureStored, keySource, loadState, logCall, pluginEnabled, readLog, saveState, spend, supervisorBatchMax, supervisorBatchMs, FEATURES, USD_PER_MILLION_TOKENS, type JevState } from "../../../lib/jev/state.ts"
 import { attachCardEvents, cardRouteActiveNow, heldQuestionCards, markCardRouteActive, onBeforeExecute, questionCardsOn, releaseHeldCard, resetCardRoute, type CardDeps, type GateDecision } from "./question-cards.ts"
 import { resourcesOf } from "./actions.ts"
 import { attachChain, auditSession, budgetKey, chainStateHome, CHAIN_BUDGET_FILE, CHAIN_DEFAULTS, CHAIN_GATE_FILE, CHAIN_GATE_PASSED, type ChainDecision, type ChainEvent, type ChainHandle, type ChainHistory, type ChainLedger, type ChainLimits, type ChainNodes, type LedgerEntry, type NodeVerdict, type ReviewItem } from "./chain.ts"
 import * as WATCHDOG_CONFIG from "./watchdog-config.ts"
 import { CHAIN_LOG_HOOKS, JEV_LOG_HOOKS } from "./feature-families.ts"
 import { rowSummary } from "./gui-filter.ts"
+import { withTimeout } from "./deadline.ts"
 
 
 /**
@@ -123,26 +127,53 @@ interface CallInfo {
   dir: () => Promise<string>
   /** The tool's own arguments, fetched only when a model call is about to be made. */
   input: () => Promise<string | undefined>
+  /** The arguments did not fit the recorded bound, so no judge may see this call. */
+  inputOversized?: boolean
   /** The subject with those arguments, set by `withInput` before the handoff. */
   enrichedSubject?: Record<string, unknown>
 }
 
-/** The tool's own arguments, when the host can hand them over. */
-async function toolInput(ctx: any, event: any, sessionID: string): Promise<string | undefined> {
+/** The recorded arguments bound. A larger payload is reported, never clipped. */
+export const INPUT_MAX = 4000
+
+/**
+ * The tool's own arguments, when the host can hand them over whole. An
+ * oversized payload reads as `oversized`, so the judge fails closed rather than
+ * authorizing a call whose arguments it only partly saw.
+ */
+export async function toolInput(ctx: any, event: any, sessionID: string): Promise<{ text?: string; oversized: boolean }> {
   const source = event?.source
   const messageID = typeof source?.messageID === "string" ? source.messageID : ""
   const callID = typeof source?.id === "string" ? source.id : ""
-  if (!messageID || !callID) return undefined
+  if (!messageID || !callID) return { oversized: false }
+  // The read is bounded like a stage read. A context that never answers is the
+  // arguments not seen, so the judge refuses the call instead of reviewing it
+  // without them; a read that fails keeps the existing no-record path. The floor
+  // is the working bound for a local read: the stage clamp to 1ms exists so a
+  // stage is never unbounded, and reusing it here would refuse every call.
+  let expired = false
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    const messages = await ctx.session.context({ sessionID })
+    const messages = await Promise.race([
+      ctx.session.context({ sessionID }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          expired = true
+          reject(new Error("the context read timed out"))
+        }, Math.max(1_000, judgeDeadlineMs()))
+      }),
+    ])
     const list = Array.isArray(messages) ? messages : []
     const message = list.find((m: any) => m?.id === messageID)
     const part = message?.content?.find?.((p: any) => p?.type === "tool" && p?.id === callID)
     const input = part?.state?.input
-    if (!input) return undefined
-    return JSON.stringify(input).slice(0, 4000)
+    if (!input) return { oversized: false }
+    const text = JSON.stringify(input)
+    return text.length > INPUT_MAX ? { oversized: true } : { text, oversized: false }
   } catch {
-    return undefined
+    return { oversized: expired }
+  } finally {
+    if (timer) clearTimeout(timer)
   }
 }
 
@@ -166,15 +197,20 @@ function callInfo(ctx: any, event: any): CallInfo | null {
   const metadata = event?.metadata
   if (metadata && typeof metadata === "object" && Object.keys(metadata).length) subject.metadata = metadata
   const text = `${action}: ${resources.join(" | ")}`
-  return {
+  const info: CallInfo = {
     sessionID,
     action,
     resources,
     subject,
     text,
     dir: () => sessionDir(ctx, sessionID),
-    input: () => toolInput(ctx, event, sessionID),
+    input: async () => {
+      const read = await toolInput(ctx, event, sessionID)
+      if (read.oversized) info.inputOversized = true
+      return read.text
+    },
   }
+  return info
 }
 
 /**
@@ -187,6 +223,16 @@ async function withInput(info: CallInfo): Promise<{ subject: Record<string, unkn
   if (!input) return { subject: info.subject, text: info.text }
   info.enrichedSubject = { ...info.subject, input }
   return { subject: info.enrichedSubject, text: `${info.text}\ninput: ${input}` }
+}
+
+/**
+ * The held call with its exact arguments. The blocking stages judge the call
+ * before it runs and no Jev scorer has enriched it, so the one message read
+ * happens here.
+ */
+async function heldCallWithInput(info: CallInfo): Promise<SupervisorCall> {
+  const { subject, text } = await withInput(info)
+  return { ...info, subject, text }
 }
 
 /**
@@ -654,14 +700,34 @@ export function supervisorState(): JevState {
   }
 }
 
-/** The resolved route, re-read from config on every call. With no usable
- *  supervisor the mode stays on the untouched Jev-first path. */
+/**
+ * The resolved route, re-read from config on every call. One judge engine at a
+ * time: the chain in blocking, the batched supervisor otherwise. With neither
+ * armed the mode stays on the untouched Jev-first path.
+ */
 export function supervisorMode(): SupervisorMode {
-  return resolveSupervisorMode({
-    standalone: supervisorStandalone(),
-    nonBlocking: supervisorNonBlocking(),
-    active: featureOn("hook_supervisor") && supervisorConfigured(),
-  })
+  const route = judgeRoute()
+  return resolveSupervisorMode({ mode: route.mode, active: route.engine === "batch", jevSelected: route.stages.jev })
+}
+
+/** The one judge decision, read fresh: flags, timing, chain gate, and model. */
+export function judgeRoute(): {
+  engine: JudgeEngine
+  mode: "blocking" | "nonblocking"
+  stages: { jev: boolean; parent: boolean; supervisor: boolean }
+} {
+  const judges = WATCHDOG_CONFIG.watchdogJudges()
+  const mode = WATCHDOG_CONFIG.watchdogJudgeMode()
+  const input = {
+    mode,
+    judgeJev: judges.jev,
+    judgeParent: judges.parent,
+    judgeSupervisor: judges.supervisor,
+    chainPassed: chainStatus() === "passed",
+    supervisorConfigured: supervisorConfigured(),
+  }
+  const engine = judgeEngine(input)
+  return { engine, mode, stages: judges }
 }
 
 /**
@@ -739,7 +805,7 @@ async function decideForCard(
   if (mode === "nonBlocking") {
     return { effect: "deny", message: "jev supervisor: a batch verdict cannot judge a held card", resources }
   }
-  const standalone = mode === "standalone"
+  const supervisorArmed = mode === "blocking"
   // A tool ban is blocked even if a trusted-path/grant early-return would
   // otherwise allow. Gated so flag-off stays byte-identical.
   if (watchdogOn() && cardRouteActiveNow() && isToolBanned(sessionID)) {
@@ -747,10 +813,10 @@ async function decideForCard(
   }
   const standard = featureOn("hook_tool_standard")
   const risk = featureOn("hook_tool_risk")
-  if (!standalone && !standard && !risk) return allow()
+  if (!supervisorArmed && !standard && !risk) return allow()
   const inStandard = standard && actionsInScope("hook_tool_standard", action)
   const inRisk = risk && actionsInScope("hook_tool_risk", action)
-  if (!standalone && !inStandard && !inRisk) return allow()
+  if (!supervisorArmed && !inStandard && !inRisk) return allow()
   if (allResourcesTrusted(resources, cfgStr("hook_tool_risk", "trustedPaths"))) {
     logCall({ hook: "hook_tool_risk", sessionID, tool: action, skipped: "trusted path" })
     return allow()
@@ -767,7 +833,14 @@ async function decideForCard(
     source: { messageID: "", id: callID },
   })
   if (!info) return allow()
-  info.input = async () => JSON.stringify(input ?? null).slice(0, 4000)
+  info.input = async () => {
+    const text = JSON.stringify(input ?? null)
+    if (text.length > INPUT_MAX) {
+      info.inputOversized = true
+      return undefined
+    }
+    return text
+  }
   // The proposals this decision made. Nothing is published here: the card route
   // answers the call in `question-cards.ts`, after its own retirement and abort
   // gates, and that is the only place a stale proposal may be turned into an
@@ -789,7 +862,7 @@ async function decideForCard(
       else judged.refuse(reason)
     }
   }
-  if (!standalone) {
+  if (!supervisorArmed) {
     if (inStandard) take(await standardOutcome(ctx, info))
     if (inRisk && outcome?.effect !== "deny") take(await riskOutcome(ctx, info))
     if (!outcome) return { ...allow(), settle: settle(judgements, "") }
@@ -798,15 +871,22 @@ async function decideForCard(
   // Every non-allow outcome hands off to the supervisor when it is enabled;
   // that resolution replaces the Jev effect entirely. With no hand-off the
   // outcome's own default applies: propagate → V-PROPAGATE, deny → skip, abort → V-ABORT.
-  const handoff: SupervisorCall = { sessionID, action, resources, subject: info.enrichedSubject ?? info.subject, text: info.text }
-  const supervisorEnabled = Boolean(supervisorHost) && featureOn("hook_supervisor") && supervisorConfigured()
-  if (standalone) {
+  const handoff: SupervisorCall = {
+    sessionID,
+    action,
+    resources,
+    subject: info.enrichedSubject ?? info.subject,
+    text: info.text,
+    ...(info.inputOversized ? { inputOversized: true } : {}),
+  }
+  const supervisorEnabled = Boolean(supervisorHost) && judgeRoute().engine === "batch"
+  if (supervisorArmed) {
     // No Jev verdict to replace: the supervisor's own resolution drives the card.
     if (!supervisorEnabled || !supervisorHost) {
-      logCall({ hook: "hook_supervisor", sessionID, detail: "standalone card route has no supervisor host; the call was denied" })
-      return { effect: "deny", message: "jev supervisor: unavailable in standalone mode", resources }
+      logCall({ hook: "hook_supervisor", sessionID, detail: "the blocking supervisor has no host; the call was denied" })
+      return { effect: "deny", message: "jev supervisor: unavailable in blocking mode", resources }
     }
-    const resolution = await supervisorHost.supervise(handoff)
+    const resolution = await supervisorHost.supervise(await heldCallWithInput(info))
     return {
       effect: gateEffect({ effect: "propagate" }, resolution),
       resources,
@@ -862,10 +942,10 @@ const DEFERRED_HOLD_REFUSAL =
 async function evaluatePermission(ctx: any, event: any): Promise<JevPlan> {
   const mode = supervisorMode()
   const runtimeReady = ensureSupervisorRuntime(ctx, mode)
-  const standalone = mode !== "default"
+  const supervisorArmed = mode !== "default"
   const standard = featureOn("hook_tool_standard")
   const risk = featureOn("hook_tool_risk")
-  if (!standalone && !standard && !risk) return LEAVE
+  if (!supervisorArmed && !standard && !risk) return LEAVE
   const action = normalizeAction(String(event?.action ?? ""))
   const sessionID = String(event?.sessionID ?? "")
   // Identity first: every return below can leave the host's own effect in place,
@@ -901,7 +981,7 @@ async function evaluatePermission(ctx: any, event: any): Promise<JevPlan> {
   }
   const entryRefusal = await refuseNow("refused at entry")
   if (entryRefusal) return entryRefusal
-  if (standalone && !runtimeReady) return supervisorPlan(sessionID, "supervisor runtime unavailable")
+  if (supervisorArmed && !runtimeReady) return supervisorPlan(sessionID, "supervisor runtime unavailable")
 
   // Non-blocking records the call and lets it run. No hold, no card, no Jev
   // scorer: one later supervisor call judges the whole per-session batch.
@@ -954,7 +1034,7 @@ async function evaluatePermission(ctx: any, event: any): Promise<JevPlan> {
 
   const inStandard = standard && actionsInScope("hook_tool_standard", action)
   const inRisk = risk && actionsInScope("hook_tool_risk", action)
-  if (!standalone && !inStandard && !inRisk) return LEAVE
+  if (!supervisorArmed && !inStandard && !inRisk) return LEAVE
   const resources = Array.isArray(event?.resources) ? event.resources.map(String) : []
 
   // A tool ban is denied before any other shortcut,
@@ -1002,7 +1082,7 @@ async function evaluatePermission(ctx: any, event: any): Promise<JevPlan> {
     if (next !== outcome) winner = judged
     outcome = next
   }
-  if (!standalone) {
+  if (!supervisorArmed) {
     // The rules first: an explicit policy is cheaper than a verdict, and a
     // blocked call never needs the second opinion.
     if (inStandard) take(await standardOutcome(ctx, info))
@@ -1015,11 +1095,16 @@ async function evaluatePermission(ctx: any, event: any): Promise<JevPlan> {
     return refusedJudgements(verdictRefusal, judgements, "an abort landed while the call was scored")
   }
   // Nothing was decided against the call, so no proposal lost: every row stands.
-  if (!standalone && !outcome) return settleWith(LEAVE, judgements, judgements, "")
+  if (!supervisorArmed && !outcome) return settleWith(LEAVE, judgements, judgements, "")
   const handoff: SupervisorCall = { ...info, subject: info.enrichedSubject ?? info.subject }
-  if (standalone) {
-    // No Jev score to hold on: the supervisor judges every in-scope call.
-    const marker = supervisorHost ? supervisorHandoff(handoff, "propagate", true, supervisorConfigured()) : null
+  if (supervisorArmed) {
+    // No Jev score to hold on: the stage judges every in-scope call, arguments
+    // included. Reading them is one message read, and the abort check runs again
+    // after it.
+    const held = await heldCallWithInput(info)
+    const heldRefusal = await refuseNow("an abort landed while the held call was prepared")
+    if (heldRefusal) return heldRefusal
+    const marker = supervisorHost ? supervisorHandoff(held, "propagate", true, judgeRoute().engine === "batch") : null
     if (!marker || !supervisorHost) return supervisorPlan(sessionID, "no supervisor host available")
     return settleWith(
       {
@@ -1028,7 +1113,7 @@ async function evaluatePermission(ctx: any, event: any): Promise<JevPlan> {
             target.effect = "ask"
             target.message = marker
           }
-          supervisorHost?.begin(handoff, marker)
+          supervisorHost?.begin(held, marker)
         },
         settle: () => {},
       },
@@ -1044,7 +1129,7 @@ async function evaluatePermission(ctx: any, event: any): Promise<JevPlan> {
     handoff,
     outcome.effect,
     Boolean(supervisorHost),
-    featureOn("hook_supervisor") && supervisorConfigured(),
+    judgeRoute().engine === "batch",
   )
   if (marker && supervisorHost) {
     return settleWith(
@@ -1063,7 +1148,7 @@ async function evaluatePermission(ctx: any, event: any): Promise<JevPlan> {
       "handed to the supervisor, which decides this call",
     )
   }
-  if (featureOn("hook_supervisor") && !supervisorHost) {
+  if (judgeRoute().engine === "batch" && !supervisorHost) {
     return settleWith(
       {
         apply: (target) => {
@@ -1898,11 +1983,11 @@ function reportChainStatus(runtime: ChainRuntime, status: ChainStatus, failure: 
 }
 
 /**
- * The chain's node controls, owned by the Watchdog page (#18): the
- * `WATCHDOG_CHAIN_NODES` environment list wins when set, the persisted page
- * list otherwise, and an unconfigured page means every node on.
- * `WATCHDOG_CHAIN_HUMAN_ONLY` stays environment-only: it is an action
- * allowlist, not one of the page's controls.
+ * The chain's node controls, owned by the Watchdog page (#18): the three judge
+ * flags decide the review stages, each overridable by its own environment
+ * variable and then by the legacy `WATCHDOG_CHAIN_NODES` list; Human is always
+ * on unless that legacy list names it. `WATCHDOG_CHAIN_HUMAN_ONLY` stays
+ * environment-only: it is an action allowlist, not one of the page's controls.
  */
 export function chainNodes(): ChainNodes {
   return WATCHDOG_CONFIG.watchdogNodes()
@@ -1979,7 +2064,7 @@ function enforcementPosture(): string[] {
   // The wrapper must exist, must not have failed its dependencies, and the
   // capability gate must pass now: a wrapper that always passes the call
   // through enforces nothing.
-  if (chainWired && chainRuntime !== null && !chainWiredFailure && chainStatus() === "passed") active.push("chain")
+  if (chainWired && chainRuntime !== null && !chainWiredFailure && chainStatus() === "passed" && judgeRoute().engine === "chain") active.push("chain")
   // The provider enforces only through the wires the host took, and only while
   // it is the generation this setup registered: a handle a later setup replaced
   // reports itself unattached, so a retired provider never keeps the surface
@@ -2044,7 +2129,13 @@ async function chainHostCheck(ctx: any, item: ReviewItem): Promise<{ ok: boolean
   }
   let effect = ""
   try {
-    const result = await check.call(ctx.permission, { sessionID: item.sessionID, action: item.action, resources: item.resources })
+    // The host's rule query is bounded like a stage read. A query that never
+    // answers denies: the call does not run, and a late effect never releases
+    // it, because the answer this runtime waits on has already been given up.
+    const result = await withTimeout(
+      check.call(ctx.permission, { sessionID: item.sessionID, action: item.action, resources: item.resources }),
+      judgeDeadlineMs(),
+    )
     effect = String(result?.effect ?? result?.data?.effect ?? "")
   } catch {
     return { ok: false, reason: "the host permission rules could not be read" }
@@ -2075,12 +2166,21 @@ async function chainLinkage(ctx: any, sessionID: string): Promise<{ parentID: st
  * unanswerable call must not take its siblings' verdicts down with it. A missing
  * or unconfident answer propagates, the only direction that cannot authorize a
  * call on its own.
+ *
+ * The host context travels with the ask: the `opencode` Jev transport calls the
+ * host's own `generate`, so without it a stage configured for an opencode model
+ * fails closed on every call.
+ *
+ * `deadlineAt` is the stage's own deadline, in epoch ms. A per-item retry is a
+ * new host call, so no retry starts once that time has passed: the remaining
+ * items take the propagation that exhaustion would have produced. Zero means no
+ * stage deadline; the caller's own bound still applies.
  */
-async function chainJev(batch: { sessionID: string; items: ReviewItem[]; history: ChainHistory }): Promise<Map<string, NodeVerdict>> {
+async function jevAnswers(ctx: any, batch: { sessionID: string; items: ReviewItem[]; history: ChainHistory }, deadlineAt = 0): Promise<Map<string, JevAnswer>> {
   const F = "hook_tool_risk"
   const timeout = Math.round(cfgNum(F, "timeout"))
   const history = batch.history.entries.map((entry) => (entry.truncated ? `${entry.text}\n[truncated]` : entry.text))
-  const askFor = async (items: ReviewItem[]): Promise<Map<string, NodeVerdict>> => {
+  const askFor = async (items: ReviewItem[]): Promise<Map<string, JevAnswer>> => {
     const questions: Record<string, any> = {}
     for (const item of items) {
       questions[item.id] = {
@@ -2102,15 +2202,20 @@ async function chainJev(batch: { sessionID: string; items: ReviewItem[]; history
         thresholds: { minProbability: cfgNum(F, "minProbability"), minMargin: cfgNum(F, "minMargin") },
         hook: F,
         subject: items.map((item) => item.summary).join(" | "),
+        ctx,
       },
     )
     const wanted = new Set(items.map((item) => item.id))
-    const out = new Map<string, NodeVerdict>()
+    const out = new Map<string, JevAnswer>()
     for (const decision of result.decisions) {
       const id = String(decision?.id ?? "")
       if (!wanted.has(id)) continue
       const verdict = decision?.confident ? String(decision.value) : "propagate"
-      out.set(id, verdict === "allow" || verdict === "deny" || verdict === "abort" || verdict === "propagate" ? verdict : "propagate")
+      const note = String(decision?.note ?? "")
+      out.set(id, {
+        verdict: verdict === "allow" || verdict === "deny" || verdict === "abort" || verdict === "propagate" ? verdict : "propagate",
+        note,
+      })
     }
     return out
   }
@@ -2118,15 +2223,32 @@ async function chainJev(batch: { sessionID: string; items: ReviewItem[]; history
   try {
     return await askFor(batch.items)
   } catch {}
-  const out = new Map<string, NodeVerdict>()
+  const out = new Map<string, JevAnswer>()
   for (const item of batch.items) {
+    // No new host call after the stage deadline: the state has settled.
+    if (deadlineAt > 0 && Date.now() >= deadlineAt) {
+      out.set(item.id, { verdict: "propagate", note: "" })
+      continue
+    }
     try {
-      out.set(item.id, (await askFor([item])).get(item.id) ?? "propagate")
+      out.set(item.id, (await askFor([item])).get(item.id) ?? { verdict: "propagate", note: "" })
     } catch {
-      out.set(item.id, "propagate")
+      out.set(item.id, { verdict: "propagate", note: "" })
     }
   }
   return out
+}
+
+/**
+ * The chain's Jev stage: the verdicts only. One total deadline covers the batch
+ * ask and every per-item retry, so a 0 on the legacy hook timeout cannot leave
+ * a selected stage unbounded. The batcher treats the rejection as unavailable,
+ * which escalates without authorization.
+ */
+async function chainJev(ctx: any, batch: { sessionID: string; items: ReviewItem[]; history: ChainHistory }): Promise<Map<string, NodeVerdict>> {
+  const deadlineAt = Date.now() + judgeDeadlineMs()
+  const answers = await withTimeout(jevAnswers(ctx, batch, deadlineAt), Math.max(1, deadlineAt - Date.now()))
+  return new Map([...answers].map(([id, answer]) => [id, answer.verdict]))
 }
 
 /** The text of one projected message, as the generate hook presents it. */
@@ -2196,6 +2318,13 @@ async function chainGenerate(runtime: ChainRuntime, ctx: any, request: { session
   const prompt = `${request.prompt}\n\nReview handle: ${handle}`
   const review = { itemIDs: request.items.map((item) => item.id), prompt, projection: "", filtered: 0, shape: "parts" as "parts" | "text" }
   runtime.reviews.set(handle, review)
+  // A bounded host generation is not cancellable: when the stage gives up, its
+  // own `finally` never runs and the entry would outlive it until the runtime is
+  // replaced. The entry expires one deadline after it was registered, which is
+  // after the stage's own cut-off, so no generate still being waited on is
+  // pruned first.
+  const expiry: ReturnType<typeof setTimeout> = setTimeout(() => runtime.reviews.delete(handle), judgeDeadlineMs())
+  expiry.unref?.()
   try {
     let result: any
     try {
@@ -2218,6 +2347,7 @@ async function chainGenerate(runtime: ChainRuntime, ctx: any, request: { session
     }
     return text
   } finally {
+    clearTimeout(expiry)
     runtime.reviews.delete(handle)
   }
 }
@@ -2618,24 +2748,94 @@ function resetSupervisorRuntime(): void {
   supervisorRuntimeKey = ""
 }
 
+/**
+ * The one judge deadline: how long one stage answer may take, retries and
+ * fallbacks included. It is the supervisor setting on both engines, so a Jev
+ * stage cannot outlive the judge that selected it. `hook_tool_risk.timeout`
+ * stays the legacy hooks' own bound and is not used here: its `0` means
+ * unbounded, which a selected judge stage must never inherit.
+ */
+function judgeDeadlineMs(): number {
+  return Math.max(1, Math.round(cfgNum("hook_supervisor", "timeoutMs")))
+}
+
+/** The staged nonblocking judge, wired to this host's own reads and models. */
+function nonblockingVerdict(ctx: any, calls: SupervisorCall[]): Promise<StagedVerdict> {
+  const deps: StagedJudgeDeps = {
+    stages: () => WATCHDOG_CONFIG.watchdogJudges(),
+    history: (sessionID) => chainHistory(ctx, sessionID),
+    // A lineage read that throws is an unavailable Parent, never a root session:
+    // the pipeline treats a throw as an unreadable lineage and advances to Human.
+    parentOf: async (sessionID) => (await chainLinkage(ctx, sessionID)).parentID,
+    jev: (input) => jevAnswers(ctx, input, Date.now() + judgeDeadlineMs()),
+    parentGenerate: ({ parentID, prompt }) => generateOnParent(ctx, parentID, prompt),
+    askSupervisor: (body, questions, opts) =>
+      ask(body as any, questions, { ...opts, ctx, hook: "hook_supervisor", state: supervisorState(), log: false }),
+    failureVerdict: () => WATCHDOG_CONFIG.watchdogJudgeFailureVerdict(),
+    timeoutMs: () => judgeDeadlineMs(),
+  }
+  return judgeStagedBatch(deps, calls)
+}
+
+/**
+ * `session.generate` on the Parent session, for both judge modes.
+ * The parent's full projected context is inherited and must survive: this
+ * prompt is never registered with the Supervisor's generation filter, because
+ * supplying a filtered history here is the Supervisor behavior the Parent stage
+ * must not have.
+ */
+async function generateOnParent(ctx: any, parentID: string, prompt: string): Promise<string> {
+  const generate = ctx?.session?.generate
+  if (typeof generate !== "function") throw new Error("no session.generate")
+  const result = await generate.call(ctx.session, { sessionID: parentID, prompt })
+  const text = typeof result === "string" ? result : result?.data?.text ?? result?.text
+  if (typeof text !== "string" || !text.trim()) throw new Error("no text")
+  return text
+}
+
 function attachSupervisorHost(ctx: any): boolean {
   if (supervisorHost) return true
-  if (!featureOn("hook_supervisor") || !supervisorConfigured()) return false
+  // The host applies the batch engine's effects and runs its three stages. The
+  // supervisor model is one stage, so it is required only by that stage, not by
+  // arming the engine.
+  if (judgeRoute().engine !== "batch") return false
   try {
     const F = "hook_supervisor"
     supervisorHost = attachSupervisor({
       ctx,
       config: {
         state: supervisorState,
+        // One review round: the judge reads the selected prompts and the exact
+        // calls once. There is no evidence-gathering loop to bound (ADR 0003
+        // decision 3), so `maxRounds` and `maxEvidence` are no longer settings.
         limits: () => ({
           timeoutMs: Math.max(1, Math.round(cfgNum(F, "timeoutMs"))),
-          maxRounds: Math.max(1, Math.round(cfgNum(F, "maxRounds"))),
-          maxEvidenceCalls: Math.max(0, Math.round(cfgNum(F, "maxEvidence"))),
+          maxRounds: 1,
         }),
-        evidenceRoot: () => cfgStr(F, "root").trim() || ctx?.location?.directory || process.cwd(),
         askWaitMs: () => Math.max(1, Math.round(cfgNum(F, "askWaitMs"))),
       },
-      isEnabled: () => featureOn("hook_supervisor") && supervisorConfigured(),
+      isEnabled: () => judgeRoute().engine === "batch",
+      // The staged nonblocking judge: Jev, then Parent or Supervisor, then Human,
+      // each stage only on the calls the previous one propagated.
+      batchVerdict: (calls) => nonblockingVerdict(ctx, calls),
+      // The blocking stage: Parent for a subagent, Supervisor for a root session,
+      // human when neither applies.
+      holdStage: (call, rawContext) =>
+        resolveHoldStage(
+          {
+            stages: () => {
+              const judges = WATCHDOG_CONFIG.watchdogJudges()
+              return { parent: judges.parent, supervisor: judges.supervisor }
+            },
+            parentOf: async (sessionID) => (await chainLinkage(ctx, sessionID)).parentID,
+            parentContext: (parentID) => chainHistory(ctx, parentID),
+            parentGenerate: ({ parentID, prompt }) => generateOnParent(ctx, parentID, prompt),
+            failureVerdict: () => WATCHDOG_CONFIG.watchdogJudgeFailureVerdict(),
+            timeoutMs: () => Math.max(1, Math.round(cfgNum("hook_supervisor", "timeoutMs"))),
+          },
+          call,
+          rawContext,
+        ),
       cardMode: () => cardRouteActiveNow(),
       // A supervisor abort verdict is a verdict, so it runs the same unified
       // operation as every other verdict route: durable `subtree` ban, record,
@@ -2700,12 +2900,13 @@ function wireBatchSessionEnd(ctx: any): void {
 
 /** Re-read per call: GUI config writes never re-run `setup`. */
 function ensureSupervisorRuntime(ctx: any, mode: SupervisorMode): boolean {
-  const active = featureOn("hook_supervisor") && supervisorConfigured()
+  const route = judgeRoute()
+  const active = route.engine === "batch"
   if (!active) {
     if (supervisorHost || supervisorBatch) resetSupervisorRuntime()
     return mode === "default"
   }
-  const key = JSON.stringify([mode, supervisorStandalone(), supervisorNonBlocking(), supervisorBatchMs(), supervisorBatchMax()])
+  const key = JSON.stringify([mode, supervisorBatchMs(), supervisorBatchMax()])
   if (supervisorRuntimeKey === key && supervisorHost && (mode !== "nonBlocking" || supervisorBatch)) return true
   if (supervisorBatch) {
     supervisorBatch.close()
@@ -2723,11 +2924,16 @@ function ensureSupervisorRuntime(ctx: any, mode: SupervisorMode): boolean {
       batchMs: supervisorBatchMs(),
       batchMax: supervisorBatchMax(),
       onFlush: (batch) => {
-        // Consumed here whether or not a host is attached: a mark is one
+        // Consumed here whether or not a judge remains armed: a mark is one
         // window's fact, and leaving it would force a later window.
         const forced = takeLateHostAsk(batch.sessionID) ? "propagate" : undefined
         const host = supervisorHost
-        if (!host) return
+        // A window that opened before the judge was switched off applies no
+        // effect: `judgeBatch` rechecks the same route at settle.
+        if (!host || judgeRoute().engine !== "batch") {
+          logCall({ hook: "hook_supervisor", sessionID: batch.sessionID, detail: "a batch settled after the judge was switched off; no effect was applied" })
+          return
+        }
         // A host ask raised on a recorded call outranks the judge: the verdict
         // becomes `propagate` up to Human.
         void host.judgeBatch(batch.calls, forced)
@@ -3268,8 +3474,9 @@ export default {
                 precheck: async (item) => (live() ? chainHostCheck(ctx, item) : { ok: false, reason: "the review runtime was replaced" }),
                 jev: async (batch) => {
                   if (!live()) throw new Error("the review runtime was replaced")
-                  return chainJev(batch)
+                  return chainJev(ctx, batch)
                 },
+                judgeDeadlineMs: () => judgeDeadlineMs(),
                 generate: async (request) => {
                   if (!live()) throw new Error("the review runtime was replaced")
                   return chainGenerate(runtime, ctx, request)
@@ -3340,6 +3547,11 @@ export default {
           let registered = false
           try {
             const chainRegistration = await ctx.tool.hook("execute.before", async (event: ChainEvent) => {
+              // One judge owns a call. A nonblocking route belongs to the batch
+              // engine, so the held chain never pre-empts it. In blocking the
+              // chain still reports its own activation status below, which is
+              // why this is a mode check and not an engine check.
+              if (judgeRoute().mode === "nonblocking") return
               // A later setup leaves this callback registered, and the host need
               // not replay an event it already dispatched here. With the switch
               // off this callback owns nothing, so a stale wrapper passes the call

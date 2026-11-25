@@ -25,21 +25,25 @@ const call = (sessionID: string, action: string): SupervisorCall => ({
 })
 
 describe("supervisor mode resolution", () => {
-  test("keeps the Jev-first path when both switches are off", () => {
-    expect(resolveSupervisorMode({ standalone: false, nonBlocking: false, active: true })).toBe("default")
+  test("keeps the Jev-first path when the judge route does not arm the supervisor", () => {
+    expect(resolveSupervisorMode({ mode: "blocking", active: false })).toBe("default")
   })
 
-  test("selects the blocking standalone path when only standalone is on", () => {
-    expect(resolveSupervisorMode({ standalone: true, nonBlocking: false, active: true })).toBe("standalone")
+  test("selects the blocking supervisor when the route arms it in blocking mode", () => {
+    expect(resolveSupervisorMode({ mode: "blocking", active: true })).toBe("blocking")
   })
 
-  test("non-blocking implies standalone", () => {
-    expect(resolveSupervisorMode({ standalone: false, nonBlocking: true, active: true })).toBe("nonBlocking")
-    expect(resolveSupervisorMode({ standalone: true, nonBlocking: true, active: true })).toBe("nonBlocking")
+  test("keeps the Jev-first path when the Jev stage is also selected", () => {
+    expect(resolveSupervisorMode({ mode: "blocking", active: true, jevSelected: true })).toBe("default")
+    expect(resolveSupervisorMode({ mode: "nonblocking", active: true, jevSelected: true })).toBe("nonBlocking")
   })
 
-  test("an inactive supervisor keeps the Jev-first path whatever the switches say", () => {
-    expect(resolveSupervisorMode({ standalone: true, nonBlocking: true, active: false })).toBe("default")
+  test("selects the nonblocking supervisor when the route arms it in nonblocking mode", () => {
+    expect(resolveSupervisorMode({ mode: "nonblocking", active: true })).toBe("nonBlocking")
+  })
+
+  test("an inactive route keeps the Jev-first path whatever the mode says", () => {
+    expect(resolveSupervisorMode({ mode: "nonblocking", active: false })).toBe("default")
   })
 })
 

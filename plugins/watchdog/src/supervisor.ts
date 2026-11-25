@@ -4,9 +4,9 @@
  * adapter supplies the model call and the current time; this module only
  * decides what a raw answer means and how far the budget has been spent.
  *
- * Defaults are fixed by the approved design: 30 s, 3 model rounds, 6 evidence
- * calls. Any unknown, uncertain, malformed or over-budget result becomes
- * propagate, never allow. Abort and deny cannot be erased by a later allow.
+ * Defaults are fixed by the approved design: 30 s and 3 model rounds. Any
+ * unknown, uncertain, malformed or over-budget result becomes propagate, never
+ * allow. Abort and deny cannot be erased by a later allow.
  */
 
 export const SUPERVISOR_VERDICTS = ["allow", "deny", "abort", "propagate"] as const
@@ -24,26 +24,22 @@ export interface DecisionRecord {
   confidence: number
   reason: string
   round: number
-  evidenceCalls: number
   elapsedMs: number
 }
 
 export interface BudgetLimits {
   timeoutMs: number
   maxRounds: number
-  maxEvidenceCalls: number
 }
 
 export interface BudgetState {
   elapsedMs: number
   rounds: number
-  evidenceCalls: number
 }
 
 export const DEFAULT_BUDGET: BudgetLimits = {
   timeoutMs: 30_000,
   maxRounds: 3,
-  maxEvidenceCalls: 6,
 }
 
 /** Answers below this are uncertainty, not permission. */
@@ -135,52 +131,12 @@ export function startRound(state: BudgetState): BudgetState {
   return { ...state, rounds: state.rounds + 1 }
 }
 
-export function useEvidence(state: BudgetState): BudgetState {
-  return { ...state, evidenceCalls: state.evidenceCalls + 1 }
-}
-
 export function canRunRound(state: BudgetState, limits: BudgetLimits = DEFAULT_BUDGET): boolean {
   return state.rounds < limits.maxRounds && state.elapsedMs < limits.timeoutMs
 }
 
-export function canFetchEvidence(state: BudgetState, limits: BudgetLimits = DEFAULT_BUDGET): boolean {
-  return state.evidenceCalls < limits.maxEvidenceCalls && state.elapsedMs < limits.timeoutMs
-}
-
-/** True as soon as any of the three limits is reached: stop and escalate. */
-export function budgetExhausted(state: BudgetState, limits: BudgetLimits = DEFAULT_BUDGET): boolean {
-  return (
-    state.elapsedMs >= limits.timeoutMs ||
-    state.rounds >= limits.maxRounds ||
-    state.evidenceCalls >= limits.maxEvidenceCalls
-  )
-}
-
 export function elapsedSince(startMs: number, nowMs: number): number {
   return Math.max(0, nowMs - startMs)
-}
-
-/** Move elapsed forward from a clock pair; a backwards clock cannot undo time. */
-export function tickBudget(state: BudgetState, startMs: number, nowMs: number): BudgetState {
-  return { ...state, elapsedMs: Math.max(state.elapsedMs, elapsedSince(startMs, nowMs)) }
-}
-
-export function remainingEvidence(state: BudgetState, limits: BudgetLimits = DEFAULT_BUDGET): number {
-  return Math.max(0, limits.maxEvidenceCalls - state.evidenceCalls)
-}
-
-export function remainingTime(state: BudgetState, limits: BudgetLimits = DEFAULT_BUDGET): number {
-  return Math.max(0, limits.timeoutMs - state.elapsedMs)
-}
-
-/** One guard per evidence step: refresh the clock, then recheck the call limit. */
-export function evidenceStepAllowed(
-  state: BudgetState,
-  startMs: number,
-  nowMs: number,
-  limits: BudgetLimits = DEFAULT_BUDGET,
-): boolean {
-  return canFetchEvidence(tickBudget(state, startMs, nowMs), limits)
 }
 
 export function makeRecord(decision: SupervisorDecision, state: BudgetState): DecisionRecord {
@@ -189,7 +145,6 @@ export function makeRecord(decision: SupervisorDecision, state: BudgetState): De
     confidence: decision.confidence,
     reason: decision.reason,
     round: state.rounds,
-    evidenceCalls: state.evidenceCalls,
     elapsedMs: state.elapsedMs,
   }
 }

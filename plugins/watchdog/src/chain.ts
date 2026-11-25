@@ -46,6 +46,7 @@ import { join } from "node:path"
 import { redact } from "../../../lib/jev/jev.ts"
 import { normalizeAction, resourcesOf } from "./actions.ts"
 import { userPrompts } from "./context.ts"
+import { withTimeout } from "./deadline.ts"
 
 export type NodeVerdict = "allow" | "deny" | "abort" | "propagate" | "unavailable"
 export type ChainStage = "jev" | "parent" | "supervisor" | "human"
@@ -244,6 +245,13 @@ export interface ChainDeps {
   precheck: (item: ReviewItem) => Promise<HostCheck>
   /** The Jev decision model for one batch of items from one session. */
   jev: (batch: { sessionID: string; items: ReviewItem[]; history: ChainHistory }) => Promise<Map<string, NodeVerdict>>
+  /**
+   * One total deadline for an automated stage: its host reads, its model calls,
+   * the transport retries and every repair round. Read per stage. Absent or zero
+   * leaves the stage unbounded, which is only correct for a test seam: a real
+   * host always supplies it.
+   */
+  judgeDeadlineMs?: () => number
   /** `session.generate` over a proven-filtered projection: one prompt for the whole batch. */
   generate: (request: { sessionID: string; prompt: string; items: ReviewItem[] }) => Promise<string>
   /**
@@ -468,6 +476,16 @@ export function userHistory(raw: unknown): ChainHistory {
   return { complete: prompts.complete, bounded: prompts.bounded, entries: prompts.entries, current: prompts.current }
 }
 
+/**
+ * A projected context that can back a stage: readable and carrying at least one
+ * genuine user prompt. A complete but empty context is as unusable as an
+ * unreadable one — the reviewer would reason over nothing — so the stage fails
+ * closed instead of treating it as an empty history that looks complete.
+ */
+export function historyUsable(history: ChainHistory): boolean {
+  return history.complete && history.entries.length > 0
+}
+
 /** One block per reviewed item: the exact tool, action and arguments. */
 function itemBlocks(items: ReviewItem[]): string {
   return items
@@ -576,12 +594,19 @@ export function humanBrief(item: ReviewItem, history: ChainHistory): { text: str
 
 const VERDICTS: NodeVerdict[] = ["allow", "deny", "abort", "propagate"]
 
+/** One accepted reply row: the verdict and the reason it gave, trimmed. */
+export interface ReplyRow {
+  verdict: NodeVerdict
+  reason: string
+}
+
 /**
  * Parse a Supervisor reply: exactly one complete JSON object, nothing around
  * it. Fenced, narrated or partially wrapped output is rejected whole, because
- * an object salvaged from malformed text is not a decision.
+ * an object salvaged from malformed text is not a decision. Each row's reason
+ * is kept so a staged judge can tell the session and its parent why it stopped.
  */
-export function parseSupervisorReply(text: string, expected: string[]): Map<string, NodeVerdict> | null {
+export function parseSupervisorReplyRows(text: string, expected: string[]): Map<string, ReplyRow> | null {
   const body = String(text ?? "").trim()
   if (!body.startsWith("{") || !body.endsWith("}")) return null
   let parsed: unknown
@@ -594,17 +619,24 @@ export function parseSupervisorReply(text: string, expected: string[]): Map<stri
   const results = (parsed as { results?: unknown }).results
   if (!Array.isArray(results)) return null
   const allowed = new Set(expected)
-  const out = new Map<string, NodeVerdict>()
+  const out = new Map<string, ReplyRow>()
   for (const row of results) {
     if (!row || typeof row !== "object" || Array.isArray(row)) return null
     const id = String((row as { id?: unknown }).id ?? "")
     const verdict = String((row as { verdict?: unknown }).verdict ?? "")
     if (!allowed.has(id) || out.has(id)) return null
     if (!VERDICTS.includes(verdict as NodeVerdict)) return null
-    out.set(id, verdict as NodeVerdict)
+    out.set(id, { verdict: verdict as NodeVerdict, reason: String((row as { reason?: unknown }).reason ?? "").trim() })
   }
   if (out.size !== allowed.size) return null
   return out
+}
+
+/** The same reply, verdicts only. */
+export function parseSupervisorReply(text: string, expected: string[]): Map<string, NodeVerdict> | null {
+  const rows = parseSupervisorReplyRows(text, expected)
+  if (!rows) return null
+  return new Map([...rows].map(([id, row]) => [id, row.verdict]))
 }
 
 /**
@@ -1027,6 +1059,32 @@ export function attachChain(deps: ChainDeps): ChainHandle {
     return { join, flush, cancelAll, cancelScope }
   }
 
+  /** The stage ceiling in ms. Zero means no bound, which only a test seam uses. */
+  const stageBudget = (): number => Math.max(0, Math.round(deps.judgeDeadlineMs?.() ?? 0))
+
+  /**
+   * The stage's own deadline, in epoch ms, taken once at stage entry. One stage
+   * spends one budget: every read and every model call inside it gets only the
+   * time that is left, so the configured ceiling is what the stage costs.
+   * Zero means no bound.
+   */
+  const stageDeadline = (): number => {
+    const budget = stageBudget()
+    return budget > 0 ? Date.now() + budget : 0
+  }
+
+  /** What one step may still spend inside its stage. */
+  const remaining = (deadlineAt: number): number => Math.max(1, deadlineAt - Date.now())
+
+  /**
+   * One host read bounded by what is left of the stage. A read that never
+   * answers throws, so each call site's existing unreadable path fails closed:
+   * unavailable review, a denied check, or the human prompt — never a substitute
+   * stage and never an allow.
+   */
+  const readWithin = <T>(read: () => Promise<T>, deadlineAt: number): Promise<T> =>
+    deadlineAt > 0 ? withTimeout(read(), remaining(deadlineAt)) : read()
+
   /**
    * One stage ask through the result protocol: a transport throw is retried up
    * to `transport.attempts` with linear backoff, and a reply that fails
@@ -1034,24 +1092,37 @@ export function attachChain(deps: ChainDeps): ChainHandle {
    * budget remains. The stage result is a complete exact answer map or nothing:
    * exhaustion is unavailable review, never a partial or defaulting allow. The
    * rejected reply's text never re-enters a prompt.
+   *
+   * One total deadline bounds the whole stage, not one call: the attempts, their
+   * backoff and every repair round run inside it, and no new attempt starts once
+   * it has passed. A host generation is not cancellable, so an abandoned call is
+   * left to settle and its late answer is discarded.
    */
   const askStage = async (
     items: ReviewItem[],
     prompt: { text: string; fits: boolean },
     send: (prompt: string) => Promise<string>,
+    deadlineAt: number = stageDeadline(),
   ): Promise<Map<string, NodeVerdict> | null> => {
     if (!prompt.fits) return null
     const expected = items.map((item) => item.id)
     const { repair, transport } = limits()
+    const expired = (): boolean => deadlineAt > 0 && Date.now() >= deadlineAt
+    const bounded = (text: string): Promise<string> =>
+      deadlineAt > 0 ? withTimeout(send(text), remaining(deadlineAt)) : send(text)
     let text = prompt.text
     for (let round = 0; ; round++) {
       let reply: string | null = null
       for (let attempt = 0; attempt < transport.attempts; attempt++) {
+        if (expired()) return null
         if (attempt > 0 && transport.backoffMs > 0) {
-          await new Promise<void>((resolve) => schedule(transport.backoffMs * attempt, resolve))
+          const backoff = transport.backoffMs * attempt
+          const wait = deadlineAt > 0 ? Math.min(backoff, Math.max(0, deadlineAt - Date.now())) : backoff
+          if (wait > 0) await new Promise<void>((resolve) => schedule(wait, resolve))
+          if (expired()) return null
         }
         try {
-          reply = await send(text)
+          reply = await bounded(text)
           break
         } catch {
           reply = null
@@ -1080,21 +1151,25 @@ export function attachChain(deps: ChainDeps): ChainHandle {
     () => limits().supervisorBatch,
     async (sessionID, items, history) => {
       const prompt = parentPrompt(items, history)
+      // One deadline for the whole Parent stage: the lineage read, the inherited
+      // context and the generation share the configured budget.
+      const deadlineAt = stageDeadline()
       let parentID = ""
       try {
-        parentID = (await deps.linkage(sessionID)).parentID ?? ""
+        parentID = (await readWithin(() => deps.linkage(sessionID), deadlineAt)).parentID ?? ""
       } catch {
         return new Map()
       }
       if (!parentID) return new Map()
-      // The Parent must have a projected context to inherit. An unreadable one
-      // is unavailable review, never an empty history that looks complete.
+      // The Parent must have a projected context to inherit. An unreadable or
+      // empty one is unavailable review, never an empty history that looks
+      // complete.
       try {
-        if (!userHistory(await deps.history(parentID)).complete) return new Map()
+        if (!historyUsable(userHistory(await readWithin(() => deps.history(parentID), deadlineAt)))) return new Map()
       } catch {
         return new Map()
       }
-      return (await askStage(items, prompt, (text) => deps.parentGenerate({ parentID, prompt: text, items }))) ?? new Map()
+      return (await askStage(items, prompt, (text) => deps.parentGenerate({ parentID, prompt: text, items }), deadlineAt)) ?? new Map()
     },
   )
 
@@ -1325,7 +1400,12 @@ export function attachChain(deps: ChainDeps): ChainHandle {
       // every stage including a pending human approval, released by the decision.
       if (!(await admitSlot(item, key, deps.audit))) return finish("unresolved", "the review runtime was replaced")
 
-      const pre = await check(() => deps.precheck(item), "the host checks could not run")
+      // The host's own rules, asks and bans. A check that never answers is a
+      // denial, never an open door: the call does not run and the slot is released.
+      const pre = await check(
+        () => readWithin(() => deps.precheck(item), stageDeadline()),
+        "the host checks could not run",
+      )
       if (!pre.ok) return finish("deny", pre.reason ?? "the host denied this call")
 
       const nodes = deps.nodes()
@@ -1343,7 +1423,7 @@ export function attachChain(deps: ChainDeps): ChainHandle {
       // stages need, so it is read once for every path.
       let history: ChainHistory = { complete: false, bounded: false, entries: [], current: null }
       try {
-        history = userHistory(await deps.history(item.sessionID))
+        history = userHistory(await readWithin(() => deps.history(item.sessionID), stageDeadline()))
       } catch {
         history = { complete: false, bounded: false, entries: [], current: null }
       }
@@ -1373,7 +1453,13 @@ export function attachChain(deps: ChainDeps): ChainHandle {
           if (!alive()) return finish("unresolved", "the review runtime was replaced")
           if (cancelledAtSource()) return finish("unresolved", "the session was aborted during review")
           const epoch = holdEpoch
-          const result = await check(() => deps.recheck(item), "the execution checks could not run")
+          // The release boundary's check is the last gate before the call runs,
+          // so an unanswered one denies. Each attempt after an invalidating hold
+          // gets its own budget; the result never outlives the runtime that asked.
+          const result = await check(
+            () => readWithin(() => deps.recheck(item), stageDeadline()),
+            "the execution checks could not run",
+          )
           if (!alive()) return finish("unresolved", "the review runtime was replaced")
           // An abort that landed during the awaited check outranks its result.
           if (cancelledAtSource()) return finish("unresolved", "the session was aborted during review")
@@ -1450,7 +1536,7 @@ export function attachChain(deps: ChainDeps): ChainHandle {
             let parentID: string | null = null
             let linked = true
             try {
-              parentID = (await deps.linkage(item.sessionID)).parentID
+              parentID = (await readWithin(() => deps.linkage(item.sessionID), stageDeadline())).parentID
             } catch {
               linked = false
             }
@@ -1554,7 +1640,7 @@ export function attachChain(deps: ChainDeps): ChainHandle {
       if (!deps.nodes().human) return refuse("the host asked for a human and the human stage is disabled")
       let history: ChainHistory = { complete: false, bounded: false, entries: [], current: null }
       try {
-        history = userHistory(await deps.history(item.sessionID))
+        history = userHistory(await readWithin(() => deps.history(item.sessionID), stageDeadline()))
       } catch {
         history = { complete: false, bounded: false, entries: [], current: null }
       }

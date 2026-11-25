@@ -56,17 +56,15 @@ land in a transcript; `/jev-status` reports the path for hosts with no TUI.
   call only, because the plugin passes no `save` array. An unanswered hold
   denies after 60 seconds when it is the session's only pending prompt. State
   under `~/.local/state/opencode/jev/nospawn/`; see [jev.md](jev.md).
-- **`hook_supervisor`** (off by default): resolves a Jev `propagate`, `deny`, or
-  `abort` through a separate supervisor model before the human prompt. It stays
-  off until its own model and endpoint are configured, and adds no second
-  permission hook: the native hold stays open while a bounded investigation
-  runs in the background. The four verdicts are `allow`, `deny`, `abort` and
-  `propagate`. An `allow` releases the call; a `deny` hands it back to the user;
-  an `abort` stops the session. Failure and budget exhaustion become `propagate`.
-  There is no silent allow. Evidence is read-only project files, search and constrained Git inside
-  the configured root, bounded by 30 seconds, three model rounds and six
-  evidence calls. This is a workflow guardrail, not a security sandbox; see
-  [jev.md](jev.md#the-hooks).
+- **`hook_supervisor`** (off by default): the separate supervisor model's
+  endpoint, model, protocol and key. A distinct model is required before the
+  Supervisor judge can decide, and an endpoint is needed too unless `protocol`
+  is `opencode`. Judge enablement and timing moved to the Watchdog page as the
+  three judge flags and `judgeMode`; see [jev.md](jev.md#judge-mode-and-judge-flags).
+  In nonblocking review the batched judge runs the same stages as the chain:
+  Jev, then Parent or Supervisor, then Human. No stage reads project evidence.
+  The judge sees the recorded call after it ran. This is a workflow guardrail,
+  not a security sandbox; see [jev.md](jev.md#the-hooks).
 - **Sidebar section**: the plugin adds a `Jev` section to the TUI sidebar with
   the recent hook calls, one terse line each. `sidebar`, `sidebarCount` and
   `sidebarSubject` in `/jev-settings` control it.
@@ -79,7 +77,8 @@ land in a transcript; `/jev-status` reports the path for hosts with no TUI.
 - **`/jev-settings`**: endpoint, model, key, per-feature config rows, the
   `yoloAsk` branch, the `undecided` answer, and the approval lifetime. Each feature carries its
   own numbers; there are no global thresholds. The `hook_supervisor` rows hold
-  its separate model, endpoint, protocol, key, evidence root and budget.
+  its separate model, endpoint, protocol, key and timeouts. Judge timing and
+  stage selection live on the Watchdog page.
 - **`/jev-approve [prefix]`**: pick a blocked call and let the next matching
   one through once. The grant is spent by the server, so the approved call
   costs no model call and no tokens. The picker is not filtered by the

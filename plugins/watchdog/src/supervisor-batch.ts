@@ -2,13 +2,20 @@ import type { SupervisorCall } from "./supervisor-call.ts"
 
 export type { SupervisorCall }
 
-export type SupervisorMode = "default" | "standalone" | "nonBlocking"
+export type SupervisorMode = "default" | "blocking" | "nonBlocking"
 
-/** `active` is the supervisor feature switch plus a configured model. */
-export function resolveSupervisorMode(config: { standalone: boolean; nonBlocking: boolean; active: boolean }): SupervisorMode {
+/**
+ * `active` is the resolved judge route arming the supervisor engine.
+ *
+ * In blocking the supervisor is the whole judge only when the Jev scorer is not
+ * also selected. With both, Jev runs first and hands a non-allow verdict to the
+ * supervisor, so the mode stays on the Jev-first path and the host is still
+ * attached for the hand-off.
+ */
+export function resolveSupervisorMode(config: { mode: "blocking" | "nonblocking"; active: boolean; jevSelected?: boolean }): SupervisorMode {
   if (!config.active) return "default"
-  if (config.nonBlocking) return "nonBlocking"
-  return config.standalone ? "standalone" : "default"
+  if (config.mode === "nonblocking") return "nonBlocking"
+  return config.jevSelected ? "default" : "blocking"
 }
 
 export interface SupervisorBatch {

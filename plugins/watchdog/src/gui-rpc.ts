@@ -69,7 +69,6 @@ const LOG_FIELDS = [
   "skipped",
   "tool",
   "elapsedMs",
-  "evidenceCalls",
   "inputTokens",
   "reason",
   // Detail the log row can expand to. `subject` is already redacted at write
@@ -111,8 +110,6 @@ export function statusSnapshot() {
       protocol: String(supervisor.protocol ?? "systemone"),
       endpoint: maskUrl(String(supervisor.endpoint ?? "")),
       timeoutMs: Number(supervisor.timeoutMs ?? 30000),
-      maxRounds: Number(supervisor.maxRounds ?? 3),
-      maxEvidence: Number(supervisor.maxEvidence ?? 6),
       askWaitMs: Number(supervisor.askWaitMs ?? 5000),
     },
     key: { present: key.present, from: key.from },

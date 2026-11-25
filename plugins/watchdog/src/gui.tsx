@@ -909,18 +909,6 @@ function WatchdogView(props: { ctx: any; server: any; sessionID: string }) {
   const overridden = (field: string) => (settings()?.envOverrides ?? []).includes(field)
 
   const put = (key: string, value: boolean | string | number) => void controller.setSetting(key, value)
-  const ALL_NODES = ["jev", "parent", "supervisor", "human"] as const
-  const persistedNodes = () => {
-    const csv = settings()?.persisted.nodes.trim()
-    if (!csv) return [...ALL_NODES]
-    const stored = csv.split(",").map((entry) => entry.trim().toLowerCase()).filter(Boolean)
-    return stored.length > 0 ? stored : [...ALL_NODES]
-  }
-  const toggleNode = (node: string) => {
-    const current = persistedNodes()
-    const next = current.includes(node) ? current.filter((entry) => entry !== node) : [...current, node]
-    put("nodes", next.join(","))
-  }
   const chainText = () => {
     const chain = status()?.chain
     if (!chain) return "Capability unknown"
@@ -1043,7 +1031,7 @@ function WatchdogView(props: { ctx: any; server: any; sessionID: string }) {
                 <div data-component="settings-list">
                   <BoolField
                     title="Review chain"
-                    description={`Reviews every call through the configured nodes and holds it until one decides. Off means nothing is reviewed. ${chainGate()}${overridden("chain") ? " Environment override active." : ""}`}
+                    description={`Reviews every call through the enabled judge stages. Off means nothing is reviewed. ${chainGate()}${overridden("chain") ? " Environment override active." : ""}`}
                     checked={cfg.persisted.chain}
                     disabled={off()}
                     onToggle={() => put("chain", !cfg.persisted.chain)}
@@ -1071,17 +1059,16 @@ function WatchdogView(props: { ctx: any; server: any; sessionID: string }) {
                     disabled={off()}
                     onSelect={(v) => put("judgeFailureVerdict", v)}
                   />
-                  <BoolField title="Jev review node" description={`Model review of producing-session calls.${overridden("nodes") ? " Environment override active." : ""}`} checked={cfg.effective.nodes.jev} disabled={off()} onToggle={() => toggleNode("jev")} />
-                  <BoolField title="Parent review node" description={`Review of subagent sessions.${overridden("nodes") ? " Environment override active." : ""}`} checked={cfg.effective.nodes.parent} disabled={off()} onToggle={() => toggleNode("parent")} />
-                  <BoolField title="Supervisor review node" description={`Independent reviewer for high-risk calls.${overridden("nodes") ? " Environment override active." : ""}`} checked={cfg.effective.nodes.supervisor} disabled={off()} onToggle={() => toggleNode("supervisor")} />
-                  <BoolField title="Human review node" description={`Asks you directly when configured nodes refuse.${overridden("nodes") ? " Environment override active." : ""}`} checked={cfg.effective.nodes.human} disabled={off()} onToggle={() => toggleNode("human")} />
+                  <BoolField title="Jev judge" description={`Reviews producing-session calls before the supervisor.${overridden("judgeJev") ? " Environment override active." : ""}`} checked={cfg.effective.judgeJev} disabled={off()} onToggle={() => put("judgeJev", !cfg.effective.judgeJev)} />
+                  <BoolField title="Parent judge" description={`Reviews a subagent's calls with its parent's inherited context.${overridden("judgeParent") ? " Environment override active." : ""}`} checked={cfg.effective.judgeParent} disabled={off()} onToggle={() => put("judgeParent", !cfg.effective.judgeParent)} />
+                  <BoolField title="Supervisor judge" description={`Independent reviewer for the recorded calls.${overridden("judgeSupervisor") ? " Environment override active." : ""}`} checked={cfg.effective.judgeSupervisor} disabled={off()} onToggle={() => put("judgeSupervisor", !cfg.effective.judgeSupervisor)} />
                   <SelectField
-                    title="Chain timing"
-                    description={`Blocking holds each call until its review returns; nonblocking batches without holds.${overridden("timing") ? " Environment override active." : ""}`}
-                    value={cfg.effective.timing}
+                    title="Judge mode"
+                    description={`Blocking holds each call until its review returns; nonblocking lets each call run and judges it afterwards.${overridden("judgeMode") ? " Environment override active." : ""}`}
+                    value={cfg.effective.judgeMode}
                     options={[["blocking", "Blocking"], ["nonblocking", "Nonblocking"]]}
                     disabled={off()}
-                    onSelect={(v) => put("timing", v)}
+                    onSelect={(v) => put("judgeMode", v)}
                   />
                   <TextField ui={ui} title="Admission cap" description={`Most in-flight reviews one producing session may hold.${overridden("sessionCap") ? " Environment override active." : ""}`} value={cfg.effective.sessionCap} kind="number" disabled={off()} onSave={(v) => put("sessionCap", Number(v))} />
                   <TextField ui={ui} title="Jev batch max" description={`Most Jev items collected into one review.${overridden("jevBatchMax") ? " Environment override active." : ""}`} value={cfg.effective.jevBatchMax} kind="number" disabled={off()} onSave={(v) => put("jevBatchMax", Number(v))} />

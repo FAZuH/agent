@@ -365,6 +365,8 @@ interface Host {
   formFeeds(): Subscription[]
   calls: {
     generate: any[]
+    /** Every `experimental.generate.text` payload: the opencode Jev transport. */
+    jev: any[]
     context: string[]
     checks: any[]
     projected: any[]
@@ -388,6 +390,14 @@ interface Host {
 interface HostOptions {
   generate?: (request: any) => any
   effect?: (index: number) => string | Promise<string>
+  /** The Jev transport's own answer, when a case pins it instead of the default allow. */
+  jevGenerate?: (payload: any) => Promise<any>
+  /** Model a host whose projected-context read never answers. */
+  contextHang?: boolean
+  /** Model a host whose session (lineage) read never answers. */
+  getHang?: boolean
+  /** Model a host whose permission-rule query never answers. */
+  checkHang?: boolean
   /** Model a host that does not run the generate hook for one call. */
   skipFilter?: (index: number) => boolean
   /** Hold one call before its generate hook fires. */
@@ -440,7 +450,7 @@ function fakeHost(options: HostOptions = {}): Host {
   let aborted = 0
   const generateHooks: Array<(event: any) => any> = []
   const subscriptions: Subscription[] = []
-  const calls: Host["calls"] = { generate: [], context: [], checks: [], projected: [], synthetic: 0, syntheticNotes: [], interrupts: [], prompts: [], replies: [], rpc: [] }
+  const calls: Host["calls"] = { generate: [], jev: [], context: [], checks: [], projected: [], synthetic: 0, syntheticNotes: [], interrupts: [], prompts: [], replies: [], rpc: [] }
   const context = options.context ?? MESSAGES
   const options_rejectFeed = options.rejectFeed === true
   // The subagent tool as the host holds it. `wrapSubagent` installs the
@@ -489,6 +499,7 @@ function fakeHost(options: HostOptions = {}): Host {
         return options.permissionList?.() ?? []
       },
       check: async (request: any) => {
+        if (options.checkHang) return await new Promise(() => {})
         const index = calls.checks.length
         calls.checks.push(request)
         return { effect: options.effect ? await options.effect(index) : "allow" }
@@ -533,6 +544,7 @@ function fakeHost(options: HostOptions = {}): Host {
       },
       context: async ({ sessionID }: any) => {
         calls.context.push(sessionID)
+        if (options.contextHang) return await new Promise(() => {})
         return context
       },
       generate: async (request: any) => {
@@ -559,6 +571,7 @@ function fakeHost(options: HostOptions = {}): Host {
         return { data: { text: options.generate ? await options.generate(request) : "" } }
       },
       get: async (request: any) => {
+        if (options.getHang) return await new Promise(() => {})
         const sessionID = String(request?.sessionID ?? "")
         const parentID = options.parentOf?.(sessionID) ?? null
         return { id: sessionID, ...(parentID ? { parentID } : {}) }
@@ -589,6 +602,19 @@ function fakeHost(options: HostOptions = {}): Host {
       synthetic: async (request: any) => {
         calls.synthetic += 1
         calls.syntheticNotes.push({ sessionID: String(request?.sessionID ?? ""), text: String(request?.text ?? ""), delivery: request?.delivery })
+      },
+    },
+    experimental: {
+      generate: {
+        // The opencode Jev transport: the stage calls the host's own generate,
+        // so an operator model reaches the ask with no endpoint at all.
+        text: async (payload: any) => {
+          calls.jev.push(payload)
+          const prompt = String(payload?.prompt ?? "")
+          if (options.jevGenerate && /^- (?!supervisor: )\S+: /m.test(prompt)) return await options.jevGenerate(payload)
+          const ids = [...prompt.matchAll(/^- (\S+): /gm)].map((match) => match[1])
+          return { text: JSON.stringify({ answers: Object.fromEntries(ids.map((id) => [id, CHOICE("allow")])) }) }
+        },
       },
     },
     command: {
@@ -672,6 +698,10 @@ const itemIDOf = (text: string): string => idsIn(text)[0] ?? ""
 
 /** One allow row per item the prompt carries: a batch gets an answer for each. */
 const allowReply = (prompt: string) => JSON.stringify({ results: idsIn(prompt).map((id) => ({ id, verdict: "allow", reason: "routine for the task" })) })
+
+/** The same allow as the opencode transport's answer map, keyed by item id. */
+const jevAllowReply = (prompt: string): string =>
+  JSON.stringify({ answers: Object.fromEntries(idsIn(prompt).map((id) => [id, CHOICE("allow")])) })
 
 const chainRows = (itemID: string) => since().filter((row) => row.hook === "hook_watchdog_chain" && row.itemID === itemID)
 
@@ -1887,7 +1917,7 @@ describe("admission pacing", () => {
     }
   })
 
-  test("selecting nonblocking is reported, and the call is still held for authorization", async () => {
+  test("selecting nonblocking keeps the held chain out: the batch engine owns that mode", async () => {
     arm()
     process.env.WATCHDOG_CHAIN_TIMING = "nonblocking"
     nodes("human")
@@ -1895,14 +1925,13 @@ describe("admission pacing", () => {
     await plugin.setup(host.ctx)
     const wrapper = gate(host.hooks)
 
-    const held = settle(wrapper(call("ses_w74", "c74a", "ls a")))
-    await cardsOpen(1)
-    const row = since().find((row) => row.event === "chain_admission" && row.timing === "nonblocking")
-    expect(String(row?.reason)).toContain("stays gated")
+    // Nonblocking is judged after the call ran by the batched engine. The chain
+    // holds calls, so it must not take this one, not even to open a card.
+    expect(await settle(wrapper(call("ses_w74", "c74a", "ls a")))).toBe("allowed")
+    expect(posted).toHaveLength(0)
     expect(host.calls.generate).toHaveLength(0)
-
-    await host.push({ type: "form.replied", data: { id: posted[0].card.id, answer: { decision: "allow" } } })
-    expect(await held).toBe("allowed")
+    const judged = since().filter((row) => row.hook === "hook_watchdog_chain" && (row.event === "chain_admission" || row.event === "chain_stage" || row.event === "chain_decision"))
+    expect(judged).toHaveLength(0)
   })
 
   test("a Jev batch the model answered only partly still decides the item it answered", async () => {
@@ -1949,6 +1978,333 @@ describe("admission pacing", () => {
     expect(logged).not.toContain("ls a")
     expect(logged).not.toContain("ls b")
     expect(logged).not.toContain("probabilities")
+  })
+
+  test("the Jev stage runs on the host's own generate, so an opencode Jev model can review", async () => {
+    arm()
+    nodes("jev")
+    const base = state.loadState()
+    // The operator's Jev transport: the host's own generate, no endpoint.
+    state.saveState({ ...base, endpoint: "", model: "opencode-go/deepseek-v4.1-flash", protocol: "opencode" })
+    try {
+      const host = fakeHost()
+      await plugin.setup(host.ctx)
+      expect(await settle(gate(host.hooks)(call("ses_wjev", "cjevo", "ls")))).toBe("allowed")
+      // The ask reached the host with the parsed operator model and the task.
+      expect(host.calls.jev).toHaveLength(1)
+      expect(host.calls.jev[0].model).toEqual({ providerID: "opencode-go", id: "deepseek-v4.1-flash" })
+      expect(String(host.calls.jev[0].prompt)).toContain("clean up the build directory")
+      const stage = since().find((row) => row.event === "chain_stage")
+      expect(stage?.stage).toBe("jev")
+      expect(stage?.verdict).toBe("allow")
+    } finally {
+      state.saveState({ ...state.loadState(), endpoint: base.endpoint, model: base.model, protocol: base.protocol })
+    }
+  })
+
+  /** The chain's Jev node on the opencode transport, with its own timeout. */
+  const armOpencodeJev = (jevTimeout: number, judgeTimeoutMs?: number) => {
+    const base = state.loadState()
+    state.saveState({ ...base, endpoint: "", model: "opencode-go/deepseek-v4.1-flash", protocol: "opencode" })
+    state.setFeatureConfig("hook_tool_risk", "timeout", jevTimeout)
+    if (judgeTimeoutMs !== undefined) state.setFeatureConfig("hook_supervisor", "timeoutMs", judgeTimeoutMs)
+    return base
+  }
+
+  test("a Jev stage that never answers times out and the next stage still reviews", async () => {
+    arm()
+    nodes("jev,supervisor")
+    const base = armOpencodeJev(60)
+    try {
+      const host = fakeHost({ generate: (request) => allowReply(request.prompt), jevGenerate: () => new Promise(() => {}) })
+      await plugin.setup(host.ctx)
+      // The held call settles through the Supervisor instead of waiting on a
+      // host generation that will never answer.
+      expect(await settle(gate(host.hooks)(call("ses_wjev_hang", "cjevh", "ls")))).toBe("allowed")
+      expect(host.calls.generate).toHaveLength(1)
+      const stages = since().filter((row) => row.event === "chain_stage")
+      expect(stages.filter((row) => row.stage === "jev").map((row) => row.verdict)).toEqual(["propagate"])
+      expect(stages.filter((row) => row.stage === "supervisor").map((row) => row.verdict)).toEqual(["allow"])
+      const decision = since().find((row) => row.event === "chain_decision")
+      expect(decision?.verdict).toBe("allow")
+      expect(String(decision?.reason)).toContain("supervisor")
+    } finally {
+      state.saveState({ ...state.loadState(), endpoint: base.endpoint, model: base.model, protocol: base.protocol, config: base.config })
+    }
+  })
+
+  test("a Jev answer that lands after its timeout cannot allow the call", async () => {
+    arm()
+    nodes("jev,supervisor")
+    const base = armOpencodeJev(60)
+    try {
+      const host = fakeHost({
+        generate: (request) => allowReply(request.prompt),
+        jevGenerate: async (payload) => {
+          await new Promise((resolve) => setTimeout(resolve, 150))
+          return { text: jevAllowReply(String(payload?.prompt ?? "")) }
+        },
+      })
+      await plugin.setup(host.ctx)
+      expect(await settle(gate(host.hooks)(call("ses_wjev_late", "cjevlt", "ls")))).toBe("allowed")
+      // The Jev row is the propagation its timeout produced; the allow is the
+      // Supervisor's, never the late host answer's.
+      const jevRows = () => since().filter((row) => row.event === "chain_stage" && row.stage === "jev")
+      expect(jevRows().map((row) => row.verdict)).toEqual(["propagate"])
+      const decision = since().find((row) => row.event === "chain_decision")
+      expect(decision?.verdict).toBe("allow")
+      expect(String(decision?.reason)).toContain("supervisor")
+      // Let the abandoned answer land: it adds no stage row and no second decision.
+      await ticks(20)
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      expect(jevRows()).toHaveLength(1)
+      expect(jevRows()[0].verdict).toBe("propagate")
+      expect(since().filter((row) => row.event === "chain_decision")).toHaveLength(1)
+    } finally {
+      state.saveState({ ...state.loadState(), endpoint: base.endpoint, model: base.model, protocol: base.protocol, config: base.config })
+    }
+  })
+
+  test("the chain's Jev stage is bounded even with the legacy hook timeout at 0", async () => {
+    arm()
+    nodes("jev,supervisor")
+    // The legacy hook keeps its own meaning: 0 is unbounded for it. The judge
+    // deadline is what must end a selected stage.
+    const base = armOpencodeJev(0, 60)
+    try {
+      const host = fakeHost({ generate: (request) => allowReply(request.prompt), jevGenerate: () => new Promise(() => {}) })
+      await plugin.setup(host.ctx)
+      expect(await settle(gate(host.hooks)(call("ses_wjev_zero", "cjevz", "ls")))).toBe("allowed")
+      // The rejected stage is unavailable review, the chain's own fail-closed category.
+      expect(since().filter((row) => row.event === "chain_stage" && row.stage === "jev").map((row) => row.verdict)).toEqual(["unavailable"])
+      expect(String(since().find((row) => row.event === "chain_decision")?.reason)).toContain("supervisor")
+    } finally {
+      state.saveState({ ...state.loadState(), endpoint: base.endpoint, model: base.model, protocol: base.protocol, config: base.config })
+    }
+  })
+
+  test("one total deadline covers the Jev batch and every retry, not one per item", async () => {
+    arm()
+    nodes("jev,supervisor")
+    process.env.WATCHDOG_CHAIN_JEV_BATCH_MAX = "3"
+    process.env.WATCHDOG_CHAIN_JEV_BATCH_MS = "200"
+    // A long per-ask timeout: a stage that cut per call would spend 300ms on the
+    // batch plus 300ms on every retry. The judge deadline ends it once, at 80ms.
+    const base = armOpencodeJev(300, 80)
+    try {
+      const host = fakeHost({ generate: (request) => allowReply(request.prompt), jevGenerate: () => new Promise(() => {}) })
+      await plugin.setup(host.ctx)
+      const wrapper = gate(host.hooks)
+      const started = Date.now()
+      const settled = await Promise.all([
+        settle(wrapper(call("ses_wjev_multi", "cjev1", "ls a"))),
+        settle(wrapper(call("ses_wjev_multi", "cjev2", "ls b"))),
+        settle(wrapper(call("ses_wjev_multi", "cjev3", "ls c"))),
+      ])
+      expect(settled).toEqual(["allowed", "allowed", "allowed"])
+      expect(Date.now() - started).toBeLessThan(1000)
+      // One ask for the whole batch: no per-item retry ever started.
+      expect(host.calls.jev).toHaveLength(1)
+      const stages = since().filter((row) => row.event === "chain_stage")
+      expect(stages.filter((row) => row.stage === "jev").map((row) => row.verdict)).toEqual(["unavailable", "unavailable", "unavailable"])
+      expect(stages.filter((row) => row.stage === "supervisor").map((row) => row.verdict)).toEqual(["allow", "allow", "allow"])
+      // The abandoned stage's late answers add no row and no second decision.
+      const before = since().filter((row) => row.event === "chain_stage" || row.event === "chain_decision").length
+      await new Promise((resolve) => setTimeout(resolve, 450))
+      expect(since().filter((row) => row.event === "chain_stage" || row.event === "chain_decision")).toHaveLength(before)
+      // No retry started after the deadline: the stage's one host call stands.
+      expect(host.calls.jev).toHaveLength(1)
+    } finally {
+      state.saveState({ ...state.loadState(), endpoint: base.endpoint, model: base.model, protocol: base.protocol, config: base.config })
+    }
+  })
+
+  /** The judge deadline for an automated stage, with no Jev transport change. */
+  const armJudge = (judgeTimeoutMs: number) => {
+    const base = state.loadState()
+    state.setFeatureConfig("hook_supervisor", "timeoutMs", judgeTimeoutMs)
+    return base
+  }
+
+  test("a Supervisor stage that never answers is bounded by the judge deadline", async () => {
+    arm()
+    nodes("supervisor")
+    const base = armJudge(60)
+    try {
+      const host = fakeHost({ generate: () => new Promise(() => {}) })
+      await plugin.setup(host.ctx)
+      const started = Date.now()
+      expect(await settle(gate(host.hooks)(call("ses_wjudge_hang", "cjudgeh", "ls")))).toMatch(/did not run/)
+      expect(Date.now() - started).toBeLessThan(1000)
+      // The stage spent its one deadline: unavailable review, never an allow.
+      const stages = () => since().filter((row) => row.event === "chain_stage" && row.stage === "supervisor")
+      expect(stages().map((row) => row.verdict)).toEqual(["unavailable"])
+      expect(since().find((row) => row.event === "chain_decision")?.verdict).not.toBe("allow")
+      // The abandoned generation lands with nothing to add.
+      const before = since().filter((row) => row.event === "chain_stage" || row.event === "chain_decision").length
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      expect(since().filter((row) => row.event === "chain_stage" || row.event === "chain_decision")).toHaveLength(before)
+    } finally {
+      state.saveState({ ...state.loadState(), config: base.config })
+    }
+  })
+
+  test("a Supervisor answer that lands after the deadline cannot allow the call", async () => {
+    arm()
+    nodes("supervisor")
+    const base = armJudge(60)
+    try {
+      const host = fakeHost({
+        generate: async (request) => {
+          await new Promise((resolve) => setTimeout(resolve, 150))
+          return allowReply(request.prompt)
+        },
+      })
+      await plugin.setup(host.ctx)
+      expect(await settle(gate(host.hooks)(call("ses_wjudge_late", "cjudgel", "ls")))).toMatch(/did not run/)
+      const stages = () => since().filter((row) => row.event === "chain_stage" && row.stage === "supervisor")
+      expect(stages().map((row) => row.verdict)).toEqual(["unavailable"])
+      // Let the late allow land: it re-opens nothing and settles nothing twice.
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      expect(stages()).toHaveLength(1)
+      expect(stages()[0].verdict).toBe("unavailable")
+      expect(since().filter((row) => row.event === "chain_decision")).toHaveLength(1)
+      expect(since().find((row) => row.event === "chain_decision")?.verdict).not.toBe("allow")
+    } finally {
+      state.saveState({ ...state.loadState(), config: base.config })
+    }
+  })
+
+  test("transport retries and the repair round still run inside the one deadline", async () => {
+    arm()
+    nodes("supervisor")
+    const base = armJudge(3000)
+    try {
+      let asks = 0
+      const host = fakeHost({
+        generate: async (request) => {
+          asks += 1
+          // One dropped transport spends the retry; one incomplete reply spends
+          // the repair round. Both must still happen inside the deadline.
+          if (asks === 1) throw new Error("the transport dropped")
+          if (asks === 2) return JSON.stringify({ results: [] })
+          return allowReply(request.prompt)
+        },
+      })
+      await plugin.setup(host.ctx)
+      expect(await settle(gate(host.hooks)(call("ses_wjudge_retry", "cjudger", "ls")))).toBe("allowed")
+      expect(asks).toBe(3)
+      const stages = () => since().filter((row) => row.event === "chain_stage" && row.stage === "supervisor")
+      expect(stages().map((row) => row.verdict)).toEqual(["allow"])
+    } finally {
+      state.saveState({ ...state.loadState(), config: base.config })
+    }
+  })
+
+  test("a host context read that never answers refuses the call instead of parking it", async () => {
+    arm()
+    nodes("supervisor")
+    const base = armJudge(60)
+    try {
+      const host = fakeHost({ contextHang: true })
+      await plugin.setup(host.ctx)
+      const started = Date.now()
+      expect(await settle(gate(host.hooks)(call("ses_wctx_hang", "cctxh", "ls")))).toMatch(/did not run/)
+      expect(Date.now() - started).toBeLessThan(1000)
+      // The arguments were not seen, so no stage reviewed the call at all.
+      expect(host.calls.generate).toHaveLength(0)
+      expect(since().some((row) => row.event === "chain_decision")).toBe(true)
+    } finally {
+      state.saveState({ ...state.loadState(), config: base.config })
+    }
+  })
+
+  test("a host permission check that never answers denies the call", async () => {
+    arm()
+    nodes("supervisor")
+    const base = armJudge(60)
+    try {
+      const host = fakeHost({ checkHang: true, generate: (request) => allowReply(request.prompt) })
+      await plugin.setup(host.ctx)
+      const started = Date.now()
+      expect(await settle(gate(host.hooks)(call("ses_wcheck_hang", "cwchk", "ls")))).toMatch(/denied this shell call/)
+      expect(Date.now() - started).toBeLessThan(1000)
+      // No rules were read, so no stage may review the call and nothing runs.
+      expect(host.calls.generate).toHaveLength(0)
+      const decision = since().find((row) => row.event === "chain_decision")
+      expect(decision?.verdict).toBe("deny")
+    } finally {
+      state.saveState({ ...state.loadState(), config: base.config })
+    }
+  })
+
+  test("a host permission effect that lands after the deadline cannot release the call", async () => {
+    arm()
+    nodes("supervisor")
+    const base = armJudge(60)
+    try {
+      const host = fakeHost({
+        // The rule query answers allow, but only after the stage deadline.
+        effect: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 150))
+          return "allow"
+        },
+        generate: (request) => allowReply(request.prompt),
+      })
+      await plugin.setup(host.ctx)
+      expect(await settle(gate(host.hooks)(call("ses_wcheck_late", "cwchl", "ls")))).toMatch(/denied this shell call/)
+      // The late allow must not release it, and no stage may start on it.
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      expect(host.calls.generate).toHaveLength(0)
+      const stages = since().filter((row) => row.event === "chain_stage")
+      expect(stages).toHaveLength(0)
+      const decisions = since().filter((row) => row.event === "chain_decision")
+      expect(decisions.map((row) => row.verdict)).toEqual(["deny"])
+    } finally {
+      state.saveState({ ...state.loadState(), config: base.config })
+    }
+  })
+
+  test("a host lineage read that never answers leaves the Parent stage unavailable", async () => {
+    arm()
+    nodes("parent")
+    const base = armJudge(60)
+    try {
+      const host = fakeHost({ getHang: true, generate: (request) => allowReply(request.prompt) })
+      await plugin.setup(host.ctx)
+      const started = Date.now()
+      expect(await settle(gate(host.hooks)(call("ses_wget_hang", "cwgh", "ls")))).toMatch(/did not run/)
+      expect(Date.now() - started).toBeLessThan(1000)
+      const stages = since().filter((row) => row.event === "chain_stage")
+      expect(stages.filter((row) => row.stage === "parent").map((row) => row.verdict)).toEqual(["unavailable"])
+      expect(host.calls.generate).toHaveLength(0)
+    } finally {
+      state.saveState({ ...state.loadState(), config: base.config })
+    }
+  })
+
+  test("the Parent stage is bounded by the same deadline", async () => {
+    arm()
+    nodes("parent")
+    const base = armJudge(60)
+    const PARENT = "ses_wjudge_p"
+    try {
+      const host = fakeHost({
+        parentOf: (id) => (id === "ses_wjudge_child" ? PARENT : null),
+        generate: () => new Promise(() => {}),
+      })
+      await plugin.setup(host.ctx)
+      const started = Date.now()
+      expect(await settle(gate(host.hooks)(call("ses_wjudge_child", "cjudgep", "ls")))).toMatch(/did not run/)
+      expect(Date.now() - started).toBeLessThan(1000)
+      // The Parent is an alternative, not a substitute: its exhaustion leaves the
+      // item unavailable rather than handing it to Supervisor.
+      const stages = since().filter((row) => row.event === "chain_stage")
+      expect(stages.filter((row) => row.stage === "parent").map((row) => row.verdict)).toEqual(["unavailable"])
+      expect(stages.filter((row) => row.stage === "supervisor")).toHaveLength(0)
+    } finally {
+      state.saveState({ ...state.loadState(), config: base.config })
+    }
   })
 })
 
@@ -5840,6 +6196,9 @@ describe("repeated setup", () => {
         hook_tool_risk: { ...base.config.hook_tool_risk, cache: false },
         hook_supervisor: { ...base.config.hook_supervisor, model: "supervisor-model", protocol: "opencode" },
       },
+      // Both stages are opt-in now: Jev runs first and hands its non-allow
+      // verdict to the supervisor.
+      watchdog: { ...base.watchdog, judgeJev: true, judgeSupervisor: true },
     })
     state.writeKey("test-key")
     state.setFeature("hook_tool_risk", true)
@@ -5954,6 +6313,9 @@ describe("repeated setup", () => {
         hook_tool_risk: { ...base.config.hook_tool_risk, cache: false },
         hook_supervisor: { ...base.config.hook_supervisor, model: "supervisor-model", protocol: "opencode" },
       },
+      // Both stages are opt-in now: Jev runs first and hands its non-allow
+      // verdict to the supervisor.
+      watchdog: { ...base.watchdog, judgeJev: true, judgeSupervisor: true },
     })
     state.writeKey("test-key")
     state.setFeature("hook_tool_risk", true)
@@ -7271,16 +7633,17 @@ describe("watchdog page settings (ticket #18)", () => {
     expect(host.calls.checks).toHaveLength(0)
   })
 
-  test("armed with no node list anywhere, the default all-on posture still reviews", async () => {
-    // No `nodes()` call, no persisted list: the migrated default nodes are
-    // empty, and the documented default is every node on. The supervisor
-    // answers through the fake generate hook, so a review only happens if
-    // the default nodes survived the migration.
+  test("armed with no judge stage selected, the chain asks the human and never the model", async () => {
+    // A fresh scope has every review stage off. Human is the inherent terminal
+    // stage, so the call still reaches a card; no model review runs.
     arm()
     const host = fakeHost({ generate: (request) => allowReply(request.prompt) })
     await plugin.setup(host.ctx)
-    const outcome = await gate(host.hooks)(call("ses_w84", "c84", "ls build"))
-    expect(outcome).toBeUndefined()
+    const held = settle(gate(host.hooks)(call("ses_w84", "c84", "ls build")))
+    await cardsOpen(1)
+    expect(host.calls.generate).toHaveLength(0)
+    await host.push({ type: "form.replied", data: { id: posted[0].card.id, answer: { decision: "allow" } } })
+    expect(await held).toBe("allowed")
     const decision = since().find((row) => row.event === "chain_decision")
     expect(decision?.verdict).toBe("allow")
   })

@@ -1,7 +1,7 @@
 # Watchdog rollout status
 
-This record states what exists in source and synthetic tests, and what stays
-blocked. It is not host evidence and does not open the rollout gate.
+This record states what exists in source and synthetic tests, and what is not
+verified here. It is not host evidence and does not open the rollout gate.
 
 Watchdog is the authority that coordinates action review and owns enforcement.
 The review chain runs a Decision model (Jev) stage, then a Parent or Supervisor
@@ -17,13 +17,11 @@ Each area below has source and synthetic tests. Synthetic means no host, no
 network, and no model.
 
 The suite needs the plugin dev dependencies. Run `cd plugins && bun install
---frozen-lockfile` before the tests. After that install, the full suite reports
-`1149 pass / 0 fail / 3880 expect() calls; Ran 1149 tests across 30 files` and
-exits 0. Without the install, only `gui-bundle.test.ts` fails with `Cannot find
-module 'solid-js'`. One uninstalled run also showed eight order-dependent
-failures. Those failures did not reproduce in four later runs, and each failing
-file passed in isolation. That is consistent with test-state leakage. No
-product defect was identified. None of these checks proves host behavior.
+--frozen-lockfile` before the tests. Without the install, `gui-bundle.test.ts`
+fails with `Cannot find module 'solid-js'`. Run each test file in its own
+process: whole-directory runs have known environment collisions and are not a
+valid gate. Counts change as tests are added, so run the command for the current
+result. None of these checks proves host behavior.
 
 - Authority, routing, and coverage. Admission, node selection, host rules, the
   `execute.before` boundary, and the host ask routed from `evaluate` to the Human
@@ -36,6 +34,10 @@ product defect was identified. None of these checks proves host behavior.
 - Timing, batching, and budget. The Admission budget, Review item batching,
   partial flush, retry bounds, and the restart ledger have code and tests in
   `chain.ts`, `watchdog-config.ts`, and `chain.test.ts`.
+- Unified judge configuration and exact context. `judgeMode`, the three judge
+  flags, fill-on-read migration, engine selection, and the staged judges have
+  source and tests in `judge-route.ts`, `hold-judge.ts`, `nonblocking-judge.ts`,
+  `watchdog-config.ts`, `state.ts` and their test files.
 - Abort operations and recovery. Abort scope, Effective ban, Release, queued
   deny containment, and restart reconciliation have code and tests in
   `abort.ts`, `session-ban-state.ts`, `session-ban-host.ts`, and `abort.test.ts`.
@@ -50,36 +52,41 @@ product defect was identified. None of these checks proves host behavior.
   fail-closed parsing have code and tests in `capability-gate.ts` and
   `capability-gate.test.ts`.
 
-## Blocked and unverified
+## Not verified in this record
 
-- Bounded speculation is deliberately held. A started transient generation
-  cannot be cancelled (capability `c3_cancellation`), and stopping a started
-  tool is unconfirmed. The code reports the nonblocking selection but holds the
-  call for authorization (`chain.ts:1158-1174`). No speculation path is live.
-- The gate is closed. Its path is
-  `~/.local/state/opencode/jev/chain-gate.json`. A file exists at that path,
-  written 2026-11-22, but it is `blocked`. Four capabilities are not passed:
-  `c3_cancellation` and `c5b_human_only_absolute` failed, and `c2_isolation`
-  and `c4_native_coverage` are partial. `WATCHDOG_CHAIN` is unset, so
-  `chainStatus()` reports `off` and `chainEnabled()` is false. No gate file,
-  `CAPABILITY-REPORT.md`, or `EVIDENCE.md` is tracked in the repo. All built
-  behavior stays off. Do not fabricate a passing gate.
-- Tool-surface coverage is unverified. Only `execute.before` gates a call, and the
-  host applies its own rules afterwards: a permission `evaluate` hook runs for a
-  call after admission, may run more than once (a `read` produced an
-  `external_directory` check then a `read` check), and carries the host's effect,
-  `allow` or `ask`, never a deny. Native, plugin, MCP (a tool-connector protocol),
-  and code-mode reachability is unmeasured (`c4_native_coverage`).
-- Parent context and transcript isolation are unverified. The host projection
-  of inherited context is unmeasured, and synthetic user-role messages cannot
-  be told from real ones.
-- No-wake notices are recorded verified in the gate file
-  (`c6_no_wake_notices`). A live probe showed the queued notice did not wake the
-  parent. Cancellation of started work is recorded failed after live interrupt
-  probes (`c3_cancellation`). Webhook delivery has no gate capability and was
-  not probed.
-- The rendered page is unverified. The page tests are source guards and static
-  bundle evaluation. No desktop, web, or mobile rendering inspection exists.
+- Nonblocking review runs in the batched judge, not the held chain. The chain's
+  staged pipeline only holds a call, so a nonblocking selection never falls back
+  to a hold. The batched judge records a call and judges it after it ran. It
+  cannot undo the call's effects. Cancellation of started work is not claimed in
+  this record.
+- The gate is a machine-local artifact at
+  `~/.local/state/opencode/jev/chain-gate.json`. This page does not record its
+  current state, and an observation on one host does not apply to another.
+  Check the file on the host that runs the chain. A missing, corrupt, or
+  synthetic artifact fails closed. `WATCHDOG_CHAIN` is an environment override
+  of the page switch and wins when set. No gate file, `CAPABILITY-REPORT.md`, or
+  `EVIDENCE.md` is tracked in the repo. A historical artifact recorded on
+  2026-11-22 was `blocked`: `c3_cancellation` and `c5b_human_only_absolute`
+  failed, and `c2_isolation` and `c4_native_coverage` were partial. That note
+  describes that file at that time only. Do not fabricate a passing gate.
+- Tool-surface coverage is not verified in this record. Only `execute.before`
+  gates a call, and the host applies its own rules afterwards: a permission
+  `evaluate` hook runs for a call after admission, may run more than once (a
+  `read` produced an `external_directory` check then a `read` check), and carries
+  the host's effect, `allow` or `ask`, never a deny. Native, plugin, MCP (a
+  tool-connector protocol), and code-mode reachability has no measurement here
+  (`c4_native_coverage`).
+- Parent context and transcript isolation are not verified in this record. The
+  host projection of inherited context is unmeasured here, and synthetic
+  user-role messages cannot be told from real ones.
+- The same 2026-11-22 artifact recorded `c6_no_wake_notices` as verified from a
+  live probe in which the queued notice did not wake the parent. It recorded
+  `c3_cancellation` as failed after live interrupt probes. These are dated
+  observations from one artifact, not current gate verdicts. Webhook delivery
+  has no gate capability and was not probed.
+- The rendered page is not verified here. The page tests are source guards and
+  static bundle evaluation. No desktop, web, or mobile rendering inspection is
+  recorded.
 - Legacy tool-risk enforcement can coexist with the chain. Host ordering
   decides whether this conflicts with Watchdog owning enforcement. This is not
   asserted as a defect.
@@ -92,14 +99,13 @@ Install the plugin dev dependencies first:
 cd plugins && bun install --frozen-lockfile
 ```
 
-Run the whole suite:
+Run each file in its own process:
 
 ```bash
-bun test plugins/watchdog/src
+bun test plugins/watchdog/src/<file>.test.ts
 ```
 
-Run one file with `bun test plugins/watchdog/src/<file>.test.ts`. The four seams
-use these files:
+The seams use these files:
 
 - Admission, routing, and enforcement: `bun test plugins/watchdog/src/chain.test.ts`,
   `bun test plugins/watchdog/src/chain-wiring.test.ts`,
@@ -111,7 +117,8 @@ use these files:
   `bun test plugins/watchdog/src/delivery.test.ts`.
 - Transient generation context and protocol: `bun test plugins/watchdog/src/context.test.ts`,
   `bun test plugins/watchdog/src/chain.test.ts`,
-  `bun test plugins/watchdog/src/evidence.test.ts`,
+  `bun test plugins/watchdog/src/hold-judge.test.ts`,
+  `bun test plugins/watchdog/src/nonblocking-judge.test.ts`,
   `bun test plugins/watchdog/src/capability-gate.test.ts`.
 - Public page and remote control abort and recovery: `bun test plugins/watchdog/src/watchdog-controller.test.ts`,
   `bun test plugins/watchdog/src/watchdog-settings.test.ts`,

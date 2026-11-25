@@ -24,7 +24,20 @@ process.env.OPENCODE_JEV_SESSION_BAN_DIR = BAN_DIR
 const { loadState, saveState, readRawState, STATE_FILE, APPROVALS_FILE, DEFAULTS } = await import("../../../lib/jev/state.ts")
 const { recordApproval, readApprovals } = await import("../../../lib/jev/approve.ts")
 const { watchdogSnapshot, applyWatchdogSetting, applyWatchdogSecret, watchdogMigrationReport } = await import("./watchdog-settings.ts")
-const { watchdogLimits, watchdogNodes, watchdogEnvOverrides, watchdogChain, watchdogAskMode, watchdogJudgeAsk, watchdogJudgeFailureVerdict } = await import("./watchdog-config.ts")
+const { watchdogLimits, watchdogNodes, watchdogJudges, watchdogJudgeMode, watchdogEnvOverrides, watchdogChain, watchdogAskMode, watchdogJudgeAsk, watchdogJudgeFailureVerdict } = await import("./watchdog-config.ts")
+const { judgeEngine } = await import("./judge-route.ts")
+
+/** The engine the flags just read from state would arm, in one mode. */
+function routeFrom(mode: "blocking" | "nonblocking", input: { chainPassed: boolean; supervisorConfigured: boolean }) {
+  const flags = watchdogJudges()
+  return judgeEngine({
+    mode,
+    judgeJev: flags.jev,
+    judgeParent: flags.parent,
+    judgeSupervisor: flags.supervisor,
+    ...input,
+  })
+}
 type BatchFailureVerdict = import("./supervisor-batch.ts").BatchFailureVerdict
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
@@ -60,8 +73,10 @@ test("a pre-#18 state file migrates with no loss: every stored field survives, t
 test("a stored watchdog scope is read back exactly as saved", () => {
   const tuned: WatchdogSettings = {
     on: true,
-    nodes: ["jev", "supervisor"],
-    timing: "nonblocking",
+    judgeMode: "nonblocking",
+    judgeJev: true,
+    judgeParent: false,
+    judgeSupervisor: true,
     sessionCap: 9,
     jevBatchMax: 2,
     jevBatchMs: 50,
@@ -81,14 +96,16 @@ test("a corrupt or partial watchdog object defaults per field and never throws t
     STATE_FILE,
     JSON.stringify({
       enabled: true,
-      watchdog: { on: "yes", nodes: "jev", timing: "weird", sessionCap: -4, jevBatchMax: "two", supervisorBatchMs: 12.4 },
+      watchdog: { on: "yes", judgeMode: "sometimes", sessionCap: -4, jevBatchMax: "two", supervisorBatchMs: 12.4 },
     }),
   )
   const state = loadState()
   expect(state.enabled).toBe(true)
   expect(state.watchdog.on).toBe(false)
-  expect(state.watchdog.nodes).toEqual([])
-  expect(state.watchdog.timing).toBe("blocking")
+  expect(state.watchdog.judgeMode).toBe("blocking")
+  expect(state.watchdog.judgeJev).toBe(false)
+  expect(state.watchdog.judgeParent).toBe(false)
+  expect(state.watchdog.judgeSupervisor).toBe(false)
   expect(state.watchdog.sessionCap).toBe(DEFAULTS.watchdog.sessionCap)
   expect(state.watchdog.jevBatchMax).toBe(DEFAULTS.watchdog.jevBatchMax)
   expect(state.watchdog.jevBatchMs).toBe(DEFAULTS.watchdog.jevBatchMs)
@@ -98,9 +115,298 @@ test("a corrupt or partial watchdog object defaults per field and never throws t
   expect(state.watchdog.judgeFailureVerdict).toBe("propagate")
 })
 
-test("unknown node names are dropped by the migration reader", () => {
-  saveState({ watchdog: { ...DEFAULTS.watchdog, nodes: ["jev", "robot"] } })
-  expect(loadState().watchdog.nodes).toEqual(["jev"])
+test("a switched-off chain and supervisor migrate to no judge, never a rearm", () => {
+  // A copied live posture: the page on, a node list the operator never
+  // activated, chain and supervisor both off.
+  writeFileSync(
+    STATE_FILE,
+    JSON.stringify({
+      enabled: true,
+      features: { hook_supervisor: false },
+      watchdog: { on: true, nodes: ["parent", "supervisor", "human"], chain: false },
+    }),
+  )
+  const watchdog = loadState().watchdog
+  expect(watchdog.judgeJev).toBe(false)
+  expect(watchdog.judgeParent).toBe(false)
+  expect(watchdog.judgeSupervisor).toBe(false)
+  // No judged stage may arm an engine from the inert list, in either timing.
+  for (const mode of ["blocking", "nonblocking"] as const) {
+    expect(routeFrom(mode, { chainPassed: false, supervisorConfigured: true })).toBe("none")
+  }
+})
+
+test("an enabled chain keeps every stage it actually ran", () => {
+  writeFileSync(
+    STATE_FILE,
+    JSON.stringify({ enabled: true, watchdog: { chain: true, nodes: ["jev", "parent", "supervisor"] } }),
+  )
+  const watchdog = loadState().watchdog
+  expect(watchdog.judgeJev).toBe(true)
+  expect(watchdog.judgeParent).toBe(true)
+  expect(watchdog.judgeSupervisor).toBe(true)
+  expect(routeFrom("blocking", { chainPassed: true, supervisorConfigured: true })).toBe("chain")
+})
+
+test("a stage an enabled chain did not run stays off", () => {
+  writeFileSync(STATE_FILE, JSON.stringify({ enabled: true, watchdog: { chain: true, nodes: ["jev", "human"] } }))
+  const watchdog = loadState().watchdog
+  expect(watchdog.judgeJev).toBe(true)
+  expect(watchdog.judgeParent).toBe(false)
+  expect(watchdog.judgeSupervisor).toBe(false)
+})
+
+test("an enabled chain with a blank or absent node list keeps its all-on posture", () => {
+  writeFileSync(STATE_FILE, JSON.stringify({ enabled: true, watchdog: { chain: true, nodes: [] } }))
+  const blank = loadState().watchdog
+  expect(blank.judgeJev).toBe(true)
+  expect(blank.judgeParent).toBe(true)
+  expect(blank.judgeSupervisor).toBe(true)
+
+  writeFileSync(STATE_FILE, JSON.stringify({ enabled: true, watchdog: { chain: true } }))
+  const absent = loadState().watchdog
+  expect(absent.judgeJev).toBe(true)
+  expect(absent.judgeParent).toBe(true)
+  expect(absent.judgeSupervisor).toBe(true)
+})
+
+test("the old batched supervisor switch preserves the Supervisor stage alone", () => {
+  writeFileSync(
+    STATE_FILE,
+    JSON.stringify({
+      enabled: true,
+      features: { hook_supervisor: true },
+      watchdog: { chain: false, nodes: ["parent", "supervisor"] },
+    }),
+  )
+  const watchdog = loadState().watchdog
+  expect(watchdog.judgeJev).toBe(false)
+  // The batched path ran only the Supervisor, so Parent stays as inactive as
+  // the off chain left it.
+  expect(watchdog.judgeParent).toBe(false)
+  expect(watchdog.judgeSupervisor).toBe(true)
+  // It still needs a configured model to arm, exactly as before.
+  expect(routeFrom("blocking", { chainPassed: false, supervisorConfigured: true })).toBe("batch")
+  expect(routeFrom("blocking", { chainPassed: false, supervisorConfigured: false })).toBe("none")
+})
+
+test("a stated judge flag wins over the legacy node list and chain", () => {
+  writeFileSync(
+    STATE_FILE,
+    JSON.stringify({
+      enabled: true,
+      watchdog: { chain: true, nodes: ["jev", "parent", "supervisor"], judgeParent: false, judgeSupervisor: true },
+    }),
+  )
+  const watchdog = loadState().watchdog
+  expect(watchdog.judgeJev).toBe(true)
+  expect(watchdog.judgeParent).toBe(false)
+  expect(watchdog.judgeSupervisor).toBe(true)
+
+  // An explicit on survives an inactive legacy engine: stating a flag is not
+  // migration, so it is never overridden by the off posture.
+  writeFileSync(
+    STATE_FILE,
+    JSON.stringify({ enabled: true, watchdog: { chain: false, nodes: ["jev"], judgeParent: true } }),
+  )
+  const explicit = loadState().watchdog
+  expect(explicit.judgeJev).toBe(false)
+  expect(explicit.judgeParent).toBe(true)
+})
+
+test("the legacy nonBlocking switch migrates to the one judge mode", () => {
+  writeFileSync(
+    STATE_FILE,
+    JSON.stringify({ enabled: true, config: { hook_supervisor: { nonBlocking: true } }, watchdog: { on: true } }),
+  )
+  expect(loadState().watchdog.judgeMode).toBe("nonblocking")
+
+  writeFileSync(STATE_FILE, JSON.stringify({ enabled: true, watchdog: { timing: "nonblocking" } }))
+  expect(loadState().watchdog.judgeMode).toBe("nonblocking")
+
+  writeFileSync(STATE_FILE, JSON.stringify({ enabled: true, watchdog: { on: true } }))
+  expect(loadState().watchdog.judgeMode).toBe("blocking")
+})
+
+test("a stated judge mode wins over both legacy timing fields", () => {
+  writeFileSync(
+    STATE_FILE,
+    JSON.stringify({
+      enabled: true,
+      config: { hook_supervisor: { nonBlocking: true } },
+      watchdog: { judgeMode: "blocking", timing: "nonblocking" },
+    }),
+  )
+  expect(loadState().watchdog.judgeMode).toBe("blocking")
+})
+
+test("an environment-armed chain runs the persisted node selection", () => {
+  writeFileSync(
+    STATE_FILE,
+    JSON.stringify({
+      enabled: true,
+      features: { hook_supervisor: false },
+      watchdog: { on: true, nodes: ["parent", "supervisor"], chain: false },
+    }),
+  )
+  process.env.WATCHDOG_CHAIN = "1"
+  try {
+    expect(watchdogJudges()).toEqual({ jev: false, parent: true, supervisor: true })
+    // The selection is read at request time only: the stored flags stay off.
+    const stored = loadState().watchdog
+    expect(stored.judgeJev).toBe(false)
+    expect(stored.judgeParent).toBe(false)
+    expect(stored.judgeSupervisor).toBe(false)
+  } finally {
+    delete process.env.WATCHDOG_CHAIN
+  }
+  // Removing the override returns the off posture, so nothing was armed.
+  expect(watchdogJudges()).toEqual({ jev: false, parent: false, supervisor: false })
+})
+
+test("an environment-armed chain never rearms a stage the selection left out", () => {
+  writeFileSync(STATE_FILE, JSON.stringify({ enabled: true, watchdog: { nodes: ["jev"], chain: false } }))
+  process.env.WATCHDOG_CHAIN = "1"
+  try {
+    expect(watchdogJudges()).toEqual({ jev: true, parent: false, supervisor: false })
+  } finally {
+    delete process.env.WATCHDOG_CHAIN
+  }
+})
+
+test("a stated judge flag wins over the environment-armed node selection", () => {
+  writeFileSync(
+    STATE_FILE,
+    JSON.stringify({
+      enabled: true,
+      watchdog: { nodes: ["parent"], chain: false, judgeParent: false, judgeSupervisor: true },
+    }),
+  )
+  process.env.WATCHDOG_CHAIN = "1"
+  try {
+    expect(watchdogJudges()).toEqual({ jev: false, parent: false, supervisor: true })
+  } finally {
+    delete process.env.WATCHDOG_CHAIN
+  }
+})
+
+test("an unrelated page write keeps the environment-armed selection and its provenance", () => {
+  writeFileSync(STATE_FILE, JSON.stringify({ enabled: true, watchdog: { nodes: ["parent", "supervisor"], chain: false } }))
+  process.env.WATCHDOG_CHAIN = "1"
+  try {
+    expect(watchdogJudges()).toEqual({ jev: false, parent: true, supervisor: true })
+    expect(applyWatchdogSetting({ key: "sessionCap", value: 6 }).ok).toBe(true)
+    // The effective selection survives: the write touched one key, not the scope.
+    expect(watchdogJudges()).toEqual({ jev: false, parent: true, supervisor: true })
+    const raw = readRawState()?.watchdog as Record<string, unknown>
+    expect(raw.sessionCap).toBe(6)
+    expect(raw.nodes).toEqual(["parent", "supervisor"])
+    // No derived flag was materialized: absence is what marks it as not stated.
+    expect("judgeJev" in raw).toBe(false)
+    expect("judgeParent" in raw).toBe(false)
+    expect("judgeSupervisor" in raw).toBe(false)
+  } finally {
+    delete process.env.WATCHDOG_CHAIN
+  }
+})
+
+test("an unrelated top-level save also leaves the environment-armed selection intact", () => {
+  writeFileSync(STATE_FILE, JSON.stringify({ enabled: true, watchdog: { nodes: ["parent", "supervisor"], chain: false } }))
+  process.env.WATCHDOG_CHAIN = "1"
+  try {
+    saveState({ logMax: 123 })
+    expect(watchdogJudges()).toEqual({ jev: false, parent: true, supervisor: true })
+    expect("judgeParent" in (readRawState()?.watchdog as Record<string, unknown>)).toBe(false)
+  } finally {
+    delete process.env.WATCHDOG_CHAIN
+  }
+})
+
+test("an environment-armed chain reports its derived stages as overrides", () => {
+  writeFileSync(STATE_FILE, JSON.stringify({ enabled: true, watchdog: { nodes: ["parent", "supervisor"], chain: false } }))
+  process.env.WATCHDOG_CHAIN = "1"
+  try {
+    const overrides = watchdogEnvOverrides()
+    expect(overrides).toContain("chain")
+    expect(overrides).toContain("judgeParent")
+    expect(overrides).toContain("judgeSupervisor")
+    // Jev is off in both views, so the switch does not own it.
+    expect(overrides).not.toContain("judgeJev")
+  } finally {
+    delete process.env.WATCHDOG_CHAIN
+  }
+  expect(watchdogEnvOverrides()).not.toContain("judgeParent")
+})
+
+test("a write keeps an operator's stated stage apart from the derived ones", () => {
+  writeFileSync(
+    STATE_FILE,
+    JSON.stringify({ enabled: true, watchdog: { nodes: ["parent", "supervisor"], chain: false, judgeParent: false } }),
+  )
+  process.env.WATCHDOG_CHAIN = "1"
+  try {
+    expect(watchdogJudges()).toEqual({ jev: false, parent: false, supervisor: true })
+    expect(applyWatchdogSetting({ key: "judgeJev", value: true }).ok).toBe(true)
+    // The stated false and the new explicit true both hold; only the unstated
+    // Supervisor keeps following the node selection.
+    expect(watchdogJudges()).toEqual({ jev: true, parent: false, supervisor: true })
+    expect(watchdogEnvOverrides()).toContain("judgeSupervisor")
+    expect(watchdogEnvOverrides()).not.toContain("judgeParent")
+  } finally {
+    delete process.env.WATCHDOG_CHAIN
+  }
+  // With the env removed, only the operator's own flags remain.
+  expect(watchdogJudges()).toEqual({ jev: true, parent: false, supervisor: false })
+})
+
+test("an env-disabled chain does not rearm the stages it migrated", () => {
+  writeFileSync(
+    STATE_FILE,
+    JSON.stringify({ enabled: true, features: { hook_supervisor: false }, watchdog: { chain: true, nodes: ["parent", "supervisor"] } }),
+  )
+  process.env.WATCHDOG_CHAIN = "0"
+  try {
+    expect(watchdogJudges()).toEqual({ jev: false, parent: false, supervisor: false })
+    expect(watchdogEnvOverrides()).toContain("judgeParent")
+  } finally {
+    delete process.env.WATCHDOG_CHAIN
+  }
+  // Without the env the stored chain still arms the selection.
+  expect(watchdogJudges()).toEqual({ jev: false, parent: true, supervisor: true })
+})
+
+test("an env-disabled chain keeps the legacy batched supervisor, never the Parent", () => {
+  writeFileSync(
+    STATE_FILE,
+    JSON.stringify({ enabled: true, features: { hook_supervisor: true }, watchdog: { chain: true, nodes: ["parent", "supervisor"] } }),
+  )
+  process.env.WATCHDOG_CHAIN = "0"
+  try {
+    expect(watchdogJudges()).toEqual({ jev: false, parent: false, supervisor: true })
+  } finally {
+    delete process.env.WATCHDOG_CHAIN
+  }
+})
+
+test("an env-disabled chain never overrides an explicit stage", () => {
+  writeFileSync(STATE_FILE, JSON.stringify({ enabled: true, watchdog: { chain: true, nodes: ["parent"], judgeParent: true } }))
+  process.env.WATCHDOG_CHAIN = "0"
+  try {
+    expect(watchdogJudges()).toEqual({ jev: false, parent: true, supervisor: false })
+  } finally {
+    delete process.env.WATCHDOG_CHAIN
+  }
+})
+
+test("an env switch held off, or unset, leaves a stored-off chain off", () => {
+  writeFileSync(STATE_FILE, JSON.stringify({ enabled: true, watchdog: { nodes: ["parent", "supervisor"], chain: false } }))
+  expect(watchdogJudges()).toEqual({ jev: false, parent: false, supervisor: false })
+  process.env.WATCHDOG_CHAIN = "0"
+  try {
+    expect(watchdogJudges()).toEqual({ jev: false, parent: false, supervisor: false })
+  } finally {
+    delete process.env.WATCHDOG_CHAIN
+  }
 })
 
 test("settings writes leave bans and pending approvals byte-identical, without duplicating pending items", () => {
@@ -144,19 +450,24 @@ test("validated writes: unknown keys and wrong types are refused, and the state 
   expect(applyWatchdogSetting({ key: "sessionCap", value: "four" }).ok).toBe(false)
   expect(applyWatchdogSetting({ key: "sessionCap", value: 0 }).ok).toBe(false)
   expect(applyWatchdogSetting({ key: "on", value: "true" }).ok).toBe(false)
-  expect(applyWatchdogSetting({ key: "timing", value: "sometimes" }).ok).toBe(false)
+  expect(applyWatchdogSetting({ key: "judgeMode", value: "sometimes" }).ok).toBe(false)
+  expect(applyWatchdogSetting({ key: "judgeJev", value: "yes" }).ok).toBe(false)
   expect(applyWatchdogSetting({ key: "jevBatchMs", value: -5 }).ok).toBe(false)
   // Nothing above wrote: the file still carries no scope.
   expect(readRawState()?.watchdog).toBeUndefined()
 
   expect(applyWatchdogSetting({ key: "on", value: true }).ok).toBe(true)
-  expect(applyWatchdogSetting({ key: "timing", value: "nonblocking" }).ok).toBe(true)
-  expect(applyWatchdogSetting({ key: "nodes", value: "jev, robot ,SUPERVISOR" }).ok).toBe(true)
+  expect(applyWatchdogSetting({ key: "judgeMode", value: "nonblocking" }).ok).toBe(true)
+  expect(applyWatchdogSetting({ key: "judgeJev", value: true }).ok).toBe(true)
+  expect(applyWatchdogSetting({ key: "judgeParent", value: false }).ok).toBe(true)
+  expect(applyWatchdogSetting({ key: "judgeSupervisor", value: true }).ok).toBe(true)
   expect(applyWatchdogSetting({ key: "jevBatchMs", value: 0 }).ok).toBe(true)
   const stored = loadState().watchdog
   expect(stored.on).toBe(true)
-  expect(stored.timing).toBe("nonblocking")
-  expect(stored.nodes).toEqual(["jev", "supervisor"])
+  expect(stored.judgeMode).toBe("nonblocking")
+  expect(stored.judgeJev).toBe(true)
+  expect(stored.judgeParent).toBe(false)
+  expect(stored.judgeSupervisor).toBe(true)
   expect(readRawState()?.watchdog).toBeDefined()
 })
 
@@ -169,81 +480,100 @@ test("clearing a secret is a documented write, not a refusal", () => {
 })
 
 test("the migration report carries counts only: no values, no secrets", () => {
-  expect(watchdogMigrationReport(undefined)).toEqual({ present: false, stored: 0, defaulted: 12, invalid: 0 })
+  expect(watchdogMigrationReport(undefined)).toEqual({ present: false, stored: 0, defaulted: 14, invalid: 0 })
   const tuned = { ...DEFAULTS.watchdog, sessionCap: 9 }
-  expect(watchdogMigrationReport(tuned)).toEqual({ present: true, stored: 12, defaulted: 0, invalid: 0 })
-  expect(watchdogMigrationReport({ sessionCap: 9 })).toEqual({ present: true, stored: 1, defaulted: 11, invalid: 0 })
-  expect(watchdogMigrationReport({ sessionCap: -4, on: "yes" })).toEqual({ present: true, stored: 0, defaulted: 10, invalid: 2 })
+  expect(watchdogMigrationReport(tuned)).toEqual({ present: true, stored: 14, defaulted: 0, invalid: 0 })
+  expect(watchdogMigrationReport({ sessionCap: 9 })).toEqual({ present: true, stored: 1, defaulted: 13, invalid: 0 })
+  expect(watchdogMigrationReport({ sessionCap: -4, on: "yes" })).toEqual({ present: true, stored: 0, defaulted: 12, invalid: 2 })
 })
 
 test("effective values: env wins when set, the persisted value takes over when it is unset", () => {
-  saveState({ watchdog: { ...DEFAULTS.watchdog, sessionCap: 5, nodes: ["jev"] } })
+  saveState({ watchdog: { ...DEFAULTS.watchdog, sessionCap: 5, judgeJev: true } })
   expect(watchdogLimits().sessionCap).toBe(5)
-  expect(watchdogNodes().jev).toBe(true)
-  expect(watchdogNodes().supervisor).toBe(false)
+  expect(watchdogJudges().jev).toBe(true)
+  expect(watchdogJudges().supervisor).toBe(false)
   expect(watchdogEnvOverrides()).toEqual([])
 
   process.env.WATCHDOG_CHAIN_CAP = "7"
-  process.env.WATCHDOG_CHAIN_NODES = "jev,supervisor"
+  process.env.WATCHDOG_CHAIN_JUDGE_SUPERVISOR = "1"
   try {
     expect(watchdogLimits().sessionCap).toBe(7)
-    expect(watchdogNodes().supervisor).toBe(true)
+    expect(watchdogJudges().supervisor).toBe(true)
     expect(watchdogEnvOverrides()).toContain("sessionCap")
-    expect(watchdogEnvOverrides()).toContain("nodes")
+    expect(watchdogEnvOverrides()).toContain("judgeSupervisor")
   } finally {
     delete process.env.WATCHDOG_CHAIN_CAP
-    delete process.env.WATCHDOG_CHAIN_NODES
+    delete process.env.WATCHDOG_CHAIN_JUDGE_SUPERVISOR
   }
   expect(watchdogLimits().sessionCap).toBe(5)
 })
 
-test("an empty migrated node list means every default node is on, never zero nodes", () => {
-  // The migrated default carries an empty list; an armed deployment that
-  // never configured nodes must keep the all-on posture, and an explicit
-  // env list still narrows it.
+test("a fresh scope judges nothing: every review stage is off until one is named", () => {
   saveState({ watchdog: { ...DEFAULTS.watchdog } })
   const defaults = watchdogNodes()
-  expect(defaults.jev).toBe(true)
-  expect(defaults.parent).toBe(true)
-  expect(defaults.supervisor).toBe(true)
+  expect(defaults.jev).toBe(false)
+  expect(defaults.parent).toBe(false)
+  expect(defaults.supervisor).toBe(false)
+  // Human is the inherent terminal stage: a propagated verdict always reaches it.
   expect(defaults.human).toBe(true)
 
-  process.env.WATCHDOG_CHAIN_NODES = "jev"
+  process.env.WATCHDOG_CHAIN_JUDGE_JEV = "1"
   try {
-    const narrowed = watchdogNodes()
-    expect(narrowed.jev).toBe(true)
-    expect(narrowed.parent).toBe(false)
-    expect(narrowed.supervisor).toBe(false)
-    expect(narrowed.human).toBe(false)
+    expect(watchdogNodes().jev).toBe(true)
+  } finally {
+    delete process.env.WATCHDOG_CHAIN_JUDGE_JEV
+  }
+
+  process.env.WATCHDOG_CHAIN_NODES = "jev,parent"
+  try {
+    const legacy = watchdogNodes()
+    expect(legacy.jev).toBe(true)
+    expect(legacy.parent).toBe(true)
+    expect(legacy.supervisor).toBe(false)
+    expect(watchdogEnvOverrides()).toContain("judgeJev")
+    expect(watchdogEnvOverrides()).toContain("judgeParent")
   } finally {
     delete process.env.WATCHDOG_CHAIN_NODES
   }
 })
 
-test("timing precedence: a set environment value wins over the persisted value for both literals", () => {
-  saveState({ watchdog: { ...DEFAULTS.watchdog, timing: "nonblocking" } })
+test("judge mode precedence: the new variable wins, the old timing stays a fallback", () => {
+  saveState({ watchdog: { ...DEFAULTS.watchdog, judgeMode: "nonblocking" } })
+  expect(watchdogJudgeMode()).toBe("nonblocking")
   expect(watchdogLimits().timing).toBe("nonblocking")
+
+  process.env.WATCHDOG_CHAIN_JUDGE_MODE = "blocking"
+  try {
+    expect(watchdogJudgeMode()).toBe("blocking")
+    expect(watchdogEnvOverrides()).toContain("judgeMode")
+  } finally {
+    delete process.env.WATCHDOG_CHAIN_JUDGE_MODE
+  }
 
   process.env.WATCHDOG_CHAIN_TIMING = "blocking"
   try {
-    expect(watchdogLimits().timing).toBe("blocking")
-  } finally {
-    delete process.env.WATCHDOG_CHAIN_TIMING
-  }
-  expect(watchdogLimits().timing).toBe("nonblocking")
-
-  process.env.WATCHDOG_CHAIN_TIMING = "nonblocking"
-  try {
-    expect(watchdogLimits().timing).toBe("nonblocking")
+    expect(watchdogJudgeMode()).toBe("blocking")
   } finally {
     delete process.env.WATCHDOG_CHAIN_TIMING
   }
 
   // An unusable value falls through to the persisted value, as documented.
-  process.env.WATCHDOG_CHAIN_TIMING = "sometimes"
+  process.env.WATCHDOG_CHAIN_JUDGE_MODE = "sometimes"
   try {
-    expect(watchdogLimits().timing).toBe("nonblocking")
+    expect(watchdogJudgeMode()).toBe("nonblocking")
   } finally {
+    delete process.env.WATCHDOG_CHAIN_JUDGE_MODE
+  }
+})
+
+test("an unusable new judge mode does not mask a usable legacy timing", () => {
+  saveState({ watchdog: { ...DEFAULTS.watchdog, judgeMode: "blocking" } })
+  process.env.WATCHDOG_CHAIN_JUDGE_MODE = "sometimes"
+  process.env.WATCHDOG_CHAIN_TIMING = "nonblocking"
+  try {
+    expect(watchdogJudgeMode()).toBe("nonblocking")
+  } finally {
+    delete process.env.WATCHDOG_CHAIN_JUDGE_MODE
     delete process.env.WATCHDOG_CHAIN_TIMING
   }
 })
@@ -354,7 +684,7 @@ test("the snapshot carries chain and askMode, persisted and effective, and marks
 
 test("the snapshot's migration report matches what the state file actually holds", () => {
   preEighteenState()
-  expect(watchdogSnapshot().migration).toEqual({ present: false, stored: 0, defaulted: 12, invalid: 0 })
+  expect(watchdogSnapshot().migration).toEqual({ present: false, stored: 0, defaulted: 14, invalid: 0 })
 })
 
 test("judge ask and failure verdict persist with their defaults and refuse other values", () => {

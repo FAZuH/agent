@@ -83,8 +83,6 @@ test("statusSnapshot projects safe config fields and masks the endpoint", () => 
           protocol: "opencode",
           endpoint: "https://user:pass@api.example.com/v1/hooktoken",
           timeoutMs: 60000,
-          maxRounds: 3,
-          maxEvidence: 6,
           askWaitMs: 5000,
         },
       },

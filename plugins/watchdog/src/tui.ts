@@ -31,6 +31,8 @@ import { appendFileSync } from "node:fs"
 import { grant, readApprovals, type Approval } from "../../../lib/jev/approve.ts"
 import { FEATURES, FEATURE_DEFAULTS, TUI_LOG_FILE, maskUrl, sidebarLines, featureOn, featureStored, keySource, loadState, newSince, pluginEnabled, readLog, saveState, setEnabled, setFeature, setFeatureConfig, setLogMax, spend, toastLine, toastOutcomeAllowed, toastsOn, writeKey, type JevState } from "../../../lib/jev/state.ts"
 
+const TUI_TOGGLE_FEATURES = FEATURES.filter((f) => f.key !== "hook_supervisor")
+
 const short = (path: string) => path.replace(/^\/home\/[^/]+/, "~")
 
 /** One tail per TUI process: a second slot render must not add a second timer. */
@@ -97,8 +99,8 @@ function summary(): string {
     `key        ${key.present ? `present (${key.from})` : "MISSING"}`,
     `plugin     ${pluginEnabled() ? "on" : "OFF — nothing is sent and nothing is spent"}`,
     `toast      ${s.toast ? "on" : "off"}`,
-    `features   ${FEATURES.filter((f) => featureStored(f.key)).map((f) => f.key).join(" ") || "none"}`,
-    `off        ${FEATURES.filter((f) => !featureStored(f.key)).map((f) => f.key).join(" ") || "none"}`,
+    `features   ${TUI_TOGGLE_FEATURES.filter((f) => featureStored(f.key)).map((f) => f.key).join(" ") || "none"}`,
+    `off        ${TUI_TOGGLE_FEATURES.filter((f) => !featureStored(f.key)).map((f) => f.key).join(" ") || "none"}`,
     ...FEATURES.map((f) => {
       const cfg = s.config[f.key] ?? {}
       const rendered =
@@ -332,7 +334,7 @@ export default {
             },
             "Master",
           ),
-          ...FEATURES.map((f) => {
+          ...TUI_TOGGLE_FEATURES.map((f) => {
             const on = featureStored(f.key)
             return row(
               f.key,
@@ -576,7 +578,7 @@ export default {
               },
             }),
           "Plugin"),
-          row("features", "Features", `${FEATURES.filter((f) => featureOn(f.key)).length} of ${FEATURES.length} on`, () => openFeatures(), "Plugin"),
+          row("features", "Features", `${TUI_TOGGLE_FEATURES.filter((f) => featureOn(f.key)).length} of ${TUI_TOGGLE_FEATURES.length} on`, () => openFeatures(), "Plugin"),
           row("status", "Status", `${money.calls} calls · $${money.usd.toFixed(6)}`, () => toast(summary()), "Plugin"),
           row("log", "Recent calls", "", () => toast(recentCalls()), "Plugin"),
         ]

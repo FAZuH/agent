@@ -29,8 +29,7 @@ function supervise(verdict: string) {
     },
     config: {
       state: () => ({}) as any,
-      limits: () => ({ timeoutMs: 30_000, maxRounds: 1, maxEvidenceCalls: 0 }),
-      evidenceRoot: () => scratch,
+      limits: () => ({ timeoutMs: 30_000, maxRounds: 1 }),
       askWaitMs: () => 5,
     },
     model: async () => ({
@@ -68,8 +67,8 @@ describe("supervisor verdict -> resolution (card mode)", () => {
       },
       config: {
         state: () => ({}) as any,
-        limits: () => ({ timeoutMs: 30_000, maxRounds: 1, maxEvidenceCalls: 0 }),
-        evidenceRoot: () => scratch, askWaitMs: () => 5,
+        limits: () => ({ timeoutMs: 30_000, maxRounds: 1 }),
+        askWaitMs: () => 5,
       },
       model: async () => ({
         decisions: [{ value: "allow", probability: 0.9, confident: true, note: "reviewed" }],
