@@ -3,8 +3,8 @@
 Skills split by what they do, not by how they are loaded. ⭐ marks the entry
 points you or an agent load first.
 
-`sync.sh` installs them flat as `skills/<name>/`. Skill IDs are path-derived, so
-the category directory never reaches the installed name.
+Deploy links them flat as `skills/<name>/` into the config dir. Skill IDs are
+path-derived, so the category directory never reaches the installed name.
 
 - **Orchestration**: controls, delegates, tracks, and finishes agent work
 - **Workflow**: repeatable procedures with a defined process
@@ -13,6 +13,8 @@ the category directory never reaches the installed name.
 - **Meta**: agent-system and repository maintenance
 - **Shared**: cross-cutting rules and mechanics
 - **OpenCode v2**: OpenCode v2 operations
+- **External**: upstream skills vendored with a committed lock
+- **Bonus**: vendored skills that `install.sh` deploys only with `-b`. A plain `./sync.sh deploy` deploys them too
 
 ## Orchestration
 
@@ -68,9 +70,9 @@ the category directory never reaches the installed name.
 ## Meta
 
 - ⭐ **[agent-map](../skills/meta/agent-map/SKILL.md)**: Pick the installed skill, agent, agent-facing plugin, or CLI for a task; search outward when nothing fits.
-- ⭐ **[update-fazuh-agent](../skills/meta/update-fazuh-agent/SKILL.md)**: Update the installed setup from the agent repository: pull, redeploy, verify.
-- **[update-pins](../.agents/skills/update-pins/SKILL.md)**: Move the pinned versions in `install.sh` and `uninstall.sh` forward after checking each remote.
-- **[external-skills](../skills/meta/external-skills/SKILL.md)**: Install, update, list, or remove upstream-owned skills.
+- ⭐ **[update-fazuh-agent](../skills/meta/update-fazuh-agent/SKILL.md)**: Update the installed setup from the agent repository: pull, promote, deploy, verify.
+- **[update-pins](../.agents/skills/update-pins/SKILL.md)**: Move pinned versions forward after checking each remote: the `skills` CLI in `scripts/update-external-skills` and `uninstall.sh`, plus bgrun, ffmpeg, and REA in `install.sh`.
+- **[external-skills](../skills/meta/external-skills/SKILL.md)**: Vendor upstream-owned skills under `skills/external/` and `skills/bonus/` with committed locks. Refresh and check them with the pinned CLI helper.
 - ⭐ **[skill-doctor](../skills/meta/skill-doctor/SKILL.md)**: Audit skill references, names, collisions, and source drift.
 - **[review-agent](../skills/meta/review-agent/SKILL.md)**: Three-axis review of a diff, a file, or another agent definition on Standards, Spec, and Publication, run inside the permission-scoped `review` subagent.
 
@@ -89,6 +91,29 @@ These skills are loaded only when another skill or agent references them.
 - **[opencode-guideline](../skills/ocv2/opencode-guideline/SKILL.md)**: OpenCode v2 operations: the HTTP API, plugin authoring, plugin loading health, and session forking. Model choice follows the host `AGENTS.md`.
 - **[opencode-plugin-gui](../skills/ocv2/opencode-plugin-gui/SKILL.md)**: Build plugin Desktop panels that match OpenCode's Preferences UI: settings layout, tokens, row structure, and build/deploy.
 - **[opencode-plugin-gui-verify](../skills/ocv2/opencode-plugin-gui-verify/SKILL.md)**: Verify plugin GUI changes visually: browser check, static renders, headless screenshots, and evidence hand-off.
+
+## External
+
+Upstream skills vendored under `skills/external/`. `sync.sh` deploys them by
+default. Refresh with `scripts/update-external-skills refresh external`.
+
+- **[mattpocock/skills, engineering (17)](https://github.com/mattpocock/skills)**: [ask-matt](../skills/external/ask-matt/SKILL.md), [code-review](../skills/external/code-review/SKILL.md), [codebase-design](../skills/external/codebase-design/SKILL.md), [diagnosing-bugs](../skills/external/diagnosing-bugs/SKILL.md), [domain-modeling](../skills/external/domain-modeling/SKILL.md), [grill-with-docs](../skills/external/grill-with-docs/SKILL.md), [implement](../skills/external/implement/SKILL.md), [improve-codebase-architecture](../skills/external/improve-codebase-architecture/SKILL.md), [prototype](../skills/external/prototype/SKILL.md), [research](../skills/external/research/SKILL.md), [setup-matt-pocock-skills](../skills/external/setup-matt-pocock-skills/SKILL.md), [tdd](../skills/external/tdd/SKILL.md), [to-spec](../skills/external/to-spec/SKILL.md), [to-tickets](../skills/external/to-tickets/SKILL.md), [triage](../skills/external/triage/SKILL.md), [wayfinder](../skills/external/wayfinder/SKILL.md), [wizard](../skills/external/wizard/SKILL.md).
+- **[mattpocock/skills, productivity (7)](https://github.com/mattpocock/skills)**: [grill-me](../skills/external/grill-me/SKILL.md), [grilling](../skills/external/grilling/SKILL.md), [handoff](../skills/external/handoff/SKILL.md), [teach](../skills/external/teach/SKILL.md), [to-questionnaire](../skills/external/to-questionnaire/SKILL.md), [wait-what](../skills/external/wait-what/SKILL.md), [writing-for-agents](../skills/external/writing-for-agents/SKILL.md).
+- **[miqdadbadjuber/anti-slop (4)](https://github.com/miqdadbadjuber/anti-slop)**: [antislop](../skills/external/antislop/SKILL.md), [antislop-code](../skills/external/antislop-code/SKILL.md), [antislop-copywriting](../skills/external/antislop-copywriting/SKILL.md), [antislop-layoutmobile](../skills/external/antislop-layoutmobile/SKILL.md).
+- **Other**: [simple-english](../skills/external/simple-english/SKILL.md) ([AminBlg/SimpleEnglish](https://github.com/AminBlg/SimpleEnglish)), [bgrun](../skills/external/bgrun/SKILL.md) ([FAZuH/bgrun](https://github.com/FAZuH/bgrun)), [board](../skills/external/board/SKILL.md) ([vercel/board](https://github.com/vercel/board)), [hindsight-docs](../skills/external/hindsight-docs/SKILL.md) ([vectorize-io/hindsight](https://github.com/vectorize-io/hindsight)).
+- **Lock**: [skills/external/skills-lock.json](../skills/external/skills-lock.json). Records the 32 vendored skills.
+
+## Bonus
+
+Upstream skills vendored under `skills/bonus/`. `sync.sh deploy -x bonus` skips
+them. `install.sh -b` deploys them.
+
+- **[security-audit](../skills/bonus/security-audit/SKILL.md)**: from [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill).
+- **Lock**: [skills/bonus/skills-lock.json](../skills/bonus/skills-lock.json).
+
+`ffmpeg-skill` and REA stay in `install.sh -b` and are not vendored. Refresh and
+check both categories with `scripts/update-external-skills`. See
+[external-skills](../skills/meta/external-skills/SKILL.md).
 
 Run `./sync.sh list` to see the deployed skills, and
 [agent-map](../skills/meta/agent-map/SKILL.md) for what is installed and how to

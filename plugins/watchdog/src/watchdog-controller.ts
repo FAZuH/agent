@@ -10,11 +10,24 @@
  * cannot disagree about what a release did.
  */
 
+/** One pending human review: display fields and an age, never the call's input. */
+export interface WatchdogPendingReview {
+  sessionID: string
+  id: string
+  tool: string
+  action: string
+  stage: string
+  ageMs: number | null
+  /** True when a restart reported it: its call did not survive, so no card can answer it. */
+  interrupted: boolean
+}
+
 export interface WatchdogPending {
   inFlight: number
   waiting: number
   durable: number
   durableUnreadable: boolean
+  reviews: WatchdogPendingReview[]
 }
 
 export interface WatchdogStatusInfo {
@@ -35,22 +48,34 @@ export interface WatchdogStatusInfo {
 export interface WatchdogSettingsInfo {
   on: boolean
   persisted: {
-    nodes: string
-    timing: "blocking" | "nonblocking"
+    judgeMode: "blocking" | "nonblocking"
+    judgeJev: boolean
+    judgeParent: boolean
+    judgeSupervisor: boolean
     sessionCap: number
     jevBatchMax: number
     jevBatchMs: number
     supervisorBatchMax: number
     supervisorBatchMs: number
+    chain: boolean
+    askMode: "judged" | "immediate"
+    judgeAsk: boolean
+    judgeFailureVerdict: "propagate" | "allow" | "abort"
   }
   effective: {
-    timing: "blocking" | "nonblocking"
+    judgeMode: "blocking" | "nonblocking"
+    judgeJev: boolean
+    judgeParent: boolean
+    judgeSupervisor: boolean
     sessionCap: number
     jevBatchMax: number
     jevBatchMs: number
     supervisorBatchMax: number
     supervisorBatchMs: number
-    nodes: { jev: boolean; parent: boolean; supervisor: boolean; human: boolean }
+    chain: boolean
+    askMode: "judged" | "immediate"
+    judgeAsk: boolean
+    judgeFailureVerdict: "propagate" | "allow" | "abort"
   }
   envOverrides: string[]
   receiptsWebhookPresent: boolean
@@ -89,8 +114,11 @@ export interface WatchdogRPC {
   getWatchdogSettings(input: Record<string, never>): Promise<WatchdogSettingsInfo>
   setWatchdogSetting(input: { key: string; value: boolean | string | number }): Promise<{ ok: boolean; error?: string }>
   setWatchdogSecret(input: { key: "receiptsWebhook" | "supervisorEndpoint"; value: string }): Promise<{ ok: boolean; error?: string }>
+  getSettings(input: Record<string, never>): Promise<SettingsInfo>
+  setSetting(input: SetSettingInput): Promise<{ ok: boolean; error?: string }>
   abortOperations(input: Record<string, never>): Promise<{ ok: boolean; reason?: string; operations: WatchdogOperationInfo[]; deliveryReadable: boolean }>
   releaseOperation(input: { operationID: string; continue?: boolean }): Promise<ReleaseResult>
+  reopenPendingReview(input: { itemID: string }): Promise<{ ok: boolean; reopened: boolean; reason?: string }>
   subscribe(listener: (event: { reason: string }) => void): () => void
 }
 
@@ -99,6 +127,12 @@ export interface WatchdogViewState {
   error?: string
   status?: WatchdogStatusInfo
   settings?: WatchdogSettingsInfo
+  /**
+   * The shared Jev settings snapshot: the page reads the supervisor's
+   * per-feature config from it and writes through the same `setSetting` path
+   * the Jev Settings tab uses, never through `setWatchdogSetting`.
+   */
+  featureSettings?: SettingsInfo
   operations: WatchdogOperationInfo[]
   operationsReadable: boolean
   deliveryReadable: boolean
@@ -112,7 +146,7 @@ export interface WatchdogDialogs {
 }
 
 /** Same error unwrapping as the Jev view: a description, never a payload. */
-import { errorText } from "./gui-controller.ts"
+import { errorText, type SettingsInfo, type SetSettingInput } from "./gui-controller.ts"
 export { errorText }
 
 /**
@@ -146,15 +180,17 @@ export function createWatchdogView(rpc: WatchdogRPC, dialogs: WatchdogDialogs) {
     const request = ++generation
     update({ ...state, loading: true, error: undefined })
     try {
-      const [status, settings, operations] = await Promise.all([
+      const [status, settings, operations, featureSettings] = await Promise.all([
         rpc.watchdogStatus({}),
         rpc.getWatchdogSettings({}),
         rpc.abortOperations({}),
+        rpc.getSettings({}),
       ])
       if (disposed || request !== generation) return
       update({
         status,
         settings,
+        featureSettings,
         operations: operations.ok ? operations.operations : [],
         operationsReadable: operations.ok,
         // Never folded into the rows: an unreadable store is this state, and
@@ -191,6 +227,12 @@ export function createWatchdogView(rpc: WatchdogRPC, dialogs: WatchdogDialogs) {
     load,
     setSetting: (key: string, value: boolean | string | number) =>
       mutate(`watchdog:${key}`, () => rpc.setWatchdogSetting({ key, value })),
+    /**
+     * Per-feature config is a Jev setting, so it writes through the shared
+     * settings contract, never the watchdog's own writer.
+     */
+    setFeature: (feature: string, key: string, value: boolean | string | number) =>
+      mutate(`feature:${feature}:${key}`, () => rpc.setSetting({ scope: "feature", feature, key, value })),
     setSecret: (key: "receiptsWebhook" | "supervisorEndpoint", value: string) =>
       mutate(`watchdog-secret:${key}`, () => rpc.setWatchdogSecret({ key, value })),
     /**
@@ -209,6 +251,25 @@ export function createWatchdogView(rpc: WatchdogRPC, dialogs: WatchdogDialogs) {
         await load()
       } catch (error) {
         dialogs.error(`The release could not be confirmed: ${errorText(error)} Check the abort records before retrying.`)
+        await load()
+      } finally {
+        if (!disposed) update({ ...state, busy: undefined })
+      }
+    },
+    /**
+     * Re-open one pending review's card. It authorizes nothing: the item still
+     * resolves through the human answer alone, and a refused reopen says why.
+     */
+    reopen: async (itemID: string) => {
+      if (disposed) return
+      const key = `reopen:${itemID}`
+      update({ ...state, busy: key })
+      try {
+        const result = await rpc.reopenPendingReview({ itemID })
+        if (!result.ok) dialogs.error(result.reason ?? "That review could not be reopened.")
+        await load()
+      } catch (error) {
+        dialogs.error(errorText(error))
         await load()
       } finally {
         if (!disposed) update({ ...state, busy: undefined })

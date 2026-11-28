@@ -62,7 +62,7 @@ answer is "none of it". The roster below assumes a full install: `install.sh -b
 `omarchy-plugin-install`.
 
 **Meta** — the agent system itself:
-`agent-map` (this skill), `update-fazuh-agent` (pull and redeploy),
+`agent-map` (this skill), `update-fazuh-agent` (pull, deploy, verify),
 `external-skills` (manage upstream skills), `skill-doctor` (skill-graph
 drift), `review-agent` (three-axis review).
 
@@ -75,32 +75,31 @@ config loads them in every session.
 **OpenCode v2**: `opencode-guideline` (the HTTP API, models, sessions, plugin
 authoring, plugin loading).
 
-### External skills (`~/.agents/skills`)
+### External skills (`skills/external/` and `skills/bonus/`)
 
-Upstream-owned; install and update through `@external-skills`, never hand-edit.
+Upstream-owned and vendored with a committed lock. Refresh with
+`@external-skills`. Never hand-edit a vendored copy. `sync.sh` deploys them flat
+under `~/.config/opencode/skills`. `install.sh` fetches nothing at install time.
 
-- **Matt Pocock engineering**: `ask-matt` (which skill fits), `grilling`,
-  `grill-me`, `grill-with-docs` (stress-test a plan), `code-review`, `tdd`,
-  `implement`, `implement-spec`, `to-spec`, `to-tickets`, `to-questionnaire`,
-  `triage`, `wayfinder` (huge-work maps), `handoff`, `retro`, `teach`,
-  `wait-what` (re-pitch), `show-me` (visual explanation), `prototype`,
-  `improve-codebase-architecture`, `setup-matt-pocock-skills`,
-  `domain-modeling`, `codebase-design`.
-- **Matt Pocock productivity**: `writing-for-agents`, `handoff`,
-  `resolving-merge-conflicts`, `diagnosing-bugs`, `diagnose-crash`,
-  `find-skills`, `research`.
-- **Anti-slop suite** (mandatory-adjacent): `antislop`, `antislop-code`,
+- **Default, Matt Pocock engineering (17)**: `ask-matt` (which skill fits),
+  `code-review`, `codebase-design`, `diagnosing-bugs`, `domain-modeling`,
+  `grill-with-docs` (stress-test a plan), `implement`,
+  `improve-codebase-architecture`, `prototype`, `research`,
+  `setup-matt-pocock-skills`, `tdd`, `to-spec`, `to-tickets`, `triage`,
+  `wayfinder` (huge-work maps), `wizard` (human-in-loop setup).
+- **Default, Matt Pocock productivity (7)**: `grill-me`, `grilling`, `handoff`,
+  `teach`, `to-questionnaire`, `wait-what` (re-pitch), `writing-for-agents`.
+- **Default, anti-slop (4)**: `antislop`, `antislop-code`,
   `antislop-copywriting`, `antislop-layoutmobile`.
-- **Media** (bonus): `ffmpeg-skill` (edit video/audio with ffmpeg),
-  `fframes-video` (programmed motion graphics), `manim-composer` (video
-  planning), `manimce-best-practices`, `manimgl-best-practices`,
-  `mermaid-skill` (mmdc/Kroki diagrams).
-- **Other**: `reverse-engineer-anything` (REA, bonus — binaries, managed code,
-  browser targets), `security-audit` (bonus), `hindsight-docs` (memory-bank
-  docs), `bgrun` (background systemd jobs), `simple-english`,
-  `gpui-kit`, `gpui-kit-design-guides` (Rust desktop UI),
-  `omarchy` (desktop config), `wizard` (human-in-loop setup),
-  `update-pins`, `fazuh-*` machine overlays where present.
+- **Default, other**: `simple-english`, `bgrun` (background systemd jobs),
+  `board` (channels, tasks, waits), `hindsight-docs` (memory-bank docs).
+- **Bonus (`install.sh -b`)**: `security-audit` (vendored under `skills/bonus/`).
+- **Bonus, not vendored**: `ffmpeg-skill` (edit video/audio, pinned manual clone
+  with a doctor gate), `reverse-engineer-anything` (REA, binaries, managed code,
+  browser targets, npm installer plus MCP registration).
+
+`resolving-merge-conflicts` was removed upstream and is not vendored. A stale
+global copy can be removed with `uninstall.sh --external-skills`.
 
 ### Agents (subagents)
 
@@ -135,7 +134,7 @@ agent tools and are not listed here.
 ### CLIs
 
 `bgrun` (background jobs), `octask` (schedules),
-`opencode2` (v2 HTTP API), `npx skills` (skill ecosystem), `imagescan`,
+`opencode2` (v2 HTTP API), `npx skills` (vendored skill refresh),
 `pdf-build`, `skill-graph`, `mail-digest`/`phone-digest` (opt-in digests),
 `zele` (mail/calendar CLI).
 
@@ -154,7 +153,7 @@ When the inventory above does not cover the task:
    `npx skills find <query>`, checks the [skills.sh](https://skills.sh)
    leaderboard, and verifies quality before recommending: prefer 1K+ installs,
    reputable owners (`vercel-labs`, `anthropics`, `microsoft`), 100+ repo
-   stars. Install with `npx skills add <owner/repo@skill> -g -y`, or let
+   stars. Add it to the helper's source list and refresh, or let
    `@external-skills` manage it.
 2. **Web** — the `websearch` tool for current facts, `webfetch` to read a URL.
    For a question that needs cited synthesis, spawn the `researcher` or

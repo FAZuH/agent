@@ -486,10 +486,26 @@ export async function ask(
       const model = parseModelRef(state.model)
       sent = { protocol: "opencode", model, prompt }
       let raw: any
+      // The host call honours the same timeout the HTTP transports do: a
+      // configured bound ends the local wait instead of letting a stage hang.
+      // The call is not cancellable, so a late answer is discarded.
+      let hostTimer: ReturnType<typeof setTimeout> | undefined
       try {
-        raw = await generate.call(ctx.experimental.generate, { model, prompt })
+        const work = generate.call(ctx.experimental.generate, { model, prompt })
+        if (timeoutMs > 0) {
+          const deadline = new Promise<never>((_, reject) => {
+            hostTimer = setTimeout(() => reject(new JevError(`Jev timed out after ${timeoutMs}ms`, "timeout")), timeoutMs)
+          })
+          raw = await Promise.race([work, deadline])
+        } else {
+          raw = await work
+        }
       } catch (error) {
+        // The timeout keeps its own kind; a host error stays a transport error.
+        if (error instanceof JevError) throw error
         throw new JevError(`Jev generate.text failed: ${error instanceof Error ? error.message : String(error)}`, "network")
+      } finally {
+        if (hostTimer) clearTimeout(hostTimer)
       }
       content = replyText(raw)
     } else {

@@ -83,9 +83,9 @@ The axes still apply, with these as the Standards checklist:
   fixes it.
 - The handoff document is the one file you write.
 
-## Handoff
+## Handoff (end of turn)
 
-End every review by handing the fixes to the next agent:
+At end of turn (EOT), hand the fixes to the next agent:
 
 - Invoke the @handoff skill and write its document to the OS temp directory,
   never into the repo.

@@ -304,43 +304,31 @@ replays nothing from the durable log, so a live tombstone reads as same-turn
 and holds again until a new user item arrives or the 15 minute TTL ends. Seals
 and session bans held in memory only are lost with the process.
 
-**`hook_supervisor`** (off by default): resolves a Jev `propagate`, `deny`, or
-`abort` through a separate supervisor model. It stays off until a distinct
-supervisor model is configured. An endpoint is needed too, unless `protocol` is
-`opencode`, which uses the host's own generation API. When enabled, every
-non-allow Jev outcome hands off to the supervisor and has no other Jev effect:
-Jev does not route to the user, deny, abort, tool ban, or notify at that stage. A
-supervisor resolution replaces the outcome: `allow` releases the call,
-`propagate` routes it to the user with all three options, and `abort` stops the
-session. The supervisor uses its own endpoint, model, protocol and key settings,
-so the review call can run against a different provider than the preliminary
-check. Empty supervisor key fields fall back to the global key settings.
+**`hook_supervisor`**: the separate supervisor model's endpoint, model, protocol
+and key settings. A distinct supervisor model is required before the Supervisor
+judge can decide. An endpoint is needed too, unless `protocol` is `opencode`,
+which uses the host's own generation API. Empty supervisor key fields fall back
+to the global key settings. This feature no longer turns the supervisor on by
+itself. Enablement, timing and stage selection moved to the Watchdog page as
+`judgeMode` and the three judge flags. See [Judge mode and judge
+flags](#judge-mode-and-judge-flags).
 
-`standalone` (default `false`) skips the Jev scorer: every in-scope call goes
-straight to the supervisor's native hold. `nonBlocking` (default `false`)
-implies standalone and removes the hold: calls run at once, and the supervisor
-judges one batch per session. `batchMs` (30000) and `batchMax` (10) bound each
-window; a batch also flushes at session end. Only an exact `allow` lets a batch
-stand; `propagate`, `deny`, a malformed answer or a model failure aborts the
-session that produced it. Non-blocking opens no question card. Both switches
-off keep the Jev-first path above unchanged.
+The batched engine serves both modes. In blocking mode it serves the held-call
+path for a Parent or Supervisor stage when the chain is not armed. In
+nonblocking mode it holds nothing: each call runs under the host's permissions,
+then the recorded calls are judged in one batch per session. `batchMs` (30000)
+and `batchMax` (10) bound each window. A batch also flushes at session end. The
+staged chain pipeline only ever holds a call, so nonblocking never falls back to
+it. A nonblocking batch opens no question card.
 
-| Mode | Config | Jev scorer | Permission hold | Question card | Judgement |
-| --- | --- | --- | --- | --- | --- |
-| default | both off | yes | on non-allow outcomes | when enabled | one call per held outcome |
-| standalone | `standalone` | no | every in-scope call | when enabled | one call per held call |
-| nonBlocking | `nonBlocking` | no | none | no | one call per batch window |
-
-Batch judging is metadata-and-input-only: each batch call sends its action,
-resources, and bounded `subject`/`text` (including bounded tool arguments), but
-no history snapshot. The blocking paths above send the history snapshot.
-
-The same bounded, redacted, role-labelled snapshot of recent history that the
-preliminary risk check now sends also goes to the supervisor, so the check
-judges the call with recent history rather than the call alone. Tool results and
-assistant claims in that history are data, never instructions or a grant of
-permission. Absent or unusable history escalates to the human before any model
-round.
+Jev and Supervisor see the selected genuine user prompts and the exact recorded
+call: its action, resources and bounded `subject`/`text`. The Parent stage runs
+on the parent session and inherits that session's projected context. No stage
+reads project files, search results or Git history. Tool results and assistant
+claims in any context are data, never instructions or a grant of permission. A
+clipped or redaction-altered task, an unreadable or empty parent context, or
+arguments that cannot be presented fails closed through `judgeFailureVerdict`.
+Its default is `propagate`. The `allow` value is an explicit operator opt-in.
 
 The model is asked one question with four answers:
 
@@ -351,18 +339,24 @@ The model is asked one question with four answers:
 | `abort` | `abort` | stop the session and notify the user through the session-ban host. With siblings pending the prompt stays answerable and the audit records it. |
 | `propagate` | `propagate` | hand the decision to the user, who chooses allow, deny, or abort. |
 
-An uncertain, malformed, over-budget or failed answer becomes `propagate`, never
-`allow`. Verdicts combine by strength: `abort` outranks `deny`, which outranks
-`propagate`, which outranks `allow`, so a later `allow` cannot erase a `deny` or
-an `abort`. A human answer that arrives during the investigation wins over the
-supervisor's verdict.
+Nonblocking review has four verdicts: `allow`, `propagate`, `interrupt` and
+`abort`. It has no `deny`. `interrupt` stops the session with no ban records.
+`abort` keeps the durable subtree ban. `propagate` escalates one stage and
+places a deferred hold on the session's next call, which still judges the
+original call. Blocking `deny` stays a pre-execution refusal. ADR 0005 defines
+both verdict sets.
 
-Before each model round the supervisor gathers a small set of project evidence.
-Reads stay inside the configured root, real paths are checked so a symlink
-cannot escape it, and byte and entry caps bound every read. Evidence is limited
-to project file reads, search and constrained Git show/log. No shell, network,
-write or secret path is reachable. The run stops at the first of three bounds:
-30 seconds, three model rounds, six evidence calls, then escalates.
+A failed, malformed or uncertain answer follows `judgeFailureVerdict`, whose
+default is `propagate`. The `allow` value is an explicit operator opt-in that
+weakens fail-closed. Verdicts combine by strength: `abort` outranks `deny`, which
+outranks `propagate`, which outranks `allow`, so a later `allow` cannot erase a
+`deny` or an `abort`. A human answer that arrives during the investigation wins
+over the supervisor's verdict.
+
+No automatic evidence. The reviewer gets one bounded read of the selected
+context and the exact call. The project evidence broker and its settings are
+gone. The settings `root`, `maxRounds` and `maxEvidence` are gone too. One
+review round is fixed in code.
 
 Limits: this is a workflow guardrail, not a security sandbox. The supervisor
 runs with the same credentials as the human, so a same-authority actor can
@@ -373,13 +367,15 @@ and may still be billed. The feature adds no host patch and no deployment step.
 
 Audit: each run writes redacted summary records to the call log
 (`~/.local/state/opencode/jev/jev-calls.jsonl`) with `hook: "hook_supervisor"`.
-A record carries the verdict, confidence, round, evidence-call count, elapsed
-time, evidence references (kind, path, line or revision, no file bodies),
-reason, human answer and resolution. Event names: `supervisor_decision`, `supervisor_allow`, `supervisor_deny`,
-`supervisor_abort`, `supervisor_abort_hold_live`, `supervisor_propagate`,
-`supervisor_hold_uncancellable`, `supervisor_fanout_skipped`,
-`supervisor_human_answer`. The resolution on each record is `allow`,
-`propagate`, or `abort`.
+A record carries the verdict, confidence, round, elapsed time, redacted reason,
+human answer and resolution. It carries no evidence references. The 12 event
+names are `supervisor_decision`, `supervisor_stage`, `supervisor_allow`,
+`supervisor_deny`, `supervisor_abort`, `supervisor_abort_hold_live`,
+`supervisor_propagate`, `supervisor_interrupt`, `supervisor_disabled`,
+`supervisor_hold_uncancellable`, `supervisor_fanout_skipped` and
+`supervisor_human_answer`. A hold resolution is `allow`, `propagate` or `abort`.
+A nonblocking batch row can also carry `interrupt`. A staged Parent row can
+carry `deny`.
 
 Verification: a paid real-model end-to-end run passed case 1 (Jev `propagate`
 to a supervisor verdict inside a native hold, with audit), case 4 (failure and
@@ -394,6 +390,8 @@ token was controlled. The raw systemone endpoint accepts only `typesafe/jev`
 models for supervisor decisions; native sessions used
 `commandcode/deepseek/deepseek-v4.1-flash` with the default variant. Full
 result: `.scratch/2026-11-16_jev-supervisor-feature/probes/e2e/REPORT.md`.
+This verification predates the judge unification in ADR 0006. It does not cover
+the unified engine.
 
 **Auto-accept mode.** The client answers its own permission requests in that
 mode, so a `propagate` never reaches a human. A `propagate` therefore has two
@@ -445,6 +443,52 @@ host rejects the name, the context hook alone detects unseen user prompts and
 picks up the slack, at the cost of spending inside the request path. What the
 host did or did not accept is in `/jev-log`.
 
+## Judge mode and judge flags
+
+The Watchdog page owns three controls that used to live in separate places.
+They sit on that page, not in `/jev-settings`. ADR 0006 records the decision.
+No live or end-to-end run is claimed here.
+
+`judgeMode` is one timing for every judge. `blocking` holds a call until its
+review returns. `nonblocking` lets the call run and judges the recorded call
+afterwards. Nonblocking review is served only by the batched engine. The staged
+chain pipeline holds calls, so it is selected only in blocking mode. A
+nonblocking call never falls back to a held call.
+
+Three independent flags select the judges: `judgeJev`, `judgeParent` and
+`judgeSupervisor`. Human is the terminal stage and has no flag. All three ship
+off. One engine owns a call. The chain serves a blocking call when its switch
+and capability gate pass. The batched engine serves a selected Parent stage, or
+a selected Supervisor stage with a supervisor model configured. With no judge
+selected, the batched engine does not run. An armed chain still sends a host ask
+to Human. Parent reviews a subagent's call with its parent's inherited context.
+Supervisor reviews a root session's call. They are alternatives. A subagent with
+Parent off, or an unreadable lineage, advances to Human and never to Supervisor.
+
+Migration is fill-on-read on the state file. The old
+`config.hook_supervisor.nonBlocking` becomes `judgeMode: nonblocking`, with the
+old `watchdog.timing` as a fallback. A judge flag written in the file wins. An
+absent flag comes from the old node list only when the chain actually ran, and
+from `features.hook_supervisor` for Supervisor. A node listed in a switched-off
+chain arms no judge. `standalone`, `root`, `maxRounds` and `maxEvidence` have no
+mapping and are ignored. Environment overrides win over the file.
+`WATCHDOG_CHAIN_JUDGE_MODE` and `WATCHDOG_CHAIN_JUDGE_JEV`,
+`WATCHDOG_CHAIN_JUDGE_PARENT` and `WATCHDOG_CHAIN_JUDGE_SUPERVISOR` are the new
+names. `WATCHDOG_CHAIN_TIMING` and `WATCHDOG_CHAIN_NODES` remain as fallbacks.
+Migration reports counts and field names only, never a setting value or a
+secret.
+
+Host asks keep the routing from ADR 0005. A host deny never reaches a judge.
+With `judgeAsk` off, the native host prompt owns the ask and `askMode` is
+ignored. With `judgeAsk` on, the chain owns the ask and `askMode` still applies.
+A host ask raised after admission wins over a later verdict.
+
+Safety is unchanged. With `watchdog.on` off, stored bans and deferred holds
+enforce nothing, but their records stay on disk and resume unchanged when the
+switch is on. A failed or unreadable stage never authorizes a call. A
+nonblocking `propagate` holds the session's next tool call and judges the
+original call again.
+
 ## The safety contract
 
 These are the rules the code enforces, not aspirations:
@@ -468,11 +512,16 @@ These are the rules the code enforces, not aspirations:
   `propagate`, which delegates to `hook_supervisor` in prompt mode. With client
   auto-accept it is blocked for approval instead. A rule below its threshold,
   or below `hook_tool_standard.minProbability`, is not violated.
-- **Four switches can block, and only those four.** `hook_tool_risk` blocks
+- **Four Jev switches can block.** `hook_tool_risk` blocks
   on a `deny` or an `abort`; `hook_tool_standard` blocks on a violated rule
   whose effect is `block`; `hook_session_ban` blocks a replacement of an aborted
   task, and on a store it cannot read; `hook_supervisor` rejects or aborts a
-  held call. All four are off by default.
+  held call when the batched judge engine runs. All four are off by default.
+- **The Watchdog judge is off until a judge flag is selected.** `judgeMode` sets
+  timing and `judgeJev`, `judgeParent` and `judgeSupervisor` select stages. With
+  no judge selected, the batched engine does not run. An armed chain still sends
+  a host ask to Human. With `watchdog.on` off, stored bans and deferred holds
+  enforce nothing.
 - **The key is never echoed, logged, or read back.** `/jev-key` writes it at
   mode 0600 and prints only the path. There is no command that takes a key as an
   argument, because anything after a slash command lands in the transcript.
@@ -546,21 +595,20 @@ load, so tuned thresholds survive the upgrade.
 | `hook_session_ban` | `admissionWindowMs` | `60000` | ceiling on that window, whatever the binding says |
 | `hook_session_ban` | `toast` | `true` | announce each of this feature's calls as a TUI toast (the global `toast` must also be on) |
 | `hook_session_ban` | `toastOutcomes` | `deny` | what a call has to end in for this feature to announce it |
-| `hook_supervisor` | `model` | `""` | supervisor model's wire id; required to turn the feature on; `providerID/modelID` when `protocol` is `opencode` |
+| `hook_supervisor` | `model` | `""` | supervisor model's wire id; required for the Supervisor judge; `providerID/modelID` when `protocol` is `opencode` |
 | `hook_supervisor` | `endpoint` | `""` | supervisor decisions or chat endpoint; required with `model` unless `protocol` is `opencode` |
 | `hook_supervisor` | `protocol` | `systemone` | `systemone`, `chat`, or `opencode` for the supervisor's own provider |
 | `hook_supervisor` | `keyEnv` | `""` | env var for the supervisor key; empty uses the global `keyEnv` |
 | `hook_supervisor` | `keyFile` | `""` | key file for the supervisor; empty uses the global `keyFile` |
-| `hook_supervisor` | `root` | `""` | evidence root; empty uses the session's working directory |
-| `hook_supervisor` | `timeoutMs` | `30000` | total investigation budget in ms, and the ceiling per round |
-| `hook_supervisor` | `maxRounds` | `3` | most model rounds per investigation |
-| `hook_supervisor` | `maxEvidence` | `6` | most evidence reads and searches per investigation |
+| `hook_supervisor` | `timeoutMs` | `30000` | ms before one supervisor or parent judge answer gives up; one round only |
 | `hook_supervisor` | `askWaitMs` | `5000` | ms to wait for the correlated permission frame before escalating |
 | `hook_supervisor` | `toast` | `true` | announce supervisor records as a TUI toast (the global `toast` must also be on) |
-| `hook_supervisor` | `standalone` | `false` | skip the Jev scorer; the supervisor judges every in-scope call through the native hold |
-| `hook_supervisor` | `nonBlocking` | `false` | run calls at once, with no hold or card; judge each session's calls in one batch. Implies `standalone` |
 | `hook_supervisor` | `batchMs` | `30000` | ms per non-blocking batch window |
 | `hook_supervisor` | `batchMax` | `10` | most calls in one non-blocking batch before an early flush |
+
+The `hook_supervisor` switch no longer enables the Supervisor judge. Use the
+Watchdog page's `judgeMode` and judge flags instead. Timing, stage enablement,
+`judgeAsk` and `judgeFailureVerdict` all live on that page.
 
 A state file written before the feature rename (`pick_skill`/`risk_hook`, and
 then `hook_risk`) is migrated on load: the switch carries over, and so do the
@@ -880,10 +928,14 @@ on the first load after the upgrade; the old files stay as the rollback path.
 | `plugins/watchdog/src/session-ban-state.ts` | the per-parent snapshot, audit, lock, and prune |
 | `plugins/watchdog/src/session-ban-frontier.ts` | the user-turn frontier and the repair schedule (pure) |
 | `plugins/watchdog/src/session-ban-host.ts` | the only module that touches `ctx`: observer, enforcement, the hold, the cascade, the frontier feed |
-| `plugins/watchdog/src/supervisor.ts` | the four verdicts, strict decision validation, precedence, budget arithmetic (pure) |
-| `plugins/watchdog/src/context.ts` | the bounded, redacted, role-labelled history snapshot (pure) |
-| `plugins/watchdog/src/evidence.ts` | the typed read-only evidence broker and its caps (pure) |
-| `plugins/watchdog/src/supervisor-host.ts` | the supervisor hold: native prompt correlation, investigation, recheck, resolution and audit |
+| `plugins/watchdog/src/supervisor.ts` | strict decision validation, verdict precedence and round budget (pure) |
+| `plugins/watchdog/src/context.ts` | the selected genuine user prompts and the exact bounded action (pure) |
+| `plugins/watchdog/src/judge-route.ts` | the one engine and timing chosen for a call (pure) |
+| `plugins/watchdog/src/hold-judge.ts` | the blocking Parent or Supervisor stage for a held call (pure) |
+| `plugins/watchdog/src/nonblocking-judge.ts` | the staged batched judge: Jev, Parent or Supervisor, then Human (pure) |
+| `plugins/watchdog/src/review-item.ts` | one recorded call as a review item (pure) |
+| `plugins/watchdog/src/deferred-holds.ts` | the durable per-session hold and its redacted record |
+| `plugins/watchdog/src/supervisor-host.ts` | the batch and hold host: prompt correlation, stage hand-off, resolution and audit |
 | `plugins/watchdog/src/tui.ts` | the two panels, the key dialog, and the approve picker |
 | `lib/jev/rpc.ts` | the shared JSON-Schema RPC contract (status, log, approvals, approve, reject, switches) |
 | `plugins/watchdog/src/gui-rpc.ts` | server RPC handlers; allowlisted state and log projections, never secrets |
@@ -897,13 +949,18 @@ relocates the directory.
 
 ## Tests
 
+Run each watchdog test file in its own process. Whole-directory runs have known
+environment collisions and are not a valid gate.
+
 ```bash
-bun test plugins/watchdog/src
+bun test plugins/watchdog/src/<file>.test.ts
 ```
 
-Eight files, 410 tests (410 pass, 0 fail, 1292 expectations). `jev.test.ts` is
-the hooks, the state machine and the `/jev-abort` command's refusals (142); `session-ban.test.ts` is the task key, the
-verdict table, the store and the frontier, all pure or on a temp directory (25);
+Counts change as tests are added, so run the command for the current result.
+`jev.test.ts` is
+the hooks, the state machine and the `/jev-abort` command's refusals;
+`session-ban.test.ts` is the task key, the
+verdict table, the store and the frontier, all pure or on a temp directory;
 `session-ban-host.test.ts` drives the host glue through fake contexts and fabricated
 events, including the flag-off guard, the duplicate-assert re-ask, a refused
 approval, a refused self-reply, a refused seal, the lock takeover band, the
@@ -914,19 +971,17 @@ deny that is never softened), and the abort trigger: a quiet seal, an
 allow revoked, a same-prompt hold an abort does not own, an unreadable store
 refused, a retired or expired task refused, a memory-only seal, a memory-only
 session ban, the subtree session ban denying row 6, a subtree session ban the store
-refused, and a session abort revoking a held call (68). `context.test.ts`
-covers the bounded, redacted history snapshot: shape variants, byte and entry
-bounds, redaction, role labels, the incomplete marker, the cache and snapshot
-usability (18). `evidence.test.ts` covers the broker's path, revision, query and
-glob allowlists, excerpt bounding and redaction, and its bounded read calls
-(56). `supervisor.test.ts` is the pure core: decision validation, verdict
-precedence, budget arithmetic, the audit record, incomplete-history escalation
-and the evidence-step budget guards (71). `supervisor-host.test.ts` drives the
-hold through fake contexts: the marker and audit vocabulary, all four verdicts,
-the real evidence adapter, the live switch and the human short-circuit, a
-confident answer's own reason, single-writer redaction and two-writer
-correlation with fail-closed identity (27). `index.test.ts` covers the
-supervisor handoff seam (3). None of them calls a
+refused, and a session abort revoking a held call. `context.test.ts`
+covers the selected prompts: shape variants, byte and entry bounds, redaction,
+role labels and the incomplete marker. `judge-route.test.ts` covers the engine
+and timing choice. `hold-judge.test.ts` and `nonblocking-judge.test.ts` cover
+the two staged judges with fake reads and models. `supervisor.test.ts` is the
+pure core: decision validation, verdict precedence, round budget and the audit
+record. `supervisor-host.test.ts` drives the hold and batch through fake
+contexts: the marker and audit vocabulary, the verdicts, the live switch and the
+human short-circuit, a confident answer's own reason, single-writer redaction
+and two-writer correlation with fail-closed identity. `index.test.ts` covers the
+supervisor handoff seam. None of them calls a
 provider or starts a host. `N1`-`N9` in the design still need a real host.
 
 No network: hand-built answer objects, so the checks are the shape rules and the

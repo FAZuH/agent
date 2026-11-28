@@ -2,13 +2,20 @@ import type { SupervisorCall } from "./supervisor-call.ts"
 
 export type { SupervisorCall }
 
-export type SupervisorMode = "default" | "standalone" | "nonBlocking"
+export type SupervisorMode = "default" | "blocking" | "nonBlocking"
 
-/** `active` is the supervisor feature switch plus a configured model. */
-export function resolveSupervisorMode(config: { standalone: boolean; nonBlocking: boolean; active: boolean }): SupervisorMode {
+/**
+ * `active` is the resolved judge route arming the supervisor engine.
+ *
+ * In blocking the supervisor is the whole judge only when the Jev scorer is not
+ * also selected. With both, Jev runs first and hands a non-allow verdict to the
+ * supervisor, so the mode stays on the Jev-first path and the host is still
+ * attached for the hand-off.
+ */
+export function resolveSupervisorMode(config: { mode: "blocking" | "nonblocking"; active: boolean; jevSelected?: boolean }): SupervisorMode {
   if (!config.active) return "default"
-  if (config.nonBlocking) return "nonBlocking"
-  return config.standalone ? "standalone" : "default"
+  if (config.mode === "nonblocking") return "nonBlocking"
+  return config.jevSelected ? "default" : "blocking"
 }
 
 export interface SupervisorBatch {
@@ -60,11 +67,23 @@ export function batchTargetSession(calls: SupervisorCall[]): string | null {
   return sessionID
 }
 
-export type BatchVerdict = "allow" | "abort"
+export type BatchVerdict = "allow" | "propagate" | "interrupt" | "abort"
 
-/** Fail closed: propagate, deny, wrong case and malformed answers all abort. */
-export function normalizeBatchVerdict(raw: unknown): BatchVerdict {
-  return raw === "allow" ? "allow" : "abort"
+/** `interrupt` is excluded: a malformed answer must never stop the session silently. */
+export type BatchFailureVerdict = "allow" | "propagate" | "abort"
+
+const isFailureVerdict = (value: unknown): value is BatchFailureVerdict =>
+  value === "allow" || value === "propagate" || value === "abort"
+
+/**
+ * Exact lowercase `allow` is the only automatic allow. `propagate` and
+ * `interrupt` keep their meaning. Everything else, including a failed model
+ * answer, resolves to `failureDefault`; `allow` there is an operator opt-in
+ * that weakens fail-closed.
+ */
+export function normalizeBatchVerdict(raw: unknown, failureDefault: BatchFailureVerdict = "propagate"): BatchVerdict {
+  if (raw === "allow" || raw === "propagate" || raw === "interrupt" || raw === "abort") return raw
+  return isFailureVerdict(failureDefault) ? failureDefault : "propagate"
 }
 
 export interface BatchRunnerDeps {

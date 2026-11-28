@@ -1,3 +1,14 @@
+## Unreleased
+
+The review chain is off by default. Its activation is the `watchdog.chain`
+setting on the Watchdog page, and the capability gate still has to pass; the
+gate passed on a real host. See
+[Watchdog rollout status](docs/watchdog-rollout-status.md).
+
+### Features
+
+* **plugin:** give the review chain an operator surface and its own log family ([dbe4c60](https://github.com/FAZuH/agent/commit/dbe4c60a715d48818b974fba75e761477ca0f33c))
+
 ## [0.16.2](https://github.com/FAZuH/agent/compare/v0.16.1...v0.16.2) (2026-11-22)
 
 

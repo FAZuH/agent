@@ -6,12 +6,22 @@
  */
 import { describe, expect, test } from "bun:test"
 import { createWatchdogView, releaseWarning, type ReleaseResult, type WatchdogRPC, type WatchdogViewState, type WatchdogStatusInfo, type WatchdogSettingsInfo, type WatchdogOperationInfo } from "./watchdog-controller.ts"
+import type { SetSettingInput, SettingsInfo } from "./gui-controller.ts"
 
 const status: WatchdogStatusInfo = {
   ok: true,
   on: true,
   chain: { status: "passed", reason: "the capability gate passed", wired: true },
-  pending: { inFlight: 2, waiting: 1, durable: 1, durableUnreadable: false },
+  pending: {
+    inFlight: 2,
+    waiting: 1,
+    durable: 1,
+    durableUnreadable: false,
+    reviews: [
+      { sessionID: "ses_covered", id: "wd_a.1", tool: "shell", action: "shell", stage: "human", ageMs: 4200, interrupted: false },
+      { sessionID: "sess_abcd…", id: "wd_b.1", tool: "write", action: "write", stage: "human", ageMs: null, interrupted: true },
+    ],
+  },
   effective: {
     activeOperations: 2,
     sessionsCovered: 2,
@@ -23,20 +33,58 @@ const status: WatchdogStatusInfo = {
 
 const settings: WatchdogSettingsInfo = {
   on: true,
-  persisted: { nodes: "", timing: "blocking", sessionCap: 4, jevBatchMax: 1, jevBatchMs: 0, supervisorBatchMax: 1, supervisorBatchMs: 0 },
+  persisted: { judgeMode: "blocking", judgeJev: false, judgeParent: false, judgeSupervisor: false, sessionCap: 4, jevBatchMax: 1, jevBatchMs: 0, supervisorBatchMax: 1, supervisorBatchMs: 0, chain: false, askMode: "judged", judgeAsk: true, judgeFailureVerdict: "propagate" },
   effective: {
-    timing: "blocking",
+    judgeMode: "blocking",
+    judgeJev: false,
+    judgeParent: false,
+    judgeSupervisor: false,
     sessionCap: 4,
     jevBatchMax: 1,
     jevBatchMs: 0,
     supervisorBatchMax: 1,
     supervisorBatchMs: 0,
-    nodes: { jev: true, parent: true, supervisor: true, human: true },
+    chain: false,
+    askMode: "judged",
+    judgeAsk: true,
+    judgeFailureVerdict: "propagate",
   },
   envOverrides: [],
   receiptsWebhookPresent: false,
   supervisorEndpointPresent: false,
-  migration: { present: false, stored: 0, defaulted: 8, invalid: 0 },
+  migration: { present: false, stored: 0, defaulted: 14, invalid: 0 },
+}
+
+/** The shared settings snapshot as the supervisor section reads it. */
+const jevSettings: SettingsInfo = {
+  protocol: "systemone",
+  think: false,
+  model: "opencode-go/hy4-flash-free",
+  keyEnv: "",
+  keyFile: "",
+  yoloAsk: "block-notify",
+  approveTtl: 300,
+  sidebar: true,
+  sidebarCount: 10,
+  sidebarSubject: false,
+  toast: true,
+  logMax: 500,
+  secrets: { keyPresent: false, webhookPresent: false, endpointPresent: false, supervisorEndpointPresent: true, receiptsWebhookPresent: false },
+  config: {
+    hook_supervisor: {
+      model: "opencode-go/hy4-flash-free",
+      endpoint: "",
+      protocol: "chat",
+      keyEnv: "",
+      keyFile: "",
+      timeoutMs: 20000,
+      askWaitMs: 8000,
+      toast: false,
+      batchMs: 500,
+      batchMax: 4,
+    },
+  },
+  features: { hook_supervisor: true },
 }
 
 const operations: WatchdogOperationInfo[] = [
@@ -79,6 +127,10 @@ function releaseResult(over: Partial<ReleaseResult> = {}): ReleaseResult {
 
 function harness(overrides: Partial<WatchdogRPC> = {}) {
   const releaseCalls: Array<{ operationID: string; continue?: boolean }> = []
+  const reopenCalls: Array<{ itemID: string }> = []
+  const setSettingCalls: SetSettingInput[] = []
+  let reopenAnswer: { ok: boolean; reopened: boolean; reason?: string } = { ok: true, reopened: true }
+  let setSettingAnswer: { ok: boolean; error?: string } = { ok: true }
   const errors: string[] = []
   const warnings: string[] = []
   const states: WatchdogViewState[] = []
@@ -90,11 +142,20 @@ function harness(overrides: Partial<WatchdogRPC> = {}) {
     getWatchdogSettings: async () => settings,
     setWatchdogSetting: async () => ({ ok: true }),
     setWatchdogSecret: async () => ({ ok: true }),
+    getSettings: async () => jevSettings,
+    setSetting: async (input) => {
+      setSettingCalls.push(input)
+      return setSettingAnswer
+    },
     abortOperations: async () => ({ ok: true, operations, deliveryReadable: true }),
     releaseOperation: async (input) => {
       releaseCalls.push(input)
       if (releaseError) throw releaseError
       return releaseAnswer
+    },
+    reopenPendingReview: async (input) => {
+      reopenCalls.push(input)
+      return reopenAnswer
     },
     subscribe: (fn) => {
       listener = fn
@@ -112,9 +173,17 @@ function harness(overrides: Partial<WatchdogRPC> = {}) {
   return {
     view,
     releaseCalls,
+    reopenCalls,
+    setSettingCalls,
     errors,
     warnings,
     states,
+    answerReopen: (result: { ok: boolean; reopened: boolean; reason?: string }) => {
+      reopenAnswer = result
+    },
+    answerSetSetting: (result: { ok: boolean; error?: string }) => {
+      setSettingAnswer = result
+    },
     fire: () => listener?.({ reason: "changed" }),
     answerRelease: (result: ReleaseResult) => {
       releaseAnswer = result
@@ -230,6 +299,42 @@ describe("WatchdogView controller", () => {
     expect(h.errors).toEqual(["Wrong type for sessionCap."])
   })
 
+  test("load also carries the shared settings snapshot the supervisor section reads", async () => {
+    const h = harness()
+    await h.view.load()
+    const last = h.states[h.states.length - 1]
+    expect(last.featureSettings).toEqual(jevSettings)
+    // The operator's supervisor model reaches the page, not a blank field.
+    expect(last.featureSettings?.config.hook_supervisor?.model).toBe("opencode-go/hy4-flash-free")
+  })
+
+  test("a supervisor edit goes through the shared setSetting contract, never setWatchdogSetting", async () => {
+    const watchdogWrites: unknown[] = []
+    const h = harness({ setWatchdogSetting: async (input) => { watchdogWrites.push(input); return { ok: true } } })
+    await h.view.load()
+    await h.view.setFeature("hook_supervisor", "batchMax", 6)
+    expect(h.setSettingCalls).toEqual([{ scope: "feature", feature: "hook_supervisor", key: "batchMax", value: 6 }])
+    expect(watchdogWrites).toEqual([])
+  })
+
+  test("the supervisor write holds its busy key and clears it after the reload", async () => {
+    const h = harness()
+    await h.view.load()
+    const write = h.view.setFeature("hook_supervisor", "model", "opencode-go/hy4-flash-free")
+    expect(h.states.some((s) => s.busy === "feature:hook_supervisor:model")).toBe(true)
+    await write
+    expect(h.states[h.states.length - 1].busy).toBeUndefined()
+  })
+
+  test("a refused supervisor write reports the server's reason, never as applied", async () => {
+    const h = harness()
+    h.answerSetSetting({ ok: false, error: "Wrong type for batchMax." })
+    await h.view.load()
+    await h.view.setFeature("hook_supervisor", "batchMax", "six")
+    expect(h.errors).toEqual(["Wrong type for batchMax."])
+    expect(h.states[h.states.length - 1].loading).toBe(false)
+  })
+
   test("the busy key is held for the mutation and cleared after", async () => {
     let releaseBusy = false
     const h = harness({ releaseOperation: async (input) => {
@@ -239,6 +344,39 @@ describe("WatchdogView controller", () => {
     await h.view.load()
     await h.view.release("op_1", false)
     expect(releaseBusy).toBe(true)
+    expect(h.states[h.states.length - 1].busy).toBeUndefined()
+  })
+
+  test("reopening a review goes through the contract once and reloads", async () => {
+    const h = harness()
+    await h.view.load()
+    await h.view.reopen("wd_a.1")
+    expect(h.reopenCalls).toEqual([{ itemID: "wd_a.1" }])
+    expect(h.errors).toEqual([])
+    const last = h.states[h.states.length - 1]
+    expect(last.busy).toBeUndefined()
+    expect(last.status).toEqual(status)
+  })
+
+  test("a refused reopen reaches the dialogs with its own reason, never as success", async () => {
+    const h = harness()
+    h.answerReopen({ ok: false, reopened: false, reason: "that review was interrupted by a restart: the call it held did not survive, so there is no card to answer" })
+    await h.view.load()
+    await h.view.reopen("wd_b.1")
+    expect(h.errors).toHaveLength(1)
+    expect(h.errors[0]).toContain("interrupted")
+  })
+
+  test("the reopen busy key is held for the call and cleared after", async () => {
+    const h = harness()
+    let held = false
+    const rpc = h.view
+    await h.view.load()
+    h.answerReopen({ ok: true, reopened: true })
+    const opened = rpc.reopen("wd_a.1")
+    held = h.states.some((s) => s.busy === "reopen:wd_a.1")
+    await opened
+    expect(held).toBe(true)
     expect(h.states[h.states.length - 1].busy).toBeUndefined()
   })
 

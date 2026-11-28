@@ -57,7 +57,7 @@ export const FEATURES: Feature[] = [
   { key: "hook_tool_risk", label: "Tool risk", what: "Asks Jev what to do with each tool call: allow, propagate, deny, or abort" },
   { key: "hook_tool_standard", label: "Tool standard", what: "Scores every rule in the rules file against each tool call" },
   { key: "hook_session_ban", label: "Session ban", what: "Holds a subagent replacement of an aborted task: once or reject, never always" },
-  { key: "hook_supervisor", label: "Supervisor", what: "Investigates a Jev propagate inside the native hold with bounded read-only evidence" },
+  { key: "hook_supervisor", label: "Supervisor", what: "Reviews a Jev propagate against the selected user prompts and the exact recorded call" },
   { key: "hook_abort_receipts", label: "Abort receipts", what: "Sends one deduplicated webhook receipt per abort and queues a no-wake notice for the direct parent" },
 ]
 
@@ -127,23 +127,19 @@ export const FEATURE_DEFAULTS: Record<string, Record<string, ConfigValue>> = {
   // provider than the preliminary check. protocol is systemone, chat, or
   // opencode; opencode uses the host's stateless generate.text and needs no
   // endpoint or key. Empty key fields fall back to the global key settings.
-  // Empty root falls back to the session's working dir. standalone skips the
-  // Jev scorer; nonBlocking runs calls at once and judges a batch per session,
-  // bounded by batchMs (window) and batchMax (calls).
+  // Timing and stage enablement live in `watchdog` (judgeMode, judge flags), not
+  // here: this block is the supervisor's model and batching configuration only.
+  // It reads no project files: the judge sees the selected user prompts and the
+  // exact action, never an evidence bundle (ADR 0003 decision 3).
   hook_supervisor: {
     model: "",
     endpoint: "",
     protocol: "systemone",
     keyEnv: "",
     keyFile: "",
-    root: "",
     timeoutMs: 30000,
-    maxRounds: 3,
-    maxEvidence: 6,
     askWaitMs: 5000,
     toast: true,
-    standalone: false,
-    nonBlocking: false,
     batchMs: 30000,
     batchMax: 10,
   },
@@ -214,8 +210,6 @@ export interface JevState {
    * controls it owns. Persisted here because the state file is the one store
    * both surfaces already share; the page's identity is its own panel, and
    * nothing in this field makes the page depend on Jev's provider or hooks.
-   * `nodes` empty means every review node is on; the values mirror the
-   * chain's enforcement defaults, which chain.ts still clamps on read.
    */
   watchdog: WatchdogSettings
   /** Call-log cap: logCall keeps at most this many lines, pruned to the tail. */
@@ -224,14 +218,25 @@ export interface JevState {
   // loadData/saveData: this interface stays syncable-only.
 }
 
-/** The persisted Watchdog scope: page enablement plus the chain controls. */
+/** The persisted Watchdog scope: page enablement plus the judge controls. */
 export interface WatchdogSettings {
   /** The page's own switch, independent of Jev's `enabled`. Off by default. */
   on: boolean
-  /** Review nodes this deployment runs; empty is every node on. */
-  nodes: string[]
-  /** Chain timing: blocking holds calls, nonblocking batches without holds. */
-  timing: "blocking" | "nonblocking"
+  /**
+   * One timing for every judge: `blocking` holds a call until it is judged,
+   * `nonblocking` lets it run and judges it afterwards. The engine that honours
+   * the mode is chosen by `judgeEngine()`; nonblocking never falls back to a
+   * held call.
+   */
+  judgeMode: "blocking" | "nonblocking"
+  /**
+   * Independent judge stages. Human is the inherent terminal stage and has no
+   * flag: a propagated verdict reaches it whenever a stage is on. A fresh scope
+   * has every stage off, so nothing is judged until one is named.
+   */
+  judgeJev: boolean
+  judgeParent: boolean
+  judgeSupervisor: boolean
   /** Most in-flight reviews one producing session may hold. */
   sessionCap: number
   /** Jev review batch: most items, and the collection window in ms. */
@@ -240,6 +245,14 @@ export interface WatchdogSettings {
   /** Supervisor review batch: most items, and the collection window in ms. */
   supervisorBatchMax: number
   supervisorBatchMs: number
+  /** The review chain's activation switch. The gate file stays the second condition. */
+  chain: boolean
+  /** Ask routing: judged runs the stages before the human card, immediate skips to it. */
+  askMode: "judged" | "immediate"
+  /** Whether watchdog judges a host ask; false sends it to the native host prompt. */
+  judgeAsk: boolean
+  /** Verdict for a malformed, failed, or uncertain nonblocking judge answer. */
+  judgeFailureVerdict: "propagate" | "allow" | "abort"
 }
 
 /**
@@ -269,13 +282,19 @@ export const DEFAULTS: JevState = {
   // disabled until the operator turns it on.
   watchdog: {
     on: false,
-    nodes: [],
-    timing: "blocking",
+    judgeMode: "blocking",
+    judgeJev: false,
+    judgeParent: false,
+    judgeSupervisor: false,
     sessionCap: 4,
     jevBatchMax: 1,
     jevBatchMs: 0,
     supervisorBatchMax: 1,
     supervisorBatchMs: 0,
+    chain: false,
+    askMode: "judged",
+    judgeAsk: true,
+    judgeFailureVerdict: "propagate",
   },
   logMax: 500,
 }
@@ -301,31 +320,83 @@ export const SKILL_CRITERIA_VERSION = 1
 const num = (raw: unknown, fallback: number): number =>
   typeof raw === "number" && Number.isFinite(raw) ? raw : fallback
 
+/** The pre-unification fields the judge controls are migrated from. */
+export interface WatchdogLegacy {
+  /** `features.hook_supervisor`: the old single enablement for the supervisor. */
+  supervisorOn?: boolean
+  /** `config.hook_supervisor.nonBlocking`: the old nonblocking switch. */
+  nonBlocking?: boolean
+}
+
+/**
+ * The stored judge stages, given whether the chain actually ran. A flag the
+ * scope states is the operator's: it wins over every legacy field. An absent
+ * flag is derived, so a chain node seeds it only while `chain` ran, and no
+ * legacy field switches on a judge the old engine left inactive. The Supervisor
+ * is also preserved by `features.hook_supervisor`, the one batched path outside
+ * the chain. Each stage is independent: an explicit flag never moves the others.
+ */
+export function watchdogStageFlags(
+  raw: unknown,
+  legacy: WatchdogLegacy,
+  chainRan: boolean,
+): { jev: boolean; parent: boolean; supervisor: boolean } {
+  const stored = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  // The old reader treated a blank list as every node on and never stored the
+  // default separately, so a blank or absent list is the all-on posture.
+  const nodes = Array.isArray(stored.nodes) ? stored.nodes.map((entry) => String(entry ?? "").trim().toLowerCase()) : null
+  // A chain node ran only while the chain was on. A listed node in a
+  // switched-off chain is a plan the operator never activated.
+  const ran = (name: string): boolean => chainRan && (nodes === null || nodes.length === 0 || nodes.includes(name))
+  const stated = (key: "judgeJev" | "judgeParent" | "judgeSupervisor"): boolean | undefined =>
+    typeof stored[key] === "boolean" ? (stored[key] as boolean) : undefined
+  return {
+    jev: stated("judgeJev") ?? ran("jev"),
+    parent: stated("judgeParent") ?? ran("parent"),
+    supervisor: stated("judgeSupervisor") ?? (ran("supervisor") || legacy.supervisorOn === true),
+  }
+}
+
 /**
  * The Watchdog scope's migration reader. A file written before #18 carries
  * no `watchdog` object and reads as the off-by-default scope with the chain's
  * own default values — never a new posture. A partial or corrupt object keeps
  * every field it states validly and defaults the rest, so one bad number can
  * neither unconfigure the rest nor throw the whole state read.
+ *
+ * The judge controls replaced `nodes` and the supervisor's `standalone` /
+ * `nonBlocking` switches. `nonBlocking` becomes `judgeMode`, and the stages
+ * follow `watchdogStageFlags`. Provenance is the file's own shape: a stated
+ * flag is the operator's, an absent one is derived, and `saveState` never
+ * materializes a derived field.
  */
-export function watchdogMap(raw: unknown): WatchdogSettings {
+export function watchdogMap(raw: unknown, legacy: WatchdogLegacy = {}): WatchdogSettings {
   const stored = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
   const count = (value: unknown, fallback: number, min: number): number => {
     const rounded = Math.round(num(value, fallback))
     return Number.isFinite(rounded) && rounded >= min ? rounded : fallback
   }
-  const nodes = Array.isArray(stored.nodes)
-    ? stored.nodes.map((entry) => String(entry ?? "").trim().toLowerCase()).filter((entry) => ["jev", "parent", "supervisor", "human"].includes(entry))
-    : DEFAULTS.watchdog.nodes
+  const stages = watchdogStageFlags(stored, legacy, stored.chain === true)
+  const judgeJev = stages.jev
+  const judgeParent = stages.parent
+  const judgeSupervisor = stages.supervisor
+  const mode = stored.judgeMode === "nonblocking" || stored.judgeMode === "blocking" ? stored.judgeMode : undefined
   return {
     on: stored.on === true,
-    nodes,
-    timing: stored.timing === "nonblocking" ? "nonblocking" : "blocking",
+    judgeMode: mode ?? (legacy.nonBlocking === true ? "nonblocking" : stored.timing === "nonblocking" ? "nonblocking" : "blocking"),
+    judgeJev,
+    judgeParent,
+    judgeSupervisor,
     sessionCap: count(stored.sessionCap, DEFAULTS.watchdog.sessionCap, 1),
     jevBatchMax: count(stored.jevBatchMax, DEFAULTS.watchdog.jevBatchMax, 1),
     jevBatchMs: count(stored.jevBatchMs, DEFAULTS.watchdog.jevBatchMs, 0),
     supervisorBatchMax: count(stored.supervisorBatchMax, DEFAULTS.watchdog.supervisorBatchMax, 1),
     supervisorBatchMs: count(stored.supervisorBatchMs, DEFAULTS.watchdog.supervisorBatchMs, 0),
+    chain: stored.chain === true,
+    askMode: stored.askMode === "immediate" ? "immediate" : "judged",
+    judgeAsk: stored.judgeAsk !== false,
+    judgeFailureVerdict:
+      stored.judgeFailureVerdict === "allow" || stored.judgeFailureVerdict === "abort" ? stored.judgeFailureVerdict : "propagate",
   }
 }
 
@@ -426,15 +497,6 @@ export function cfgStr(feature: string, key: string): string {
   return typeof raw === "string" ? raw : typeof fallback === "string" ? fallback : ""
 }
 
-/** Supervisor mode switches, re-read on every call like the other config. */
-export function supervisorStandalone(): boolean {
-  return cfgBool("hook_supervisor", "standalone")
-}
-
-export function supervisorNonBlocking(): boolean {
-  return cfgBool("hook_supervisor", "nonBlocking")
-}
-
 /** Batch windows are at least one call or one millisecond. */
 export function supervisorBatchMs(): number {
   return Math.max(1, Math.round(cfgNum("hook_supervisor", "batchMs")))
@@ -481,6 +543,7 @@ export function loadState(): JevState {
     const fromStored = legacyConfig(f.key, storedConfig as Record<string, unknown>)
     merged[f.key] = { ...fromLegacy, ...fromStored }
   }
+  const features = featureMap(raw.features, raw.gate)
   return {
     endpoint: str(raw.endpoint, DEFAULTS.endpoint),
     model: str(raw.model, DEFAULTS.model),
@@ -496,10 +559,13 @@ export function loadState(): JevState {
     sidebar: raw.sidebar !== false,
     sidebarCount: Math.min(20, Math.max(1, Math.round(num(raw.sidebarCount, DEFAULTS.sidebarCount)))),
     sidebarSubject: raw.sidebarSubject !== false,
-    features: featureMap(raw.features, raw.gate),
+    features: features,
     config: featureConfigMap(merged),
     logMax: Math.max(10, Math.round(num(raw.logMax, DEFAULTS.logMax))),
-    watchdog: watchdogMap(raw.watchdog),
+    watchdog: watchdogMap(raw.watchdog, {
+      supervisorOn: features.hook_supervisor === true,
+      nonBlocking: toBool((raw.config?.hook_supervisor as Record<string, unknown> | undefined)?.nonBlocking, false),
+    }),
   }
 }
 
@@ -891,9 +957,29 @@ export function setFeature(key: string, on: boolean): boolean {
 
 export function saveState(patch: Partial<JevState>): JevState {
   const next = { ...loadState(), ...patch }
+  // A write that leaves the Watchdog scope alone keeps the file's own scope
+  // verbatim. Writing the filled scope here would materialize migration-derived
+  // judge flags, erasing the difference between "operator stated" and "derived"
+  // that the environment-armed chain depends on.
+  if (!("watchdog" in patch)) {
+    const raw = readRawState()
+    if (raw && "watchdog" in raw) next.watchdog = raw.watchdog as WatchdogSettings
+    else delete (next as Partial<JevState>).watchdog
+  }
   mkdirSync(dirnameOf(STATE_FILE), { recursive: true })
   writePrivate(STATE_FILE, `${JSON.stringify(next, null, 2)}\n`)
   return next
+}
+
+/**
+ * Write one Watchdog key onto the scope the file already holds, so every other
+ * field keeps its provenance. A derived flag stays absent; an operator-stated
+ * one stays as it was.
+ */
+export function saveWatchdogSetting<K extends keyof WatchdogSettings>(key: K, value: WatchdogSettings[K]): void {
+  const raw = readRawState()?.watchdog
+  const scope = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  saveState({ watchdog: { ...scope, [key]: value } as WatchdogSettings })
 }
 
 /**

@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createSignal, onCleanup } from "solid-js"
 import { MenuItem, Panel, Plugin, Style } from "@opencode/plugin/gui"
-import { createJevView, type Approval, type ToolBanInfo, type SettingsInfo } from "./gui-controller.ts"
+import { createJevView, type AbortOperationInfo, type Approval, type ToolBanInfo, type SettingsInfo } from "./gui-controller.ts"
 import { createWatchdogView, type WatchdogStatusInfo, type WatchdogSettingsInfo, type WatchdogOperationInfo } from "./watchdog-controller.ts"
 import { JEV_FEATURES } from "./feature-families.ts"
 import { Contract } from "../../../lib/jev/rpc.ts"
@@ -95,6 +95,17 @@ const CSS = `
 .fazuh-wd { display: flex; flex-direction: column; gap: 12px; height: 100%; min-height: 0; min-width: 0; padding: 12px; }
 .fazuh-wd button { cursor: pointer; }
 .fazuh-wd button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.fazuh-wd [data-component="settings-list"] { background: var(--v2-background-bg-layer-01, var(--surface-base)); box-shadow: inset 0 0 0 .5px var(--v2-border-border-muted, var(--border-weak-base)); border-radius: 8px; padding-inline: 20px; }
+.fazuh-wd [data-component="settings-row"] { display: flex; align-items: center; flex-wrap: nowrap; gap: 16px; padding-block: 20px; border-bottom: .5px solid var(--v2-border-border-base, var(--border-weak-base)); }
+.fazuh-wd [data-component="settings-row"]:last-child { border-bottom: 0; }
+.fazuh-wd [data-slot="settings-row-copy"] { display: flex; flex-direction: column; flex: 1; gap: 8px; min-width: 0; }
+.fazuh-wd [data-slot="settings-row-title"] { font-size: 13px; font-weight: 530; color: var(--v2-text-text-base, var(--text-strong)); }
+.fazuh-wd [data-slot="settings-row-description"] { font-size: 13px; font-weight: 440; line-height: 20px; color: var(--v2-text-text-muted, var(--text-weak)); }
+.fazuh-wd [data-slot="settings-row-control"] { display: flex; flex-shrink: 0; justify-content: flex-end; min-width: 0; max-width: 100%; }
+.fazuh-wd [data-component="text-input-v2"], .fazuh-wd [data-component="select-v2"] { box-sizing: border-box; width: 280px; max-width: 100%; height: 28px; padding-inline: 8px; border: 0; border-radius: 6px; box-shadow: var(--v2-elevation-input, inset 0 0 0 1px var(--border-weak-base)); background: var(--v2-background-bg-base, var(--surface-base)); color: inherit; font-size: 13px; }
+.fazuh-wd input[type="checkbox"] { width: 16px; height: 16px; accent-color: #e0a458; }
+.fazuh-wd .fazuh-jev-inline { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; max-width: 100%; }
+.fazuh-wd .fazuh-jev-secret { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; max-width: 100%; }
 .fazuh-wd [data-component="text-input-v2"]:focus-visible, .fazuh-wd [data-component="select-v2"]:focus-visible { outline: 2px solid var(--v2-border-border-focus, #e0a458); outline-offset: -1px; }
 .fazuh-wd-scroll { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; overflow-y: auto; padding: 0 2px 24px; margin-top: -12px; }
 .fazuh-wd-status { display: flex; flex-wrap: wrap; gap: 6px; flex-shrink: 0; }
@@ -253,6 +264,9 @@ function JevView(props: { ctx: any; server: any; sessionID: string }) {
     rows: [] as Array<Record<string, unknown>>,
     approvals: [] as Approval[],
     toolBans: [] as ToolBanInfo[],
+    operations: [] as AbortOperationInfo[],
+    operationsReadable: true,
+    operationsReason: undefined as string | undefined,
     loading: true,
     busy: undefined as string | undefined,
     error: undefined as string | undefined,
@@ -290,6 +304,8 @@ function JevView(props: { ctx: any; server: any; sessionID: string }) {
       stopSession: (input) => rpc.stopSession(input),
       liftToolBan: (input) => rpc.liftToolBan(input),
       liftToolBanAndResume: (input) => rpc.liftToolBanAndResume(input),
+      abortOperations: (input) => rpc.abortOperations(input),
+      releaseOperation: (input) => rpc.releaseOperation(input),
       subscribe: (listener) => rpc.events.on("changed", (event: any) => listener({ reason: String(event?.data?.reason ?? "") })),
     },
     {
@@ -307,6 +323,11 @@ function JevView(props: { ctx: any; server: any; sessionID: string }) {
   // the Watchdog page, so neither page lists the other's hooks.
   const features = () => (status()?.features ?? []).filter((feature: any) => (JEV_FEATURES as readonly string[]).includes(feature.key))
   const running = (key: string) => state().busy === key
+  // Session-ban coverage is an abort-operation projection, not a read of the
+  // raw session-ban store. Only unreleased operations still cover a session.
+  const activeSessionBans = () => state().operations.filter((operation) => typeof operation.released !== "number")
+  const coveringSessionBans = (ids: string[]) =>
+    activeSessionBans().filter((operation) => operation.scope.some((id) => ids.includes(id)))
   const recent = () =>
     filterRows(state().rows, { hook: hookFilter(), badge: badgeFilter(), query: query() }).slice(0, limit())
   const hooks = () => distinctHooks(state().rows)
@@ -476,6 +497,41 @@ function JevView(props: { ctx: any; server: any; sessionID: string }) {
               </For>
             </Show>
           </div>
+          <Show when={!state().operationsReadable}>
+            <div class="fazuh-jev-alert" role="alert">
+              <span>
+                Session-ban coverage could not be read: {state().operationsReason ?? "the abort operation log is unavailable"}. No session-ban lift is claimed.
+              </span>
+            </div>
+          </Show>
+          <Show when={activeSessionBans().length > 0 || state().operationsReadable}>
+            <div class="fazuh-jev-tool-bans">
+              <span class="fazuh-jev-bulk-label">Session bans (abort operations)</span>
+              <div data-slot="settings-row-description">Coverage comes from abort operations, not the raw session-ban store. Release one operation at a time.</div>
+              <For each={activeSessionBans()} fallback={<span class="fazuh-jev-empty">No active abort operations recorded.</span>}>
+                {(operation) => (
+                  <div class="fazuh-jev-tool-ban" data-component="settings-row">
+                    <div data-slot="settings-row-copy">
+                      <div data-slot="settings-row-title">Session ban (abort operation) · {operation.sessionID} · {operation.id}</div>
+                      <div data-slot="settings-row-description">
+                        Active abort operation covering {operation.scope.length} session(s). Releasing this operation lifts its ban; another covering operation may keep it in force.
+                      </div>
+                    </div>
+                    <div data-slot="settings-row-control" class="fazuh-jev-actions">
+                      <ui.Button
+                        size="small"
+                        disabled={!!state().busy}
+                        busy={running(`liftSessionBan:${operation.id}`)}
+                        onClick={() => void controller.liftSessionBan(operation.id)}
+                      >
+                        Lift session ban
+                      </ui.Button>
+                    </div>
+                  </div>
+                )}
+              </For>
+            </div>
+          </Show>
           <Show when={state().toolBans.length > 0}>
             <div class="fazuh-jev-tool-bans">
               <span class="fazuh-jev-bulk-label">Tool bans</span>
@@ -484,7 +540,15 @@ function JevView(props: { ctx: any; server: any; sessionID: string }) {
                   <div class="fazuh-jev-tool-ban" data-component="settings-row">
                     <div data-slot="settings-row-copy">
                       <div data-slot="settings-row-title">Tool ban · {toolBan.sessionID}{toolBan.tool ? ` · ${toolBan.tool}` : ""}</div>
-                      <div data-slot="settings-row-description">Tool calls are blocked in this session. Lifting the ban also clears its session ban.</div>
+                      <div data-slot="settings-row-description">
+                        Tool ban: active in the persisted ban list. A lift also clears the legacy session ban, but a durable abort ban blocks the whole lift.{" "}
+                        <Show
+                          when={coveringSessionBans([toolBan.sessionID, ...toolBan.subagents]).length > 0}
+                          fallback={<>Session ban: no active abort operation covers this session.</>}
+                        >
+                          Session ban: covered by {coveringSessionBans([toolBan.sessionID, ...toolBan.subagents]).length} active abort operation(s).
+                        </Show>
+                      </div>
                     </div>
                     <div data-slot="settings-row-control" class="fazuh-jev-actions">
                       <ui.Button
@@ -832,6 +896,9 @@ function WatchdogView(props: { ctx: any; server: any; sessionID: string }) {
       getWatchdogSettings: (input) => rpc.getWatchdogSettings(input),
       setWatchdogSetting: (input) => rpc.setWatchdogSetting(input),
       setWatchdogSecret: (input) => rpc.setWatchdogSecret(input),
+      getSettings: (input) => rpc.getSettings(input),
+      setSetting: (input) => rpc.setSetting(input),
+      reopenPendingReview: (input) => rpc.reopenPendingReview(input),
       abortOperations: (input) => rpc.abortOperations(input),
       releaseOperation: (input) => rpc.releaseOperation(input),
       subscribe: (listener) => rpc.events.on("changed", (event: any) => listener({ reason: String(event?.data?.reason ?? "") })),
@@ -855,24 +922,35 @@ function WatchdogView(props: { ctx: any; server: any; sessionID: string }) {
   const overridden = (field: string) => (settings()?.envOverrides ?? []).includes(field)
 
   const put = (key: string, value: boolean | string | number) => void controller.setSetting(key, value)
-  const ALL_NODES = ["jev", "parent", "supervisor", "human"] as const
-  const persistedNodes = () => {
-    const csv = settings()?.persisted.nodes.trim()
-    if (!csv) return [...ALL_NODES]
-    const stored = csv.split(",").map((entry) => entry.trim().toLowerCase()).filter(Boolean)
-    return stored.length > 0 ? stored : [...ALL_NODES]
-  }
-  const toggleNode = (node: string) => {
-    const current = persistedNodes()
-    const next = current.includes(node) ? current.filter((entry) => entry !== node) : [...current, node]
-    put("nodes", next.join(","))
-  }
+  // The supervisor's own config lives in the shared Jev feature store; the page
+  // writes it through the same setSetting path the Settings tab uses.
+  const supervisor = () => state().featureSettings?.config.hook_supervisor
+  const putSupervisor = (key: string, value: boolean | string | number) => void controller.setFeature("hook_supervisor", key, value)
   const chainText = () => {
     const chain = status()?.chain
     if (!chain) return "Capability unknown"
-    if (chain.status === "passed") return `Review chain available: ${chain.reason}`
-    if (chain.status === "off") return "Review chain off: the WATCHDOG_CHAIN switch is not set"
+    // A passed gate is not availability: the host must also have taken the
+    // wrapper. Without it no call is reviewed, whatever the gate says.
+    if (chain.status === "passed") return chain.wired ? `Review chain available: ${chain.reason}` : "Review chain not wired: no execute.before wrapper is registered, so no call is reviewed"
+    if (chain.status === "off") return "Review chain off: the review switch is off"
     return `Review chain unavailable: ${chain.reason}`
+  }
+  /** A review's age as the page reads it; unknown when the ledger kept none. */
+  const ageText = (ms: number | null) => {
+    if (ms === null) return "age unknown"
+    const seconds = Math.max(0, Math.round(ms / 1000))
+    if (seconds < 60) return `${seconds}s old`
+    const minutes = Math.round(seconds / 60)
+    if (minutes < 60) return `${minutes}m old`
+    return `${Math.round(minutes / 60)}h old`
+  }
+  // The switch and the gate file are the two conditions. The switch off means
+  // the gate is never read, so this says that instead of guessing a gate state.
+  const chainGate = () => {
+    const chain = status()?.chain
+    if (!chain || chain.status === "off") return "Capability: not checked while the review switch is off."
+    if (chain.status === "passed") return "Capability: the capability gate passed."
+    return `Capability: ${chain.reason}.`
   }
 
   return (
@@ -923,22 +1001,91 @@ function WatchdogView(props: { ctx: any; server: any; sessionID: string }) {
               <Show when={watch?.pending.durableUnreadable}>
                 <p class="fazuh-wd-note" role="status">The durable review ledger could not be read, so the durable pending count is unknown, not zero.</p>
               </Show>
-              <p class="fazuh-wd-note">{chainText()}{watch?.chain && watch.chain.wired ? " (a passing gate file activates it)" : ""}</p>
+              <p class="fazuh-wd-note">{chainText()}{watch?.chain?.status === "passed" && watch.chain.wired ? " (the capability gate passed)" : ""}</p>
+
+              <div class="fazuh-jev-section">
+                <strong>Pending human reviews</strong>
+                <Show when={watch?.pending.durableUnreadable}>
+                  <p class="fazuh-wd-note" role="status">The durable review ledger could not be read, so this list may be incomplete, not empty.</p>
+                </Show>
+                <Show when={!watch?.pending.durableUnreadable && (watch?.pending.reviews ?? []).length === 0}>
+                  <span class="fazuh-jev-empty">No pending human reviews.</span>
+                </Show>
+                <div class="fazuh-wd-ops">
+                  <For each={watch?.pending.reviews ?? []}>
+                    {(row) => (
+                      <div class="fazuh-wd-op">
+                        <div class="fazuh-wd-op-head">
+                          <b>{row.sessionID}</b>
+                          <span>{row.interrupted ? "interrupted" : "awaiting you"}</span>
+                        </div>
+                        <small>
+                          {row.tool} · {row.action} · {row.stage} · {ageText(row.ageMs)}
+                        </small>
+                        <Show when={row.interrupted}>
+                          <small>Interrupted by a restart: the call it held did not survive, so there is no card to answer.</small>
+                        </Show>
+                        <Show when={!row.interrupted}>
+                          <div class="fazuh-jev-actions">
+                            <ui.Button
+                              size="small"
+                              disabled={!!state().busy}
+                              busy={running(`reopen:${row.id}`)}
+                              onClick={() => void controller.reopen(row.id)}
+                            >
+                              Reopen card
+                            </ui.Button>
+                          </div>
+                        </Show>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </div>
 
               <div class="fazuh-jev-settings-section">
                 <div class="fazuh-jev-settings-section-title">Chain controls</div>
                 <div data-component="settings-list">
-                  <BoolField title="Jev review node" description={`Model review of producing-session calls.${overridden("nodes") ? " Environment override active." : ""}`} checked={cfg.effective.nodes.jev} disabled={off()} onToggle={() => toggleNode("jev")} />
-                  <BoolField title="Parent review node" description={`Review of subagent sessions.${overridden("nodes") ? " Environment override active." : ""}`} checked={cfg.effective.nodes.parent} disabled={off()} onToggle={() => toggleNode("parent")} />
-                  <BoolField title="Supervisor review node" description={`Independent reviewer for high-risk calls.${overridden("nodes") ? " Environment override active." : ""}`} checked={cfg.effective.nodes.supervisor} disabled={off()} onToggle={() => toggleNode("supervisor")} />
-                  <BoolField title="Human review node" description={`Asks you directly when configured nodes refuse.${overridden("nodes") ? " Environment override active." : ""}`} checked={cfg.effective.nodes.human} disabled={off()} onToggle={() => toggleNode("human")} />
+                  <BoolField
+                    title="Review chain"
+                    description={`Reviews every call through the enabled judge stages. Off means nothing is reviewed. ${chainGate()}${overridden("chain") ? " Environment override active." : ""}`}
+                    checked={cfg.effective.chain}
+                    disabled={off()}
+                    onToggle={() => put("chain", !cfg.effective.chain)}
+                  />
                   <SelectField
-                    title="Chain timing"
-                    description={`Blocking holds each call until its review returns; nonblocking batches without holds.${overridden("timing") ? " Environment override active." : ""}`}
-                    value={cfg.effective.timing}
+                    title="Ask routing"
+                    description={`Judged runs the Jev, parent or supervisor node first and only then asks you; immediate sends a call the host already asks about straight to you.${overridden("askMode") ? " Environment override active." : ""}`}
+                    value={cfg.effective.askMode}
+                    options={[["judged", "Judged"], ["immediate", "Immediate"]]}
+                    disabled={off()}
+                    onSelect={(v) => put("askMode", v)}
+                  />
+                  <BoolField
+                    title="Judge host asks"
+                    description={`Watchdog decides a call the host already asks about; off leaves the ask to the native prompt and ignores ask routing.${overridden("judgeAsk") ? " Environment override active." : ""}`}
+                    checked={cfg.effective.judgeAsk}
+                    disabled={off()}
+                    onToggle={() => put("judgeAsk", !cfg.effective.judgeAsk)}
+                  />
+                  <SelectField
+                    title="Failed judge answer"
+                    description={`What an answer that failed, was malformed, or was uncertain resolves to: propagate hands it to the next node up to you, allow lets the call stand as an opt-in that weakens fail-closed, abort stops the session.${overridden("judgeFailureVerdict") ? " Environment override active." : ""}`}
+                    value={cfg.effective.judgeFailureVerdict}
+                    options={[["propagate", "Propagate"], ["allow", "Allow"], ["abort", "Abort"]]}
+                    disabled={off()}
+                    onSelect={(v) => put("judgeFailureVerdict", v)}
+                  />
+                  <BoolField title="Jev judge" description={`Reviews producing-session calls before the supervisor.${overridden("judgeJev") ? " Environment override active." : ""}`} checked={cfg.effective.judgeJev} disabled={off()} onToggle={() => put("judgeJev", !cfg.effective.judgeJev)} />
+                  <BoolField title="Parent judge" description={`Reviews a subagent's calls with its parent's inherited context.${overridden("judgeParent") ? " Environment override active." : ""}`} checked={cfg.effective.judgeParent} disabled={off()} onToggle={() => put("judgeParent", !cfg.effective.judgeParent)} />
+                  <BoolField title="Supervisor judge" description={`Independent reviewer for the recorded calls.${overridden("judgeSupervisor") ? " Environment override active." : ""}`} checked={cfg.effective.judgeSupervisor} disabled={off()} onToggle={() => put("judgeSupervisor", !cfg.effective.judgeSupervisor)} />
+                  <SelectField
+                    title="Judge mode"
+                    description={`Blocking holds each call until its review returns; nonblocking lets each call run and judges it afterwards.${overridden("judgeMode") ? " Environment override active." : ""}`}
+                    value={cfg.effective.judgeMode}
                     options={[["blocking", "Blocking"], ["nonblocking", "Nonblocking"]]}
                     disabled={off()}
-                    onSelect={(v) => put("timing", v)}
+                    onSelect={(v) => put("judgeMode", v)}
                   />
                   <TextField ui={ui} title="Admission cap" description={`Most in-flight reviews one producing session may hold.${overridden("sessionCap") ? " Environment override active." : ""}`} value={cfg.effective.sessionCap} kind="number" disabled={off()} onSave={(v) => put("sessionCap", Number(v))} />
                   <TextField ui={ui} title="Jev batch max" description={`Most Jev items collected into one review.${overridden("jevBatchMax") ? " Environment override active." : ""}`} value={cfg.effective.jevBatchMax} kind="number" disabled={off()} onSave={(v) => put("jevBatchMax", Number(v))} />
@@ -947,6 +1094,36 @@ function WatchdogView(props: { ctx: any; server: any; sessionID: string }) {
                   <TextField ui={ui} title="Supervisor collection window" description={`Milliseconds supervisor items collect before review.${overridden("supervisorBatchMs") ? " Environment override active." : ""}`} value={cfg.effective.supervisorBatchMs} kind="number" disabled={off()} onSave={(v) => put("supervisorBatchMs", Number(v))} />
                 </div>
               </div>
+
+              <Show when={supervisor()} keyed>
+                {(supervisorConfig) => {
+                  const meta = (key: string) => settingMeta("hook_supervisor", key)
+                  // A write in flight holds the whole section: a second submit
+                  // would race the reload that re-seeds these drafts.
+                  const gated = () => off() || !!state().busy
+                  return (
+                    <div class="fazuh-jev-settings-section">
+                      <div class="fazuh-jev-settings-section-title">{groupLabel("hook_supervisor")}</div>
+                      <div data-component="settings-list">
+                        <TextField ui={ui} title={meta("model").label} description={meta("model").description} value={String(supervisorConfig.model ?? "")} disabled={gated()} onSave={(v) => putSupervisor("model", v)} />
+                        <SelectField
+                          title={meta("protocol").label}
+                          description={meta("protocol").description}
+                          value={String(supervisorConfig.protocol ?? "systemone")}
+                          options={[["systemone", "System One"], ["chat", "Chat"], ["opencode", "OpenCode"]]}
+                          disabled={gated()}
+                          onSelect={(v) => putSupervisor("protocol", v)}
+                        />
+                        <TextField ui={ui} title={meta("timeoutMs").label} description={meta("timeoutMs").description} value={Number(supervisorConfig.timeoutMs)} kind="number" disabled={gated()} onSave={(v) => putSupervisor("timeoutMs", Number(v))} />
+                        <TextField ui={ui} title={meta("askWaitMs").label} description={meta("askWaitMs").description} value={Number(supervisorConfig.askWaitMs)} kind="number" disabled={gated()} onSave={(v) => putSupervisor("askWaitMs", Number(v))} />
+                        <BoolField title={meta("toast").label} description={meta("toast").description} checked={supervisorConfig.toast === true} disabled={gated()} onToggle={() => putSupervisor("toast", supervisorConfig.toast !== true)} />
+                        <TextField ui={ui} title={meta("batchMs").label} description={meta("batchMs").description} value={Number(supervisorConfig.batchMs)} kind="number" disabled={gated()} onSave={(v) => putSupervisor("batchMs", Number(v))} />
+                        <TextField ui={ui} title={meta("batchMax").label} description={meta("batchMax").description} value={Number(supervisorConfig.batchMax)} kind="number" disabled={gated()} onSave={(v) => putSupervisor("batchMax", Number(v))} />
+                      </div>
+                    </div>
+                  )
+                }}
+              </Show>
 
               <div class="fazuh-jev-settings-section">
                 <div class="fazuh-jev-settings-section-title">Watchdog secrets</div>

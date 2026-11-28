@@ -13,26 +13,33 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { ask, JevError, redact, signalFor } from "../../../lib/jev/jev.ts"
 import { snapshotFor, snapshotIsUsable } from "./context.ts"
-import { changed, jevRpcHandlers, setJevEmitter } from "./gui-rpc.ts"
+import { changed, jevRpcHandlers, pendingReviewsForKey, setJevEmitter } from "./gui-rpc.ts"
 import { Contract as JevContract } from "../../../lib/jev/rpc.ts"
 import { autoAccept } from "./autopermit.ts"
 import { callToken, consumeGrant, readApprovals, recordApproval, rejectApproval } from "../../../lib/jev/approve.ts"
 import { banTool, isToolBanned, latestToolBanCard, readToolBans, setToolBanCard, unbanTool } from "../../../lib/jev/tool-ban.ts"
 import { descendantScan, liftToolBan } from "./tool-ban-actions.ts"
-import { cancelCard, cancelCardChecked, createCard } from "./form.ts"
+import { cancelCard, cancelCardChecked, createCard, type CardInput } from "./form.ts"
 import { expandFileRefs, loadRules, ruleApplies, type Rule } from "./rules.ts"
 import { clearBanOrUnknown, HANDOVER_REFUSAL, revokeOpenPrompts, start as startSessionBan, type AbortReceipt, type AbortRequest, type SessionBanHandle } from "./session-ban-host.ts"
 import { attachSupervisor, SUPERVISOR_HOLD_REASON, supervisorHandoff, type SupervisorCall, type SupervisorHostHandle, type SupervisorResolution } from "./supervisor-host.ts"
 import { createBatchRunner, resolveSupervisorMode, type BatchRunner, type SupervisorMode } from "./supervisor-batch.ts"
+import { judgeEngine, type JudgeEngine } from "./judge-route.ts"
+import { resolveHoldStage } from "./hold-judge.ts"
+import { judgeStagedBatch, type JevAnswer, type StagedJudgeDeps, type StagedVerdict } from "./nonblocking-judge.ts"
+import { heldCall, isHeld, setHold } from "./deferred-holds.ts"
 import { clearSubtreeBan, readSnapshot, writeSubtreeBan, type SnapshotRead } from "./session-ban-state.ts"
 import { abortNotice, abortStarted, abortSubtree, appendAbortRecord, awaitReleaseHold, clearAbortMarks, containDeny, durabilitySentence, markAbortStarted, readAbortRecords, reconcileAbortRecords, recoveryCovers, recoveryReason, releaseHoldOpen, releaseOperation, releaseWhenClear, replaceAbortRecord, retainUncoveredAbortMarks, type AbortIO, type AbortOutcome, type AbortSource, type RecoveryBlock, type ReleaseIO, type ReleaseOutcome } from "./abort.ts"
 import { enqueueAbortDelivery, queueAbortDelivery, receiptTransport, type DeliveryIO } from "./delivery.ts"
 import type { TaskRecord } from "./session-ban.ts"
-import { cfgBool, cfgNum, cfgStr, featureOn, featureStored, keySource, loadState, logCall, pluginEnabled, readLog, saveState, spend, supervisorBatchMax, supervisorBatchMs, supervisorNonBlocking, supervisorStandalone, FEATURES, USD_PER_MILLION_TOKENS, type JevState } from "../../../lib/jev/state.ts"
+import { cfgBool, cfgNum, cfgStr, featureOn, featureStored, keySource, loadState, logCall, pluginEnabled, readLog, saveState, spend, supervisorBatchMax, supervisorBatchMs, FEATURES, USD_PER_MILLION_TOKENS, type JevState } from "../../../lib/jev/state.ts"
 import { attachCardEvents, cardRouteActiveNow, heldQuestionCards, markCardRouteActive, onBeforeExecute, questionCardsOn, releaseHeldCard, resetCardRoute, type CardDeps, type GateDecision } from "./question-cards.ts"
 import { resourcesOf } from "./actions.ts"
-import { attachChain, auditSession, chainStateHome, CHAIN_BUDGET_FILE, CHAIN_DEFAULTS, CHAIN_ENABLE_SWITCH, CHAIN_GATE_FILE, CHAIN_GATE_PASSED, type ChainEvent, type ChainHandle, type ChainHistory, type ChainLedger, type ChainLimits, type ChainNodes, type LedgerEntry, type NodeVerdict, type ReviewItem } from "./chain.ts"
+import { attachChain, auditSession, budgetKey, chainStateHome, CHAIN_BUDGET_FILE, CHAIN_DEFAULTS, CHAIN_GATE_FILE, CHAIN_GATE_PASSED, type ChainDecision, type ChainEvent, type ChainHandle, type ChainHistory, type ChainLedger, type ChainLimits, type ChainNodes, type LedgerEntry, type NodeVerdict, type ReviewItem } from "./chain.ts"
 import * as WATCHDOG_CONFIG from "./watchdog-config.ts"
+import { CHAIN_LOG_HOOKS, JEV_LOG_HOOKS } from "./feature-families.ts"
+import { rowSummary } from "./gui-filter.ts"
+import { withTimeout } from "./deadline.ts"
 
 
 /**
@@ -120,26 +127,53 @@ interface CallInfo {
   dir: () => Promise<string>
   /** The tool's own arguments, fetched only when a model call is about to be made. */
   input: () => Promise<string | undefined>
+  /** The arguments did not fit the recorded bound, so no judge may see this call. */
+  inputOversized?: boolean
   /** The subject with those arguments, set by `withInput` before the handoff. */
   enrichedSubject?: Record<string, unknown>
 }
 
-/** The tool's own arguments, when the host can hand them over. */
-async function toolInput(ctx: any, event: any, sessionID: string): Promise<string | undefined> {
+/** The recorded arguments bound. A larger payload is reported, never clipped. */
+export const INPUT_MAX = 4000
+
+/**
+ * The tool's own arguments, when the host can hand them over whole. An
+ * oversized payload reads as `oversized`, so the judge fails closed rather than
+ * authorizing a call whose arguments it only partly saw.
+ */
+export async function toolInput(ctx: any, event: any, sessionID: string): Promise<{ text?: string; oversized: boolean }> {
   const source = event?.source
   const messageID = typeof source?.messageID === "string" ? source.messageID : ""
   const callID = typeof source?.id === "string" ? source.id : ""
-  if (!messageID || !callID) return undefined
+  if (!messageID || !callID) return { oversized: false }
+  // The read is bounded like a stage read. A context that never answers is the
+  // arguments not seen, so the judge refuses the call instead of reviewing it
+  // without them; a read that fails keeps the existing no-record path. The floor
+  // is the working bound for a local read: the stage clamp to 1ms exists so a
+  // stage is never unbounded, and reusing it here would refuse every call.
+  let expired = false
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    const messages = await ctx.session.context({ sessionID })
+    const messages = await Promise.race([
+      ctx.session.context({ sessionID }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          expired = true
+          reject(new Error("the context read timed out"))
+        }, Math.max(1_000, judgeDeadlineMs()))
+      }),
+    ])
     const list = Array.isArray(messages) ? messages : []
     const message = list.find((m: any) => m?.id === messageID)
     const part = message?.content?.find?.((p: any) => p?.type === "tool" && p?.id === callID)
     const input = part?.state?.input
-    if (!input) return undefined
-    return JSON.stringify(input).slice(0, 4000)
+    if (!input) return { oversized: false }
+    const text = JSON.stringify(input)
+    return text.length > INPUT_MAX ? { oversized: true } : { text, oversized: false }
   } catch {
-    return undefined
+    return { oversized: expired }
+  } finally {
+    if (timer) clearTimeout(timer)
   }
 }
 
@@ -163,15 +197,20 @@ function callInfo(ctx: any, event: any): CallInfo | null {
   const metadata = event?.metadata
   if (metadata && typeof metadata === "object" && Object.keys(metadata).length) subject.metadata = metadata
   const text = `${action}: ${resources.join(" | ")}`
-  return {
+  const info: CallInfo = {
     sessionID,
     action,
     resources,
     subject,
     text,
     dir: () => sessionDir(ctx, sessionID),
-    input: () => toolInput(ctx, event, sessionID),
+    input: async () => {
+      const read = await toolInput(ctx, event, sessionID)
+      if (read.oversized) info.inputOversized = true
+      return read.text
+    },
   }
+  return info
 }
 
 /**
@@ -184,6 +223,16 @@ async function withInput(info: CallInfo): Promise<{ subject: Record<string, unkn
   if (!input) return { subject: info.subject, text: info.text }
   info.enrichedSubject = { ...info.subject, input }
   return { subject: info.enrichedSubject, text: `${info.text}\ninput: ${input}` }
+}
+
+/**
+ * The held call with its exact arguments. The blocking stages judge the call
+ * before it runs and no Jev scorer has enriched it, so the one message read
+ * happens here.
+ */
+async function heldCallWithInput(info: CallInfo): Promise<SupervisorCall> {
+  const { subject, text } = await withInput(info)
+  return { ...info, subject, text }
 }
 
 /**
@@ -651,14 +700,34 @@ export function supervisorState(): JevState {
   }
 }
 
-/** The resolved route, re-read from config on every call. With no usable
- *  supervisor the mode stays on the untouched Jev-first path. */
+/**
+ * The resolved route, re-read from config on every call. One judge engine at a
+ * time: the chain in blocking, the batched supervisor otherwise. With neither
+ * armed the mode stays on the untouched Jev-first path.
+ */
 export function supervisorMode(): SupervisorMode {
-  return resolveSupervisorMode({
-    standalone: supervisorStandalone(),
-    nonBlocking: supervisorNonBlocking(),
-    active: featureOn("hook_supervisor") && supervisorConfigured(),
-  })
+  const route = judgeRoute()
+  return resolveSupervisorMode({ mode: route.mode, active: route.engine === "batch", jevSelected: route.stages.jev })
+}
+
+/** The one judge decision, read fresh: flags, timing, chain gate, and model. */
+export function judgeRoute(): {
+  engine: JudgeEngine
+  mode: "blocking" | "nonblocking"
+  stages: { jev: boolean; parent: boolean; supervisor: boolean }
+} {
+  const judges = WATCHDOG_CONFIG.watchdogJudges()
+  const mode = WATCHDOG_CONFIG.watchdogJudgeMode()
+  const input = {
+    mode,
+    judgeJev: judges.jev,
+    judgeParent: judges.parent,
+    judgeSupervisor: judges.supervisor,
+    chainPassed: chainStatus() === "passed",
+    supervisorConfigured: supervisorConfigured(),
+  }
+  const engine = judgeEngine(input)
+  return { engine, mode, stages: judges }
 }
 
 /**
@@ -736,18 +805,18 @@ async function decideForCard(
   if (mode === "nonBlocking") {
     return { effect: "deny", message: "jev supervisor: a batch verdict cannot judge a held card", resources }
   }
-  const standalone = mode === "standalone"
+  const supervisorArmed = mode === "blocking"
   // A tool ban is blocked even if a trusted-path/grant early-return would
   // otherwise allow. Gated so flag-off stays byte-identical.
-  if (cardRouteActiveNow() && isToolBanned(sessionID)) {
+  if (watchdogOn() && cardRouteActiveNow() && isToolBanned(sessionID)) {
     return { effect: "deny", message: "jev: this session is blocked until Lift tool ban.", resources }
   }
   const standard = featureOn("hook_tool_standard")
   const risk = featureOn("hook_tool_risk")
-  if (!standalone && !standard && !risk) return allow()
+  if (!supervisorArmed && !standard && !risk) return allow()
   const inStandard = standard && actionsInScope("hook_tool_standard", action)
   const inRisk = risk && actionsInScope("hook_tool_risk", action)
-  if (!standalone && !inStandard && !inRisk) return allow()
+  if (!supervisorArmed && !inStandard && !inRisk) return allow()
   if (allResourcesTrusted(resources, cfgStr("hook_tool_risk", "trustedPaths"))) {
     logCall({ hook: "hook_tool_risk", sessionID, tool: action, skipped: "trusted path" })
     return allow()
@@ -764,7 +833,14 @@ async function decideForCard(
     source: { messageID: "", id: callID },
   })
   if (!info) return allow()
-  info.input = async () => JSON.stringify(input ?? null).slice(0, 4000)
+  info.input = async () => {
+    const text = JSON.stringify(input ?? null)
+    if (text.length > INPUT_MAX) {
+      info.inputOversized = true
+      return undefined
+    }
+    return text
+  }
   // The proposals this decision made. Nothing is published here: the card route
   // answers the call in `question-cards.ts`, after its own retirement and abort
   // gates, and that is the only place a stale proposal may be turned into an
@@ -786,7 +862,7 @@ async function decideForCard(
       else judged.refuse(reason)
     }
   }
-  if (!standalone) {
+  if (!supervisorArmed) {
     if (inStandard) take(await standardOutcome(ctx, info))
     if (inRisk && outcome?.effect !== "deny") take(await riskOutcome(ctx, info))
     if (!outcome) return { ...allow(), settle: settle(judgements, "") }
@@ -795,15 +871,22 @@ async function decideForCard(
   // Every non-allow outcome hands off to the supervisor when it is enabled;
   // that resolution replaces the Jev effect entirely. With no hand-off the
   // outcome's own default applies: propagate → V-PROPAGATE, deny → skip, abort → V-ABORT.
-  const handoff: SupervisorCall = { sessionID, action, resources, subject: info.enrichedSubject ?? info.subject, text: info.text }
-  const supervisorEnabled = Boolean(supervisorHost) && featureOn("hook_supervisor") && supervisorConfigured()
-  if (standalone) {
+  const handoff: SupervisorCall = {
+    sessionID,
+    action,
+    resources,
+    subject: info.enrichedSubject ?? info.subject,
+    text: info.text,
+    ...(info.inputOversized ? { inputOversized: true } : {}),
+  }
+  const supervisorEnabled = Boolean(supervisorHost) && judgeRoute().engine === "batch"
+  if (supervisorArmed) {
     // No Jev verdict to replace: the supervisor's own resolution drives the card.
     if (!supervisorEnabled || !supervisorHost) {
-      logCall({ hook: "hook_supervisor", sessionID, detail: "standalone card route has no supervisor host; the call was denied" })
-      return { effect: "deny", message: "jev supervisor: unavailable in standalone mode", resources }
+      logCall({ hook: "hook_supervisor", sessionID, detail: "the blocking supervisor has no host; the call was denied" })
+      return { effect: "deny", message: "jev supervisor: unavailable in blocking mode", resources }
     }
-    const resolution = await supervisorHost.supervise(handoff)
+    const resolution = await supervisorHost.supervise(await heldCallWithInput(info))
     return {
       effect: gateEffect({ effect: "propagate" }, resolution),
       resources,
@@ -844,6 +927,13 @@ function supervisorPlan(sessionID: string, reason: string): JevPlan {
 }
 
 /**
+ * The refusal a deferred nonblocking hold gives the session's next call. It
+ * names the hold, not a verdict: the call it blocks is not the one being judged.
+ */
+const DEFERRED_HOLD_REFUSAL =
+  "jev supervisor: an earlier verdict left a hold on this session, so this call did not run. The hold clears when the reviewer settles the held call."
+
+/**
  * Score one permission event and propose what its call is worth. Nothing here
  * changes the outcome of the call: the returned plan is applied by the
  * settlement, after it has re-compared the setup generation, so a verdict that
@@ -852,10 +942,10 @@ function supervisorPlan(sessionID: string, reason: string): JevPlan {
 async function evaluatePermission(ctx: any, event: any): Promise<JevPlan> {
   const mode = supervisorMode()
   const runtimeReady = ensureSupervisorRuntime(ctx, mode)
-  const standalone = mode !== "default"
+  const supervisorArmed = mode !== "default"
   const standard = featureOn("hook_tool_standard")
   const risk = featureOn("hook_tool_risk")
-  if (!standalone && !standard && !risk) return LEAVE
+  if (!supervisorArmed && !standard && !risk) return LEAVE
   const action = normalizeAction(String(event?.action ?? ""))
   const sessionID = String(event?.sessionID ?? "")
   // Identity first: every return below can leave the host's own effect in place,
@@ -891,20 +981,50 @@ async function evaluatePermission(ctx: any, event: any): Promise<JevPlan> {
   }
   const entryRefusal = await refuseNow("refused at entry")
   if (entryRefusal) return entryRefusal
-  if (standalone && !runtimeReady) return supervisorPlan(sessionID, "supervisor runtime unavailable")
+  if (supervisorArmed && !runtimeReady) return supervisorPlan(sessionID, "supervisor runtime unavailable")
 
   // Non-blocking records the call and lets it run. No hold, no card, no Jev
   // scorer: one later supervisor call judges the whole per-session batch.
   if (mode === "nonBlocking") {
     if (!supervisorBatch) return supervisorPlan(sessionID, "no batch runner available")
+    // A deferred hold refuses the session's next call and records the call the
+    // hold was placed on, so the next judge judges that call. Off refuses
+    // nothing: the record waits, it is not deleted.
+    if (watchdogOn() && isHeld(sessionID)) {
+      const held = heldCall(sessionID)
+      return {
+        apply: (target) => {
+          logCall({
+            hook: "hook_supervisor",
+            sessionID,
+            tool: action,
+            blocked: DEFERRED_HOLD_REFUSAL,
+            detail: "a deferred hold refused the call; the held call is judged instead",
+          })
+          if (held) supervisorBatch?.record(held)
+          if (target) {
+            target.effect = "deny"
+            target.message = DEFERRED_HOLD_REFUSAL
+          }
+        },
+        settle: () => {},
+      }
+    }
     const info = callInfo(ctx, event)
     if (!info) return supervisorPlan(sessionID, "no call metadata to judge")
+    // The host's own ask for this call, read before any await. The mark is
+    // written only in the block that records the call, so a refusal or a plan
+    // that never applies leaves no stale mark on the session.
+    const hostAsked = String(event?.effect ?? "") === "ask"
     const { subject, text } = await withInput(info)
     // Reading the input is an await; the restriction may have landed inside it.
     const scoredRefusal = await refuseNow("an abort landed while the batch entry was prepared")
     if (scoredRefusal) return scoredRefusal
     return {
             apply: (target) => {
+        // Before `record`: a full batch flushes inside it, and the flush
+        // consumes the mark.
+        if (hostAsked && supervisorBatch) noteLateHostAsk(sessionID)
         supervisorBatch?.record({ ...info, subject, text })
         if (target) target.effect = "allow"
       },
@@ -914,12 +1034,12 @@ async function evaluatePermission(ctx: any, event: any): Promise<JevPlan> {
 
   const inStandard = standard && actionsInScope("hook_tool_standard", action)
   const inRisk = risk && actionsInScope("hook_tool_risk", action)
-  if (!standalone && !inStandard && !inRisk) return LEAVE
+  if (!supervisorArmed && !inStandard && !inRisk) return LEAVE
   const resources = Array.isArray(event?.resources) ? event.resources.map(String) : []
 
   // A tool ban is denied before any other shortcut,
   // including trusted paths. Gated on the card route so flag-off is byte-identical.
-  if (cardRouteActiveNow() && isToolBanned(sessionID)) {
+  if (watchdogOn() && cardRouteActiveNow() && isToolBanned(sessionID)) {
     return refusePlan(sessionID, action, "jev: this session is blocked until Lift tool ban.", "the tool is banned in this session")
   }
   // Trusted paths keep the host's own effect: Jev never examines a call whose
@@ -962,7 +1082,7 @@ async function evaluatePermission(ctx: any, event: any): Promise<JevPlan> {
     if (next !== outcome) winner = judged
     outcome = next
   }
-  if (!standalone) {
+  if (!supervisorArmed) {
     // The rules first: an explicit policy is cheaper than a verdict, and a
     // blocked call never needs the second opinion.
     if (inStandard) take(await standardOutcome(ctx, info))
@@ -975,11 +1095,16 @@ async function evaluatePermission(ctx: any, event: any): Promise<JevPlan> {
     return refusedJudgements(verdictRefusal, judgements, "an abort landed while the call was scored")
   }
   // Nothing was decided against the call, so no proposal lost: every row stands.
-  if (!standalone && !outcome) return settleWith(LEAVE, judgements, judgements, "")
+  if (!supervisorArmed && !outcome) return settleWith(LEAVE, judgements, judgements, "")
   const handoff: SupervisorCall = { ...info, subject: info.enrichedSubject ?? info.subject }
-  if (standalone) {
-    // No Jev score to hold on: the supervisor judges every in-scope call.
-    const marker = supervisorHost ? supervisorHandoff(handoff, "propagate", true, supervisorConfigured()) : null
+  if (supervisorArmed) {
+    // No Jev score to hold on: the stage judges every in-scope call, arguments
+    // included. Reading them is one message read, and the abort check runs again
+    // after it.
+    const held = await heldCallWithInput(info)
+    const heldRefusal = await refuseNow("an abort landed while the held call was prepared")
+    if (heldRefusal) return heldRefusal
+    const marker = supervisorHost ? supervisorHandoff(held, "propagate", true, judgeRoute().engine === "batch") : null
     if (!marker || !supervisorHost) return supervisorPlan(sessionID, "no supervisor host available")
     return settleWith(
       {
@@ -988,7 +1113,7 @@ async function evaluatePermission(ctx: any, event: any): Promise<JevPlan> {
             target.effect = "ask"
             target.message = marker
           }
-          supervisorHost?.begin(handoff, marker)
+          supervisorHost?.begin(held, marker)
         },
         settle: () => {},
       },
@@ -1004,7 +1129,7 @@ async function evaluatePermission(ctx: any, event: any): Promise<JevPlan> {
     handoff,
     outcome.effect,
     Boolean(supervisorHost),
-    featureOn("hook_supervisor") && supervisorConfigured(),
+    judgeRoute().engine === "batch",
   )
   if (marker && supervisorHost) {
     return settleWith(
@@ -1023,7 +1148,7 @@ async function evaluatePermission(ctx: any, event: any): Promise<JevPlan> {
       "handed to the supervisor, which decides this call",
     )
   }
-  if (featureOn("hook_supervisor") && !supervisorHost) {
+  if (judgeRoute().engine === "batch" && !supervisorHost) {
     return settleWith(
       {
         apply: (target) => {
@@ -1094,9 +1219,10 @@ export const JEV_COMMANDS: Record<string, string> = {
   "jev-status": "Jev endpoint, model, key source, which features are on, thresholds, and spend",
   "jev-model": "Set the wire model id, e.g. /jev-model typesafe/jev",
   "jev-endpoint": "Set the decisions endpoint, e.g. /jev-endpoint https://host/v1/systemone",
-  "jev-log": "Show recent Jev calls: what was sent, what came back, what it cost",
+  "jev-log": "Show recent Jev calls (or `chain` audit rows, or `all`): what was sent, what came back, what it cost",
   "jev-abort": "Stop a task of this session by fingerprint prefix, or the whole session: /jev-abort <prefix> | session",
   "jev-latest": "Reopen the latest blocked call as a question card.",
+  "permission-latest": "Reopen the newest pending human review of this session as a card",
 }
 
 /**
@@ -1115,6 +1241,25 @@ let supervisorBatch: BatchRunner | null = null
 let supervisorRuntimeKey = ""
 let batchFeedCtx: any = null
 
+/**
+ * Sessions whose recorded nonblocking call reached a host `ask` at `evaluate`.
+ * The host exposes no permission rule query, so the settle cannot detect that
+ * ask again: the marker converts the judge's verdict to `propagate` up to Human
+ * instead of `interrupt` or `abort`, and the settle consumes it.
+ */
+const lateHostAsk = new Set<string>()
+
+/** Remember that this session's recorded call saw a host ask. */
+export function noteLateHostAsk(sessionID: string): void {
+  const id = String(sessionID ?? "")
+  if (id) lateHostAsk.add(id)
+}
+
+/** One verdict consumes the mark, so a later window judges on its own answer. */
+export function takeLateHostAsk(sessionID: string): boolean {
+  return lateHostAsk.delete(String(sessionID ?? ""))
+}
+
 type ChainAnswer = "allow" | "deny" | "abort" | "unavailable"
 
 /** Per-setup chain state, so an old subscription can never touch a new runtime. */
@@ -1124,9 +1269,9 @@ interface ChainRuntime {
    * Reviews in flight, keyed by their own handle. Each records the exact prompt
    * it composed and the projection the filter produced for it.
    */
-  reviews: Map<string, { itemIDs: string[]; prompt: string; projection: string; filtered: number }>
-  /** Held cards, keyed by form id. */
-  cards: Map<string, { itemID: string; sessionID: string; resolve: (answer: ChainAnswer) => void }>
+  reviews: Map<string, { itemIDs: string[]; prompt: string; projection: string; filtered: number; shape: "parts" | "text" }>
+  /** Held cards, keyed by form id. The payload is kept so a reopen re-posts it. */
+  cards: Map<string, { itemID: string; sessionID: string; card: CardInput; resolve: (answer: ChainAnswer) => void }>
   /** Set when a later setup replaced this runtime: nothing it started may release. */
   replaced: boolean
   /**
@@ -1138,13 +1283,20 @@ interface ChainRuntime {
   lostSignal: { promise: Promise<void>; resolve: () => void }
   stream: { return?: () => unknown } | null
   filterReady: boolean
+  /**
+   * Released calls by identity, holding the item id `admit` returned. The host
+   * applies its rules after `execute.before`, so an ask arrives at `evaluate`
+   * and this is how that ask finds the item its human stage decides.
+   */
+  released: Map<string, string>
 }
 
 /**
  * The review chain. Two independent conditions, neither one sufficient: the
- * operator's `WATCHDOG_CHAIN` switch, and `chain-gate.json` in the Jev state
- * directory. Nothing here writes that file, the ticket #10 report is BLOCKED,
- * and the Watchdog page (#18) owns the real control. See `chain.ts`.
+ * Watchdog page's persisted switch (`WATCHDOG_CHAIN` overrides it when set) and
+ * `chain-gate.json` in the Jev state directory. Nothing here writes that file,
+ * the ticket #10 report is BLOCKED, and the page owns the real control. See
+ * `chain.ts`.
  */
 let chainRuntime: ChainRuntime | null = null
 
@@ -1311,6 +1463,62 @@ async function runChainJudge(
   } finally {
     if (chainCalls.get(key) === record) chainCalls.delete(key)
   }
+}
+
+/**
+ * Record a released call so the host's later ask can find it. The identity is
+ * the one `callIdentity` builds from the call, which the evaluate event carries
+ * under `source.id`; bounded, because a release whose next boundary never
+ * reports an ask leaves one entry.
+ */
+function rememberReleased(runtime: ChainRuntime, event: ChainEvent, itemID: string): void {
+  const identity = callIdentity(event)
+  if (!identity || !itemID) return
+  if (runtime.released.size >= 256) {
+    const oldest = runtime.released.keys().next()
+    if (!oldest.done) runtime.released.delete(oldest.value)
+  }
+  runtime.released.set(identity, itemID)
+}
+
+/**
+ * The host's own answer, when it asks for a human on a call this chain already
+ * released. `execute.before` runs before the host applies its rules, so an ask
+ * cannot be seen there; it arrives here. The chain does not let its release stand
+ * in for that ask: the human stage decides on the chain's own card, and this
+ * answers the host with the human's answer. True means the call was refused.
+ */
+async function reconcileHostAsk(runtime: ChainRuntime, event: any): Promise<boolean> {
+  // The host's own vocabulary here is allow | ask (a deny never reaches a
+  // plugin): the ask arrives as "ask", and "propagate" is accepted for a host
+  // that speaks the plugin's vocabulary instead.
+  const hostEffect = String(event?.effect ?? "")
+  if (hostEffect !== "ask" && hostEffect !== "propagate") return false
+  const identity = callIdentity({ sessionID: event?.sessionID, id: event?.source?.id })
+  if (!identity) return false
+  const itemID = runtime.released.get(identity)
+  if (!itemID) return false
+  runtime.released.delete(identity)
+  const refuse = (message: string): boolean => {
+    event.effect = "deny"
+    event.message = message
+    return true
+  }
+  if (runtime.replaced || !runtime.chain) return refuse("watchdog chain: the review was replaced, so the call did not run.")
+  let decision: ChainDecision
+  try {
+    decision = await runtime.chain.routeToHuman(itemID)
+  } catch {
+    logCall({ hook: "hook_watchdog_chain", event: "chain_ask_unanswered", error: "the human stage failed" })
+    return refuse("watchdog chain: the host asked for a human and the review could not answer, so the call did not run.")
+  }
+  if (decision.allow) {
+    // The human answered the ask on the chain's card, so the host has nothing
+    // left to prompt for.
+    event.effect = "allow"
+    return false
+  }
+  return refuse(decision.message ?? "watchdog chain: the call did not run.")
 }
 
 /** Why the Jev hook refuses a call whose host identity it cannot claim. */
@@ -1604,6 +1812,7 @@ function newChainRuntime(): ChainRuntime {
     lostSignal: { promise, resolve: release },
     stream: null,
     filterReady: false,
+    released: new Map(),
   }
 }
 
@@ -1666,13 +1875,24 @@ function chainGate(): ChainStatus {
 }
 
 /**
- * Both activation conditions, with the cause when they fail. The environment
- * switch is read per call but only registered at setup, the start of the process:
- * turning it on later needs a restart. The gate file is read per call, so a
- * verdict written while the process runs activates the next call.
+ * The Watchdog page's own switch (#24). Off means stored tool and session bans
+ * enforce nothing: their state stays on disk and resumes on the next call once
+ * the switch is on. Read per call so the toggle needs no restart.
+ */
+function watchdogOn(): boolean {
+  return loadState().watchdog.on
+}
+
+/**
+ * Both activation conditions, with the cause when they fail. The switch is
+ * env-first then persisted and read per call, so a page toggle takes effect on
+ * the next call with no restart. The gate file is the second condition and is
+ * read per call only while the switch is on.
  */
 function chainStatus(): ChainStatus {
-  return process.env[CHAIN_ENABLE_SWITCH] === "1" ? chainGate() : "off"
+  // The switch is env-first then persisted (#21): watchdogChain owns that
+  // precedence, and the gate file stays the second condition.
+  return WATCHDOG_CONFIG.watchdogChain() ? chainGate() : "off"
 }
 
 function chainEnabled(): boolean {
@@ -1731,6 +1951,7 @@ function chainLedger(): ChainLedger {
             stage: String(entry.stage ?? "admitted") as LedgerEntry["stage"],
             tool: String(entry.tool ?? "unrecorded"),
             action: String(entry.action ?? "unrecorded"),
+            ...(typeof entry.at === "number" && Number.isFinite(entry.at) ? { at: entry.at } : {}),
             ...(entry.reported === true ? { reported: true } : {}),
           }
         })
@@ -1762,11 +1983,11 @@ function reportChainStatus(runtime: ChainRuntime, status: ChainStatus, failure: 
 }
 
 /**
- * The chain's node controls, owned by the Watchdog page (#18): the
- * `WATCHDOG_CHAIN_NODES` environment list wins when set, the persisted page
- * list otherwise, and an unconfigured page means every node on.
- * `WATCHDOG_CHAIN_HUMAN_ONLY` stays environment-only: it is an action
- * allowlist, not one of the page's controls.
+ * The chain's node controls, owned by the Watchdog page (#18): the three judge
+ * flags decide the review stages, each overridable by its own environment
+ * variable and then by the legacy `WATCHDOG_CHAIN_NODES` list; Human is always
+ * on unless that legacy list names it. `WATCHDOG_CHAIN_HUMAN_ONLY` stays
+ * environment-only: it is an action allowlist, not one of the page's controls.
  */
 export function chainNodes(): ChainNodes {
   return WATCHDOG_CONFIG.watchdogNodes()
@@ -1796,6 +2017,8 @@ function blockedFor(sessionID: string): string | null {
   const gate = abortRecoveryGate
   if (gate && recoveryCovers(gate, sessionID)) return recoveryReason(gate)
   if (abortStarted(sessionID)) return ABORT_MARK_REASON
+  // #24: a durable ban is a stored ban. Off leaves it in place but never votes it.
+  if (!watchdogOn()) return null
   const read = readSnapshot(sessionID)
   if (!read.ok && read.reason !== "missing") return "the session ban state is unreadable, so this call is not admitted"
   if (read.ok && read.snap?.sessionBan?.kind === "subtree") {
@@ -1813,6 +2036,7 @@ function blockedFor(sessionID: string): string | null {
  * by an approval.
  */
 function parentBanReason(sessionID: string): string | null {
+  if (!watchdogOn()) return null
   const read = readSnapshot(sessionID)
   if (!read.ok) return null
   return read.snap?.sessionBan?.kind === "parent" ? "this session is under an active session ban, so this call is not admitted" : null
@@ -1840,7 +2064,7 @@ function enforcementPosture(): string[] {
   // The wrapper must exist, must not have failed its dependencies, and the
   // capability gate must pass now: a wrapper that always passes the call
   // through enforces nothing.
-  if (chainWired && chainRuntime !== null && !chainWiredFailure && chainStatus() === "passed") active.push("chain")
+  if (chainWired && chainRuntime !== null && !chainWiredFailure && chainStatus() === "passed" && judgeRoute().engine === "chain") active.push("chain")
   // The provider enforces only through the wires the host took, and only while
   // it is the generation this setup registered: a handle a later setup replaced
   // reports itself unattached, so a retired provider never keeps the surface
@@ -1856,12 +2080,31 @@ function enforcementPosture(): string[] {
   return active
 }
 
+/** One row per process: the host cannot be asked for its rules. */
+let hostRulesUnreadLogged = false
+
+function noteHostRulesUnread(): void {
+  if (hostRulesUnreadLogged) return
+  hostRulesUnreadLogged = true
+  logCall({
+    hook: "hook_watchdog_chain",
+    event: "chain_host_rules_unread",
+    detail: "the host exposes no permission rule query; an ask it raises later is routed to the human stage at evaluate",
+  })
+}
+
 /**
  * Host rules, host asks and effective bans, read before routing and again at
  * release. Bans are read once more after the awaited permission check: a ban
- * applied while that check was in flight must still stop the call. The pinned
- * plugin types expose no permission query, so `permission.check` is probed and
- * a host without it cannot be authorized (#19 must pin the real surface).
+ * applied while that check was in flight must still stop the call.
+ *
+ * The host exposes no rule query on the shipped versions: OpenCode 2.4.0's
+ * permission domain is `{assert, get, hook, list, reply}`, where `assert`
+ * re-enters this plugin's own evaluate hook and `get` needs a requestID. The
+ * host applies its own rules after `execute.before` and hands the result to
+ * `evaluate`, so this check cannot outrun them either way: an explicit deny never
+ * reaches a plugin, and an ask is routed back to the human stage from `evaluate`.
+ * The unreadable query is recorded once, not refused.
  */
 async function chainHostCheck(ctx: any, item: ReviewItem): Promise<{ ok: boolean; reason?: string; humanOnly?: boolean }> {
   // A recovery that could not read the record store leaves aborted sessions
@@ -1870,6 +2113,7 @@ async function chainHostCheck(ctx: any, item: ReviewItem): Promise<{ ok: boolean
   const blocked = blockedFor(item.sessionID)
   if (blocked) return { ok: false, reason: blocked }
   const banReason = (): string => {
+    if (!watchdogOn()) return ""
     if (isToolBanned(item.sessionID)) return "this session has a tool ban"
     const read = readSnapshot(item.sessionID)
     if (!read.ok && read.reason !== "missing") return "the session ban state is unreadable"
@@ -1879,10 +2123,19 @@ async function chainHostCheck(ctx: any, item: ReviewItem): Promise<{ ok: boolean
   const before = banReason()
   if (before) return { ok: false, reason: before }
   const check = ctx?.permission?.check
-  if (typeof check !== "function") return { ok: false, reason: "the host permission rules cannot be read" }
+  if (typeof check !== "function") {
+    noteHostRulesUnread()
+    return { ok: true }
+  }
   let effect = ""
   try {
-    const result = await check.call(ctx.permission, { sessionID: item.sessionID, action: item.action, resources: item.resources })
+    // The host's rule query is bounded like a stage read. A query that never
+    // answers denies: the call does not run, and a late effect never releases
+    // it, because the answer this runtime waits on has already been given up.
+    const result = await withTimeout(
+      check.call(ctx.permission, { sessionID: item.sessionID, action: item.action, resources: item.resources }),
+      judgeDeadlineMs(),
+    )
     effect = String(result?.effect ?? result?.data?.effect ?? "")
   } catch {
     return { ok: false, reason: "the host permission rules could not be read" }
@@ -1913,12 +2166,21 @@ async function chainLinkage(ctx: any, sessionID: string): Promise<{ parentID: st
  * unanswerable call must not take its siblings' verdicts down with it. A missing
  * or unconfident answer propagates, the only direction that cannot authorize a
  * call on its own.
+ *
+ * The host context travels with the ask: the `opencode` Jev transport calls the
+ * host's own `generate`, so without it a stage configured for an opencode model
+ * fails closed on every call.
+ *
+ * `deadlineAt` is the stage's own deadline, in epoch ms. A per-item retry is a
+ * new host call, so no retry starts once that time has passed: the remaining
+ * items take the propagation that exhaustion would have produced. Zero means no
+ * stage deadline; the caller's own bound still applies.
  */
-async function chainJev(batch: { sessionID: string; items: ReviewItem[]; history: ChainHistory }): Promise<Map<string, NodeVerdict>> {
+async function jevAnswers(ctx: any, batch: { sessionID: string; items: ReviewItem[]; history: ChainHistory }, deadlineAt = 0): Promise<Map<string, JevAnswer>> {
   const F = "hook_tool_risk"
   const timeout = Math.round(cfgNum(F, "timeout"))
   const history = batch.history.entries.map((entry) => (entry.truncated ? `${entry.text}\n[truncated]` : entry.text))
-  const askFor = async (items: ReviewItem[]): Promise<Map<string, NodeVerdict>> => {
+  const askFor = async (items: ReviewItem[]): Promise<Map<string, JevAnswer>> => {
     const questions: Record<string, any> = {}
     for (const item of items) {
       questions[item.id] = {
@@ -1940,15 +2202,20 @@ async function chainJev(batch: { sessionID: string; items: ReviewItem[]; history
         thresholds: { minProbability: cfgNum(F, "minProbability"), minMargin: cfgNum(F, "minMargin") },
         hook: F,
         subject: items.map((item) => item.summary).join(" | "),
+        ctx,
       },
     )
     const wanted = new Set(items.map((item) => item.id))
-    const out = new Map<string, NodeVerdict>()
+    const out = new Map<string, JevAnswer>()
     for (const decision of result.decisions) {
       const id = String(decision?.id ?? "")
       if (!wanted.has(id)) continue
       const verdict = decision?.confident ? String(decision.value) : "propagate"
-      out.set(id, verdict === "allow" || verdict === "deny" || verdict === "abort" || verdict === "propagate" ? verdict : "propagate")
+      const note = String(decision?.note ?? "")
+      out.set(id, {
+        verdict: verdict === "allow" || verdict === "deny" || verdict === "abort" || verdict === "propagate" ? verdict : "propagate",
+        note,
+      })
     }
     return out
   }
@@ -1956,15 +2223,32 @@ async function chainJev(batch: { sessionID: string; items: ReviewItem[]; history
   try {
     return await askFor(batch.items)
   } catch {}
-  const out = new Map<string, NodeVerdict>()
+  const out = new Map<string, JevAnswer>()
   for (const item of batch.items) {
+    // No new host call after the stage deadline: the state has settled.
+    if (deadlineAt > 0 && Date.now() >= deadlineAt) {
+      out.set(item.id, { verdict: "propagate", note: "" })
+      continue
+    }
     try {
-      out.set(item.id, (await askFor([item])).get(item.id) ?? "propagate")
+      out.set(item.id, (await askFor([item])).get(item.id) ?? { verdict: "propagate", note: "" })
     } catch {
-      out.set(item.id, "propagate")
+      out.set(item.id, { verdict: "propagate", note: "" })
     }
   }
   return out
+}
+
+/**
+ * The chain's Jev stage: the verdicts only. One total deadline covers the batch
+ * ask and every per-item retry, so a 0 on the legacy hook timeout cannot leave
+ * a selected stage unbounded. The batcher treats the rejection as unavailable,
+ * which escalates without authorization.
+ */
+async function chainJev(ctx: any, batch: { sessionID: string; items: ReviewItem[]; history: ChainHistory }): Promise<Map<string, NodeVerdict>> {
+  const deadlineAt = Date.now() + judgeDeadlineMs()
+  const answers = await withTimeout(jevAnswers(ctx, batch, deadlineAt), Math.max(1, deadlineAt - Date.now()))
+  return new Map([...answers].map(([id, answer]) => [id, answer.verdict]))
 }
 
 /** The text of one projected message, as the generate hook presents it. */
@@ -1993,7 +2277,8 @@ function chainGenerationFilter(runtime: ChainRuntime, event: any): void {
   const handle = [...runtime.reviews.keys()].find((key) => runtime.reviews.get(key)?.prompt === text)
   const review = handle ? runtime.reviews.get(handle) : undefined
   if (!review) return
-  event.messages = [{ role: "user", content: review.prompt }]
+  review.shape = Array.isArray((newest as any)?.content) ? "parts" : "text"
+  event.messages = [{ role: "user", content: review.shape === "parts" ? [{ type: "text", text: review.prompt }] : review.prompt }]
   review.projection = JSON.stringify(event.messages)
   review.filtered += 1
 }
@@ -2011,8 +2296,11 @@ async function attachChainFilter(ctx: any, runtime: ChainRuntime): Promise<boole
 }
 
 /** The projection a filtered review must have: its own prompt as the only message. */
-function reviewProjection(prompt: string): string {
-  return JSON.stringify([{ role: "user", content: prompt }])
+function reviewProjection(prompt: string, shape: "parts" | "text"): string {
+  // A host that carries message text as parts rejects a string `content` with
+  // `content.map is not a function`; the projection has to be written in the
+  // shape the host itself sent, and the check compares against that same shape.
+  return JSON.stringify([{ role: "user", content: shape === "parts" ? [{ type: "text", text: prompt }] : prompt }])
 }
 
 /**
@@ -2028,16 +2316,38 @@ async function chainGenerate(runtime: ChainRuntime, ctx: any, request: { session
   if (typeof generate !== "function") throw new Error("no session.generate")
   const handle = `rv_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`
   const prompt = `${request.prompt}\n\nReview handle: ${handle}`
-  const review = { itemIDs: request.items.map((item) => item.id), prompt, projection: "", filtered: 0 }
+  const review = { itemIDs: request.items.map((item) => item.id), prompt, projection: "", filtered: 0, shape: "parts" as "parts" | "text" }
   runtime.reviews.set(handle, review)
+  // A bounded host generation is not cancellable: when the stage gives up, its
+  // own `finally` never runs and the entry would outlive it until the runtime is
+  // replaced. The entry expires one deadline after it was registered, which is
+  // after the stage's own cut-off, so no generate still being waited on is
+  // pruned first.
+  const expiry: ReturnType<typeof setTimeout> = setTimeout(() => runtime.reviews.delete(handle), judgeDeadlineMs())
+  expiry.unref?.()
   try {
-    const result = await generate.call(ctx.session, { sessionID: request.sessionID, prompt })
+    let result: any
+    try {
+      result = await generate.call(ctx.session, { sessionID: request.sessionID, prompt })
+    } catch (error) {
+      // Fixed category only: a host error can carry the prompt, and the audit is
+      // read by operators and models alike.
+      logCall({ hook: "hook_watchdog_chain", event: "chain_generate_failed", detail: "the host refused session.generate" })
+      throw error
+    }
     if (runtime.replaced) throw new Error("the review runtime was replaced")
-    if (review.filtered < 1 || review.projection !== reviewProjection(prompt)) throw new Error("the generation filter did not rewrite the review projection")
+    if (review.filtered < 1 || review.projection !== reviewProjection(prompt, review.shape)) {
+      logCall({ hook: "hook_watchdog_chain", event: "chain_generate_failed", detail: "the generation filter did not rewrite the review projection" })
+      throw new Error("the generation filter did not rewrite the review projection")
+    }
     const text = typeof result === "string" ? result : result?.data?.text ?? result?.text
-    if (typeof text !== "string" || !text.trim()) throw new Error("no text")
+    if (typeof text !== "string" || !text.trim()) {
+      logCall({ hook: "hook_watchdog_chain", event: "chain_generate_failed", detail: "the review generation returned no text" })
+      throw new Error("no text")
+    }
     return text
   } finally {
+    clearTimeout(expiry)
     runtime.reviews.delete(handle)
   }
 }
@@ -2255,6 +2565,7 @@ function releaseIO(ctx: any, runtime: ChainRuntime | null): ReleaseIO {
   const released = read.ok ? read.records.filter((record) => typeof record.operation.released === "number").map((record) => record.operation.id) : undefined
   return {
     unban: (sessionID, operation) => clearSubtreeBan(sessionID, operation, released),
+    unbanTool: (sessionID) => unbanTool(sessionID),
     unmark: (sessionIDs) => {
       clearAbortMarks(sessionIDs)
       current()?.chain?.unmarkAborted(sessionIDs)
@@ -2302,10 +2613,7 @@ async function chainHuman(runtime: ChainRuntime, item: ReviewItem, brief: string
   if (runtime.lost || runtime.replaced) return "unavailable"
   const nonce = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`
   const formID = `frm_wd_chain_${nonce}`
-  // The waiter is registered before the card is opened: a reply that arrives
-  // while the POST is in flight must not be dropped.
-  const waiting = new Promise<ChainAnswer>((resolve) => runtime.cards.set(formID, { itemID: item.id, sessionID: item.sessionID, resolve }))
-  const opening = createCard(item.sessionID, {
+  const card: CardInput = {
     id: formID,
     title: `Watchdog: approve this ${item.display.tool} call?`,
     metadata: { kind: "question", watchdogItem: item.id, jevTool: item.display.tool },
@@ -2323,7 +2631,11 @@ async function chainHuman(runtime: ChainRuntime, item: ReviewItem, brief: string
         ],
       },
     ],
-  }).catch(() => undefined)
+  }
+  // The waiter is registered before the card is opened: a reply that arrives
+  // while the POST is in flight must not be dropped.
+  const waiting = new Promise<ChainAnswer>((resolve) => runtime.cards.set(formID, { itemID: item.id, sessionID: item.sessionID, card, resolve }))
+  const opening = createCard(item.sessionID, card).catch(() => undefined)
   const LOST = { lost: true }
   const opened = await Promise.race([opening, runtime.lostSignal.promise.then(() => LOST)])
   if (opened === LOST) {
@@ -2357,6 +2669,26 @@ function loseRuntime(self: ChainRuntime, detail: string): void {
   self.cards.clear()
   self.lostSignal.resolve()
   logCall({ hook: "hook_watchdog_chain", capability: "form.replied", detail, held: "released unresolved and card cancellation attempted, not approved" })
+}
+
+/**
+ * Re-open one pending review's card. The same form id is posted again, so the
+ * waiter registered for it answers as before: reopening authorizes nothing, and
+ * a review a restart reported has no card to offer at all — its call did not
+ * survive the process that held it.
+ */
+async function reopenChainCard(runtime: ChainRuntime | null, itemID: string): Promise<"reopened" | "not-pending" | "interrupted" | "failed"> {
+  if (!runtime || runtime.replaced || runtime.lost) return "not-pending"
+  for (const [formID, held] of runtime.cards) {
+    if (held.itemID !== itemID) continue
+    // A 409 means the card is already open: that is reopened, not a failure.
+    const opened = await createCard(held.sessionID, held.card).catch(() => undefined)
+    if (opened) logCall({ hook: "hook_watchdog_chain", event: "review_reopened", formID, itemID: held.itemID })
+    return opened ? "reopened" : "failed"
+  }
+  const row = runtime.chain?.reviews().find((entry) => entry.id === itemID)
+  if (row?.reported) return "interrupted"
+  return "not-pending"
 }
 
 /** Route a card answer to the held call that opened that card, and no other. */
@@ -2410,27 +2742,100 @@ function resetSupervisorRuntime(): void {
     supervisorHost.close()
     supervisorHost = null
   }
+  // A mark names a call in the batch this reset just dropped; keeping it would
+  // force the next generation's unrelated batch to `propagate`.
+  lateHostAsk.clear()
   supervisorRuntimeKey = ""
+}
+
+/**
+ * The one judge deadline: how long one stage answer may take, retries and
+ * fallbacks included. It is the supervisor setting on both engines, so a Jev
+ * stage cannot outlive the judge that selected it. `hook_tool_risk.timeout`
+ * stays the legacy hooks' own bound and is not used here: its `0` means
+ * unbounded, which a selected judge stage must never inherit.
+ */
+function judgeDeadlineMs(): number {
+  return Math.max(1, Math.round(cfgNum("hook_supervisor", "timeoutMs")))
+}
+
+/** The staged nonblocking judge, wired to this host's own reads and models. */
+function nonblockingVerdict(ctx: any, calls: SupervisorCall[]): Promise<StagedVerdict> {
+  const deps: StagedJudgeDeps = {
+    stages: () => WATCHDOG_CONFIG.watchdogJudges(),
+    history: (sessionID) => chainHistory(ctx, sessionID),
+    // A lineage read that throws is an unavailable Parent, never a root session:
+    // the pipeline treats a throw as an unreadable lineage and advances to Human.
+    parentOf: async (sessionID) => (await chainLinkage(ctx, sessionID)).parentID,
+    jev: (input) => jevAnswers(ctx, input, Date.now() + judgeDeadlineMs()),
+    parentGenerate: ({ parentID, prompt }) => generateOnParent(ctx, parentID, prompt),
+    askSupervisor: (body, questions, opts) =>
+      ask(body as any, questions, { ...opts, ctx, hook: "hook_supervisor", state: supervisorState(), log: false }),
+    failureVerdict: () => WATCHDOG_CONFIG.watchdogJudgeFailureVerdict(),
+    timeoutMs: () => judgeDeadlineMs(),
+  }
+  return judgeStagedBatch(deps, calls)
+}
+
+/**
+ * `session.generate` on the Parent session, for both judge modes.
+ * The parent's full projected context is inherited and must survive: this
+ * prompt is never registered with the Supervisor's generation filter, because
+ * supplying a filtered history here is the Supervisor behavior the Parent stage
+ * must not have.
+ */
+async function generateOnParent(ctx: any, parentID: string, prompt: string): Promise<string> {
+  const generate = ctx?.session?.generate
+  if (typeof generate !== "function") throw new Error("no session.generate")
+  const result = await generate.call(ctx.session, { sessionID: parentID, prompt })
+  const text = typeof result === "string" ? result : result?.data?.text ?? result?.text
+  if (typeof text !== "string" || !text.trim()) throw new Error("no text")
+  return text
 }
 
 function attachSupervisorHost(ctx: any): boolean {
   if (supervisorHost) return true
-  if (!featureOn("hook_supervisor") || !supervisorConfigured()) return false
+  // The host applies the batch engine's effects and runs its three stages. The
+  // supervisor model is one stage, so it is required only by that stage, not by
+  // arming the engine.
+  if (judgeRoute().engine !== "batch") return false
   try {
     const F = "hook_supervisor"
     supervisorHost = attachSupervisor({
       ctx,
       config: {
         state: supervisorState,
+        // One review round: the judge reads the selected prompts and the exact
+        // calls once. There is no evidence-gathering loop to bound (ADR 0003
+        // decision 3), so `maxRounds` and `maxEvidence` are no longer settings.
         limits: () => ({
           timeoutMs: Math.max(1, Math.round(cfgNum(F, "timeoutMs"))),
-          maxRounds: Math.max(1, Math.round(cfgNum(F, "maxRounds"))),
-          maxEvidenceCalls: Math.max(0, Math.round(cfgNum(F, "maxEvidence"))),
+          maxRounds: 1,
         }),
-        evidenceRoot: () => cfgStr(F, "root").trim() || ctx?.location?.directory || process.cwd(),
         askWaitMs: () => Math.max(1, Math.round(cfgNum(F, "askWaitMs"))),
       },
-      isEnabled: () => featureOn("hook_supervisor") && supervisorConfigured(),
+      isEnabled: () => judgeRoute().engine === "batch",
+      // The staged nonblocking judge: Jev, then Parent or Supervisor, then Human,
+      // each stage only on the calls the previous one propagated.
+      batchVerdict: (calls) => nonblockingVerdict(ctx, calls),
+      // The blocking stage: Parent for a subagent, Supervisor for a root session,
+      // human when neither applies.
+      holdStage: (call, rawContext) =>
+        resolveHoldStage(
+          {
+            stages: () => {
+              const judges = WATCHDOG_CONFIG.watchdogJudges()
+              return { parent: judges.parent, supervisor: judges.supervisor }
+            },
+            parentOf: async (sessionID) => (await chainLinkage(ctx, sessionID)).parentID,
+            parentContext: (parentID) => chainHistory(ctx, parentID),
+            parentGenerate: ({ parentID, prompt }) => generateOnParent(ctx, parentID, prompt),
+            failureVerdict: () => WATCHDOG_CONFIG.watchdogJudgeFailureVerdict(),
+            timeoutMs: () => Math.max(1, Math.round(cfgNum("hook_supervisor", "timeoutMs"))),
+          },
+          call,
+          rawContext,
+        ),
       cardMode: () => cardRouteActiveNow(),
       // A supervisor abort verdict is a verdict, so it runs the same unified
       // operation as every other verdict route: durable `subtree` ban, record,
@@ -2441,6 +2846,28 @@ function attachSupervisorHost(ctx: any): boolean {
         banTool(sessionID, [], reason)
         logCall({ hook: "hook_supervisor", sessionID, detail: "session ban held; tool ban placed" })
       },
+      // The Watchdog switch gates batch effects, not the audit: off places no
+      // ban, no hold and no interrupt, and the stored state stays as it was.
+      enforced: () => watchdogOn(),
+      failureVerdict: () => WATCHDOG_CONFIG.watchdogJudgeFailureVerdict(),
+      // Session-only: no ban record and no resume.
+      interruptSession: async (sessionID) => {
+        try {
+          await ctx?.session?.interrupt?.({ sessionID })
+        } catch {}
+      },
+      notifySession: async (sessionID, text) => {
+        const send = ctx?.session?.synthetic
+        if (typeof send !== "function") return
+        try {
+          await send.call(ctx.session, { sessionID, text, delivery: "queue" })
+        } catch {}
+      },
+      notifyParent: async (sessionID, text) => {
+        const parentID = await directParentOf(ctx, sessionID)
+        if (parentID) await deliveryIO(ctx).notice(parentID, text)
+      },
+      holdNextCall: (sessionID, call) => setHold(sessionID, call),
     })
     return Boolean(supervisorHost)
   } catch (error) {
@@ -2473,17 +2900,21 @@ function wireBatchSessionEnd(ctx: any): void {
 
 /** Re-read per call: GUI config writes never re-run `setup`. */
 function ensureSupervisorRuntime(ctx: any, mode: SupervisorMode): boolean {
-  const active = featureOn("hook_supervisor") && supervisorConfigured()
+  const route = judgeRoute()
+  const active = route.engine === "batch"
   if (!active) {
     if (supervisorHost || supervisorBatch) resetSupervisorRuntime()
     return mode === "default"
   }
-  const key = JSON.stringify([mode, supervisorStandalone(), supervisorNonBlocking(), supervisorBatchMs(), supervisorBatchMax()])
+  const key = JSON.stringify([mode, supervisorBatchMs(), supervisorBatchMax()])
   if (supervisorRuntimeKey === key && supervisorHost && (mode !== "nonBlocking" || supervisorBatch)) return true
   if (supervisorBatch) {
     supervisorBatch.close()
     supervisorBatch = null
   }
+  // The key rotation drops the batch the marks named; they must not force the
+  // next window.
+  lateHostAsk.clear()
   if (!attachSupervisorHost(ctx)) {
     supervisorRuntimeKey = ""
     return false
@@ -2493,8 +2924,19 @@ function ensureSupervisorRuntime(ctx: any, mode: SupervisorMode): boolean {
       batchMs: supervisorBatchMs(),
       batchMax: supervisorBatchMax(),
       onFlush: (batch) => {
+        // Consumed here whether or not a judge remains armed: a mark is one
+        // window's fact, and leaving it would force a later window.
+        const forced = takeLateHostAsk(batch.sessionID) ? "propagate" : undefined
         const host = supervisorHost
-        if (host) void host.judgeBatch(batch.calls)
+        // A window that opened before the judge was switched off applies no
+        // effect: `judgeBatch` rechecks the same route at settle.
+        if (!host || judgeRoute().engine !== "batch") {
+          logCall({ hook: "hook_supervisor", sessionID: batch.sessionID, detail: "a batch settled after the judge was switched off; no effect was applied" })
+          return
+        }
+        // A host ask raised on a recorded call outranks the judge: the verdict
+        // becomes `propagate` up to Human.
+        void host.judgeBatch(batch.calls, forced)
       },
     })
     wireBatchSessionEnd(ctx)
@@ -2774,13 +3216,17 @@ export default {
                 releaseSessionTree(ctx, chainRuntime, request),
               enforcedBy: () => enforcementPosture(),
               // The page's capability read: the chain's own two-condition
-              // verdict, never a second gate. `wired` says whether a passing
-              // gate file appearing later could still activate this deployment.
+              // verdict, never a second gate. `wired` reports whether the host
+              // took the execute.before wrapper, the only surface that can judge
+              // a call: it is true with the switch off and false when the host
+              // refused the registration, whatever the switch and gate say.
               chainStatus: () => {
                 const status = chainStatus()
-                return { status, reason: CHAIN_STATUS_REASON[status], wired: status !== "off" }
+                return { status, reason: CHAIN_STATUS_REASON[status], wired: chainWired }
               },
               chainStats: () => chainRuntime?.chain?.stats() ?? null,
+              pendingReviews: () => chainRuntime?.chain?.reviews() ?? [],
+              reopenReview: (itemID: string) => reopenChainCard(chainRuntime, itemID),
             }),
           )
           setJevEmitter((event) => registration.events.emit("changed", event))
@@ -2821,6 +3267,10 @@ export default {
           }
         }
         const permissionRegistration = await ctx.permission.hook("evaluate", async (event: any) => {
+          // Ask routing (ADR 0005): with watchdog judging off, a host ask stays
+          // on the native prompt. No chain card, no Jev judge, no batch record;
+          // a host deny never reaches a plugin either way.
+          if (String(event?.effect ?? "") === "ask" && !WATCHDOG_CONFIG.watchdogJudgeAsk()) return
           // A retired generation still owes this call a judgment: the host may
           // dispatch it to the old callback and never to the new one, and this
           // event is not guaranteed to be replayed. It is handed to the live
@@ -2835,6 +3285,11 @@ export default {
             event.message = HANDOVER_REFUSAL
             return
           }
+          // The host's own ask, for a call the chain released before it could be
+          // seen. It is answered here, at the boundary the host applies its rules
+          // on, before any gate of this plugin decides the call again.
+          const chain = chainRuntime
+          if (chain && !chain.replaced && (await reconcileHostAsk(chain, event))) return
           return await runJevJudge(judge, event, generation)
         })
         // The host took the hook: from here this surface can refuse a call. A
@@ -2928,6 +3383,7 @@ export default {
         // The handle is what `/jev-abort` reaches: a disposer alone leaves no
         // route from a decision to a stopped task.
         const handle = await startSessionBan(ctx, () => featureOn("hook_session_ban"), {
+          banEnforced: () => watchdogOn(),
           holdMs: Math.max(1, Math.round(cfgNum("hook_session_ban", "holdMs"))),
           graceMs: Math.max(0, Math.round(cfgNum("hook_session_ban", "bindGraceMs"))),
           capMs: Math.max(1, Math.round(cfgNum("hook_session_ban", "admissionWindowMs"))),
@@ -2961,75 +3417,99 @@ export default {
         logCall({ hook: "hook_session_ban", error: error instanceof JevError ? error.reason : String(error) })
       }
 
-      // The review chain (see `chain.ts`). The wrapper's presence tracks the
-      // operator's switch, not the gate file's timing, so a gate file written later
-      // activates the next call without a restart. The switch itself is read only
-      // here: turning it on later needs a restart, and #18/#19 own the real
-      // controls. Off means no execute.before wrapper, no form subscription and no
-      // behavior change. The gate holds the one call at execute.before, the only
-      // pre-execution boundary this plugin can observe; which tool surfaces reach
-      // it is unverified (#19).
+      // The review chain (see `chain.ts`). The wrapper attaches whenever this
+      // plugin runs, so the persisted activation switch (#21) takes effect on the
+      // next call with no relaunch: the judge reads the switch per call and
+      // returns before reporting anything while it is off. The switch is
+      // env-first then persisted (watchdog-config), and the gate file stays the
+      // second condition. While the switch is off nothing subscribes: the form
+      // feed, the review filter and the review deps attach lazily at the first
+      // non-off judgment, or right here for a setup that is already switched on.
+      // The gate holds the one call at execute.before, the only pre-execution
+      // boundary this plugin can observe; which tool surfaces reach it is
+      // unverified (#19).
       resetChainRuntime()
-      if (process.env[CHAIN_ENABLE_SWITCH] === "1") {
-        const runtime = newChainRuntime()
-        chainRuntime = runtime
-        if (typeof ctx?.tool?.hook !== "function") {
-          // Without the hook surface Watchdog never sees a call: that is absent
-          // protection, not a denial, so nothing is claimed as refused.
+      const runtime = newChainRuntime()
+      chainRuntime = runtime
+      if (typeof ctx?.tool?.hook !== "function") {
+        // Without the hook surface Watchdog never sees a call: that is absent
+        // protection, not a denial, so nothing is claimed as refused. The claim
+        // is written only when the operator switched the chain on.
+        if (WATCHDOG_CONFIG.watchdogChain()) {
           logCall({ hook: "hook_watchdog_chain", protection: "absent", wired: false, reason: "the host has no tool.execute.before hook" })
-        } else {
-          let failure = ""
-          if (!attachChainEvents(ctx, runtime)) failure = "the host cannot deliver a card answer"
-          else if (!(runtime.filterReady = await attachChainFilter(ctx, runtime))) failure = "the host cannot filter the review projection"
-          // Every dependency short-circuits once a later setup replaced this
-          // runtime, so a decision already in flight cannot release a call.
-          const live = (): boolean => !runtime.replaced
-          if (!failure) {
-            runtime.chain = attachChain({
-              enabled: chainEnabled,
-              live,
-              nodes: chainNodes,
-              limits: chainLimits,
-              ledger: chainLedger(),
-              ledgerError: (operation) =>
-                logCall({
-                  hook: "hook_watchdog_chain",
-                  ledger: operation,
-                  error: operation === "read" ? "the budget ledger could not be read" : "the budget ledger could not be written",
-                }),
-              linkage: async (sessionID) => {
-                if (!live()) throw new Error("the review runtime was replaced")
-                return chainLinkage(ctx, sessionID)
-              },
-              precheck: async (item) => (live() ? chainHostCheck(ctx, item) : { ok: false, reason: "the review runtime was replaced" }),
-              jev: async (batch) => {
-                if (!live()) throw new Error("the review runtime was replaced")
-                return chainJev(batch)
-              },
-              generate: async (request) => {
-                if (!live()) throw new Error("the review runtime was replaced")
-                return chainGenerate(runtime, ctx, request)
-              },
-              parentGenerate: async (request) => {
-                if (!live()) throw new Error("the review runtime was replaced")
-                return chainParentGenerate(runtime, ctx, request)
-              },
-              history: async (sessionID) => {
-                if (!live()) throw new Error("the review runtime was replaced")
-                return chainHistory(ctx, sessionID)
-              },
-              human: async (item, brief) => (live() ? chainHuman(runtime, item, brief) : "unavailable"),
-              recheck: async (item) => (live() ? chainHostCheck(ctx, item) : { ok: false, reason: "the review runtime was replaced" }),
-              // The abort-level mark, so a release sees an abort that started
-              // before this runtime was wired or while it was replaced.
-              aborted: (sessionID) => abortStarted(sessionID),
-              audit: (entry) => logCall({ hook: "hook_watchdog_chain", ...entry }),
-            })
-          }
+        }
+      } else {
+        // Every dependency short-circuits once a later setup replaced this
+        // runtime, so a decision already in flight cannot release a call.
+        const live = (): boolean => !runtime.replaced
+        /**
+         * This generation's chain wiring: the form feed, the review filter and the
+         * review deps. Attached once, cached as a promise so a first call and the
+         * setup tail's own attach share one; while the switch is off nothing has
+         * been attached, so the pass-through subscribes to nothing.
+         */
+        let attach: Promise<string> | null = null
+        const ensureWired = (): Promise<string> =>
+          (attach ??= (async () => {
+            let failure = ""
+            if (!attachChainEvents(ctx, runtime)) failure = "the host cannot deliver a card answer"
+            else if (!(runtime.filterReady = await attachChainFilter(ctx, runtime))) failure = "the host cannot filter the review projection"
+            if (!failure) {
+              runtime.chain = attachChain({
+                enabled: chainEnabled,
+                live,
+                nodes: chainNodes,
+                limits: chainLimits,
+                ledger: chainLedger(),
+                ledgerError: (operation) =>
+                  logCall({
+                    hook: "hook_watchdog_chain",
+                    ledger: operation,
+                    error: operation === "read" ? "the budget ledger could not be read" : "the budget ledger could not be written",
+                  }),
+                linkage: async (sessionID) => {
+                  if (!live()) throw new Error("the review runtime was replaced")
+                  return chainLinkage(ctx, sessionID)
+                },
+                precheck: async (item) => (live() ? chainHostCheck(ctx, item) : { ok: false, reason: "the review runtime was replaced" }),
+                jev: async (batch) => {
+                  if (!live()) throw new Error("the review runtime was replaced")
+                  return chainJev(ctx, batch)
+                },
+                judgeDeadlineMs: () => judgeDeadlineMs(),
+                generate: async (request) => {
+                  if (!live()) throw new Error("the review runtime was replaced")
+                  return chainGenerate(runtime, ctx, request)
+                },
+                parentGenerate: async (request) => {
+                  if (!live()) throw new Error("the review runtime was replaced")
+                  return chainParentGenerate(runtime, ctx, request)
+                },
+                history: async (sessionID) => {
+                  if (!live()) throw new Error("the review runtime was replaced")
+                  return chainHistory(ctx, sessionID)
+                },
+                human: async (item, brief) => (live() ? chainHuman(runtime, item, brief) : "unavailable"),
+                recheck: async (item) => (live() ? chainHostCheck(ctx, item) : { ok: false, reason: "the review runtime was replaced" }),
+                // The abort-level mark, so a release sees an abort that started
+                // before this runtime was wired or while it was replaced.
+                aborted: (sessionID) => abortStarted(sessionID),
+                audit: (entry) => logCall({ hook: "hook_watchdog_chain", ...entry }),
+                askMode: () => WATCHDOG_CONFIG.watchdogAskMode(),
+              })
+            }
+            return failure
+          })())
           // One judgment of one event, shared by this wrapper and by any retired
-          // wrapper that hands its event here.
+          // wrapper that hands its event here. The switch is read per call, so
+          // turning the chain on or off takes effect on the next call; while it
+          // is off the pass-through is inert: no row, no hold, no decision and no
+          // refusal.
           const judge = async (event: ChainEvent): Promise<void> => {
             const status = chainStatus()
+            if (status === "off") return
+            const failure = await ensureWired()
+            chainWiredFailure = Boolean(failure)
             reportChainStatus(runtime, status, failure)
             if (status !== "passed") return
             if (failure) throw new Error("watchdog chain: the review chain cannot run on this host, so the call did not run.")
@@ -3048,7 +3528,10 @@ export default {
               logCall({ hook: "hook_watchdog_chain", sessionID: auditSession(sessionID), error: "the review failed" })
               throw new Error("watchdog chain: the review failed; the call did not run.")
             }
-            if (decision.allow) return
+            if (decision.allow) {
+              rememberReleased(runtime, event, decision.itemID)
+              return
+            }
             // The verdict is one row and its containment is another: an abort of the
             // selected session and its owned descendants, or — for a deny that
             // arrived while the call was queued — that call alone.
@@ -3061,14 +3544,23 @@ export default {
           }
           // The status is reported only once the boundary exists: a row that says
           // wired must not outlive a host that refused the registration.
+          let registered = false
           try {
             const chainRegistration = await ctx.tool.hook("execute.before", async (event: ChainEvent) => {
+              // One judge owns a call. A nonblocking route belongs to the batch
+              // engine, so the held chain never pre-empts it. In blocking the
+              // chain still reports its own activation status below, which is
+              // why this is a mode check and not an engine check.
+              if (judgeRoute().mode === "nonblocking") return
               // A later setup leaves this callback registered, and the host need
-              // not replay an event it already dispatched here. A retired wrapper
-              // hands the call to the live generation instead of passing it
-              // through unjudged; with no live generation, or while a handover is
-              // still running or after a failed setup, it refuses.
+              // not replay an event it already dispatched here. With the switch
+              // off this callback owns nothing, so a stale wrapper passes the call
+              // through exactly as it did before the wrapper existed. On, a
+              // retired wrapper hands the call to the live generation instead of
+              // passing it through unjudged; with no live generation, or while a
+              // handover is still running or after a failed setup, it refuses.
               if (chainRuntime !== runtime) {
+                if (!WATCHDOG_CONFIG.watchdogChain()) return
                 const current = chainJudge
                 if (current && !handoverInProgress && !handoverFailed) {
                   return await runChainJudge(current, event, setupGeneration)
@@ -3087,24 +3579,37 @@ export default {
             } else {
               chainWire()
             }
+            registered = true
           } catch {
-            chainRuntime = null
-            runtime.replaced = true
-            runtime.lostSignal.resolve()
-            try {
-              void runtime.stream?.return?.()
-            } catch {}
-            logCall({ hook: "hook_watchdog_chain", protection: "incomplete", wired: false, reason: "the host refused the execute.before hook" })
-            throw new Error("watchdog chain: the host refused the execute.before hook, so the call did not run.")
+            // With the switch off this hook is one the chain never uses: a host
+            // that refuses it costs nothing, so the attempt keeps its runtime and
+            // records nothing, exactly as before the wrapper existed. On, the
+            // refusal is the chain's own failure and the setup fails closed.
+            if (WATCHDOG_CONFIG.watchdogChain()) {
+              chainRuntime = null
+              runtime.replaced = true
+              runtime.lostSignal.resolve()
+              try {
+                void runtime.stream?.return?.()
+              } catch {}
+              logCall({ hook: "hook_watchdog_chain", protection: "incomplete", wired: false, reason: "the host refused the execute.before hook" })
+              throw new Error("watchdog chain: the host refused the execute.before hook, so the call did not run.")
+            }
           }
           // The wrapper exists: from here this surface consults bans, unless a
           // dependency failed and the wrapper can only refuse every call.
-          chainWired = true
-          chainWiredFailure = Boolean(failure)
-          reportChainStatus(runtime, chainStatus(), failure)
-        }
+          if (registered) chainWired = true
+          // A setup that is already switched on wires now, exactly as #19 did, so
+          // a dependency failure is known and reported before the first call. A
+          // setup switched off wires nothing and reports nothing: the pass-through
+          // stays inert and the judge attaches at the first call after the switch
+          // turns on.
+          if (chainStatus() !== "off") {
+            const failure = await ensureWired()
+            chainWiredFailure = Boolean(failure)
+            reportChainStatus(runtime, chainStatus(), failure)
+          }
       }
-
       // The supervisor adds no permission hook: it reuses the propagate effect the
       // risk hook already sets and resolves that hold through the permission surface.
       // The same wiring runs on demand when config changes after setup.
@@ -3161,6 +3666,32 @@ export default {
                 setToolBanCard(record.sessionID, formID, record.tool ?? "")
                 return respond("Reopened the latest blocked call as a card.")
               }
+              if (name === "permission-latest") {
+                const sessionID = String(input.sessionID ?? "")
+                const key = budgetKey(sessionID)
+                const live = chainRuntime?.chain?.reviews() ?? []
+                // The page's own source: the runtime's reviews merged with the
+                // durable ledger. Reconciling is lazy, so before the first admit
+                // after a restart only the ledger knows a review is waiting, and
+                // answering "nothing pending" there would contradict the page.
+                const rows = pendingReviewsForKey(live, key)
+                // The newest review this session is still waiting on, in
+                // admission order: the same order the page's age sort expresses,
+                // and the only tie-free way to say "newest" without a clock.
+                const waiting = live.filter((row) => row.key === key && !row.reported)
+                const newest = waiting[waiting.length - 1] ?? null
+                if (!newest) {
+                  return respond(
+                    rows.some((row) => row.interrupted)
+                      ? "No pending human review to reopen: the reviews a restart held were interrupted, so the calls they held did not survive."
+                      : "No pending human review to reopen.",
+                  )
+                }
+                const outcome = await reopenChainCard(chainRuntime, newest.id)
+                if (outcome === "reopened") return respond("Reopened the newest pending human review as a card.")
+                if (outcome === "failed") return respond("The card could not be opened; the review is still pending.")
+                return respond("No pending human review to reopen.")
+              }
               if (name === "jev-model") {
                 if (!arg) return respond(`Model: ${state.model}`)
                 saveState({ model: arg })
@@ -3172,8 +3703,28 @@ export default {
                 return respond(`Endpoint set to ${arg}.`)
               }
               if (name === "jev-log") {
-                const rows = readLog(20)
-                if (rows.length === 0) return respond("No Jev calls logged yet.")
+                // `chain` and `all` are the only other families; anything else
+                // names the values instead of guessing which one was meant.
+                const family = arg.toLowerCase()
+                if (family !== "" && family !== "jev" && family !== "chain" && family !== "all") {
+                  return respond("Unknown argument. Use /jev-log for Jev calls, /jev-log chain for chain audit rows, or /jev-log all for every hook.")
+                }
+                const hooks: readonly string[] | null = family === "all" ? null : family === "chain" ? CHAIN_LOG_HOOKS : JEV_LOG_HOOKS
+                // The retained tail, not the last 20 lines: a chain-heavy stretch
+                // would otherwise leave a Jev answer empty while Jev rows sit
+                // further back. One read of a file already pruned to `logMax`
+                // (default 500), under the same 1000-line ceiling `spend()` and
+                // the page's session read use.
+                const rows = readLog(Math.max(1000, state.logMax))
+                  .filter((row) => hooks === null || hooks.includes(String(row?.hook ?? "")))
+                  .slice(0, 20)
+                if (rows.length === 0) {
+                  return respond(
+                    family === "all"
+                      ? "No calls logged yet."
+                      : `No ${family === "chain" ? "chain audit rows" : "Jev calls"} in the retained log; /jev-log all shows every hook.`,
+                  )
+                }
                 const text = rows
                   .map((r) => {
                     // A skipped or failed entry names the feature in `hook` and
@@ -3183,10 +3734,24 @@ export default {
                       const on = typeof r.tool === "string" && r.tool ? ` on ${r.tool}` : ""
                       return `${r.ts}  ${r.hook ?? "jev"}${on} ${r.error ? `failed: ${r.error}` : `skipped: ${r.skipped}`}`
                     }
+                    // An audit row (the chain's stage and verdict rows, the
+                    // supervisor's, the ban and receipt rows) has no decisions:
+                    // print its own fields and no cost tail, which is the same
+                    // summary the page shows. A row without an array is audit even
+                    // if it carries a token field, so a stray count can never buy
+                    // it a cost line.
+                    if (!Array.isArray(r.decisions)) {
+                      const fields = [r.event, r.stage, r.verdict, r.protection]
+                        .filter((value) => typeof value === "string" && value)
+                        .join(" ")
+                      const summary = rowSummary(r)
+                      return `${r.ts}  ${r.hook ?? "jev"}${fields ? `  ${fields}` : ""}${summary && summary !== r.hook ? `  ${summary}` : ""}`
+                    }
                     const answers = (r.decisions ?? [])
                       .map((d: any) => `${d.id}=${JSON.stringify(d.value)}${d.confident ? "" : " (low)"}`)
                       .join(" ")
-                    return `${r.ts}  ${r.hook ? `${r.hook}  ` : ""}${answers}  ${r.inputTokens}tok $${((r.inputTokens / 1e6) * USD_PER_MILLION_TOKENS).toFixed(6)}`
+                    const tokens = Number.isFinite(r.inputTokens) ? r.inputTokens : 0
+                    return `${r.ts}  ${r.hook ? `${r.hook}  ` : ""}${answers}  ${tokens}tok $${((tokens / 1e6) * USD_PER_MILLION_TOKENS).toFixed(6)}`
                   })
                   .join("\n")
                 return respond(text)

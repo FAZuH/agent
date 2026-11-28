@@ -895,18 +895,25 @@ describe("the release operation", () => {
 
   interface ReleaseCalls {
     unbans: Array<[string, string]>
+    toolBans: string[]
     unmarks: string[][]
     continues: Array<{ sessionID: string; text: string }>
     audits: any[]
   }
 
   function fakeReleaseIO(over: Record<string, any> = {}) {
-    const calls: ReleaseCalls = { unbans: [], unmarks: [], continues: [], audits: [] }
+    const calls: ReleaseCalls = { unbans: [], toolBans: [], unmarks: [], continues: [], audits: [] }
     const io: ReleaseIO = {
       unban: (sessionID, operation) => {
         calls.unbans.push([sessionID, operation])
         return over.unban ? over.unban(sessionID, operation) : ("cleared" as const)
       },
+      unbanTool: over.unbanTool
+        ? (sessionID) => {
+            calls.toolBans.push(sessionID)
+            return over.unbanTool(sessionID)
+          }
+        : undefined,
       unmark: (sessionIDs) => calls.unmarks.push(sessionIDs),
       continue: async (sessionID, text) => {
         calls.continues.push({ sessionID, text })
@@ -998,6 +1005,20 @@ describe("the release operation", () => {
     expect(second.continued).toBe("sent")
     expect(calls.unbans.map((entry) => entry[0])).toEqual(["ses_root", "ses_child"])
     expect(calls.continues.map((entry) => entry.sessionID)).toEqual(["ses_root", "ses_child"])
+  })
+
+  test("release lifts the tool ban an abort placed, but not one another operation still covers", async () => {
+    recordHome("release-tool-ban")
+    appendAbortRecord(recordOf("op_anc", "ses_root", ["ses_root", "ses_child"]))
+    appendAbortRecord(recordOf("op_child", "ses_child", ["ses_child"]))
+    const { io, calls } = fakeReleaseIO({ unbanTool: () => 1 })
+    const first = await releaseOperation(io, { operationID: "op_anc" })
+    expect(calls.toolBans).toEqual(["ses_root"])
+    expect(first.toolBansCleared).toBe(1)
+    const second = await releaseOperation(io, { operationID: "op_child" })
+    expect(calls.toolBans).toEqual(["ses_root", "ses_child"])
+    expect(second.toolBansCleared).toBe(1)
+    expect(calls.audits.at(-1)?.toolBansCleared).toBe(1)
   })
 
   test("an operation that lands between the clear and the send prevents the prompt", async () => {
@@ -1096,6 +1117,7 @@ describe("the release operation", () => {
       "operationID",
       "scope",
       "sessionID",
+      "toolBansCleared",
     ])
     expect(row.event).toBe("abort_release")
     // No continuation text, no prompt vocabulary, no call detail.

@@ -8,8 +8,6 @@ export interface JevStatus {
     protocol: string
     endpoint: string
     timeoutMs: number
-    maxRounds: number
-    maxEvidence: number
     askWaitMs: number
   }
   key: { present: boolean; from: string }
@@ -41,7 +39,7 @@ export interface SettingsInfo {
   sidebarSubject: boolean
   toast: boolean
   logMax: number
-  secrets: { keyPresent: boolean; webhookPresent: boolean; endpointPresent: boolean; supervisorEndpointPresent: boolean }
+  secrets: { keyPresent: boolean; webhookPresent: boolean; endpointPresent: boolean; supervisorEndpointPresent: boolean; receiptsWebhookPresent: boolean }
   config: Record<string, Record<string, boolean | string | number>>
   features: Record<string, boolean>
 }
@@ -75,6 +73,7 @@ export interface JevRPC {
   // Optional so the panel still renders against a server without the abort methods.
   abortOperations?(input: {}): Promise<{ ok: boolean; reason?: string; operations: AbortOperationInfo[] }>
   abortOperation?(input: { sessionID: string }): Promise<AbortOperationResult>
+  releaseOperation?(input: { operationID: string }): Promise<SessionBanReleaseResult>
   // Optional so the panel still renders against a server without the Settings methods.
   getSettings?(input: {}): Promise<SettingsInfo>
   setSetting?(input: SetSettingInput): Promise<{ ok: boolean; error?: string }>
@@ -122,6 +121,7 @@ export interface AbortOperationInfo {
   source: string
   cause: string
   at: number
+  released?: number
   incomplete: ContainerStepInfo[]
 }
 
@@ -140,12 +140,37 @@ export interface ToolBanInfo {
   tool?: string
 }
 
+export interface SessionBanReleaseResult {
+  ok: boolean
+  reason?: string
+  ban: { cleared: number; kept: number; failed: number }
+  covered: string[]
+}
+
+/**
+ * What a release leaves unsaid: an unconfirmed record, bans it could not clear,
+ * or sessions another active operation still covers. A plain ok would claim
+ * more than the receipt proves.
+ */
+export function sessionBanLiftWarning(result: SessionBanReleaseResult): string | null {
+  if (!result.ok)
+    return `The session-ban lift could not be verified: ${result.reason ?? "its record and restriction state cannot be checked"}. Nothing was assumed cleared.`
+  if (result.ban.failed > 0)
+    return `${result.ban.failed} session ban${result.ban.failed === 1 ? "" : "s"} could not be cleared; ${result.ban.kept} kept by another covering operation.`
+  if (result.covered.length > 0)
+    return `Released this operation, but ${result.covered.length} session${result.covered.length === 1 ? " is" : "s are"} still covered by another active operation.`
+  return null
+}
+
 export interface JevViewState {
   status?: JevStatus
   settings?: SettingsInfo
   rows: Array<Record<string, unknown>>
   approvals: Approval[]
   toolBans: ToolBanInfo[]
+  operations: AbortOperationInfo[]
+  operationsReadable: boolean
+  operationsReason?: string
   loading: boolean
   error?: string
   busy?: string
@@ -210,7 +235,7 @@ export function createJevView(rpc: JevRPC, dialogs: JevDialogs) {
   // How many recent rows to fetch; capped to the RPC log limit.
   let limit = 15
   let paused = false
-  let state: JevViewState = { rows: [], approvals: [], toolBans: [], loading: false }
+  let state: JevViewState = { rows: [], approvals: [], toolBans: [], operations: [], operationsReadable: true, loading: false }
   const update = (next: JevViewState) => {
     state = next
     dialogs.update(state)
@@ -222,12 +247,13 @@ export function createJevView(rpc: JevRPC, dialogs: JevDialogs) {
     update({ ...state, loading: true, error: undefined })
     try {
       const withLog = opts.log !== false
-      const [status, log, pending, toolBans, settings] = await Promise.all([
+      const [status, log, pending, toolBans, settings, operations] = await Promise.all([
         rpc.status({}),
         withLog ? rpc.log({ limit: Math.min(200, Math.max(1, limit)), ...(sessionID ? { sessionID } : {}) }) : Promise.resolve(null),
         rpc.approvals({}),
         rpc.listToolBans({}),
         rpc.getSettings ? rpc.getSettings({}) : Promise.resolve(undefined),
+        rpc.abortOperations ? rpc.abortOperations({}) : Promise.resolve(undefined),
       ])
       if (disposed || request !== generation) return
       update({
@@ -236,6 +262,9 @@ export function createJevView(rpc: JevRPC, dialogs: JevDialogs) {
         rows: withLog && log ? log.rows : state.rows,
         approvals: pending.approvals,
         toolBans: toolBans.toolBans,
+        operations: operations?.ok ? operations.operations : [],
+        operationsReadable: operations?.ok ?? false,
+        operationsReason: operations?.ok ? undefined : (operations?.reason ?? "the abort operation log is not available in this process"),
         loading: false,
       })
     } catch (error) {
@@ -342,6 +371,32 @@ export function createJevView(rpc: JevRPC, dialogs: JevDialogs) {
     liftToolBan: (sessionID: string) => mutate(`liftToolBan:${sessionID}`, () => rpc.liftToolBan({ sessionID })),
     liftToolBanAndResume: (sessionID: string) =>
       mutate(`liftToolBanAndResume:${sessionID}`, () => rpc.liftToolBanAndResume({ sessionID })),
+    /**
+     * Lift one session ban by releasing its abort operation. The receipt is
+     * reported, not reduced to ok: another active operation can keep a ban.
+     * No continuation is requested here; that is the tool-ban-and-resume path.
+     */
+    liftSessionBan: async (operationID: string) => {
+      if (disposed) return
+      const key = `liftSessionBan:${operationID}`
+      update({ ...state, busy: key })
+      try {
+        if (!rpc.releaseOperation) {
+          dialogs.error("The session-ban lift is not available in this process.")
+        } else {
+          const result = await rpc.releaseOperation({ operationID })
+          const warning = sessionBanLiftWarning(result)
+          if (!result.ok) dialogs.error(warning ?? "That change was not applied.")
+          else if (warning) dialogs.warning(warning)
+        }
+        await load()
+      } catch (error) {
+        dialogs.error(`The session-ban lift could not be confirmed: ${errorText(error)}`)
+        await load()
+      } finally {
+        if (!disposed) update({ ...state, busy: undefined })
+      }
+    },
     listToolBans: () => rpc.listToolBans({}),
     dispose() {
       disposed = true

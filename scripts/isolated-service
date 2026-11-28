@@ -1,0 +1,341 @@
+#!/usr/bin/env bash
+# isolated-service — start, stop and report a private OpenCode server for verification.
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+LIVE_CONFIG="${OPENCODE_LIVE_CONFIG_DIR:-$HOME/.config/opencode}"
+LIVE_DATA="${OPENCODE_LIVE_DATA_DIR:-$HOME/.local/share/opencode}"
+DEFAULT_ROOT="${XDG_RUNTIME_DIR:-/tmp}/opencode-verify"
+DEFAULT_PORT=4097
+PLUGINS="${ISOLATED_SERVICE_PLUGINS:-watchdog}"
+LIBS="${ISOLATED_SERVICE_LIBS:-jev}"
+
+die() { printf 'isolated-service: %s\n' "$*" >&2; exit 1; }
+say() { printf '%s\n' "$*"; }
+
+usage() {
+  cat <<'EOF'
+Usage:
+  isolated-service start [--port N] [--root DIR]
+  isolated-service stop  [--root DIR]
+  isolated-service status [--root DIR]
+
+Loads only the plugins named in ISOLATED_SERVICE_PLUGINS (default: watchdog)
+and the shared libs named in ISOLATED_SERVICE_LIBS (default: jev). Sources come
+from this repo's plugins/ and lib/, falling back to the live config dir.
+
+Environment:
+  ISOLATED_SERVICE_PLUGINS   plugin names to load (space or comma separated)
+  ISOLATED_SERVICE_LIBS      shared lib names to link (space or comma separated)
+  OPENCODE_BIN               opencode executable
+  OPENCODE_LIVE_CONFIG_DIR   live config dir (default: ~/.config/opencode)
+  OPENCODE_LIVE_DATA_DIR     live data dir (default: ~/.local/share/opencode)
+EOF
+}
+
+command="${1:-}"
+[[ $# -eq 0 ]] || shift
+PORT="$DEFAULT_PORT"
+ROOT=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --port) [[ $# -ge 2 ]] || die "--port needs a value"; PORT="$2"; shift 2 ;;
+    --root) [[ $# -ge 2 ]] || die "--root needs a value"; ROOT="$2"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+[[ -n "$ROOT" ]] || ROOT="$DEFAULT_ROOT"
+ROOT="$(python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$ROOT")" || die "cannot resolve root"
+PID_FILE="$ROOT/pid"
+SERVICE_FILE="$ROOT/service.json"
+LOG_FILE="$ROOT/server.log"
+MARKER="$ROOT/.isolated-service-owned"
+
+alive() { [[ -d "/proc/$1" ]]; }
+
+read_pid() {
+  [[ -f "$PID_FILE" ]] || return 1
+  local pid
+  pid="$(tr -d '[:space:]' < "$PID_FILE")"
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "$pid"
+}
+
+ours() {
+  local pid="$1"
+  [[ -r "/proc/$pid/cmdline" && -r "/proc/$pid/environ" ]] || return 1
+  tr '\0' '\n' < "/proc/$pid/cmdline" | grep -qx 'serve' || return 1
+  tr '\0' '\n' < "/proc/$pid/environ" | grep -Fqx "OPENCODE_CONFIG_DIR=$ROOT/config" || return 1
+}
+
+port_in_use() {
+  [[ -n "$(ss -H -ltn "( sport = :$1 )" 2>/dev/null)" ]]
+}
+
+jsonc() {
+  python3 - "$1" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+out = []
+i = 0
+in_string = False
+escaped = False
+while i < len(s):
+    c = s[i]
+    if in_string:
+        out.append(c)
+        if escaped:
+            escaped = False
+        elif c == '\\':
+            escaped = True
+        elif c == '"':
+            in_string = False
+        i += 1
+    elif c == '"':
+        in_string = True
+        out.append(c)
+        i += 1
+    elif s.startswith('//', i):
+        while i < len(s) and s[i] != '\n':
+            i += 1
+    elif s.startswith('/*', i):
+        i += 2
+        while i + 1 < len(s) and not s.startswith('*/', i):
+            i += 1
+        i += 2
+    else:
+        out.append(c)
+        i += 1
+s = ''.join(out)
+out = []
+i = 0
+in_string = False
+escaped = False
+while i < len(s):
+    c = s[i]
+    if in_string:
+        out.append(c)
+        if escaped:
+            escaped = False
+        elif c == '\\':
+            escaped = True
+        elif c == '"':
+            in_string = False
+        i += 1
+    elif c == '"':
+        in_string = True
+        out.append(c)
+        i += 1
+    elif c == ',':
+        j = i + 1
+        while j < len(s) and s[j].isspace():
+            j += 1
+        if j < len(s) and s[j] in '}]':
+            i += 1
+        else:
+            out.append(c)
+            i += 1
+    else:
+        out.append(c)
+        i += 1
+sys.stdout.write(''.join(out))
+PY
+}
+
+fail_setup() {
+  rm -rf -- "$ROOT"
+  die "$1"
+}
+
+service_port() {
+  if [[ -f "$SERVICE_FILE" ]]; then
+    jq -r '.port // empty' "$SERVICE_FILE" 2>/dev/null
+  fi
+}
+
+report() {
+  local port="$1" pid="$2" reach=""
+  if curl -fsS -u "opencode:$(jq -r '.password' "$SERVICE_FILE")" \
+      "http://127.0.0.1:$port/api/session" >/dev/null 2>&1; then
+    reach=" (reachable)"
+  fi
+  say "API base URL: http://127.0.0.1:$port$reach"
+  say "Password file: $SERVICE_FILE (0600, value not printed)"
+  say "PID file: $PID_FILE"
+  say "PID: $pid"
+  local plugins
+  plugins="$(jq -r '.plugins // empty' "$SERVICE_FILE" 2>/dev/null)"
+  [[ -n "$plugins" ]] || plugins="$PLUGINS"
+  say "Root: $ROOT"
+  say "Plugins: ${plugins//,/ }"
+}
+
+abort_start() {
+  local pid="$1"
+  if alive "$pid" && ours "$pid"; then
+    kill -TERM "$pid" 2>/dev/null || true
+    sleep 0.5
+  fi
+  if [[ -e "$MARKER" ]]; then
+    rm -rf -- "$ROOT"
+  else
+    rm -f -- "$PID_FILE" "$SERVICE_FILE" "$LOG_FILE"
+  fi
+  die "$2"
+}
+
+cmd_start() {
+  if [[ ! "$PORT" =~ ^[0-9]+$ ]] || (( PORT < 1 || PORT > 65535 )); then
+    die "invalid port: $PORT"
+  fi
+  local pid
+  if pid="$(read_pid)" && alive "$pid"; then
+    die "already running on root $ROOT (pid $pid); run 'stop' first"
+  fi
+  [[ ! -e "$MARKER" ]] || die "root $ROOT is initialized; run 'stop' first"
+  [[ ! -d "$ROOT" || -z "$(ls -A "$ROOT" 2>/dev/null)" ]] || die "root $ROOT is not empty"
+  port_in_use "$PORT" && die "port $PORT is already in use"
+
+  local tool
+  for tool in jq curl ss setsid python3; do
+    command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
+  done
+  local oc="${OPENCODE_BIN:-}"
+  [[ -n "$oc" && -x "$oc" ]] || oc="$(command -v opencode || true)"
+  [[ -n "$oc" && -x "$oc" ]] || die "opencode executable not found"
+  [[ -f "$LIVE_CONFIG/opencode.json" ]] || die "no opencode.json in $LIVE_CONFIG"
+
+  mkdir -p "$ROOT/config/plugins" "$ROOT/config/lib" "$ROOT/data" "$ROOT/state" "$ROOT/cache" \
+    || die "cannot create $ROOT"
+  chmod 700 "$ROOT" "$ROOT/data"
+  printf 'created %s\n' "$(date -u +%FT%TZ)" > "$MARKER"
+
+  local name source
+  for name in ${PLUGINS//,/ }; do
+    source="$REPO_ROOT/plugins/$name"
+    [[ -d "$source" ]] || source="$LIVE_CONFIG/plugins/$name"
+    [[ -d "$source" ]] || fail_setup "plugin $name not found in $REPO_ROOT/plugins or $LIVE_CONFIG/plugins"
+    ln -s "$source" "$ROOT/config/plugins/$name" || fail_setup "cannot link plugin $name"
+  done
+  for name in ${LIBS//,/ }; do
+    source="$REPO_ROOT/lib/$name"
+    [[ -d "$source" ]] || source="$LIVE_CONFIG/lib/$name"
+    [[ -d "$source" ]] || fail_setup "lib $name not found in $REPO_ROOT/lib or $LIVE_CONFIG/lib"
+    ln -s "$source" "$ROOT/config/lib/$name" || fail_setup "cannot link lib $name"
+  done
+
+  jsonc "$LIVE_CONFIG/opencode.json" | jq '{"$schema": "https://opencode.ai/config.json",
+       "plugins": [],
+       "default_agent": (.default_agent // "build"),
+       "providers": (.providers // {})}' \
+    > "$ROOT/config/opencode.json" || fail_setup "cannot write isolated config"
+  [[ ! -f "$LIVE_DATA/auth.json" ]] || install -m 600 "$LIVE_DATA/auth.json" "$ROOT/data/auth.json"
+  [[ ! -f "$LIVE_DATA/account.json" ]] || install -m 600 "$LIVE_DATA/account.json" "$ROOT/data/account.json"
+
+  local password
+  password="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')" || fail_setup "cannot generate password"
+  jq -n --argjson port "$PORT" --arg password "$password" --arg root "$ROOT" --arg plugins "$PLUGINS" \
+    '{port: $port, password: $password, root: $root, plugins: $plugins}' > "$SERVICE_FILE" || fail_setup "cannot write service file"
+  chmod 600 "$SERVICE_FILE"
+
+  setsid env \
+    XDG_CONFIG_HOME="$ROOT/config" \
+    XDG_DATA_HOME="$ROOT/data" \
+    XDG_STATE_HOME="$ROOT/state" \
+    XDG_CACHE_HOME="$ROOT/cache" \
+    OPENCODE_CONFIG_DIR="$ROOT/config" \
+    OPENCODE_SERVER_PASSWORD="$password" \
+    OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1 \
+    "$oc" serve --port "$PORT" --hostname 127.0.0.1 \
+    > "$LOG_FILE" 2>&1 < /dev/null &
+  pid=$!
+  printf '%s\n' "$pid" > "$PID_FILE"
+
+  local attempt=0 ready=0
+  while (( attempt < 60 )); do
+    alive "$pid" || break
+    if curl -fsS -u "opencode:$password" "http://127.0.0.1:$PORT/api/session" >/dev/null 2>&1; then
+      ready=1
+      break
+    fi
+    sleep 0.25
+    (( attempt++ ))
+  done
+  (( ready )) || abort_start "$pid" "server did not become ready; log: $LOG_FILE"
+  port_in_use "$PORT" || abort_start "$pid" "port $PORT has no listener after start"
+  report "$PORT" "$pid"
+}
+
+cmd_stop() {
+  local pid
+  if ! pid="$(read_pid)"; then
+    say "not running (no PID file at $PID_FILE)"
+    return 0
+  fi
+  if ! alive "$pid"; then
+    say "stale PID $pid; cleaning up $ROOT"
+  else
+    ours "$pid" || die "PID $pid is not this service on root $ROOT; refusing to kill"
+    kill -TERM "$pid" || die "cannot signal PID $pid"
+    local attempt=0
+    while alive "$pid" && (( attempt < 20 )); do
+      sleep 0.25
+      (( attempt++ ))
+    done
+    if alive "$pid"; then
+      ours "$pid" || die "PID $pid changed identity; refusing to kill"
+      kill -KILL "$pid" 2>/dev/null || true
+      attempt=0
+      while alive "$pid" && (( attempt < 20 )); do
+        sleep 0.25
+        (( attempt++ ))
+      done
+    fi
+    alive "$pid" && die "PID $pid did not exit"
+    say "stopped PID $pid"
+  fi
+
+  local port
+  port="$(service_port)"
+  [[ -n "$port" ]] || port="$PORT"
+  if port_in_use "$port"; then
+    die "port $port is still in use by another process"
+  fi
+  say "port $port is free"
+  if [[ -n "$ROOT" && "$ROOT" != "/" && -e "$MARKER" ]]; then
+    rm -rf -- "$ROOT" || die "cannot remove $ROOT"
+    say "removed $ROOT (password file and auth copies deleted)"
+  else
+    rm -f -- "$PID_FILE" "$SERVICE_FILE" "$LOG_FILE"
+    say "removed service state files in $ROOT"
+  fi
+}
+
+cmd_status() {
+  if [[ ! -f "$SERVICE_FILE" ]]; then
+    say "not running (no state at $ROOT)"
+    return 0
+  fi
+  local port pid
+  port="$(service_port)"
+  [[ -n "$port" ]] || die "no port in $SERVICE_FILE"
+  if ! pid="$(read_pid)"; then
+    say "not running (no valid PID file at $PID_FILE)"
+    return 1
+  fi
+  if ! alive "$pid" || ! ours "$pid"; then
+    say "not running (stale PID $pid at $ROOT)"
+    return 1
+  fi
+  report "$port" "$pid"
+}
+
+case "$command" in
+  start) cmd_start ;;
+  stop) cmd_stop ;;
+  status) cmd_status ;;
+  ""|-h|--help|help) usage ;;
+  *) die "unknown command: $command" ;;
+esac

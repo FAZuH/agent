@@ -15,8 +15,8 @@
  * approvals store are never touched by anything here.
  */
 
-import { cfgStr, loadState, readRawState, saveState, setFeatureConfig, watchdogMap, type WatchdogSettings } from "../../../lib/jev/state.ts"
-import { nextWatchdogSettings, watchdogEnvOverrides, watchdogLimits, watchdogNodes } from "./watchdog-config.ts"
+import { cfgStr, loadState, readRawState, saveState, saveWatchdogSetting, setFeatureConfig, watchdogMap, type WatchdogSettings } from "../../../lib/jev/state.ts"
+import { nextWatchdogSettings, watchdogAskMode, watchdogChain, watchdogEnvOverrides, watchdogJudgeAsk, watchdogJudgeFailureVerdict, watchdogJudges, watchdogJudgeMode, watchdogLimits } from "./watchdog-config.ts"
 
 export interface WatchdogSettingsResult {
   ok: boolean
@@ -38,13 +38,19 @@ export interface SetWatchdogSecretInput {
 /** Every key the page may write, in one place for the contract and the tests. */
 export const WATCHDOG_SETTING_KEYS = [
   "on",
-  "nodes",
-  "timing",
+  "judgeMode",
+  "judgeJev",
+  "judgeParent",
+  "judgeSupervisor",
   "sessionCap",
   "jevBatchMax",
   "jevBatchMs",
   "supervisorBatchMax",
   "supervisorBatchMs",
+  "chain",
+  "askMode",
+  "judgeAsk",
+  "judgeFailureVerdict",
 ] as const
 
 /** The receipts webhook's presence, never its value. */
@@ -65,27 +71,39 @@ export function supervisorEndpointPresent(): boolean {
 export function watchdogSnapshot() {
   const state = loadState()
   const stored = state.watchdog
-  const effective = watchdogLimits()
-  const nodes = watchdogNodes()
+  const judges = watchdogJudges()
+  const limits = watchdogLimits()
   return {
     on: stored.on,
     persisted: {
-      nodes: stored.nodes.join(","),
-      timing: stored.timing,
+      judgeMode: stored.judgeMode,
+      judgeJev: stored.judgeJev,
+      judgeParent: stored.judgeParent,
+      judgeSupervisor: stored.judgeSupervisor,
       sessionCap: stored.sessionCap,
       jevBatchMax: stored.jevBatchMax,
       jevBatchMs: stored.jevBatchMs,
       supervisorBatchMax: stored.supervisorBatchMax,
       supervisorBatchMs: stored.supervisorBatchMs,
+      chain: stored.chain,
+      askMode: stored.askMode,
+      judgeAsk: stored.judgeAsk,
+      judgeFailureVerdict: stored.judgeFailureVerdict,
     },
     effective: {
-      timing: effective.timing,
-      sessionCap: effective.sessionCap,
-      jevBatchMax: effective.jevBatch.max,
-      jevBatchMs: effective.jevBatch.ms,
-      supervisorBatchMax: effective.supervisorBatch.max,
-      supervisorBatchMs: effective.supervisorBatch.ms,
-      nodes: { jev: nodes.jev, parent: nodes.parent, supervisor: nodes.supervisor, human: nodes.human },
+      judgeMode: watchdogJudgeMode(),
+      judgeJev: judges.jev,
+      judgeParent: judges.parent,
+      judgeSupervisor: judges.supervisor,
+      sessionCap: limits.sessionCap,
+      jevBatchMax: limits.jevBatch.max,
+      jevBatchMs: limits.jevBatch.ms,
+      supervisorBatchMax: limits.supervisorBatch.max,
+      supervisorBatchMs: limits.supervisorBatch.ms,
+      chain: watchdogChain(),
+      askMode: watchdogAskMode(),
+      judgeAsk: watchdogJudgeAsk(),
+      judgeFailureVerdict: watchdogJudgeFailureVerdict(),
     },
     envOverrides: watchdogEnvOverrides(),
     receiptsWebhookPresent: receiptsWebhookPresent(),
@@ -121,7 +139,10 @@ export function applyWatchdogSetting(input: SetWatchdogSettingInput): WatchdogSe
   if (!(WATCHDOG_SETTING_KEYS as readonly string[]).includes(key)) return { ok: false, error: "Unknown setting." }
   const next = nextWatchdogSettings(loadState().watchdog, key, value)
   if (!next) return { ok: false, error: `Wrong type for ${key}.` }
-  saveState({ watchdog: next })
+  // Only the edited key is written: the rest of the scope keeps the file's own
+  // shape, so a derived flag is never turned into an operator-stated one by an
+  // unrelated page write.
+  saveWatchdogSetting(key, next[key])
   return { ok: true }
 }
 

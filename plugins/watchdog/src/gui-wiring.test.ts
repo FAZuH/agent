@@ -19,4 +19,25 @@ describe("Jev Desktop panel first render", () => {
     }
     expect(src, "Contract must be the shared jev one").toContain('from "../../../lib/jev/rpc.ts"')
   })
+  test("the RPC wrapper forwards the abort-operation read and the session-ban lift", () => {
+    for (const m of ["abortOperations", "releaseOperation"]) {
+      expect(src, `wrapper must forward ${m}`).toMatch(new RegExp(`${m}:\\s*\\(input\\)\\s*=>\\s*rpc\\.${m}\\(input\\)`))
+    }
+  })
+  test("the initial view state declares the session-ban coverage fields", () => {
+    expect(src).toMatch(/operations:\s*\[\]\s*as\s*AbortOperationInfo\[\]/)
+    expect(src).toMatch(/operationsReadable:\s*true/)
+    expect(src).toMatch(/operationsReason:\s*undefined as string \| undefined/)
+  })
+  test("the blocked tab renders both ban kinds and both lift paths", () => {
+    expect(src).toContain("Session bans (abort operations)")
+    expect(src).toContain("Session ban (abort operation) ·")
+    expect(src).toContain("Lift session ban")
+    expect(src).toContain("controller.liftSessionBan(operation.id)")
+    expect(src).toContain("Tool ban ·")
+    expect(src).toContain("Lift tool ban")
+    expect(src).toContain("Lift tool ban & resume")
+    expect(src).toContain("Coverage comes from abort operations, not the raw session-ban store")
+    expect(src).toMatch(/const activeSessionBans = \(\) => state\(\)\.operations\.filter\(\(operation\) => typeof operation\.released !== "number"\)/)
+  })
 })

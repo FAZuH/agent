@@ -3,13 +3,15 @@
  *
  * Constraints not visible in the code below:
  *
- * - Activation needs two independent conditions. `WATCHDOG_CHAIN=1` is the
- *   operator's own switch, and `chain-gate.json` in the Jev state directory must
- *   carry `{"gate":"passed"}`. Nothing in this repository writes that file, so a
- *   host that never hand-creates it stays inert; hand-creating it is explicit
- *   operator action outside Watchdog's threat model. The ticket #10 capability
- *   report is BLOCKED, so the ticket #19 verification routine owns the real
- *   writer and the Watchdog page (#18) owns the real control.
+ * - Activation needs two independent conditions: the Watchdog page's persisted
+ *   `watchdog.chain` switch, and `chain-gate.json` in the Jev state directory
+ *   carrying `{"gate":"passed"}`. `WATCHDOG_CHAIN` overrides the switch when it
+ *   is defined (`1` on, any other value off); both are read per call, so a page
+ *   toggle takes effect on the next call. Nothing in this repository writes the
+ *   gate file, so a host that never hand-creates it stays inert; hand-creating
+ *   it is explicit operator action outside Watchdog's threat model. The ticket
+ *   #10 capability report is BLOCKED, so the ticket #19 verification routine
+ *   owns the real writer.
  * - A subagent's LLM stage is its host-recorded direct Parent, generated on the
  *   Parent session so it inherits that session's projected context. A root
  *   session's LLM stage is Supervisor with the filtered user-only history. They
@@ -44,6 +46,7 @@ import { join } from "node:path"
 import { redact } from "../../../lib/jev/jev.ts"
 import { normalizeAction, resourcesOf } from "./actions.ts"
 import { userPrompts } from "./context.ts"
+import { withTimeout } from "./deadline.ts"
 
 export type NodeVerdict = "allow" | "deny" | "abort" | "propagate" | "unavailable"
 export type ChainStage = "jev" | "parent" | "supervisor" | "human"
@@ -193,8 +196,26 @@ export interface LedgerEntry {
   stage: ChainStage | "admitted"
   tool: string
   action: string
+  /** Admission time, so a restored row can still show an age. Never an identifier. */
+  at?: number
   /** True once a restart reported this entry as interrupted. */
   reported?: boolean
+}
+
+/**
+ * One review waiting for its human, as the Watchdog page lists it. `sessionID`
+ * is the audit form for a live row and the ledger key, shortened, for a row a
+ * restart reported: the ledger stores hashes and nothing better exists there.
+ */
+export interface PendingReview {
+  key: string
+  id: string
+  sessionID: string
+  tool: string
+  action: string
+  stage: ChainStage
+  at: number | null
+  reported: boolean
 }
 
 /**
@@ -224,6 +245,13 @@ export interface ChainDeps {
   precheck: (item: ReviewItem) => Promise<HostCheck>
   /** The Jev decision model for one batch of items from one session. */
   jev: (batch: { sessionID: string; items: ReviewItem[]; history: ChainHistory }) => Promise<Map<string, NodeVerdict>>
+  /**
+   * One total deadline for an automated stage: its host reads, its model calls,
+   * the transport retries and every repair round. Read per stage. Absent or zero
+   * leaves the stage unbounded, which is only correct for a test seam: a real
+   * host always supplies it.
+   */
+  judgeDeadlineMs?: () => number
   /** `session.generate` over a proven-filtered projection: one prompt for the whole batch. */
   generate: (request: { sessionID: string; prompt: string; items: ReviewItem[] }) => Promise<string>
   /**
@@ -238,6 +266,12 @@ export interface ChainDeps {
   human: (item: ReviewItem, brief: string) => Promise<"allow" | "deny" | "abort" | "unavailable">
   /** Host rules, host asks and effective bans again, at the release boundary. */
   recheck: (item: ReviewItem) => Promise<HostCheck>
+  /**
+   * Ask routing (#21): judged runs the automated stages before the human card
+   * for a host ask, immediate skips the stages and goes straight to the card.
+   * Absent means judged, the documented default.
+   */
+  askMode?: () => "judged" | "immediate"
   /**
    * An abort operation has selected this session in this process, whether or not
    * this runtime was wired when it started. The abort-level mark outlives a
@@ -263,6 +297,14 @@ export interface ChainDecision {
 
 export interface ChainHandle {
   admit(event: ChainEvent): Promise<ChainDecision>
+  /**
+   * The human stage for a call this runtime already released, used when the
+   * host's own rules ask for a human after admission. The host applies its rules
+   * after `execute.before`, so an ask is only knowable at `evaluate`; the caller
+   * hands that ask back by the item id `admit` returned and the human decides on
+   * the chain's own card, which is the point of the surface.
+   */
+  routeToHuman(itemID: string): Promise<ChainDecision>
   /**
    * End every wait this runtime owns. A replaced runtime can no longer review,
    * so a call waiting for capacity or inside a batch window resolves unresolved
@@ -295,6 +337,11 @@ export interface ChainHandle {
    * and calls parked waiting for a producing session's slot.
    */
   stats(): { pending: number; waiting: number }
+  /**
+   * The reviews waiting for their human right now, live and restart-reported.
+   * Display fields only: no argument, prompt or model text is reachable here.
+   */
+  reviews(): PendingReview[]
   /**
    * Settle the outstanding reviews of one abort scope. `settled` counts queued
    * entries resolved unresolved; `started` counts generations already running,
@@ -376,6 +423,16 @@ export function budgetKey(sessionID: string): string {
   return `sess_${createHash("sha256").update(sessionID, "utf8").digest("hex").slice(0, 24)}`
 }
 
+/** The most a restored row can honestly show of its session: its hashed key. */
+export function shortKey(key: string): string {
+  return `${key.slice(0, 9)}…`
+}
+
+/** One ledger field as a row may show it: redacted, bounded, never empty. */
+export function reviewText(value: unknown): string {
+  return cleanIdent(value) || "unrecorded"
+}
+
 /** True when a name survives redaction, the charset and the bound unchanged. */
 function exactIdent(value: string): boolean {
   return value.length > 0 && value.length <= IDENT_MAX && cleanIdent(value) === value
@@ -417,6 +474,16 @@ function reviewItem(event: ChainEvent, seq: number): ReviewItem | null {
 export function userHistory(raw: unknown): ChainHistory {
   const prompts = userPrompts(raw)
   return { complete: prompts.complete, bounded: prompts.bounded, entries: prompts.entries, current: prompts.current }
+}
+
+/**
+ * A projected context that can back a stage: readable and carrying at least one
+ * genuine user prompt. A complete but empty context is as unusable as an
+ * unreadable one — the reviewer would reason over nothing — so the stage fails
+ * closed instead of treating it as an empty history that looks complete.
+ */
+export function historyUsable(history: ChainHistory): boolean {
+  return history.complete && history.entries.length > 0
 }
 
 /** One block per reviewed item: the exact tool, action and arguments. */
@@ -527,12 +594,19 @@ export function humanBrief(item: ReviewItem, history: ChainHistory): { text: str
 
 const VERDICTS: NodeVerdict[] = ["allow", "deny", "abort", "propagate"]
 
+/** One accepted reply row: the verdict and the reason it gave, trimmed. */
+export interface ReplyRow {
+  verdict: NodeVerdict
+  reason: string
+}
+
 /**
  * Parse a Supervisor reply: exactly one complete JSON object, nothing around
  * it. Fenced, narrated or partially wrapped output is rejected whole, because
- * an object salvaged from malformed text is not a decision.
+ * an object salvaged from malformed text is not a decision. Each row's reason
+ * is kept so a staged judge can tell the session and its parent why it stopped.
  */
-export function parseSupervisorReply(text: string, expected: string[]): Map<string, NodeVerdict> | null {
+export function parseSupervisorReplyRows(text: string, expected: string[]): Map<string, ReplyRow> | null {
   const body = String(text ?? "").trim()
   if (!body.startsWith("{") || !body.endsWith("}")) return null
   let parsed: unknown
@@ -545,17 +619,24 @@ export function parseSupervisorReply(text: string, expected: string[]): Map<stri
   const results = (parsed as { results?: unknown }).results
   if (!Array.isArray(results)) return null
   const allowed = new Set(expected)
-  const out = new Map<string, NodeVerdict>()
+  const out = new Map<string, ReplyRow>()
   for (const row of results) {
     if (!row || typeof row !== "object" || Array.isArray(row)) return null
     const id = String((row as { id?: unknown }).id ?? "")
     const verdict = String((row as { verdict?: unknown }).verdict ?? "")
     if (!allowed.has(id) || out.has(id)) return null
     if (!VERDICTS.includes(verdict as NodeVerdict)) return null
-    out.set(id, verdict as NodeVerdict)
+    out.set(id, { verdict: verdict as NodeVerdict, reason: String((row as { reason?: unknown }).reason ?? "").trim() })
   }
   if (out.size !== allowed.size) return null
   return out
+}
+
+/** The same reply, verdicts only. */
+export function parseSupervisorReply(text: string, expected: string[]): Map<string, NodeVerdict> | null {
+  const rows = parseSupervisorReplyRows(text, expected)
+  if (!rows) return null
+  return new Map([...rows].map(([id, row]) => [id, row.verdict]))
 }
 
 /**
@@ -638,6 +719,22 @@ export function attachChain(deps: ChainDeps): ChainHandle {
   let retired = false
   const alive = (): boolean => !retired && deps.live()
 
+  /**
+   * The items this runtime released, by id, so a host ask discovered after
+   * admission can still reach the human stage. Bounded: a released call whose
+   * next boundary never reports an ask leaves one entry, and the oldest goes
+   * when the cap is reached.
+   */
+  const releasedItems = new Map<string, ReviewItem>()
+  const RELEASED_CAP = 256
+  const rememberReleased = (item: ReviewItem): void => {
+    if (releasedItems.size >= RELEASED_CAP) {
+      const oldest = releasedItems.keys().next()
+      if (!oldest.done) releasedItems.delete(oldest.value)
+    }
+    releasedItems.set(item.id, item)
+  }
+
   const limits = (): ChainLimits => {
     const raw = deps.limits()
     return {
@@ -664,6 +761,9 @@ export function attachChain(deps: ChainDeps): ChainHandle {
   const capacityWaiters = new Map<string, Array<() => void>>()
   // Per-session admission counter: two identical calls are two distinct items.
   const callSeq = new Map<string, number>()
+  // The audit form of each admitted call's session, for the page's rows. Memory
+  // only: the ledger carries hashes, and this never reaches it.
+  const displays = new Map<string, string>()
   // Sessions an abort operation selected during this runtime's life. A review
   // already inside the chain must stop rather than advance to a stage that could
   // allow it; the durable ban is what refuses calls after the runtime is gone.
@@ -705,6 +805,7 @@ export function attachChain(deps: ChainDeps): ChainHandle {
   const exhausted = (key: string): boolean => held(key) >= limits().sessionCap && waiting(key) > 0
 
   const release = (key: string, id: string): void => {
+    displays.delete(id)
     const entries = owned.get(key)
     if (!entries) return
     const at = entries.findIndex((entry) => entry.id === id)
@@ -755,8 +856,9 @@ export function attachChain(deps: ChainDeps): ChainHandle {
       const count = held(key)
       if (count < cap) {
         const entries = owned.get(key) ?? []
-        entries.push({ id: item.id, stage: "admitted", tool: item.display.tool, action: item.display.action })
+        entries.push({ id: item.id, stage: "admitted", tool: item.display.tool, action: item.display.action, at: Date.now() })
         owned.set(key, entries)
+        displays.set(item.id, item.display.sessionID)
         persist()
         return true
       }
@@ -811,6 +913,7 @@ export function attachChain(deps: ChainDeps): ChainHandle {
           stage: raw?.stage === "jev" || raw?.stage === "parent" || raw?.stage === "supervisor" || raw?.stage === "human" ? raw.stage : "admitted",
           tool: String(raw?.tool ?? "unrecorded"),
           action: String(raw?.action ?? "unrecorded"),
+          ...(typeof raw?.at === "number" && Number.isFinite(raw.at) ? { at: raw.at } : {}),
           reported: true,
         }
         list.push(entry)
@@ -956,6 +1059,32 @@ export function attachChain(deps: ChainDeps): ChainHandle {
     return { join, flush, cancelAll, cancelScope }
   }
 
+  /** The stage ceiling in ms. Zero means no bound, which only a test seam uses. */
+  const stageBudget = (): number => Math.max(0, Math.round(deps.judgeDeadlineMs?.() ?? 0))
+
+  /**
+   * The stage's own deadline, in epoch ms, taken once at stage entry. One stage
+   * spends one budget: every read and every model call inside it gets only the
+   * time that is left, so the configured ceiling is what the stage costs.
+   * Zero means no bound.
+   */
+  const stageDeadline = (): number => {
+    const budget = stageBudget()
+    return budget > 0 ? Date.now() + budget : 0
+  }
+
+  /** What one step may still spend inside its stage. */
+  const remaining = (deadlineAt: number): number => Math.max(1, deadlineAt - Date.now())
+
+  /**
+   * One host read bounded by what is left of the stage. A read that never
+   * answers throws, so each call site's existing unreadable path fails closed:
+   * unavailable review, a denied check, or the human prompt — never a substitute
+   * stage and never an allow.
+   */
+  const readWithin = <T>(read: () => Promise<T>, deadlineAt: number): Promise<T> =>
+    deadlineAt > 0 ? withTimeout(read(), remaining(deadlineAt)) : read()
+
   /**
    * One stage ask through the result protocol: a transport throw is retried up
    * to `transport.attempts` with linear backoff, and a reply that fails
@@ -963,24 +1092,37 @@ export function attachChain(deps: ChainDeps): ChainHandle {
    * budget remains. The stage result is a complete exact answer map or nothing:
    * exhaustion is unavailable review, never a partial or defaulting allow. The
    * rejected reply's text never re-enters a prompt.
+   *
+   * One total deadline bounds the whole stage, not one call: the attempts, their
+   * backoff and every repair round run inside it, and no new attempt starts once
+   * it has passed. A host generation is not cancellable, so an abandoned call is
+   * left to settle and its late answer is discarded.
    */
   const askStage = async (
     items: ReviewItem[],
     prompt: { text: string; fits: boolean },
     send: (prompt: string) => Promise<string>,
+    deadlineAt: number = stageDeadline(),
   ): Promise<Map<string, NodeVerdict> | null> => {
     if (!prompt.fits) return null
     const expected = items.map((item) => item.id)
     const { repair, transport } = limits()
+    const expired = (): boolean => deadlineAt > 0 && Date.now() >= deadlineAt
+    const bounded = (text: string): Promise<string> =>
+      deadlineAt > 0 ? withTimeout(send(text), remaining(deadlineAt)) : send(text)
     let text = prompt.text
     for (let round = 0; ; round++) {
       let reply: string | null = null
       for (let attempt = 0; attempt < transport.attempts; attempt++) {
+        if (expired()) return null
         if (attempt > 0 && transport.backoffMs > 0) {
-          await new Promise<void>((resolve) => schedule(transport.backoffMs * attempt, resolve))
+          const backoff = transport.backoffMs * attempt
+          const wait = deadlineAt > 0 ? Math.min(backoff, Math.max(0, deadlineAt - Date.now())) : backoff
+          if (wait > 0) await new Promise<void>((resolve) => schedule(wait, resolve))
+          if (expired()) return null
         }
         try {
-          reply = await send(text)
+          reply = await bounded(text)
           break
         } catch {
           reply = null
@@ -1009,21 +1151,25 @@ export function attachChain(deps: ChainDeps): ChainHandle {
     () => limits().supervisorBatch,
     async (sessionID, items, history) => {
       const prompt = parentPrompt(items, history)
+      // One deadline for the whole Parent stage: the lineage read, the inherited
+      // context and the generation share the configured budget.
+      const deadlineAt = stageDeadline()
       let parentID = ""
       try {
-        parentID = (await deps.linkage(sessionID)).parentID ?? ""
+        parentID = (await readWithin(() => deps.linkage(sessionID), deadlineAt)).parentID ?? ""
       } catch {
         return new Map()
       }
       if (!parentID) return new Map()
-      // The Parent must have a projected context to inherit. An unreadable one
-      // is unavailable review, never an empty history that looks complete.
+      // The Parent must have a projected context to inherit. An unreadable or
+      // empty one is unavailable review, never an empty history that looks
+      // complete.
       try {
-        if (!userHistory(await deps.history(parentID)).complete) return new Map()
+        if (!historyUsable(userHistory(await readWithin(() => deps.history(parentID), deadlineAt)))) return new Map()
       } catch {
         return new Map()
       }
-      return (await askStage(items, prompt, (text) => deps.parentGenerate({ parentID, prompt: text, items }))) ?? new Map()
+      return (await askStage(items, prompt, (text) => deps.parentGenerate({ parentID, prompt: text, items }), deadlineAt)) ?? new Map()
     },
   )
 
@@ -1062,6 +1208,32 @@ export function attachChain(deps: ChainDeps): ChainHandle {
       let waiting = 0
       for (const list of capacityWaiters.values()) waiting += list.length
       return { pending, waiting }
+    },
+    /**
+     * The reviews waiting for their human right now. A live row knows the audit
+     * form of its session; a row a restart reported has only the ledger's key,
+     * shortened, because the ledger deliberately carries no session.
+     */
+    reviews(): PendingReview[] {
+      const rows: PendingReview[] = []
+      for (const [key, entries] of owned) {
+        for (const entry of entries) {
+          if (entry.stage !== "human") continue
+          rows.push({
+            key,
+            id: entry.id,
+            sessionID: displays.get(entry.id) ?? shortKey(key),
+            // A restored entry's fields come from the ledger file, so the row
+            // sanitizes them here: the projection's own pass is belt and braces.
+            tool: reviewText(entry.tool),
+            action: reviewText(entry.action),
+            stage: "human",
+            at: typeof entry.at === "number" && Number.isFinite(entry.at) ? entry.at : null,
+            reported: entry.reported === true,
+          })
+        }
+      }
+      return rows
     },
     markAborted(sessionIDs: string[]): void {
       for (const sessionID of sessionIDs) cancelled.add(budgetKey(sessionID))
@@ -1197,6 +1369,9 @@ export function attachChain(deps: ChainDeps): ChainHandle {
           ...(reason ? { reason: clip(reason, 400) } : {}),
         })
         release(key, item.id)
+        // A release is provisional against a host ask that this boundary cannot
+        // see yet: keep the item so that ask can still reach the human stage.
+        if (verdict === "allow") rememberReleased(item)
         return { allow: verdict === "allow", verdict, itemID: item.id, ...(verdict === "allow" ? {} : { message: messageFor(item, verdict) }) }
       }
 
@@ -1225,17 +1400,30 @@ export function attachChain(deps: ChainDeps): ChainHandle {
       // every stage including a pending human approval, released by the decision.
       if (!(await admitSlot(item, key, deps.audit))) return finish("unresolved", "the review runtime was replaced")
 
-      const pre = await check(() => deps.precheck(item), "the host checks could not run")
+      // The host's own rules, asks and bans. A check that never answers is a
+      // denial, never an open door: the call does not run and the slot is released.
+      const pre = await check(
+        () => readWithin(() => deps.precheck(item), stageDeadline()),
+        "the host checks could not run",
+      )
       if (!pre.ok) return finish("deny", pre.reason ?? "the host denied this call")
 
       const nodes = deps.nodes()
       const humanOnly = pre.humanOnly === true || nodes.humanOnly.some((action) => normalizeAction(action) === item.action)
+      const judged = (deps.askMode?.() ?? "judged") !== "immediate"
+      /**
+       * A stage allow on a host ask in judged mode is not a decision: it is the
+       * instruction to carry the item to the human card. Returning it skips
+       * `finish`, so the slot stays held; if it ever escaped `review`, it reads
+       * as an unresolved refusal, the safe direction.
+       */
+      const toHuman: ChainDecision = { allow: false, verdict: "unresolved", itemID: item.id, message: messageFor(item, "unresolved") }
 
       // The human brief needs the same user-only task history the automated
       // stages need, so it is read once for every path.
       let history: ChainHistory = { complete: false, bounded: false, entries: [], current: null }
       try {
-        history = userHistory(await deps.history(item.sessionID))
+        history = userHistory(await readWithin(() => deps.history(item.sessionID), stageDeadline()))
       } catch {
         history = { complete: false, bounded: false, entries: [], current: null }
       }
@@ -1265,7 +1453,13 @@ export function attachChain(deps: ChainDeps): ChainHandle {
           if (!alive()) return finish("unresolved", "the review runtime was replaced")
           if (cancelledAtSource()) return finish("unresolved", "the session was aborted during review")
           const epoch = holdEpoch
-          const result = await check(() => deps.recheck(item), "the execution checks could not run")
+          // The release boundary's check is the last gate before the call runs,
+          // so an unanswered one denies. Each attempt after an invalidating hold
+          // gets its own budget; the result never outlives the runtime that asked.
+          const result = await check(
+            () => readWithin(() => deps.recheck(item), stageDeadline()),
+            "the execution checks could not run",
+          )
           if (!alive()) return finish("unresolved", "the review runtime was replaced")
           // An abort that landed during the awaited check outranks its result.
           if (cancelledAtSource()) return finish("unresolved", "the session was aborted during review")
@@ -1282,7 +1476,13 @@ export function attachChain(deps: ChainDeps): ChainHandle {
         if (!alive()) return finish("unresolved", "the review runtime was replaced")
         if (cancelledAtSource()) return finish("unresolved", "the session was aborted during review")
         if (!again.ok) return finish("deny", again.reason ?? "the call is no longer permitted")
-        if (again.humanOnly && by !== "human") return finish("deny", "the host requires human approval for this action")
+        if ((humanOnly || again.humanOnly) && by !== "human") {
+          // Immediate keeps the deny backstop: the stages may have run for an
+          // item whose ask appeared only at release, and no automated stage may
+          // authorize it. Judged advances to the human card instead.
+          if (!judged) return finish("deny", "the host requires human approval for this action")
+          return toHuman
+        }
         if (reviewItem(event, seq)?.id !== item.id) return finish("deny", "the call changed while it was held")
         if (!alive()) return finish("unresolved", "the review runtime was replaced")
         return finish("allow", `the ${by} stage allowed it`)
@@ -1301,9 +1501,14 @@ export function attachChain(deps: ChainDeps): ChainHandle {
       const review = async (): Promise<ChainDecision> => {
         const before = stopped()
         if (before) return before
-        if (humanOnly) {
-          notes.push("human-only action")
-        } else {
+        if (humanOnly) notes.push("human-only action")
+        // Immediate keeps today's skip for a host ask; judged runs the stages
+        // exactly like any other item, with only the human able to authorize.
+        // A withheld stage allow sets `withheld`: the remaining automated
+        // stages never run after one has allowed, because only the human may
+        // follow an allow.
+        let withheld = false
+        if (!humanOnly || judged) {
           if (!nodes.jev) notes.push("jev disabled")
           else if (unreviewable) notes.push(unreviewable)
           else {
@@ -1314,63 +1519,78 @@ export function attachChain(deps: ChainDeps): ChainHandle {
             if (verdict === "deny" || verdict === "abort") return decide(verdict, "jev")
             const after = stopped()
             if (after) return after
-            if (verdict === "allow") return decide("allow", "jev")
-            notes.push(`jev ${verdict}`)
+            if (verdict === "allow") {
+              const settled = await decide("allow", "jev")
+              if (settled !== toHuman) return settled
+              notes.push("the jev stage allowed it, but the host requires human approval for this action")
+              withheld = true
+            } else notes.push(`jev ${verdict}`)
           }
 
           // The LLM stage is the direct Parent for a subagent and Supervisor for
           // a root session. They are alternatives: a linkage that cannot be read
           // is an unavailable Parent and advances to the human, never to
-          // Supervisor, and an ancestor is never substituted.
-          let parentID: string | null = null
-          let linked = true
-          try {
-            parentID = (await deps.linkage(item.sessionID)).parentID
-          } catch {
-            linked = false
-          }
-          if (!linked) {
-            // The lineage read failed at routing, so the parent stage never
-            // started: the row records why, without entering the stage.
-            deps.audit({
-              event: "chain_stage",
-              itemID: item.id,
-              sessionID: item.display.sessionID,
-              tool: item.display.tool,
-              action: item.display.action,
-              stage: "parent",
-              verdict: "unavailable",
-              reason: "the host lineage could not be read",
-            })
-            notes.push("parent unavailable: the host linkage could not be read")
-          } else if (parentID) {
-            if (!nodes.parent) notes.push("parent disabled")
-            else if (unreviewable) notes.push(unreviewable)
-            else {
-              const verdict = await parentBatcher.join(item, history)
-              stage("parent", verdict)
+          // Supervisor, and an ancestor is never substituted. A withheld jev
+          // allow means no automated stage may follow: the card is next.
+          if (!withheld) {
+            let parentID: string | null = null
+            let linked = true
+            try {
+              parentID = (await readWithin(() => deps.linkage(item.sessionID), stageDeadline())).parentID
+            } catch {
+              linked = false
+            }
+            if (!linked) {
+              // The lineage read failed at routing, so the parent stage never
+              // started: the row records why, without entering the stage.
+              deps.audit({
+                event: "chain_stage",
+                itemID: item.id,
+                sessionID: item.display.sessionID,
+                tool: item.display.tool,
+                action: item.display.action,
+                stage: "parent",
+                verdict: "unavailable",
+                reason: "the host lineage could not be read",
+              })
+              notes.push("parent unavailable: the host linkage could not be read")
+            } else if (parentID) {
+              if (!nodes.parent) notes.push("parent disabled")
+              else if (unreviewable) notes.push(unreviewable)
+              else {
+                const verdict = await parentBatcher.join(item, history)
+                stage("parent", verdict)
+                // A refusal decides on its own. An allow waits: an abort that landed while
+                // this stage ran outranks it.
+                if (verdict === "deny" || verdict === "abort") return decide(verdict, "parent")
+                const after = stopped()
+                if (after) return after
+                if (verdict === "allow") {
+                  const settled = await decide("allow", "parent")
+                  if (settled !== toHuman) return settled
+                  notes.push("the parent stage allowed it, but the host requires human approval for this action")
+                  withheld = true
+                } else notes.push(`parent ${verdict}`)
+              }
+            } else if (!nodes.supervisor) {
+              notes.push("supervisor disabled")
+            } else if (unreviewable) {
+              notes.push(unreviewable)
+            } else {
+              const verdict = await supervisorBatcher.join(item, history)
+              stage("supervisor", verdict)
               // A refusal decides on its own. An allow waits: an abort that landed while
               // this stage ran outranks it.
-              if (verdict === "deny" || verdict === "abort") return decide(verdict, "parent")
+              if (verdict === "deny" || verdict === "abort") return decide(verdict, "supervisor")
               const after = stopped()
               if (after) return after
-              if (verdict === "allow") return decide("allow", "parent")
-              notes.push(`parent ${verdict}`)
+              if (verdict === "allow") {
+                const settled = await decide("allow", "supervisor")
+                if (settled !== toHuman) return settled
+                notes.push("the supervisor stage allowed it, but the host requires human approval for this action")
+                withheld = true
+              } else notes.push(`supervisor ${verdict}`)
             }
-          } else if (!nodes.supervisor) {
-            notes.push("supervisor disabled")
-          } else if (unreviewable) {
-            notes.push(unreviewable)
-          } else {
-            const verdict = await supervisorBatcher.join(item, history)
-            stage("supervisor", verdict)
-            // A refusal decides on its own. An allow waits: an abort that landed while
-            // this stage ran outranks it.
-            if (verdict === "deny" || verdict === "abort") return decide(verdict, "supervisor")
-            const after = stopped()
-            if (after) return after
-            if (verdict === "allow") return decide("allow", "supervisor")
-            notes.push(`supervisor ${verdict}`)
           }
         }
 
@@ -1394,6 +1614,64 @@ export function attachChain(deps: ChainDeps): ChainHandle {
       }
 
       return await review()
+    },
+    async routeToHuman(itemID: string): Promise<ChainDecision> {
+      const item = releasedItems.get(itemID)
+      if (!item) {
+        return { allow: false, verdict: "unresolved", itemID, message: "watchdog chain: nothing can authorize this call, so it did not run." }
+      }
+      releasedItems.delete(itemID)
+      const key = budgetKey(item.sessionID)
+      const stoppedNow = (): boolean => cancelled.has(key) || deps.aborted?.(item.sessionID) === true
+      const refuse = (reason: string): ChainDecision => {
+        deps.audit({
+          event: "chain_decision",
+          itemID: item.id,
+          sessionID: item.display.sessionID,
+          tool: item.display.tool,
+          action: item.display.action,
+          stage: "final",
+          verdict: "deny",
+          reason,
+        })
+        return { allow: false, verdict: "deny", itemID: item.id, message: messageFor(item, "deny") }
+      }
+      if (stoppedNow()) return refuse("the session was aborted before the host ask reached the human")
+      if (!deps.nodes().human) return refuse("the host asked for a human and the human stage is disabled")
+      let history: ChainHistory = { complete: false, bounded: false, entries: [], current: null }
+      try {
+        history = userHistory(await readWithin(() => deps.history(item.sessionID), stageDeadline()))
+      } catch {
+        history = { complete: false, bounded: false, entries: [], current: null }
+      }
+      const brief = humanBrief(item, history)
+      if (!brief.fits) return refuse("the host asked for a human and this action cannot be shown on a card")
+      deps.audit({
+        event: "chain_stage",
+        itemID: item.id,
+        sessionID: item.display.sessionID,
+        tool: item.display.tool,
+        action: item.display.action,
+        stage: "human",
+        verdict: "propagate",
+        reason: "the host asked for a human after admission",
+      })
+      const answer = await node(() => deps.human(item, brief.text))
+      if (stoppedNow()) return refuse("the session was aborted during the human stage")
+      if (answer === "allow") {
+        deps.audit({
+          event: "chain_decision",
+          itemID: item.id,
+          sessionID: item.display.sessionID,
+          tool: item.display.tool,
+          action: item.display.action,
+          stage: "final",
+          verdict: "allow",
+          reason: "the human authorized the host ask",
+        })
+        return { allow: true, verdict: "allow", itemID: item.id }
+      }
+      return refuse(answer === "abort" ? "the human aborted the call" : "the human did not authorize the host ask")
     },
   }
 }

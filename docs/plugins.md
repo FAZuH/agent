@@ -5,8 +5,8 @@ Shared dependencies live in `plugins/package.json`. A plugin that adds TUI
 commands ships a `tui.ts` at its own directory root: the CLI resolves the TUI
 entry as `<plugin-dir>/tui` and loads nothing otherwise.
 
-Plugin IDs are `fazuh.<name>`. `sync.sh` copies the plugin directory into the
-OpenCode config.
+Plugin IDs are `fazuh.<name>`. Deploy links each plugin directory into the
+OpenCode config from the XDG clone.
 
 ## jev (`fazuh.watchdog`)
 
@@ -56,17 +56,15 @@ land in a transcript; `/jev-status` reports the path for hosts with no TUI.
   call only, because the plugin passes no `save` array. An unanswered hold
   denies after 60 seconds when it is the session's only pending prompt. State
   under `~/.local/state/opencode/jev/nospawn/`; see [jev.md](jev.md).
-- **`hook_supervisor`** (off by default): resolves a Jev `propagate`, `deny`, or
-  `abort` through a separate supervisor model before the human prompt. It stays
-  off until its own model and endpoint are configured, and adds no second
-  permission hook: the native hold stays open while a bounded investigation
-  runs in the background. The four verdicts are `allow`, `deny`, `abort` and
-  `propagate`. An `allow` releases the call; a `deny` hands it back to the user;
-  an `abort` stops the session. Failure and budget exhaustion become `propagate`.
-  There is no silent allow. Evidence is read-only project files, search and constrained Git inside
-  the configured root, bounded by 30 seconds, three model rounds and six
-  evidence calls. This is a workflow guardrail, not a security sandbox; see
-  [jev.md](jev.md#the-hooks).
+- **`hook_supervisor`** (off by default): the separate supervisor model's
+  endpoint, model, protocol and key. A distinct model is required before the
+  Supervisor judge can decide, and an endpoint is needed too unless `protocol`
+  is `opencode`. Judge enablement and timing moved to the Watchdog page as the
+  three judge flags and `judgeMode`; see [jev.md](jev.md#judge-mode-and-judge-flags).
+  In nonblocking review the batched judge runs the same stages as the chain:
+  Jev, then Parent or Supervisor, then Human. No stage reads project evidence.
+  The judge sees the recorded call after it ran. This is a workflow guardrail,
+  not a security sandbox; see [jev.md](jev.md#the-hooks).
 - **Sidebar section**: the plugin adds a `Jev` section to the TUI sidebar with
   the recent hook calls, one terse line each. `sidebar`, `sidebarCount` and
   `sidebarSubject` in `/jev-settings` control it.
@@ -79,7 +77,8 @@ land in a transcript; `/jev-status` reports the path for hosts with no TUI.
 - **`/jev-settings`**: endpoint, model, key, per-feature config rows, the
   `yoloAsk` branch, the `undecided` answer, and the approval lifetime. Each feature carries its
   own numbers; there are no global thresholds. The `hook_supervisor` rows hold
-  its separate model, endpoint, protocol, key, evidence root and budget.
+  its separate model, endpoint, protocol, key and timeouts. Judge timing and
+  stage selection live on the Watchdog page.
 - **`/jev-approve [prefix]`**: pick a blocked call and let the next matching
   one through once. The grant is spent by the server, so the approved call
   costs no model call and no tokens. The picker is not filtered by the
@@ -104,6 +103,18 @@ at the loopback shim in `src/shim.ts`, which injects the bearer token jegrep's
 `--endpoint local` deliberately omits. `install.sh` does not install it;
 install it yourself if you want that use case (see
 [jev.md](jev.md#the-jegrep-shim)).
+
+### Watchdog review chain and dedicated page
+
+The plugin also ships a Watchdog review chain with its own top-level page
+(`gui.tsx`, `watchdog-controller.ts`). The page has independent enablement and
+fill-on-read migration (`watchdog-settings.ts`), separate from the Jev features
+above. Its behavior stays off until you turn on the page's `Review chain`
+switch and a real-host `chain-gate.json` passes the rollout gate;
+`WATCHDOG_CHAIN` is an override of that switch. No record exists of the page
+being inspected on a rendered client. Read
+[Watchdog rollout status](watchdog-rollout-status.md) for coverage, blockers,
+and the commands that run the test seams.
 
 ## dispatch (`fazuh.dispatch`)
 
@@ -501,4 +512,3 @@ Command definitions are a separate item class and live in `commands/`, not in
 - **`/finish`**: loads the finish skill for the end-of-session workflow.
 - **`/gate`**: switches the session run mode between `auto` and `interactive`, or reports the current mode.
 - **`/status-report`**: reports goal progress, tracked issues, and remaining tasks for the session.
-- **`/imagescan-*`**: ten single-purpose image commands (`answer`, `code`, `diagram`, `handwriting`, `latex`, `math`, `obsidian`, `ocr`, `summarize`, `translate`), all on the `chat` agent. The `imagescan` tag in `tags.conf` deploys them with the `scripts/imagescan` wrapper, which grabs a screenshot and runs one of them.

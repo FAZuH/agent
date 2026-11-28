@@ -52,9 +52,9 @@ One entry per interruption, updated in place, deleted only when resumed and fini
   - notes: <anything needed to resume>
 ```
 
-## After finishing: the run report
+## The EOT report
 
-Answer the user with what the procedure produced, in the reply. Anything they
+At end of turn (EOT), answer with what the procedure produced. Anything they
 must decide or run goes in a separate `prompt_user` call (@prompt-user).
 
 ## Authoring convention (for procedure authors)
