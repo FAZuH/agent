@@ -102,4 +102,4 @@ report "no issues to close" explicitly instead.
 - Draft PR: stop and surface the blocker, never force-merge.
 - Conflicts: resolve only simple, behavior-preserving ones. Non-trivial or ambiguous: report and wait, never guess.
 - Respect branch protection and merge-queue semantics. Admin requirements or unmet conditions: surface them instead of `--admin`, unless explicitly authorized.
-- Report the result (PR number, merge commit, issues commented/closed, or failure reason) when done.
+- At end of turn (EOT), report the result (PR number, merge commit, issues commented/closed, or failure reason).

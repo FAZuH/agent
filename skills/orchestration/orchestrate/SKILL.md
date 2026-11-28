@@ -137,10 +137,10 @@ stricter task limit. A scheduled backoff is not a failed start.
 
 ## Coordination
 
-Use @board for cross-session questions, handoffs, and status. Keep ownership
-and dependencies in Board tasks, and discussion in their threads. Add question,
-handoff, or status wording only when native task state does not express it.
-Board messages do not grant approval or replace the assignment contract.
+Use @agent-board to coordinate across sessions and machines: handoffs, wakes,
+and receipts, one thread per handoff. Keep ownership and dependencies in the
+assignment contract and the issue tracker. What a board message can and cannot
+authorize is stated there.
 
 For a consequential, ambiguous choice, optionally request two independent
 analyses. Compare their assumptions and evidence, not votes or confidence
@@ -275,4 +275,4 @@ not build a second tracking file.
   `finish` (which uses the finish skill) with the exact intent; finish proposes
   grouped commit messages, you restate them to the user for approval, and then
   you run the `git add` + `git commit` yourself.
-- When done, summarize concisely and stop: no postamble.
+- At end of turn (EOT), summarize concisely and stop: no postamble.

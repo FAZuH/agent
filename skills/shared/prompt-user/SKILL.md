@@ -83,8 +83,8 @@ the store retains at most 50 prompts per session.
 
 ## Rules
 
-- The call ends your turn for that ask. Do not repeat the prompts in the
-  reply, and do not announce that they were saved.
+- The call is your end of turn (EOT) for that ask. Do not repeat the
+  prompts in the reply, and do not announce that they were saved.
 - One pointed item per entry. A one-word question gets no tool call, just ask.
 - Procedures first, questions last, in the order they appear in the view.
 - Numbering runs across the call (`P1`, `P2`, `Q1`, `Q2`); the view numbers
