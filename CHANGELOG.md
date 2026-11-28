@@ -1,13 +1,22 @@
-## Unreleased
+## [0.16.3](https://github.com/FAZuH/agent/compare/v0.16.2...v0.16.3) (2026-11-28)
 
-The review chain is off by default. Its activation is the `watchdog.chain`
-setting on the Watchdog page, and the capability gate still has to pass; the
-gate passed on a real host. See
-[Watchdog rollout status](docs/watchdog-rollout-status.md).
 
 ### Features
 
-* **plugin:** give the review chain an operator surface and its own log family ([dbe4c60](https://github.com/FAZuH/agent/commit/dbe4c60a715d48818b974fba75e761477ca0f33c))
+* give the review chain an operator surface and its own log family ([dbe4c60](https://github.com/FAZuH/agent/commit/dbe4c60a715d48818b974fba75e761477ca0f33c)), closes [#21](https://github.com/FAZuH/agent/issues/21) [#22](https://github.com/FAZuH/agent/issues/22) [#23](https://github.com/FAZuH/agent/issues/23)
+* implement nonblocking watchdog verdicts and host-ask routing ([a7df522](https://github.com/FAZuH/agent/commit/a7df52237bbcf2b338f19f279472a190cd6e3df6))
+* make config ownership visible with symlink deploy ([4c8ad14](https://github.com/FAZuH/agent/commit/4c8ad1418272eaec4b6ac0f5f36088453524d347))
+* **plugin:** show supervisor config on the Watchdog page ([1afbe58](https://github.com/FAZuH/agent/commit/1afbe58ffde4baf9de10b62301d4a5a11a677a3a))
+* **script:** add isolated-service for verification servers ([bca7b03](https://github.com/FAZuH/agent/commit/bca7b036220afdf90d701970bf81ce5a51644c02))
+* **script:** deploy vendored skills and gate bonus with -x ([642a0dc](https://github.com/FAZuH/agent/commit/642a0dc980dc3b9269d11431859cd0c98173d558))
+* **skill:** vendor upstream skills with npx-generated locks ([e8f467d](https://github.com/FAZuH/agent/commit/e8f467dca4e312a9dc282297a2dd316cff01b75c))
+* unify watchdog judge mode and independent judge flags ([5ee2c65](https://github.com/FAZuH/agent/commit/5ee2c650e43ea13c29f10dc179fb1b3cdac64a8d))
+
+
+### Bug Fixes
+
+* judge calls on 2.4.0 and route the host's ask to the human card ([5990de6](https://github.com/FAZuH/agent/commit/5990de647512facc37665045240f577b17fff613))
+* **plugin:** keep Save inside the Watchdog settings rows ([d43ac3b](https://github.com/FAZuH/agent/commit/d43ac3b23491f139edfbf48838d438dad45a4a0c))
 
 ## [0.16.2](https://github.com/FAZuH/agent/compare/v0.16.1...v0.16.2) (2026-11-22)
 
@@ -127,11 +136,4 @@ gate passed on a real host. See
 * **plugin:** move jev state to the opencode state root ([1b936c5](https://github.com/FAZuH/agent/commit/1b936c5e0ba0ebec9c6f9675d8e25ed92f0b0b9d))
 * **plugin:** move report state to the opencode state root ([4d1e7a6](https://github.com/FAZuH/agent/commit/4d1e7a6bfdf512e32e62f5eff7b56082f469557a))
 * **plugin:** resolve blocking prompts across plugin instances ([484678d](https://github.com/FAZuH/agent/commit/484678de5307da58ed8acd6fce1cb3389020aeeb))
-
-## [0.15.3](https://github.com/FAZuH/agent/compare/v0.15.2...v0.15.3) (2026-11-10)
-
-
-### Features
-
-* **skill:** add codebase-audit skill ([ad5437e](https://github.com/FAZuH/agent/commit/ad5437efe279a3e0e6a50620c7a9fb395107baf5))
 
