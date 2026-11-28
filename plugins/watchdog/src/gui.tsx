@@ -95,6 +95,17 @@ const CSS = `
 .fazuh-wd { display: flex; flex-direction: column; gap: 12px; height: 100%; min-height: 0; min-width: 0; padding: 12px; }
 .fazuh-wd button { cursor: pointer; }
 .fazuh-wd button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.fazuh-wd [data-component="settings-list"] { background: var(--v2-background-bg-layer-01, var(--surface-base)); box-shadow: inset 0 0 0 .5px var(--v2-border-border-muted, var(--border-weak-base)); border-radius: 8px; padding-inline: 20px; }
+.fazuh-wd [data-component="settings-row"] { display: flex; align-items: center; flex-wrap: nowrap; gap: 16px; padding-block: 20px; border-bottom: .5px solid var(--v2-border-border-base, var(--border-weak-base)); }
+.fazuh-wd [data-component="settings-row"]:last-child { border-bottom: 0; }
+.fazuh-wd [data-slot="settings-row-copy"] { display: flex; flex-direction: column; flex: 1; gap: 8px; min-width: 0; }
+.fazuh-wd [data-slot="settings-row-title"] { font-size: 13px; font-weight: 530; color: var(--v2-text-text-base, var(--text-strong)); }
+.fazuh-wd [data-slot="settings-row-description"] { font-size: 13px; font-weight: 440; line-height: 20px; color: var(--v2-text-text-muted, var(--text-weak)); }
+.fazuh-wd [data-slot="settings-row-control"] { display: flex; flex-shrink: 0; justify-content: flex-end; min-width: 0; max-width: 100%; }
+.fazuh-wd [data-component="text-input-v2"], .fazuh-wd [data-component="select-v2"] { box-sizing: border-box; width: 280px; max-width: 100%; height: 28px; padding-inline: 8px; border: 0; border-radius: 6px; box-shadow: var(--v2-elevation-input, inset 0 0 0 1px var(--border-weak-base)); background: var(--v2-background-bg-base, var(--surface-base)); color: inherit; font-size: 13px; }
+.fazuh-wd input[type="checkbox"] { width: 16px; height: 16px; accent-color: #e0a458; }
+.fazuh-wd .fazuh-jev-inline { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; max-width: 100%; }
+.fazuh-wd .fazuh-jev-secret { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; max-width: 100%; }
 .fazuh-wd [data-component="text-input-v2"]:focus-visible, .fazuh-wd [data-component="select-v2"]:focus-visible { outline: 2px solid var(--v2-border-border-focus, #e0a458); outline-offset: -1px; }
 .fazuh-wd-scroll { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; overflow-y: auto; padding: 0 2px 24px; margin-top: -12px; }
 .fazuh-wd-status { display: flex; flex-wrap: wrap; gap: 6px; flex-shrink: 0; }

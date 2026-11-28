@@ -258,3 +258,102 @@ test("the initial view state declares every field the page reads with .length or
   expect(gui).toMatch(/operationsReadable: true/)
   expect(gui).toMatch(/busy: undefined as string \| undefined/)
 })
+
+test("the Watchdog page scopes its settings-row layout to .fazuh-wd and leaves the Jev Settings tab byte-identical", () => {
+  // The Watchdog page wraps its chain controls, supervisor rows, and secrets in
+  // `.fazuh-wd`; the layout rules were scoped to `.fazuh-jev-settings` only, so
+  // the host's wide input plus the Save button overflowed the panel edge. Every
+  // declaration the page needs belongs in its own `.fazuh-wd` scope: the Jev
+  // Settings tab and the global `.fazuh-jev-inline` / `.fazuh-jev-secret`
+  // bodies stay exactly as shipped.
+  const cssStart = gui.indexOf("const CSS = `") + "const CSS = `".length
+  const css = gui.slice(cssStart, gui.indexOf("\n`\n", cssStart))
+  expect(css.length).toBeGreaterThan(0)
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
+    selectors: match[1]!.split(",").map((item) => item.trim()),
+    body: match[2]!.trim(),
+  }))
+  const bodies = (selector: string) => [
+    ...new Set(rules.filter((rule) => rule.selectors.includes(selector)).map((rule) => rule.body)),
+  ]
+  const declares = (selector: string, ...declarations: string[]) => {
+    const matched = bodies(selector)
+    expect(matched.length).toBeGreaterThan(0)
+    for (const declaration of declarations) {
+      expect(matched.some((body) => body.includes(declaration))).toBe(true)
+    }
+  }
+  const exact = (selector: string, body: string) => {
+    expect(bodies(selector)).toEqual([body])
+  }
+
+  // A selector list never mixes the two roots.
+  for (const rule of rules) {
+    if (rule.selectors.some((selector) => selector.startsWith(".fazuh-wd"))) {
+      expect(rule.selectors.filter((selector) => selector.startsWith(".fazuh-jev-settings"))).toEqual([])
+    }
+  }
+
+  // The Watchdog half carries the layout the page needs.
+  declares('.fazuh-wd [data-component="settings-list"]', "border-radius: 8px", "padding-inline: 20px")
+  declares('.fazuh-wd [data-component="settings-row"]', "display: flex", "flex-wrap: nowrap", "gap: 16px")
+  declares('.fazuh-wd [data-slot="settings-row-copy"]', "flex: 1", "min-width: 0")
+  exact(
+    '.fazuh-wd [data-slot="settings-row-control"]',
+    "display: flex; flex-shrink: 0; justify-content: flex-end; min-width: 0; max-width: 100%;",
+  )
+  exact(
+    '.fazuh-wd [data-component="text-input-v2"]',
+    "box-sizing: border-box; width: 280px; max-width: 100%; height: 28px; padding-inline: 8px; border: 0; border-radius: 6px; box-shadow: var(--v2-elevation-input, inset 0 0 0 1px var(--border-weak-base)); background: var(--v2-background-bg-base, var(--surface-base)); color: inherit; font-size: 13px;",
+  )
+  declares('.fazuh-wd [data-component="select-v2"]', "box-sizing: border-box", "width: 280px", "max-width: 100%")
+  declares('.fazuh-wd input[type="checkbox"]', "width: 16px")
+  // The input+Save group and the secret group sit inside the control, so on the
+  // Watchdog page only they must shrink, cap, and wrap instead of pushing the
+  // button past the edge.
+  exact(
+    ".fazuh-wd .fazuh-jev-inline",
+    "display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; max-width: 100%;",
+  )
+  exact(
+    ".fazuh-wd .fazuh-jev-secret",
+    "display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; max-width: 100%;",
+  )
+
+  // The Jev Settings tab and the global groups match HEAD body for body: no
+  // added min-width, max-width, or flex-wrap anywhere on that side.
+  exact(
+    '.fazuh-jev-settings [data-component="settings-list"]',
+    "background: var(--v2-background-bg-layer-01, var(--surface-base)); box-shadow: inset 0 0 0 .5px var(--v2-border-border-muted, var(--border-weak-base)); border-radius: 8px; padding-inline: 20px;",
+  )
+  exact(
+    '.fazuh-jev-settings [data-component="settings-row"]',
+    "display: flex; align-items: center; flex-wrap: nowrap; gap: 16px; padding-block: 20px; border-bottom: .5px solid var(--v2-border-border-base, var(--border-weak-base));",
+  )
+  exact('.fazuh-jev-settings [data-component="settings-row"]:last-child', "border-bottom: 0;")
+  exact('.fazuh-jev-settings [data-slot="settings-row-copy"]', "display: flex; flex-direction: column; flex: 1; gap: 8px; min-width: 0;")
+  exact('.fazuh-jev-settings [data-slot="settings-row-title"]', "font-size: 13px; font-weight: 530; color: var(--v2-text-text-base, var(--text-strong));")
+  exact(
+    '.fazuh-jev-settings [data-slot="settings-row-description"]',
+    "font-size: 13px; font-weight: 440; line-height: 20px; color: var(--v2-text-text-muted, var(--text-weak));",
+  )
+  exact(
+    '.fazuh-jev-settings [data-slot="settings-row-control"]',
+    "display: flex; flex-shrink: 0; justify-content: flex-end; max-width: 100%;",
+  )
+  exact(
+    '.fazuh-jev-settings [data-component="text-input-v2"]',
+    "box-sizing: border-box; width: 280px; height: 28px; padding-inline: 8px; border: 0; border-radius: 6px; box-shadow: var(--v2-elevation-input, inset 0 0 0 1px var(--border-weak-base)); background: var(--v2-background-bg-base, var(--surface-base)); color: inherit; font-size: 13px;",
+  )
+  exact('.fazuh-jev-settings input[type="checkbox"]', "width: 16px; height: 16px; accent-color: #e0a458;")
+  exact(".fazuh-jev-inline", "display: flex; align-items: center; gap: 6px;")
+  exact(".fazuh-jev-secret", "display: flex; align-items: center; gap: 8px;")
+
+  // The Save button's containment: FieldRow hands its children to the control
+  // slot, and the text/secret fields put the input and the Save button in the
+  // bounded inline group.
+  const fieldRow = gui.slice(gui.indexOf("function FieldRow"), gui.indexOf("function BoolField"))
+  expect(fieldRow).toMatch(/data-slot="settings-row-control">\{props\.children\}/)
+  const textField = gui.slice(gui.indexOf("function TextField"), gui.indexOf("function SecretField"))
+  expect(textField).toMatch(/<FieldRow [\s\S]*?<div class="fazuh-jev-inline">[\s\S]*?<Button size="small"[\s\S]*?>Save<\/Button>[\s\S]*?<\/div>[\s\S]*?<\/FieldRow>/)
+})
