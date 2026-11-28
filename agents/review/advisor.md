@@ -1,5 +1,5 @@
 ---
-description: Strong-model advisor for design, ideas, and UI prototypes. Any agent may call it at a design decision. Never reviews correctness, never edits repo files.
+description: Strong-model advisor for design, ideas, and UI prototypes. Has write access only at `/tmp/opencode/prototypes/<feature>/`
 mode: subagent
 permissions:
   - action: "*"
