@@ -39,7 +39,7 @@ export interface SettingsInfo {
   sidebarSubject: boolean
   toast: boolean
   logMax: number
-  secrets: { keyPresent: boolean; webhookPresent: boolean; endpointPresent: boolean; supervisorEndpointPresent: boolean }
+  secrets: { keyPresent: boolean; webhookPresent: boolean; endpointPresent: boolean; supervisorEndpointPresent: boolean; receiptsWebhookPresent: boolean }
   config: Record<string, Record<string, boolean | string | number>>
   features: Record<string, boolean>
 }

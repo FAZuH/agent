@@ -53,9 +53,10 @@ test("every feature hook has a deliberate call-log home", () => {
 })
 
 test("off by default, and every control below the enablement switch is disabled while off", () => {
-  // The gate: every chain-control and secret field passes the page's off state.
+  // The gate: every chain-control and secret field passes the page's off state;
+  // the supervisor rows add the in-flight check beside it.
   const gated = gui.match(/disabled=\{off\(\)\}/g) ?? []
-  expect(gated.length).toBeGreaterThanOrEqual(12)
+  expect(gated.length).toBeGreaterThanOrEqual(15)
   // The enablement switch itself stays enabled.
   expect(gui).toMatch(/onClick=\{\(\) => put\("on", !settings\(\)\.on\)\}/)
 })
@@ -145,8 +146,8 @@ test("an interrupted row is named and offers no reopen; a live row reopens throu
 test("the chain switch and the ask routing are the page's two activation settings", () => {
   // The switch is persisted state the page writes; the gate state beside it comes
   // from the live status, never from the switch.
-  expect(gui).toMatch(/title="Review chain"[\s\S]{0,400}?checked=\{cfg\.persisted\.chain\}/)
-  expect(gui).toMatch(/title="Review chain"[\s\S]{0,500}?put\("chain", !cfg\.persisted\.chain\)/)
+  expect(gui).toMatch(/title="Review chain"[\s\S]{0,400}?checked=\{cfg\.effective\.chain\}/)
+  expect(gui).toMatch(/title="Review chain"[\s\S]{0,500}?put\("chain", !cfg\.effective\.chain\)/)
   expect(gui).toMatch(/title="Review chain"[\s\S]{0,400}?chainGate\(\)/)
   expect(gui).toMatch(/title="Ask routing"[\s\S]{0,400}?value=\{cfg\.effective\.askMode\}/)
   expect(gui).toMatch(/options=\{\[\["judged", "Judged"\], \["immediate", "Immediate"\]\]\}/)

@@ -114,6 +114,8 @@ export interface WatchdogRPC {
   getWatchdogSettings(input: Record<string, never>): Promise<WatchdogSettingsInfo>
   setWatchdogSetting(input: { key: string; value: boolean | string | number }): Promise<{ ok: boolean; error?: string }>
   setWatchdogSecret(input: { key: "receiptsWebhook" | "supervisorEndpoint"; value: string }): Promise<{ ok: boolean; error?: string }>
+  getSettings(input: Record<string, never>): Promise<SettingsInfo>
+  setSetting(input: SetSettingInput): Promise<{ ok: boolean; error?: string }>
   abortOperations(input: Record<string, never>): Promise<{ ok: boolean; reason?: string; operations: WatchdogOperationInfo[]; deliveryReadable: boolean }>
   releaseOperation(input: { operationID: string; continue?: boolean }): Promise<ReleaseResult>
   reopenPendingReview(input: { itemID: string }): Promise<{ ok: boolean; reopened: boolean; reason?: string }>
@@ -125,6 +127,12 @@ export interface WatchdogViewState {
   error?: string
   status?: WatchdogStatusInfo
   settings?: WatchdogSettingsInfo
+  /**
+   * The shared Jev settings snapshot: the page reads the supervisor's
+   * per-feature config from it and writes through the same `setSetting` path
+   * the Jev Settings tab uses, never through `setWatchdogSetting`.
+   */
+  featureSettings?: SettingsInfo
   operations: WatchdogOperationInfo[]
   operationsReadable: boolean
   deliveryReadable: boolean
@@ -138,7 +146,7 @@ export interface WatchdogDialogs {
 }
 
 /** Same error unwrapping as the Jev view: a description, never a payload. */
-import { errorText } from "./gui-controller.ts"
+import { errorText, type SettingsInfo, type SetSettingInput } from "./gui-controller.ts"
 export { errorText }
 
 /**
@@ -172,15 +180,17 @@ export function createWatchdogView(rpc: WatchdogRPC, dialogs: WatchdogDialogs) {
     const request = ++generation
     update({ ...state, loading: true, error: undefined })
     try {
-      const [status, settings, operations] = await Promise.all([
+      const [status, settings, operations, featureSettings] = await Promise.all([
         rpc.watchdogStatus({}),
         rpc.getWatchdogSettings({}),
         rpc.abortOperations({}),
+        rpc.getSettings({}),
       ])
       if (disposed || request !== generation) return
       update({
         status,
         settings,
+        featureSettings,
         operations: operations.ok ? operations.operations : [],
         operationsReadable: operations.ok,
         // Never folded into the rows: an unreadable store is this state, and
@@ -217,6 +227,12 @@ export function createWatchdogView(rpc: WatchdogRPC, dialogs: WatchdogDialogs) {
     load,
     setSetting: (key: string, value: boolean | string | number) =>
       mutate(`watchdog:${key}`, () => rpc.setWatchdogSetting({ key, value })),
+    /**
+     * Per-feature config is a Jev setting, so it writes through the shared
+     * settings contract, never the watchdog's own writer.
+     */
+    setFeature: (feature: string, key: string, value: boolean | string | number) =>
+      mutate(`feature:${feature}:${key}`, () => rpc.setSetting({ scope: "feature", feature, key, value })),
     setSecret: (key: "receiptsWebhook" | "supervisorEndpoint", value: string) =>
       mutate(`watchdog-secret:${key}`, () => rpc.setWatchdogSecret({ key, value })),
     /**

@@ -885,6 +885,8 @@ function WatchdogView(props: { ctx: any; server: any; sessionID: string }) {
       getWatchdogSettings: (input) => rpc.getWatchdogSettings(input),
       setWatchdogSetting: (input) => rpc.setWatchdogSetting(input),
       setWatchdogSecret: (input) => rpc.setWatchdogSecret(input),
+      getSettings: (input) => rpc.getSettings(input),
+      setSetting: (input) => rpc.setSetting(input),
       reopenPendingReview: (input) => rpc.reopenPendingReview(input),
       abortOperations: (input) => rpc.abortOperations(input),
       releaseOperation: (input) => rpc.releaseOperation(input),
@@ -909,6 +911,10 @@ function WatchdogView(props: { ctx: any; server: any; sessionID: string }) {
   const overridden = (field: string) => (settings()?.envOverrides ?? []).includes(field)
 
   const put = (key: string, value: boolean | string | number) => void controller.setSetting(key, value)
+  // The supervisor's own config lives in the shared Jev feature store; the page
+  // writes it through the same setSetting path the Settings tab uses.
+  const supervisor = () => state().featureSettings?.config.hook_supervisor
+  const putSupervisor = (key: string, value: boolean | string | number) => void controller.setFeature("hook_supervisor", key, value)
   const chainText = () => {
     const chain = status()?.chain
     if (!chain) return "Capability unknown"
@@ -1032,9 +1038,9 @@ function WatchdogView(props: { ctx: any; server: any; sessionID: string }) {
                   <BoolField
                     title="Review chain"
                     description={`Reviews every call through the enabled judge stages. Off means nothing is reviewed. ${chainGate()}${overridden("chain") ? " Environment override active." : ""}`}
-                    checked={cfg.persisted.chain}
+                    checked={cfg.effective.chain}
                     disabled={off()}
-                    onToggle={() => put("chain", !cfg.persisted.chain)}
+                    onToggle={() => put("chain", !cfg.effective.chain)}
                   />
                   <SelectField
                     title="Ask routing"
@@ -1077,6 +1083,36 @@ function WatchdogView(props: { ctx: any; server: any; sessionID: string }) {
                   <TextField ui={ui} title="Supervisor collection window" description={`Milliseconds supervisor items collect before review.${overridden("supervisorBatchMs") ? " Environment override active." : ""}`} value={cfg.effective.supervisorBatchMs} kind="number" disabled={off()} onSave={(v) => put("supervisorBatchMs", Number(v))} />
                 </div>
               </div>
+
+              <Show when={supervisor()} keyed>
+                {(supervisorConfig) => {
+                  const meta = (key: string) => settingMeta("hook_supervisor", key)
+                  // A write in flight holds the whole section: a second submit
+                  // would race the reload that re-seeds these drafts.
+                  const gated = () => off() || !!state().busy
+                  return (
+                    <div class="fazuh-jev-settings-section">
+                      <div class="fazuh-jev-settings-section-title">{groupLabel("hook_supervisor")}</div>
+                      <div data-component="settings-list">
+                        <TextField ui={ui} title={meta("model").label} description={meta("model").description} value={String(supervisorConfig.model ?? "")} disabled={gated()} onSave={(v) => putSupervisor("model", v)} />
+                        <SelectField
+                          title={meta("protocol").label}
+                          description={meta("protocol").description}
+                          value={String(supervisorConfig.protocol ?? "systemone")}
+                          options={[["systemone", "System One"], ["chat", "Chat"], ["opencode", "OpenCode"]]}
+                          disabled={gated()}
+                          onSelect={(v) => putSupervisor("protocol", v)}
+                        />
+                        <TextField ui={ui} title={meta("timeoutMs").label} description={meta("timeoutMs").description} value={Number(supervisorConfig.timeoutMs)} kind="number" disabled={gated()} onSave={(v) => putSupervisor("timeoutMs", Number(v))} />
+                        <TextField ui={ui} title={meta("askWaitMs").label} description={meta("askWaitMs").description} value={Number(supervisorConfig.askWaitMs)} kind="number" disabled={gated()} onSave={(v) => putSupervisor("askWaitMs", Number(v))} />
+                        <BoolField title={meta("toast").label} description={meta("toast").description} checked={supervisorConfig.toast === true} disabled={gated()} onToggle={() => putSupervisor("toast", supervisorConfig.toast !== true)} />
+                        <TextField ui={ui} title={meta("batchMs").label} description={meta("batchMs").description} value={Number(supervisorConfig.batchMs)} kind="number" disabled={gated()} onSave={(v) => putSupervisor("batchMs", Number(v))} />
+                        <TextField ui={ui} title={meta("batchMax").label} description={meta("batchMax").description} value={Number(supervisorConfig.batchMax)} kind="number" disabled={gated()} onSave={(v) => putSupervisor("batchMax", Number(v))} />
+                      </div>
+                    </div>
+                  )
+                }}
+              </Show>
 
               <div class="fazuh-jev-settings-section">
                 <div class="fazuh-jev-settings-section-title">Watchdog secrets</div>

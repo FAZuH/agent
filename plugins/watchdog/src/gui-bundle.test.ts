@@ -169,10 +169,11 @@ test("the shipped Watchdog page renders the unreadable delivery queue as its own
 
 test("the shipped Watchdog page is gated off by default and never binds a secret value", () => {
   const code = readFileSync(join(import.meta.dir, "../dist/gui-experimental.cjs"), "utf8")
-  // The off gate travels into the bundle: every control below the enablement
-  // switch binds the page's off state to its disabled prop.
+  // The off gate travels into the bundle: every chain control and secret below
+  // the enablement switch binds the page's off state to its disabled prop; the
+  // supervisor rows add the in-flight check beside it (pinned separately).
   const gated = code.match(/get disabled\(\)\{return ?[a-z]\(\)/g) ?? []
-  expect(gated.length).toBeGreaterThanOrEqual(12)
+  expect(gated.length).toBeGreaterThanOrEqual(15)
   // Secret fields render a presence state, never a stored value: no binding
   // ever reads the webhook itself. (The Contract schema's `value` property name
   // near the enum is not a binding.)
@@ -189,9 +190,10 @@ test("the shipped Watchdog page carries the review switch and the ask-routing co
   expect(code).toContain("Judged")
   expect(code).toContain("Immediate")
   // The bindings travel too: a build from stale source can keep the literals and
-  // still bind the wrong field, so the switch must read the persisted value and
-  // the routing control the effective one.
-  expect(code).toContain("persisted.chain")
+  // still bind the wrong field, so the switch must read and write the effective
+  // value (what the environment override would win with), like the rest.
+  expect(code).toContain("effective.chain")
+  expect(code).not.toContain("persisted.chain")
   expect(code).toContain("effective.askMode")
   // The gate state sentence and the off line are the page's own words: a build
   // that dropped the new description would drop these literals too.
@@ -229,4 +231,44 @@ test("the shipped Watchdog page lists pending human reviews, marks interrupted o
   expect(code).toContain("Reopen card")
   // The reopen is the contract method, not a locally posted card.
   expect(code).toContain("reopenPendingReview")
+})
+
+test("the shipped Watchdog page carries the Supervisor section and its seven exposed keys", () => {
+  const code = readFileSync(join(import.meta.dir, "../dist/gui-experimental.cjs"), "utf8")
+  // Only the supervisor section reads the shared snapshot, and its write helper
+  // sits beside that getter.
+  const getter = code.indexOf("config.hook_supervisor")
+  expect(getter).toBeGreaterThan(-1)
+  expect(code.slice(getter, getter + 260)).toContain('setFeature("hook_supervisor"')
+  const end = code.indexOf("Receipts webhook")
+  // The last supervisor binding before the secrets section is the section's own
+  // settingMeta closure: the page's snapshot getter and write helper sit above it.
+  const start = code.lastIndexOf('("hook_supervisor",', end)
+  expect(start).toBeGreaterThan(-1)
+  expect(end).toBeGreaterThan(start)
+  const section = code.slice(start, end)
+  for (const key of ["model", "protocol", "timeoutMs", "askWaitMs", "toast", "batchMs", "batchMax"]) {
+    expect(section).toContain(`"${key}").label`)
+    expect(section).toContain(`"${key}").description`)
+  }
+  // Seven rows, each disabled while the page is off or a write is in flight:
+  // `.busy` appears in the section only through that gate.
+  expect(section.match(/get disabled\(\)\{return \w+\(\)\}/g) ?? []).toHaveLength(7)
+  expect(section).toContain(".busy")
+  expect(section).toContain("System One")
+  // Credential pointers and the write-only endpoint stay out of the section.
+  expect(section).not.toContain("keyEnv")
+  expect(section).not.toContain("endpoint")
+})
+
+test("the shipped watchdog feature writer carries the supervisor's per-feature scope", () => {
+  const code = readFileSync(join(import.meta.dir, "../dist/gui-experimental.cjs"), "utf8")
+  // `feature:${...}` is the watchdog controller's mutate key for a feature write;
+  // the Settings tab's wrapper has no such key, so this anchor is local to the
+  // path the supervisor rows call.
+  const at = code.indexOf("`feature:${")
+  expect(at).toBeGreaterThan(-1)
+  const writer = code.slice(at, at + 220)
+  expect(writer).toContain('scope:"feature"')
+  expect(writer).toContain("setSetting")
 })

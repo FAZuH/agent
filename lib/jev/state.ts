@@ -210,8 +210,6 @@ export interface JevState {
    * controls it owns. Persisted here because the state file is the one store
    * both surfaces already share; the page's identity is its own panel, and
    * nothing in this field makes the page depend on Jev's provider or hooks.
-   * `nodes` empty means every review node is on; the values mirror the
-   * chain's enforcement defaults, which chain.ts still clamps on read.
    */
   watchdog: WatchdogSettings
   /** Call-log cap: logCall keeps at most this many lines, pruned to the tail. */
