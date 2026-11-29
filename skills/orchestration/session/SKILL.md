@@ -3,7 +3,7 @@ name: session
 description: >-
   Manage a feature's `.scratch/` workspace: spec, tickets, deviations log,
   context packet, pre-compaction checkpoints. Layout in @scratch. Triggers:
-  multi-step plan, resume after fork or compaction, spec split into tickets.
+  multi-step plan, resume after compaction, spec split into tickets.
 ---
 
 # session
@@ -21,8 +21,8 @@ is the single source of truth.
 
 - **Session start / resume:** read `.scratch/*_*/spec.md` first; it restores
   where the work stands and what was decided.
-- **After compaction or fork:** re-read the spec and `checkpoint.md`; they are
-  the canonical summary.
+- **After compaction:** re-read the spec and `checkpoint.md`; they are the
+  canonical summary.
 - **Before resuming a gated action:** follow @gate recovery. Look up the
   recorded prompt before deciding whether approval exists.
 - **Mid-task:** check the deviation log for what already changed.
@@ -57,9 +57,6 @@ How to verify (tests, lint, build); which subagents to delegate to
 ## Gate log
 - (none yet)
 
-## Forks
-- (none yet)
-
 ## Deviation log
 - (none yet)
 ```
@@ -77,15 +74,12 @@ its entry format.
 
 - `## Gate log`, approval-gate decisions and run-mode switches. The @gate
   skill owns the entry format; never fold these into the deviation log.
-- `## Forks`, one row per fork this session dispatched, from `branch_ask` or
-  `branch_subagent`. The @workflows skill owns the table format
-  (`reference/parallel-lanes.md`); append each report to the fork's row.
 - `## Interrupted procedures`, one entry per interrupted procedure, updated
   in place and never deleted until the procedure resumes and finishes. The
   @following-procedures skill owns the entry format.
 
-Keep the worker ledger in `## Subagent sessions` or the existing `## Forks`
-table. Record task/lane ID, attempt ID, session ID, editable files, and status.
+Keep the worker ledger in `## Subagent sessions`. Record task/lane ID,
+attempt ID, session ID, editable files, and status.
 @orchestrate owns attempt changes and report correlation. Keep gate prompt IDs
 and guarded scopes in the Gate log, not a separate answer store.
 
@@ -115,8 +109,8 @@ machine the slug is always date-prefixed, so hand them
 
 When marking a ticket resolved, replace `Status:` with `resolved (<date>)` and
 append an **Outcome** paragraph: what landed, key judgment calls, pointer to
-spec deviation-log entries, flagged follow-ups. Sessions recovering from forks
-or killed subagents rely on these Outcome blocks more than on chat history.
+spec deviation-log entries, flagged follow-ups. Sessions recovering from
+killed subagents rely on these Outcome blocks more than on chat history.
 
 ## Logging deviations
 
@@ -155,7 +149,7 @@ create it per @scratch before writing the packet.
   `docs/adr/`.
 - The packet is not a second architecture memory. When @scratch-finish
   archives the workspace, the packet goes with it.
-- Resume and fork assignments use the same packet.
+- Resume assignments use the same packet.
 
 ### Packet template
 
@@ -229,7 +223,7 @@ Spec: `.scratch/<slug>/spec.md`, task truth lives there.
 4. **Check before delegating**: compare the Freshness line's base commit and
    verification date against the current tree. Stale → refresh first; never
    send a stale projection.
-5. **Recover**: after compaction, a fork, or an interrupted spawn, rebuild the
+5. **Recover**: after compaction or an interrupted spawn, rebuild the
    next projection from the packet plus the code. Chat memory is not an input.
    (Spec and checkpoint recovery live in 'Read the workspace first' and
    'Persisting before compaction'.)
