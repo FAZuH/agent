@@ -15,7 +15,7 @@ unit needs another unit's result to start.
 START (work decomposes into N independent units)
   → SCOPE     name each lane and the files it may write
   → SPLIT     separate the lanes from the shared files
-  → DISPATCH  one worker per lane, all in flight (subagent, or warm fork)
+  → DISPATCH  one worker per lane, all in flight (subagent)
   → GATE      a shared file: predecessor's deliverable + binding check
   → COLLECT   read each lane's report
   → MERGE     reconcile lanes that landed in one tree
@@ -29,7 +29,7 @@ START (work decomposes into N independent units)
 |---|---|---|---|
 | 1 | SCOPE | you | Name each lane and the files it may write. |
 | 2 | SPLIT | you | A file two lanes need is a shared file: it leaves the lanes and becomes a chain. |
-| 3 | DISPATCH | you | One worker per lane, all in flight. Use the @orchestrate assignment contract, task/lane ID, attempt ID, and run mode. A lane that needs warm context uses `## Fork lanes`. |
+| 3 | DISPATCH | you | One worker per lane, all in flight. Use the @orchestrate assignment contract, task/lane ID, attempt ID, and run mode. |
 | 4 | GATE | you | Hold a lane that needs a shared file until the predecessor's deliverable exists and the binding check passes. |
 | 5 | COLLECT | you | Match each report to the current task/lane and attempt. A lane whose scope narrowed stops and reports. Re-scope it before continuing. |
 | 6 | MERGE | you | Reconcile lanes that landed in one tree. |
@@ -68,63 +68,6 @@ resumes it, and it already holds the codebase map, the lane's conventions and
 its earlier measurements. **A lane's session is the cheapest warm context
 available**: a fresh spawn re-learns the codebase and re-reads the task from
 zero. @orchestrate owns the resume rules.
-
-## Fork lanes
-
-A lane dispatches with a fork instead of a fresh subagent when it needs warm
-context: `branch_ask` for this session's history, `branch_subagent` for a
-finished subagent's role and context. A fork inherits the source's transcript,
-agent, and model. Pass the assignment contract and current delta, not a
-repeated history. Its report arrives while the parent keeps working.
-
-- `branch_ask` runs only in a primary session and forks the caller.
-- `branch_subagent` forks a descendant of the caller that has a `parentID` and
-  a finished turn. A running target or one outside the tree is refused.
-- `agent` switches the fork's role; the switch rewrites the system prompt, so
-  the shared prefix stops caching. Role work still needs the matching agent's
-  tools and permissions.
-
-Forking a subagent, its target rules, and the shared-prefix cache:
-[subagent-forks.md](subagent-forks.md).
-
-1. SCOPE and SPLIT as above. Forks share the working directory, so one writer
-   per file still applies.
-2. One fork call per lane, with the ticket, the file scope, and the report
-   contract in the prompt. `branch_ask` uses this session; `branch_subagent`
-   names the subagent's `sessionID`. `silent: true` only when no report is
-   wanted; a silent fork is never counted or tracked.
-3. Record each fork id in the session record under `## Forks`:
-
-   | fork | task/lane | attempt | scope | mode | deadline | status |
-   |---|---|---|---|---|---|---|
-
-4. Continue independent work after dispatch. End the turn only when waiting.
-   Use report events instead of progress polling.
-5. On a report event, match the fork, task/lane, and attempt to the ledger.
-   Append the report and check the contract. Re-ask for missing contract fields.
-   A stale attempt cannot settle the current one.
-6. At a missed deadline, inspect session state once. Busy or unknown is not
-   failure. Diagnose the stall before recovery. Follow @orchestrate for retry
-   limits, new attempts, and stopping or isolating an old writer before replacement.
-
-Report contract, placed in the fork prompt:
-
-```text
-Report with branch_report, in this form:
-task/lane: assigned ID
-attempt: assigned ID
-status: done | blocked | failed
-files: none | path (read) | path (changed)
-finding: what you concluded, one paragraph
-evidence: command + result, or file:line
-blockers: none | what stopped you
-If you cannot finish, still report with status: blocked.
-```
-
-`/branch-settings` owns the limits. `maxForks` (0 = unlimited) caps reporting
-forks in flight per caller, shared by both fork tools; `reportBatchMs` (default
-1500, 0 = off) delivers reports that arrive inside the window as one prompt. A
-reporting fork holds its slot until its report arrives.
 
 ## Lanes in different trees
 

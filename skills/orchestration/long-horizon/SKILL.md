@@ -70,7 +70,7 @@ Follow the *Rules* section below.
 
 ## Fleet children
 
-Forked children (see @workflows, `reference/parallel-lanes.md`) plug into the
+Workers (see @workflows, `reference/parallel-lanes.md`) plug into the
 heartbeat through `children.txt`, one session ID per line. Keep task/lane ID,
 attempt ID, agent, dispatch epoch, and state in the session ledger.
 @orchestrate owns attempt changes and session reuse.

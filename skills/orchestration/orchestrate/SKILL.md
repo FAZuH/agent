@@ -146,21 +146,17 @@ For a consequential, ambiguous choice, optionally request two independent
 analyses. Compare their assumptions and evidence, not votes or confidence
 scores. Ask the user only when a consequential choice remains unresolved.
 
-## Continuing a child's work (`sessionID`, forks)
+## Continuing a child's work (`sessionID`)
 
-Every task result returns the child's `sessionID`. Three moves, warmest first:
+Every task result returns the child's `sessionID`. Two moves:
 
 | Situation | Move |
 |---|---|
 | One session continues the unit | **Resume** it with its `sessionID`. The default. |
-| Two lanes need one finished session's warm context | **Fork** it with `branch_subagent`, once per lane. |
-| A lane needs this session's own history | **Fork** this session with `branch_ask`, primary sessions only. |
 | Unrelated work, a second role in parallel, or a dead id | **Spawn fresh**. |
 
-A fork copies the source's transcript, agent, and model into a new session, so
-it needs only the assignment contract and current delta. Neither fork replaces
-a cold role handoff. `implement`, `review`, and `document` work still starts as
-a subagent when no session owns the context.
+Neither move replaces a cold role handoff. `implement`, `review`, and
+`document` work still starts as a subagent when no session owns the context.
 
 ### Resume
 
@@ -213,29 +209,6 @@ Omit `sessionID` only when the task calls for it:
 Keep the same `agent`: the session carries it. Tell the child it is
 continuing, reference its last report, and ask for a delta, not a full
 re-report.
-
-### Fork
-
-- `branch_ask` forks this session for a lane that needs this session's history.
-  Primary sessions only: a subagent gets a refusal that points at
-  `branch_subagent`.
-- `branch_subagent` forks a finished subagent in this session's tree for a lane
-  that needs that subagent's role and context. The target is a descendant with
-  a `parentID` and an `outcome`; a running target or one outside the tree is
-  refused.
-- A fork keeps the source's agent unless `agent` switches it; the switch
-  rewrites the system prompt, so the shared prefix stops caching.
-- One ledger row per fork in the session record: fork ID, source, task/lane ID,
-  attempt ID, file scope, deadline, and status.
-- Width follows `/branch-settings maxForks`, shared by both tools. When it
-  refuses, wait for a report or raise the setting; never retry in a loop.
-- Keep working after dispatch. A `<branch sessionID=… parent=…>` prompt is that
-  lane's report. Match its fork, task/lane, and attempt before accepting it.
-  Append it to the ledger.
-- At a missed deadline, inspect session state once. Busy is not failure.
-  Diagnose a stall before recovery, and apply the attempt rules above.
-- Silent forks produce no report and hold no slot. Use them only when nothing
-  needs to come back.
 
 Persist live session ids in the active session doc (via @session): a
 `Subagent sessions` list keyed by **artifact and lane**, not by task title —

@@ -1,8 +1,0 @@
-{
-  "name": "fazuh-board-bridge",
-  "version": "1.0.0",
-  "type": "module",
-  "exports": {
-    ".": "./src/index.ts"
-  }
-}
