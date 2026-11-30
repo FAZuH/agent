@@ -189,8 +189,9 @@ instruction that session stored. The target is
 `${XDG_STATE_HOME:-~/.local/state}/opencode/desktop-ask/target.json`, one file
 that every plugin instance and the CLI read, so the last session to arm wins.
 
-Arming is explicit. `/desktop-ask <instruction>` or the `desktop_ask_arm` tool
-makes the current session the target; `/desktop-ask off` or
+Arming is explicit. `/desktop-ask [instruction]` or the `desktop_ask_arm` tool
+makes the current session the target. Bare `/desktop-ask` reuses the current
+instruction, or a default when nothing is armed. `/desktop-ask off` or
 `desktop_ask_disarm` clears it. `SUPER + SHIFT + V` runs
 `~/.local/bin/desktop-ask trigger`, which captures with `grim` and prompts the
 target with the image attached.
