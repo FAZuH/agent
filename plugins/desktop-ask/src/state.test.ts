@@ -3,7 +3,16 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { clearTarget, readLastCopy, readTarget, targetPath, writeLastCopy, writeTarget, type Target } from "./state.ts"
+import {
+  clearTarget,
+  readLastCopy,
+  readTarget,
+  targetPath,
+  writeLastCopy,
+  writeTarget,
+  writeTargetIfCurrent,
+  type Target,
+} from "./state.ts"
 
 const roots: string[] = []
 const makeRoot = () => {
@@ -49,6 +58,27 @@ describe("target state", () => {
     const read = readTarget(root)
     expect(read?.delivery).toBe("queue")
     expect(read?.triggers).toBe(0)
+  })
+
+  test("writes only while the file still holds the expected target", () => {
+    const root = makeRoot()
+    writeTarget(target, root)
+    expect(writeTargetIfCurrent({ ...target, triggers: 1 }, target, root)).toBe(true)
+    expect(readTarget(root)?.triggers).toBe(1)
+
+    const stale = { ...target, triggers: 0 }
+    writeTarget({ ...target, sessionID: "ses_two", triggers: 3 }, root)
+    expect(writeTargetIfCurrent({ ...stale, triggers: 4 }, stale, root)).toBe(false)
+    expect(readTarget(root)?.sessionID).toBe("ses_two")
+    expect(readTarget(root)?.triggers).toBe(3)
+  })
+
+  test("does not write when the target was cleared", () => {
+    const root = makeRoot()
+    writeTarget(target, root)
+    clearTarget(root)
+    expect(writeTargetIfCurrent({ ...target, triggers: 1 }, target, root)).toBe(false)
+    expect(readTarget(root)).toBeUndefined()
   })
 
   test("clears only when armed", () => {
