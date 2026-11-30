@@ -176,6 +176,37 @@ describe("trigger", () => {
     expect(result.type).toBe("no_session")
     expect(readTarget(root)).toBeUndefined()
   })
+
+  test("uses a session armed during the lookup instead of the stale one", async () => {
+    const { host, root, prompts, sessions } = makeHost()
+    const handlers = createHandlers(host)
+    await handlers.arm({ sessionID: "ses_target", instruction: "old" })
+    host.session = async (id) => {
+      if (id === "ses_target") await handlers.arm({ sessionID: "ses_other", instruction: "new" })
+      return sessions.get(id)
+    }
+    const result = await handlers.trigger({})
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.sessionID).toBe("ses_other")
+    expect(prompts[0].sessionID).toBe("ses_other")
+    expect(prompts[0].text).toContain("new")
+    expect(readTarget(root)?.sessionID).toBe("ses_other")
+  })
+
+  test("an arm during the prompt is not reverted by the trigger", async () => {
+    const { host, root, promptTime } = makeHost()
+    const handlers = createHandlers(host)
+    await handlers.arm({ sessionID: "ses_target", instruction: "old" })
+    host.prompt = async () => {
+      await handlers.arm({ sessionID: "ses_other", instruction: "new" })
+      return { id: "msg_arm_during_prompt", created: promptTime }
+    }
+    const result = await handlers.trigger({})
+    expect(result.ok).toBe(true)
+    expect(readTarget(root)?.sessionID).toBe("ses_other")
+    expect(readTarget(root)?.instruction).toBe("new")
+  })
 })
 
 describe("status and disarm", () => {
