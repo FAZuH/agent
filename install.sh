@@ -16,6 +16,8 @@ BONUS=0
 CHECK=0
 DIGEST_MAIL=0
 DIGEST_PHONE=0
+EXTRA_INSTRUCTIONS=0
+EXTRA_INSTRUCTIONS_FILE="$ROOT/configs/extra-instructions.conf"
 TMP_DIR=""
 
 # Pinned versions of everything this script fetches: the rea-agents npm
@@ -35,8 +37,10 @@ INSTRUCTIONS_HELPER="$ROOT/scripts/opencode-instructions.py"
 usage() {
   cat <<EOF
 Usage: ${0##*/} [-b] [-c] [--digest|--mail-digest|--phone-digest]
+                 [--extra-instructions [file]]
 
-Install the required OpenCode setup. Digest agents are opt-in.
+Install the required OpenCode setup. Digest agents and extra instructions are
+opt-in.
   -b             also install the bonus skills
   -c, --check    print every required command, optional package, and installed
                  artifact as [ok] or [missing], then exit. Installs nothing.
@@ -44,6 +48,10 @@ Install the required OpenCode setup. Digest agents are opt-in.
   --mail-digest  deploy the mail digest agent and its schedule
   --phone-digest deploy the phone digest agent and its schedule
   --digest       both digests (same as --mail-digest --phone-digest)
+  --extra-instructions [file]
+                 link the instruction paths in file (default:
+                 configs/extra-instructions.conf) into ~/.config/opencode/instructions
+                 and exit. A normal install never preloads them.
 EOF
 }
 
@@ -94,44 +102,55 @@ ensure_instructions_config() { # [check]
   info "$GLOBAL_CONFIG loads every file in $INSTRUCTIONS_GLOB"
 }
 
-# Preload terse and antislop-copywriting as instructions: a link in
-# instructions/ loads the skill body with the config, and it points at the
-# deployed skill, so a skill update lands with no second step.
-SKILL_INSTRUCTION_LINKS=(
-  "terse=$HOME/.config/opencode/skills/terse/SKILL.md"
-  "antislop-copywriting=$HOME/.config/opencode/skills/antislop-copywriting/SKILL.md"
-)
-ensure_skill_instructions() { # [check]
-  local pair name src dir tgt
+# Opt-in instructions: every file listed in the config is linked into
+# instructions/, so the global glob loads it in every session. A normal install
+# links nothing, so the session starts at its default token count. The list is
+# plain paths, one per line: ~ and absolute paths work, relative paths resolve
+# from this repo. A link is named after the source file's stem, or its parent
+# directory when the source is a SKILL.md.
+ensure_extra_instructions() { # [list-file]
+  local list="${1:-$EXTRA_INSTRUCTIONS_FILE}" line src base name tgt dir linked=0
+  [[ -f "$list" ]] || die "missing extra-instruction list $list"
   dir="$HOME/.config/opencode/instructions"
+  mkdir -p "$dir"
 
-  for pair in "${SKILL_INSTRUCTION_LINKS[@]}"; do
-    name="${pair%%=*}"
-    src="${pair#*=}"
-    tgt="$dir/$name.md"
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [[ -z "$line" || "$line" == \#* ]] && continue
+
+    src="$line"
+    case "$src" in
+    '~'*) src="$HOME${src#\~}" ;;
+    /*) ;;
+    *) src="$ROOT/$src" ;;
+    esac
 
     if [[ ! -f "$src" ]]; then
-      info "note: $name is not deployed, so no instruction link"
+      info "note: $src does not exist, so no instruction link"
       continue
     fi
 
-    if [[ "${1:-}" == check ]]; then
-      if [[ -L "$tgt" && "$(readlink -f "$tgt")" == "$(readlink -f "$src")" ]]; then
-        printf '  [ok]      %-36s %s\n' "instructions/$name.md" "$src"
-      else
-        printf '  [MISSING] %-36s %s\n' "instructions/$name.md" "link to $src"
-      fi
-      continue
+    base="${src##*/}"
+    if [[ "$base" == SKILL.md ]]; then
+      name="${src%/*}"
+      name="${name##*/}"
+    else
+      name="${base%.*}"
     fi
+    [[ -n "$name" ]] || continue
+    tgt="$dir/$name.md"
 
-    mkdir -p "$dir"
     if [[ -e "$tgt" && ! -L "$tgt" ]]; then
       info "note: $tgt is a real file, left alone"
       continue
     fi
     ln -sfn "$src" "$tgt"
     info "linked $tgt -> $src"
-  done
+    linked=$((linked + 1))
+  done < "$list"
+
+  info "$linked extra instruction link(s) from $list"
 }
 
 # mermaid-cli v12 dropped -w/--width for --size, and pdf-build passes --size,
@@ -172,9 +191,9 @@ ensure_agent_values() {
     info "using existing .agent-values"
     return
   fi
-  [[ -f "$ROOT/.agent-values.example" ]] || die "missing .agent-values.example"
+  [[ -f "$ROOT/configs/.agent-values.example" ]] || die "missing configs/.agent-values.example"
   {
-    sed '/^USER_HOME=/d' "$ROOT/.agent-values.example"
+    sed '/^USER_HOME=/d' "$ROOT/configs/.agent-values.example"
     printf 'USER_HOME=%s\n' "$HOME"
   } > "$values"
   info "created .agent-values"
@@ -346,7 +365,6 @@ checklist() {
 
   printf '\nHost configuration\n'
   ensure_instructions_config check
-  ensure_skill_instructions check
 
   printf '\nInstalled by this script\n'
   while IFS=: read -r name path; do
@@ -384,6 +402,13 @@ while (($#)); do
     --mail-digest) DIGEST_MAIL=1 ;;
     --phone-digest) DIGEST_PHONE=1 ;;
     --digest) DIGEST_MAIL=1; DIGEST_PHONE=1 ;;
+    --extra-instructions)
+      EXTRA_INSTRUCTIONS=1
+      if (($# > 1)) && [[ "$2" != -* ]]; then
+        EXTRA_INSTRUCTIONS_FILE="$2"
+        shift
+      fi
+      ;;
     -h|--help) usage; exit 0 ;;
     *)
       usage >&2
@@ -395,6 +420,12 @@ done
 
 if ((CHECK == 1)); then
   checklist
+  exit $?
+fi
+
+if ((EXTRA_INSTRUCTIONS == 1)); then
+  ensure_instructions_config
+  ensure_extra_instructions
   exit $?
 fi
 
@@ -446,7 +477,6 @@ else
   "$ROOT/sync.sh" deploy -x bonus
 fi
 ensure_instructions_config
-ensure_skill_instructions
 
 if ((BONUS == 1)); then
   step "Installing bonus skills"

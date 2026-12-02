@@ -2,7 +2,7 @@
 # agent — global symlink deploy. Repo items become symlinks into the XDG data
 # clone; real files in the config dir stay machine-private.
 set -euo pipefail
-shopt -s extglob   # tags.conf patterns may use @(), !(), etc.
+shopt -s extglob   # configs/tags.conf patterns may use @(), !(), etc.
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GLOBAL_CFG="$HOME/.config/opencode"
@@ -11,7 +11,7 @@ CLONE="$XDG_DATA/config"
 CLONE_POINTER="$XDG_DATA/.clone-path"
 DATA_BIN="$XDG_DATA/bin"
 BACKUP_BASE="$XDG_DATA/backups"
-TAGS_CONF="$REPO/tags.conf"
+TAGS_CONF="$REPO/configs/tags.conf"
 BIN_DIR="$(realpath -m "${AGENT_BIN_DIR:-$HOME/.local/bin}")"
 REPO_POINTER=".agent-repo"
 TOPS=(skills agents plugins commands instructions lib)
@@ -84,7 +84,7 @@ ${B}Options:${R}
 EOF
 }
 
-# ── tags (tags.conf) ─────────────────────────────────────────────────────────
+# ── tags (configs/tags.conf) ────────────────────────────────────────────────
 trim() { # <string> — strip leading/trailing whitespace
   local s="$1"
   s="${s#"${s%%[![:space:]]*}"}"
@@ -146,7 +146,7 @@ known_tags() {
   printf '%s' "${out:+$out, }"
 }
 
-validate_tags() { # <array-name> — every selected tag must exist in tags.conf
+validate_tags() { # <array-name> — every selected tag must exist in configs/tags.conf
   local -n sel="$1"
   local t i found
   for t in "${sel[@]}"; do

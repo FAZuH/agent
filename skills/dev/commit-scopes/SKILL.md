@@ -101,7 +101,7 @@ Format: `type(scope): summary` or `type: summary`.
 | `agent` | `agents/**` |
 | `skill` | `skills/**` |
 | `plugin` | `plugins/**` |
-| `script` | `sync.sh`, `tags.conf` |
+| `script` | `sync.sh`, `configs/` |
 
 No scope = repo-wide: README, `docs/`, `.github/`, `dev.sh`, and any change
 that genuinely spans several components.
