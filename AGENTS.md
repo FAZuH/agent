@@ -62,8 +62,6 @@ each item into `~/.config/opencode/`; script executables are linked from
   `~/.local/bin/`.
 - `docs/skills.md` and `docs/agents.md` are hand-maintained indexes: update
   them when adding, renaming, or removing a skill or agent.
-- `.agent-values` (gitignored, from `configs/.agent-values.example`) is kept for
-  machine-local values; `sync.sh` no longer substitutes placeholders.
 
 ## Conventions
 

@@ -110,11 +110,6 @@ Use existing checks before starting an agent. `--dirty-only` wraps an
 `--agent` task with `git status --porcelain`. A clean tree exits successfully
 without starting the agent. It requires a Git workdir.
 
-For mail, schedule `mail-digest check --trigger` as the cheap check. It detects
-new or pending mail and applies backoff before triggering the digest agent.
-Inspect the JSON `errors` field even when `wake` is false. Preflight and trigger
-failures return errors.
-
 A no-work wrapper exits successfully. Keep check errors distinct from no work.
 The current dirty-only shell wrapper tests stdout, not Git's exit status.
 Inspect Git errors rather than treating every skipped run as proof of a clean tree.

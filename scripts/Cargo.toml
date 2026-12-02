@@ -3,7 +3,7 @@ name = "agent"
 # Version will be updated by CI in `release` branch.
 version = "0.16.5"
 edition = "2024"
-description = "FAZuH agent workspace: octask CLI plus the phone/mail digest binaries"
+description = "FAZuH agent workspace: the octask CLI"
 
 [workspace]
 resolver = "3"
@@ -12,9 +12,6 @@ members = ["crates/*"]
 # Members opt in with `dep = { workspace = true }`.
 [workspace.dependencies]
 octask = { path = "crates/octask" }
-phone-digest = { path = "crates/phone-digest" }
-mail-digest = { path = "crates/mail-digest" }
-digest-post = { path = "crates/digest-post" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 serde_json = "1"
@@ -29,8 +26,6 @@ new_without_default = "allow"
 
 [dependencies]
 octask = { workspace = true }
-phone-digest = { workspace = true }
-mail-digest = { workspace = true }
 clap = { workspace = true }
 
 [lints]
