@@ -27,7 +27,7 @@ each item into `~/.config/opencode/`; script executables are linked from
   `${XDG_DATA_HOME:-$HOME/.local/share}/fazuh-agent/config`. It links each
   skill, agent, plugin, command, and instruction into `~/.config/opencode/`
   and links script executables into `~/.local/bin/`. Add `-n` for a dry run,
-  `-f` to adopt colliding real entries, `-t` to filter by `tags.conf`.
+  `-f` to adopt colliding real entries, `-t` to filter by `configs/tags.conf`.
 - `./sync.sh list` shows managed links beside private entries; `./sync.sh diff [ref]`
   compares the clone with the promoted ref; `./sync.sh remove` unlinks managed
   items only.
@@ -50,8 +50,9 @@ each item into `~/.config/opencode/`; script executables are linked from
   category directory never reaches the skill ID.
 - `agents/<role>/<name>.md` installs flat as `agents/<name>.md`.
 - `instructions/*.md` loads in every session through the `instructions` glob in
-  `~/.config/opencode/opencode.json`. `install.sh` symlinks `terse` and
-  `antislop-copywriting` into that directory so their bodies are preloaded.
+  `~/.config/opencode/opencode.json`. A normal install preloads nothing else.
+  `./install.sh --extra-instructions` links the paths in
+  `configs/extra-instructions.conf` into that directory on request.
 - `plugins/<name>/` are OpenCode v2 plugins sharing `plugins/package.json`.
   `node_modules/` is gitignored, so run `bun install --frozen-lockfile` in
   `plugins/` after a fresh clone.
@@ -61,7 +62,7 @@ each item into `~/.config/opencode/`; script executables are linked from
   `~/.local/bin/`.
 - `docs/skills.md` and `docs/agents.md` are hand-maintained indexes: update
   them when adding, renaming, or removing a skill or agent.
-- `.agent-values` (gitignored, from `.agent-values.example`) is kept for
+- `.agent-values` (gitignored, from `configs/.agent-values.example`) is kept for
   machine-local values; `sync.sh` no longer substitutes placeholders.
 
 ## Conventions

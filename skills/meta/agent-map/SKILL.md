@@ -11,7 +11,7 @@ description: >-
 
 Routing only. What is installed, what it is for, and how to search when the
 answer is "none of it". The roster below assumes a full install: `install.sh -b
---digest` plus every `tags.conf` tag.
+--digest` plus every `configs/tags.conf` tag.
 
 ## Pick for the task
 
