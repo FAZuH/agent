@@ -17,7 +17,7 @@
 ### Requirements
 
 - OpenCode v2 on your `PATH`.
-- `git`, `cargo`, `npx`, `rsync`, `python3`, `jq`, and `gh`. The `jq` scripts
+- `git`, `cargo`, `npx`, `python3`, `jq`, and `gh`. The `jq` scripts
   back the OpenCode v2 skills; `gh` backs every PR, issue, and release skill.
 - `ffmpeg` only for the bonus install.
 
@@ -58,9 +58,7 @@ From this repository, with no upstream:
 - Every executable file in `scripts/` into
   `${XDG_DATA_HOME:-$HOME/.local/share}/fazuh-agent/bin/`, then symlinked into
   `~/.local/bin/`.
-- The Rust package `agent`, giving you `octask`, `phone-digest`, and
-  `mail-digest`.
-- `.agent-values`, created from `configs/.agent-values.example` on the first run.
+- The Rust package `agent`, giving you `octask`.
 
 In these managed directories a symlink belongs to the repository and a real file
 or directory belongs to this machine. Never hand-edit a deployed copy in the

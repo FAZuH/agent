@@ -10,8 +10,8 @@ description: >-
 # Agent Map
 
 Routing only. What is installed, what it is for, and how to search when the
-answer is "none of it". The roster below assumes a full install: `install.sh -b
---digest` plus every `configs/tags.conf` tag.
+answer is "none of it". The roster below assumes a full install: `install.sh -b`
+plus every `configs/tags.conf` tag.
 
 ## Pick for the task
 
@@ -128,8 +128,7 @@ agent tools and are not listed here.
 
 `bgrun` (background jobs), `octask` (schedules),
 `opencode2` (v2 HTTP API), `npx skills` (vendored skill refresh),
-`pdf-build`, `skill-graph`, `mail-digest`/`phone-digest` (opt-in digests),
-`zele` (mail/calendar CLI).
+`pdf-build`, `skill-graph`, `zele` (mail/calendar CLI).
 
 Optional tools each degrade one skill, never the install: `ffmpeg`
 (ffmpeg-skill), `mmdc` (pdf-write), `pandoc`/`pdflatex`/

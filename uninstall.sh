@@ -77,21 +77,6 @@ remove_sync_files() {
   fi
 }
 
-# Digest agent defs are deployed by install.sh, not sync.sh, so they need
-# their own removal. Only digest/ goes; notes, secrets, and data stay.
-remove_digest() {
-  local dir="$HOME/.config/fazuh-agent/digest"
-  if [[ ! -e "$dir" ]]; then
-    return 0
-  fi
-  if ((DRY_RUN)); then
-    info "would remove $dir"
-  else
-    rm -rf "$dir"
-    info "removed $dir"
-  fi
-}
-
 # The global OpenCode config loads instructions/ through this glob. install.sh
 # is not sourceable (it installs as it reads), so the glob is repeated here;
 # keep the two in step.
@@ -125,7 +110,7 @@ remove_agent_package() {
     return
   fi
   if ((DRY_RUN)); then
-    info 'would uninstall local Cargo package agent (octask, phone-digest, mail-digest)'
+    info 'would uninstall local Cargo package agent (octask)'
   else
     cargo uninstall agent
   fi
@@ -209,7 +194,6 @@ else
 fi
 
 remove_sync_files
-remove_digest
 if ((REMOVE_INSTRUCTIONS)); then
   remove_instructions_config
 else

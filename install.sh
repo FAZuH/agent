@@ -14,8 +14,6 @@ fi
 
 BONUS=0
 CHECK=0
-DIGEST_MAIL=0
-DIGEST_PHONE=0
 EXTRA_INSTRUCTIONS=0
 EXTRA_INSTRUCTIONS_FILE="$ROOT/configs/extra-instructions.conf"
 TMP_DIR=""
@@ -36,18 +34,13 @@ INSTRUCTIONS_HELPER="$ROOT/scripts/opencode-instructions.py"
 
 usage() {
   cat <<EOF
-Usage: ${0##*/} [-b] [-c] [--digest|--mail-digest|--phone-digest]
-                 [--extra-instructions [file]]
+Usage: ${0##*/} [-b] [-c] [--extra-instructions [file]]
 
-Install the required OpenCode setup. Digest agents and extra instructions are
-opt-in.
+Install the required OpenCode setup. Extra instructions are opt-in.
   -b             also install the bonus skills
   -c, --check    print every required command, optional package, and installed
                  artifact as [ok] or [missing], then exit. Installs nothing.
                  Exits 1 if a required item is missing.
-  --mail-digest  deploy the mail digest agent and its schedule
-  --phone-digest deploy the phone digest agent and its schedule
-  --digest       both digests (same as --mail-digest --phone-digest)
   --extra-instructions [file]
                  link the instruction paths in file (default:
                  configs/extra-instructions.conf) into ~/.config/opencode/instructions
@@ -182,48 +175,6 @@ clone_pinned() { # <url> <rev> <dir>
   git -C "$3" checkout -q --detach FETCH_HEAD
 }
 
-ensure_agent_values() {
-  local values="$ROOT/.agent-values"
-  if [[ -e "$values" && ! -f "$values" ]]; then
-    die "$values exists but is not a regular file"
-  fi
-  if [[ -f "$values" ]]; then
-    info "using existing .agent-values"
-    return
-  fi
-  [[ -f "$ROOT/configs/.agent-values.example" ]] || die "missing configs/.agent-values.example"
-  {
-    sed '/^USER_HOME=/d' "$ROOT/configs/.agent-values.example"
-    printf 'USER_HOME=%s\n' "$HOME"
-  } > "$values"
-  info "created .agent-values"
-}
-
-# digest/<name>/... mirrors to ~/.config/fazuh-agent/digest/<name>/... with
-# {{USER_HOME}} substituted. Only the named digests are deployed; dest dirs
-# with no repo source are removed.
-deploy_digest() { # <digest-name>...
-  local src="$ROOT/digest" dest="$HOME/.config/fazuh-agent/digest" name target f
-  (($#)) || return 0
-  [[ -d "$src" ]] || return 0
-  mkdir -p "$dest"
-  for name in "$@"; do
-    [[ -d "$src/$name" ]] || continue
-    target="$dest/$name"
-    mkdir -p "$target"
-    rsync -a --delete "$src/$name/" "$target/"
-    while IFS= read -r -d '' f; do
-      grep -q '{{USER_HOME}}' "$f" 2>/dev/null || continue
-      sed -i "s|{{USER_HOME}}|$HOME|g" "$f"
-    done < <(find "$target" -type f -print0)
-  done
-  for target in "$dest"/*/; do
-    [[ -d "$target" ]] || continue
-    [[ -d "$src/$(basename "$target")" ]] || rm -rf "$target"
-  done
-  info "deployed digest agents ($*) to $dest"
-}
-
 install_ffmpeg_skill() {
   local source target path
   TMP_DIR="$(mktemp -d)"
@@ -263,7 +214,6 @@ opencode::the harness every skill runs in
 git::the install itself
 cargo::bgrun, octask
 npx::rea-agents and scripts/update-external-skills
-rsync::install.sh digest deploy
 python3::install.sh, skill-doctor
 zele:npm i -g zele:the fazuh-email skill and mail search
 jq:pacman -S jq:the ocv2 scripts
@@ -319,9 +269,6 @@ agents:$HOME/.config/opencode/agents
 plugins:$HOME/.config/opencode/plugins
 commands:$HOME/.config/opencode/commands
 instructions:$HOME/.config/opencode/instructions
-digest-mail:$HOME/.config/fazuh-agent/digest/mail-digest/.opencode/agents/mail-digest.md
-digest-phone:$HOME/.config/fazuh-agent/digest/phone-digest/.opencode/agents/phone-digest.md
-values:$ROOT/.agent-values
 rea:$HOME/.agents/skills/reverse-engineer-anything
 ITEMS
 }
@@ -372,9 +319,6 @@ checklist() {
     if [[ "$path" == /* ]]; then
       if deployed_present "$path"; then
         printf '  [ok]      %-16s %s\n' "$name" "$path"
-      elif [[ "$name" == digest-* ]]; then
-        printf '  [off]     %-16s %s — enable with --%s-digest\n' \
-          "$name" "$path" "${name#digest-}"
       else
         printf '  [MISSING] %-16s %s\n' "$name" "$path"
         missing=1
@@ -399,9 +343,6 @@ while (($#)); do
   case "$1" in
     -b) BONUS=1 ;;
     -c|--check) CHECK=1 ;;
-    --mail-digest) DIGEST_MAIL=1 ;;
-    --phone-digest) DIGEST_PHONE=1 ;;
-    --digest) DIGEST_MAIL=1; DIGEST_PHONE=1 ;;
     --extra-instructions)
       EXTRA_INSTRUCTIONS=1
       if (($# > 1)) && [[ "$2" != -* ]]; then
@@ -447,28 +388,8 @@ step "Installing required tools"
 cargo install --git https://github.com/FAZuH/bgrun --rev "$BGRUN_REV"
 
 step "Installing repository packages"
-ensure_agent_values
 git -C "$ROOT" submodule update --init
 cargo install --path "$ROOT/scripts"
-
-# Digests are opt-in: --mail-digest, --phone-digest, or --digest for both.
-if ((DIGEST_MAIL || DIGEST_PHONE)); then
-  step "Deploying digest agents and schedules"
-  DIGESTS=()
-  if ((DIGEST_MAIL)); then DIGESTS+=("mail-digest"); fi
-  if ((DIGEST_PHONE)); then DIGESTS+=("phone-digest"); fi
-  deploy_digest "${DIGESTS[@]}"
-  # Override the unattended model with DIGEST_MODEL=... ./install.sh
-  DIGEST_MODEL="${DIGEST_MODEL:-commandcode/deepseek/deepseek-v4.1-flash}"
-  if ((DIGEST_MAIL)); then
-    "$HOME/.cargo/bin/mail-digest" setup --model "$DIGEST_MODEL" \
-      --workdir "$HOME/.config/fazuh-agent/digest/mail-digest"
-  fi
-  if ((DIGEST_PHONE)); then
-    "$HOME/.cargo/bin/phone-digest" setup --model "$DIGEST_MODEL" \
-      --workdir "$HOME/.config/fazuh-agent/digest/phone-digest"
-  fi
-fi
 
 step "Deploying OpenCode configuration"
 if ((BONUS == 1)); then
