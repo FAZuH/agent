@@ -137,7 +137,7 @@ stricter task limit. A scheduled backoff is not a failed start.
 
 ## Coordination
 
-Use @board to coordinate across sessions and machines: handoffs, wakes,
+Use the board tools to coordinate across sessions and machines: handoffs, wakes,
 and receipts, one thread per handoff. Keep ownership and dependencies in the
 assignment contract and the issue tracker. What a board message can and cannot
 authorize is stated there.

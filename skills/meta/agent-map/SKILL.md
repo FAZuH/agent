@@ -18,18 +18,13 @@ plus every `configs/tags.conf` tag.
 1. **Read the skill list.** Every installed skill's name and description is in
    your loaded skill catalog. The narrowest matching skill wins; load it with
    the `skill` tool.
-2. **The jev hook advises on every prompt.** When the `hook_skill_pick` feature is
-   on, the fazuh.jev-skillpick plugin asks Jev which skill fits and injects one advisory
-   system line (`Jev routing: consider loading skill @…`). Weigh it, load the
-   skill if it fits, ignore it when your own reading disagrees.
-3. **Check agent plugins first** — they need no skill load:
-   - Jev: the `hook_skill_pick` picker hook (advises a skill per prompt) and the
-     `hook_risk` gate on bash/edit/write. No jev tools exist.
+2. **Check agent plugins first** — they need no skill load:
    - `prompt_user` records a prompt in the Prompts view.
-4. **Delegation is its own decision.** `@orchestrate` and `@workflows` own
+   - `desktop_ask_arm` / `desktop_ask_disarm` pick the screenshot target.
+3. **Delegation is its own decision.** `@orchestrate` and `@workflows` own
    subagent routing and workflow selection; load them when the task is control,
    tracking, or multi-agent work rather than doing.
-5. **Nothing fits?** Go to [Search outward](#search-outward).
+4. **Nothing fits?** Go to [Search outward](#search-outward).
 
 ## Installed inventory
 
@@ -58,10 +53,12 @@ plus every `configs/tags.conf` tag.
 `scheduled-task` (octask/systemd timers), `scheduled-agent` (unattended runs),
 `omarchy-plugin-install`.
 
+Personal-private skills (`fazuh-*`, including `fazuh-workspace-maintenance`) are tracked in @fazuh-agent, not listed here.
+
 **Meta** — the agent system itself:
 `agent-map` (this skill), `update-fazuh-agent` (pull, deploy, verify),
 `external-skills` (manage upstream skills), `skill-doctor` (skill-graph
-drift), `review-agent` (three-axis review).
+drift).
 
 **Shared** — loaded only when referenced: `report-hygiene`,
 `prompt-user`, `following-procedures`, `gate`, `scratch`.
@@ -89,7 +86,7 @@ under `~/.config/opencode/skills`. `install.sh` fetches nothing at install time.
 - **Default, anti-slop (4)**: `antislop`, `antislop-code`,
   `antislop-copywriting`, `antislop-layoutmobile`.
 - **Default, other**: `simple-english`, `bgrun` (background systemd jobs),
-  `board` (channels, tasks, waits), `hindsight-docs` (memory-bank docs).
+  `hindsight-docs` (memory-bank docs).
 - **Bonus (`install.sh -b`)**: `security-audit` (vendored under `skills/bonus/`).
 - **Bonus, not vendored**: `ffmpeg-skill` (edit video/audio, pinned manual clone
   with a doctor gate), `reverse-engineer-anything` (REA, binaries, managed code,
@@ -116,9 +113,6 @@ instead of silently changing scope.
 Agent-facing plugins only. User-only plugins and user-invoked commands are not
 agent tools and are not listed here.
 
-- **jev**: automatic Jev decisions — skill-picker hook (advises a skill per
-  prompt) and risk hook (gates bash/edit/write, the only blocking path);
-  settings in `jev-state.json`, logs in `jev-calls.jsonl`.
 - **prompt**: the `prompt_user` tool; a prompt renders in the TUI sidebar and
   the Desktop Prompts panel, not in the reply.
 - **desktop-ask**: `desktop_ask_arm` and `desktop_ask_disarm` pick the session
@@ -133,9 +127,8 @@ agent tools and are not listed here.
 Optional tools each degrade one skill, never the install: `ffmpeg`
 (ffmpeg-skill), `mmdc` (pdf-write), `pandoc`/`pdflatex`/
 `xelatex` (pdf-write), `pdftotext`/`pdftoppm`/`pdfinfo` (pdf-read/write),
-`rga` (pdf-read), `uv` (pdf-read), `clamscan` (malware-check), `bun` (jev,
-pluginhealth), `jegrep` (jev semantic grep, not installed by default),
-`gh` (every PR/issue skill), `jq` (ocv2).
+`rga` (pdf-read), `uv` (pdf-read), `clamscan` (malware-check), `bun`
+(pluginhealth), `gh` (every PR/issue skill), `jq` (ocv2).
 
 ## Search outward
 
