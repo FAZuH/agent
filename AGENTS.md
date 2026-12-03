@@ -31,6 +31,10 @@ each item into `~/.config/opencode/`; script executables are linked from
 - `./sync.sh list` shows managed links beside private entries; `./sync.sh diff [ref]`
   compares the clone with the promoted ref; `./sync.sh remove` unlinks managed
   items only.
+- Rune Luau plugins live in `plugins-rune/<name>/` and are part of the normal
+  `./sync.sh` deploy: `deploy` links them into Rune's data dir, `list` shows
+  them, `remove` unlinks them. On Linux Rune reads
+  `~/.local/share/rune-opencode/plugins`, not `opencode-rune`.
 - A symlink in a managed config dir is repo-managed; a real file is
   machine-private. Never hand-edit repo-managed items or their links under
   `~/.config/opencode/` and `~/.local/bin/`: fix the repo, then deploy. There
