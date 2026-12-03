@@ -1,3 +1,18 @@
+## [0.16.6](https://github.com/FAZuH/agent/compare/v0.16.5...v0.16.6) (2026-12-03)
+
+
+### Features
+
+* add Rune Luau panels for Prompts, Jev, and Watchdog ([ea7fcb8](https://github.com/FAZuH/agent/commit/ea7fcb8b466fe156881cda8342f586ca6837d813))
+* group configs and make extra instructions opt-in ([7fbb64e](https://github.com/FAZuH/agent/commit/7fbb64e5933b33ff66d792a14a1a50810fb0a1c3))
+* **script:** deploy Rune plugins with the normal sync.sh flow ([835011f](https://github.com/FAZuH/agent/commit/835011f6b95948c52ce706ffa89223ee7e9fda7d))
+
+
+### Bug Fixes
+
+* **plugin:** arm from bare /desktop-ask and show confirmation ([8e479cf](https://github.com/FAZuH/agent/commit/8e479cf2fec6af0b509abc5a6cde4dd613ae16a1))
+* **plugin:** keep a late trigger from restoring an old desktop-ask target ([042aa4c](https://github.com/FAZuH/agent/commit/042aa4cc2db2a472ef7ce723d417c08e09918027))
+
 ## [0.16.5](https://github.com/FAZuH/agent/compare/v0.16.4...v0.16.5) (2026-11-29)
 
 
@@ -49,34 +64,4 @@
 * Jev rejection logs carry ids and reason codes only ([483949c](https://github.com/FAZuH/agent/commit/483949c009289ea62657f94eab2b65f31655715f))
 * **skill:** heartbeat watches revived children instead of re-firing settled reports ([843bc39](https://github.com/FAZuH/agent/commit/843bc39b9dac5b3a1f01b98b38a681f55a159ac7))
 * **skill:** review handoff names the branch_report misdelivery fallback ([067e1bf](https://github.com/FAZuH/agent/commit/067e1bf9410648df6cf675f6dd76b4198c08b3de))
-
-## [0.16.1](https://github.com/FAZuH/agent/compare/v0.16.0...v0.16.1) (2026-11-20)
-
-
-### Features
-
-* **agent:** add advisor and critique review agents ([d773786](https://github.com/FAZuH/agent/commit/d773786b133cffe31793867cf54f0423bda58bc8))
-* **ocv2:** add opencode-plugin-gui skill ([1cc26f1](https://github.com/FAZuH/agent/commit/1cc26f17adfd87694f2c162d5d4f1c3dfa637306))
-* **ocv2:** add plugin GUI verification skill ([de882fb](https://github.com/FAZuH/agent/commit/de882fb73144b1a66939436b2149599202ad793d))
-* **plugin:** add announce plugin for session broadcasts ([6ec0c01](https://github.com/FAZuH/agent/commit/6ec0c01584d45b18224e3ef666fef686bda05a2a))
-* **plugin:** add board bridge for session wakes ([f8081c8](https://github.com/FAZuH/agent/commit/f8081c8ca37028c7d135839ba4acc67fd915061c))
-* **plugin:** add OpenCode-style Settings tab to Prompt panel ([dd03533](https://github.com/FAZuH/agent/commit/dd03533b9f8622da352778892b2dec19773e93de))
-* **plugin:** add session bans, tool bans, and batch supervisor ([f3156cf](https://github.com/FAZuH/agent/commit/f3156cf6ee28f428720b098a252e53d0769b76c2))
-* **plugin:** dismiss prompts from cards and default calls to non-blocking ([88101bb](https://github.com/FAZuH/agent/commit/88101bbd0c8ff89bf704bed4d2f82b630675bc0c))
-* **plugin:** expose octask scheduling as agent tools ([928a707](https://github.com/FAZuH/agent/commit/928a707fbdbfc0943b37c27ae069c354d0b355d9))
-* **plugin:** persist board cursor across restarts ([972ee03](https://github.com/FAZuH/agent/commit/972ee031700fd7dd1d43a9d8f62942b7c800e84e))
-* **plugin:** revamp Jev Desktop panel with tabs and bulk actions ([e553eae](https://github.com/FAZuH/agent/commit/e553eae192f6af2d98a9a81198285f9d58b14815))
-* **plugin:** revamp Prompts panel with tabs and full-prompt view ([99d7018](https://github.com/FAZuH/agent/commit/99d7018d3fea69e98e4f06fdf87d2bdf0ea46983))
-* **script:** add octask TUI, bulk toggles and JSON output ([3d28513](https://github.com/FAZuH/agent/commit/3d28513bd037837d7f603ee295108b5f792c9275))
-* **script:** install board skill with external skills ([4a68405](https://github.com/FAZuH/agent/commit/4a684051bce26961c8a93ad6ebce1ea387a98dd6))
-* **skill:** publish plan and progress as a state diagram ([1f5f7b9](https://github.com/FAZuH/agent/commit/1f5f7b9b69f97a72318a5b9af1baddfaeea5c2f0))
-* **skill:** render plan diagrams top down ([270e03a](https://github.com/FAZuH/agent/commit/270e03a00ab930592d16551bc7d5d030c09b735f))
-* **skill:** wire issue closeout into the merge flow ([cd53ac5](https://github.com/FAZuH/agent/commit/cd53ac58fdf1d27f0fa6426e9660af24de99c945))
-* stage new mail for the digest gate and post idempotently ([614184c](https://github.com/FAZuH/agent/commit/614184c4fe40e28c886c17075e94ab0fd544f070))
-
-
-### Bug Fixes
-
-* **plugin:** show "Not answered" instead of taking the recommendation ([2f620cb](https://github.com/FAZuH/agent/commit/2f620cb024014b5fb7847817eb508ad6c8384fba))
-* **plugin:** show the question title on the native question card ([5776133](https://github.com/FAZuH/agent/commit/577613349407bd3210ecfde424145ca5289485c4))
 
