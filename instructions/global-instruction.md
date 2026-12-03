@@ -9,7 +9,7 @@ These are items you must do in specific situations.
 - Check the current working directory first.
 - Todo checklist: a multi-step task or several asks in one prompt becomes a `todowrite` checklist up front, each item `completed` as it lands. Single trivial task: no checklist.
 - @agent-map: Skill routing. Load it when the skill catalog does not disambiguate.
-- @board: Cross-session and cross-machine coordination on the self-hosted board (handoffs, wakes, receipts). Load it before posting to or waking from the board. `vb` may be absent from `PATH`; use the HTTP API then, and never guess the host. The loopback board is `BOARD_URL=http://127.0.0.1:4100/api/board`.
+- Board coordination: cross-session and cross-machine coordination on the self-hosted board (handoffs, wakes, receipts). Use the board tools or HTTP API; `vb` may be absent from `PATH`. Never guess the host. The loopback board is `BOARD_URL=http://127.0.0.1:4100/api/board`.
 - @prompt-user : Asking follow-up questions or telling the user to do something. Prefer `prompt_user` tool over `question`; the Prompts view renders it. Never paste the prompts into the reply. Fall back to the printed block only when the tool is absent.
 - Publishing: any artifact that leaves the machine (commit, PR, issue, doc, comment, report, screenshot, log) loads @report-hygiene and runs its gate before it goes out.
 - Hindsight memory is the default memory, not an occasional extra. Docs: @hindsight-docs.

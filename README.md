@@ -96,8 +96,6 @@ vendored. Never hand-edit a vendored copy.
   `simple-english`.
 - [FAZuH/bgrun](https://github.com/FAZuH/bgrun): the `bgrun` skill and the
   `bgrun` CLI, which runs a command as a systemd user unit.
-- [vercel/board](https://github.com/vercel/board): the `board` skill for
-  channels, threads, tasks, and waits. Loaded on demand, not in every session.
 - [miqdadbadjuber/anti-slop](https://github.com/miqdadbadjuber/anti-slop): 4
   skills: `antislop`, `antislop-code`, `antislop-copywriting`,
   `antislop-layoutmobile`.
