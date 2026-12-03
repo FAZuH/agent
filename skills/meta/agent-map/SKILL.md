@@ -61,7 +61,7 @@ plus every `configs/tags.conf` tag.
 **Meta** — the agent system itself:
 `agent-map` (this skill), `update-fazuh-agent` (pull, deploy, verify),
 `external-skills` (manage upstream skills), `skill-doctor` (skill-graph
-drift), `review-agent` (three-axis review).
+drift).
 
 **Shared** — loaded only when referenced: `report-hygiene`,
 `prompt-user`, `following-procedures`, `gate`, `scratch`.
@@ -89,7 +89,7 @@ under `~/.config/opencode/skills`. `install.sh` fetches nothing at install time.
 - **Default, anti-slop (4)**: `antislop`, `antislop-code`,
   `antislop-copywriting`, `antislop-layoutmobile`.
 - **Default, other**: `simple-english`, `bgrun` (background systemd jobs),
-  `board` (channels, tasks, waits), `hindsight-docs` (memory-bank docs).
+  `hindsight-docs` (memory-bank docs).
 - **Bonus (`install.sh -b`)**: `security-audit` (vendored under `skills/bonus/`).
 - **Bonus, not vendored**: `ffmpeg-skill` (edit video/audio, pinned manual clone
   with a doctor gate), `reverse-engineer-anything` (REA, binaries, managed code,
