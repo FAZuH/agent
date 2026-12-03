@@ -178,13 +178,13 @@ export default {
       draft.add({
         name: "desktop-ask",
         description:
-          "Arm this session for the screenshot keybind, or control the target. Usage: /desktop-ask <instruction> | status | off",
+          "Arm this session for the screenshot keybind, or control the target. Usage: /desktop-ask [instruction] | status | off. With no instruction, the current one is reused.",
         execute: async (input: any) => {
           const sessionID: string | undefined = input?.sessionID
           const line = String(input?.prompt?.text ?? "").trim()
           const word = line.split(/\s+/)[0]?.toLowerCase() ?? ""
 
-          if (!line || word === "status") {
+          if (word === "status") {
             const result = handlers.status()
             if (!result.ok) return { content: `desktop-ask failed: ${result.message}` }
             return { content: result.value.text }
@@ -197,8 +197,23 @@ export default {
           }
 
           if (!sessionID) throw new Error("desktop-ask failed: no session.")
-          const result = await handlers.arm({ sessionID, instruction: line })
+          const status = handlers.status()
+          const instruction =
+            line ||
+            (status.ok ? status.value.target?.instruction : undefined) ||
+            "Answer the question in the screenshot."
+          const result = await handlers.arm({ sessionID, instruction })
           if (!result.ok) throw new Error(`desktop-ask failed: ${result.message}`)
+          // Command return text does not reach the transcript. Post the
+          // confirmation so arming has visible feedback.
+          try {
+            await ctx.session.synthetic({
+              sessionID,
+              text: result.value.text,
+              description: "desktop-ask armed",
+              resume: false,
+            })
+          } catch {}
           return { content: result.value.text }
         },
       })

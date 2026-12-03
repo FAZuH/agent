@@ -1,6 +1,6 @@
 # Himalaya to zele migration
 
-Status: reading path executed 2026-11-11. Digest migration deferred.
+Status: reading path executed 2026-11-11.
 Scope: repo mail tooling only. OmaMail, the mail servers, and the IMAP data are unchanged.
 
 ## Done
@@ -20,21 +20,6 @@ Scope: repo mail tooling only. OmaMail, the mail servers, and the IMAP data are 
 - `fazuh-email` documents zele first and the five accounts; `agent-map` lists
   `zele` and no longer lists the retired generator.
 
-## Deferred: digest
-
-Phases 2, 6, and 7 are paused. The current 24h inbox digest duplicates other
-notification channels and is not worth porting as-is. Decide its purpose or
-replace it before choosing a client. Himalaya stays installed and configured
-for it in the meantime.
-
-When the digest is reworked:
-
-1. Rewrite `digest/mail-digest/.opencode/agents/mail-digest.md` for the chosen
-   client. If zele: allow `zele whoami*`, `zele * mail list *`,
-   `zele * mail read *`; deny send and flag commands.
-2. Deploy one manual run and compare its content against the current digest.
-3. Retire Himalaya after the replacement is stable.
-
 ## Command mapping
 
 | Himalaya | zele |
@@ -50,25 +35,17 @@ When the digest is reworked:
 - Credential isolation. zele cannot read `$CREDENTIALS_DIRECTORY`; it needs
   `~/.zele/sqlite.db`, which holds credentials and cached bodies. Accept the
   0600 DB, or add a wrapper that logs in from `$CREDENTIALS_DIRECTORY/mail`.
-- YAML parsing. `yq` is not installed. The digest agent can read the fields it
-  needs from the YAML text; install `go-yq` only if a script needs structured
-  parsing.
 - Version pin. zele is 0.x with one maintainer. Pin `0.11.0` and re-test after
   upgrades; output and flags can change.
-- Digest purpose. Resolve this before porting anything.
 
 ## Rollback
 
 The reading path can fall back to Himalaya without data changes: restore
 `scripts/himalaya-gen-config` from git history, regenerate
 `~/.config/himalaya/config.toml`, and re-enable the alias env file if needed.
-The digest was never changed.
 
 ## Verification
 
 - `zele whoami` lists five non-test accounts, all Authenticated.
-- `rg -n himalaya` in the repo returns the digest agent, this plan, and
-  `CHANGELOG.md`. No repo script invokes it. The `fazuh-email` skill documents
-  Himalaya only as the digest fallback.
 - `cargo test -p octask` passes with the new credential path.
 - `zele mail list` and `zele mail read` leave the Seen flag unchanged.

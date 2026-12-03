@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url"
 import { answerFrom } from "./answer.ts"
 import { armText, statusText, triggerText } from "./frame.ts"
 import type { CaptureResult } from "./shot.ts"
-import { clearTarget, readTarget, writeTarget, type Delivery, type Target } from "./state.ts"
+import { clearTarget, readTarget, writeTarget, writeTargetIfCurrent, type Delivery, type Target } from "./state.ts"
 
 export interface PromptReceipt {
   id?: string
@@ -172,12 +172,22 @@ export function createHandlers(host: Host) {
       })
       if (!captured.ok) return fail("capture_failed", captured.error)
 
-      const delivery = deliveryOf(input.delivery, target.delivery)
-      const n = (target.triggers ?? 0) + 1
-      const instruction = text(input.ask) || target.instruction
+      // The session lookup is async. An arm may have landed while it ran, so
+      // send to the target on disk now, not the one read before the lookup.
+      const current = readTarget(host.root)
+      if (!current) return fail("not_armed", "target was disarmed while capturing")
+      const currentSession = current.sessionID === target.sessionID ? session : await host.session(current.sessionID)
+      if (!currentSession) {
+        clearTarget(host.root)
+        return fail("no_session", `target session ${current.sessionID} is gone; arm again`)
+      }
+
+      const delivery = deliveryOf(input.delivery, current.delivery)
+      const n = (current.triggers ?? 0) + 1
+      const instruction = text(input.ask) || current.instruction
       const body = triggerText({
         n,
-        sessionID: target.sessionID,
+        sessionID: current.sessionID,
         instruction,
         path: captured.path,
         source: text(input.source) || "keybind",
@@ -188,7 +198,7 @@ export function createHandlers(host: Host) {
       let sent: PromptReceipt | void
       try {
         sent = await host.prompt({
-          sessionID: target.sessionID,
+          sessionID: current.sessionID,
           text: body,
           files: [{ uri: pathToFileURL(captured.path).href }],
           delivery,
@@ -198,13 +208,14 @@ export function createHandlers(host: Host) {
       }
 
       const next: Target = {
-        ...target,
-        title: titleOf(session, target.title),
+        ...current,
+        title: titleOf(currentSession, current.title),
         triggers: n,
         lastTriggerAt: host.now().toISOString(),
       }
       try {
-        writeTarget(next, host.root)
+        // An arm or disarm during the prompt owns the file now. Keep it.
+        writeTargetIfCurrent(next, current, host.root)
       } catch (error) {
         return fail("state_failed", `screenshot sent, but the trigger count was not saved: ${message(error)}`)
       }

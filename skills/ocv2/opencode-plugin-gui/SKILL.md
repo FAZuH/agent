@@ -139,7 +139,7 @@ bun run build:gui          # in the plugin dir; runs vite build
 ```
 
 Commit reviewed work to `deploy`, then run `./sync.sh deploy`. Use `-t` to
-filter by `tags.conf`. Deploy is global only. OpenCode hot-reloads plugin files
+filter by `configs/tags.conf`. Deploy is global only. OpenCode hot-reloads plugin files
 immediately. Plugin `setup()` re-runs on edit, but old closures keep firing
 until restart. No Desktop or service restart.
 

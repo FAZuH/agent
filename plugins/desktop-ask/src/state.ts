@@ -68,6 +68,23 @@ export function writeTarget(target: Target, root = stateRoot()): void {
   renameSync(tmp, path)
 }
 
+/**
+ * Write only while the file still holds the target the caller read. A trigger
+ * that finishes after arm or disarm must not put the old session back.
+ */
+export function writeTargetIfCurrent(target: Target, expected: Target, root = stateRoot()): boolean {
+  const current = readTarget(root)
+  if (
+    !current ||
+    current.sessionID !== expected.sessionID ||
+    current.armedAt !== expected.armedAt ||
+    current.instruction !== expected.instruction ||
+    current.triggers !== expected.triggers
+  ) return false
+  writeTarget(target, root)
+  return true
+}
+
 export function clearTarget(root = stateRoot()): boolean {
   const path = targetPath(root)
   if (!existsSync(path)) return false

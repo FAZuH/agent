@@ -1,4 +1,0 @@
-# Machine-local values for {{KEY}} placeholders. Copy to .agent-values.
-# sync.sh fails if a placeholder has no value. Everything after = is the value.
-
-USER_HOME=/home/you

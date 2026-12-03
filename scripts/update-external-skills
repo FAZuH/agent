@@ -27,7 +27,6 @@ EXTERNAL_SOURCES=(
   'mattpocock-productivity|https://github.com/mattpocock/skills/tree/main/skills/productivity|0|grill-me grilling handoff teach to-questionnaire wait-what writing-for-agents'
   'simple-english|AminBlg/SimpleEnglish|0|simple-english'
   'bgrun|FAZuH/bgrun|0|bgrun'
-  'board|vercel/board|0|board'
   'anti-slop|miqdadbadjuber/anti-slop|0|antislop antislop-code antislop-copywriting antislop-layoutmobile'
   'hindsight|https://github.com/vectorize-io/hindsight|900000|hindsight-docs'
 )

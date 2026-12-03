@@ -38,12 +38,6 @@
       "skillPath": "skills/bgrun/SKILL.md",
       "computedHash": "bcb8155a0cb3e398fdcd085f47a6d8b0bff9963f2fb5a36fea3e9ff11c670b81"
     },
-    "board": {
-      "source": "vercel/board",
-      "sourceType": "github",
-      "skillPath": "skills/board/SKILL.md",
-      "computedHash": "74f655940a9bc3baeb054f0f9f027a239379a473a4ae0fd4dd7916a750832f60"
-    },
     "code-review": {
       "source": "mattpocock/skills",
       "ref": "main",

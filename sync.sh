@@ -2,7 +2,7 @@
 # agent — global symlink deploy. Repo items become symlinks into the XDG data
 # clone; real files in the config dir stay machine-private.
 set -euo pipefail
-shopt -s extglob   # tags.conf patterns may use @(), !(), etc.
+shopt -s extglob   # configs/tags.conf patterns may use @(), !(), etc.
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GLOBAL_CFG="$HOME/.config/opencode"
@@ -11,10 +11,12 @@ CLONE="$XDG_DATA/config"
 CLONE_POINTER="$XDG_DATA/.clone-path"
 DATA_BIN="$XDG_DATA/bin"
 BACKUP_BASE="$XDG_DATA/backups"
-TAGS_CONF="$REPO/tags.conf"
+TAGS_CONF="$REPO/configs/tags.conf"
 BIN_DIR="$(realpath -m "${AGENT_BIN_DIR:-$HOME/.local/bin}")"
 REPO_POINTER=".agent-repo"
 TOPS=(skills agents plugins commands instructions lib)
+RUNE_SRC="$REPO/plugins-rune"
+RUNE_DST="$(realpath -m "${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugins")"
 
 DRY=0
 FORCE=0
@@ -84,7 +86,7 @@ ${B}Options:${R}
 EOF
 }
 
-# ── tags (tags.conf) ─────────────────────────────────────────────────────────
+# ── tags (configs/tags.conf) ────────────────────────────────────────────────
 trim() { # <string> — strip leading/trailing whitespace
   local s="$1"
   s="${s#"${s%%[![:space:]]*}"}"
@@ -146,7 +148,7 @@ known_tags() {
   printf '%s' "${out:+$out, }"
 }
 
-validate_tags() { # <array-name> — every selected tag must exist in tags.conf
+validate_tags() { # <array-name> — every selected tag must exist in configs/tags.conf
   local -n sel="$1"
   local t i found
   for t in "${sel[@]}"; do
@@ -362,6 +364,13 @@ is_managed_bin_link() { # <path> — symlink into the data bin
   [[ "$a" == "$DATA_BIN/"* ]]
 }
 
+is_managed_rune_link() { # <path> — symlink into the repo's Rune plugin source
+  local a
+  [[ -L "$1" ]] || return 1
+  a="$(link_abs "$1")" || return 1
+  [[ "$a" == "$RUNE_SRC/"* ]]
+}
+
 # ── plan/backup/refresh ─────────────────────────────────────────────────────
 add_plan() { # <action> <item> <detail> <kind> <target> <source>
   PLAN_ACTION+=("$1"); PLAN_ITEM+=("$2"); PLAN_DETAIL+=("$3")
@@ -465,6 +474,68 @@ write_pointers() {
   printf '%s\n' "$CLONE" > "$CLONE_POINTER"
   mkdir -p "$GLOBAL_CFG"
   printf '%s\n' "$REPO" > "$GLOBAL_CFG/$REPO_POINTER"
+}
+
+# Rune plugins come from the working repo so edits land on reload, like the
+# repo pointer. Managed links point into RUNE_SRC; the id is read from plugin.toml.
+plan_rune() {
+  local dir id src tgt a act detail
+  [[ -d "$RUNE_SRC" ]] || return 0
+  for dir in "$RUNE_SRC"/*; do
+    [[ -f "$dir/plugin.toml" ]] || continue
+    id="$(sed -n 's/^[[:space:]]*id[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$dir/plugin.toml" | head -n 1)"
+    if [[ -z "$id" ]]; then
+      warn "$(basename "$dir"): no id in plugin.toml"
+      continue
+    fi
+    if ! item_selected "rune/$id"; then
+      add_plan skip "rune/$id" "tag filter" "" "" ""
+      continue
+    fi
+    src="$(realpath -m "$dir")"
+    tgt="$RUNE_DST/$id"
+    if [[ -L "$tgt" ]]; then
+      a="$(link_abs "$tgt" || true)"
+      if [[ "$a" == "$src" ]]; then
+        add_plan keep "rune/$id" "already linked" "" "" ""
+        continue
+      fi
+      if [[ "$a" == "$RUNE_SRC/"* ]]; then detail="managed link points elsewhere: $a"
+      else detail="private symlink: $a"; fi
+      act=replace
+    elif [[ -e "$tgt" ]]; then
+      if [[ "$(tree_sha "$tgt")" == "$(tree_sha "$src")" ]]; then
+        act=replace; detail="identical real plugin dir"
+      else
+        act=collision; detail="real plugin dir differs"
+      fi
+    else
+      act=create; detail="-> $src"
+    fi
+    if [[ "$act" == "collision" && $FORCE -eq 0 ]]; then
+      add_plan collision "rune/$id" "$detail" "" "" ""
+      COLLISIONS+=("rune/$id")
+      continue
+    fi
+    [[ "$act" == "collision" && $FORCE -eq 1 ]] && detail="$detail (forced)"
+    add_plan "$act" "rune/$id" "$detail" link "$tgt" "$src"
+  done
+  return 0
+}
+
+plan_prune_rune() {
+  local child id src
+  [[ -d "$RUNE_DST" ]] || return 0
+  for child in "$RUNE_DST"/*; do
+    [[ -L "$child" ]] || continue
+    is_managed_rune_link "$child" || continue
+    src="$(link_abs "$child")"
+    [[ -e "$src" ]] && continue
+    id="$(basename "$child")"
+    item_selected "rune/$id" || continue
+    add_plan prune "rune/$id" "repo source gone" unlink "$child" ""
+  done
+  return 0
 }
 
 # ── actions ──────────────────────────────────────────────────────────────────
@@ -587,9 +658,9 @@ plan_bins() { # <base>
 
 action_deploy() { # <ref>
   local ref="$1" base
-  step "Deploy → $GLOBAL_CFG"
+  step "Deploy → $GLOBAL_CFG (Rune → $RUNE_DST)"
   if [[ $DRY -eq 1 ]]; then
-    info "dry run — plan only — no config, bin, or pointer writes"
+    info "dry run — plan only — no config, bin, Rune, or pointer writes"
     materialise_ref "$ref"
     base="$PREVIEW_DIR"
   else
@@ -602,13 +673,15 @@ action_deploy() { # <ref>
   plan_prune_cfg
   plan_bins "$base"
   plan_prune_bin
+  plan_rune
+  plan_prune_rune
   print_plan
 
   if [[ ${#COLLISIONS[@]} -gt 0 ]]; then
     die "collision at ${#COLLISIONS[@]} entry/entries: ${COLLISIONS[*]} — move them aside or pass --force"
   fi
   if [[ $DRY -eq 1 ]]; then
-    info "dry run complete — plan only — no config, bin, or pointer writes"
+    info "dry run complete — plan only — no config, bin, Rune, or pointer writes"
     return 0
   fi
   ensure_tar_backup
@@ -622,7 +695,7 @@ action_deploy() { # <ref>
 }
 
 action_list() {
-  local top child a rel name m p total_m=0 total_p=0
+  local top child a rel name id m p total_m=0 total_p=0
   info "clone: $([[ -f "$CLONE_POINTER" ]] && cat "$CLONE_POINTER" || printf '%s' "$CLONE")"
   if [[ ${#TAGS_SEL[@]} -gt 0 ]]; then info "tag filter: ${TAGS_SEL[*]}"; fi
   step "Config → $GLOBAL_CFG"
@@ -663,6 +736,25 @@ action_list() {
     fi
   done
   info "bin total: $m managed, $p private"
+  step "Rune → $RUNE_DST"
+  m=0; p=0
+  if [[ -d "$RUNE_DST" ]]; then
+    for child in "$RUNE_DST"/*; do
+      [[ -e "$child" || -L "$child" ]] || continue
+      id="$(basename "$child")"
+      if is_managed_rune_link "$child"; then
+        item_selected "rune/$id" || continue
+        printf '    M %-36s -> %s\n' "rune/$id" "$(link_abs "$child")"
+        m=$((m+1))
+      else
+        printf '    P %-36s\n' "rune/$id"
+        p=$((p+1))
+      fi
+    done
+  else
+    info "no Rune plugin dir"
+  fi
+  info "rune total: $m managed, $p private"
   return 0
 }
 
@@ -686,11 +778,11 @@ action_diff() { # <ref>
   while IFS= read -r line; do
     [[ -n "$line" ]] || continue
     item="$(printf '%s' "$line" | cut -d/ -f1-2)"
-    case "${item%%/*}" in skills|agents|plugins|commands|instructions|lib|scripts) ;; *) continue ;; esac
+    case "${item%%/*}" in skills|agents|plugins|commands|instructions|lib|scripts|plugins-rune) ;; *) continue ;; esac
     item_selected "$item" || continue
     for changed_item in "${changed[@]}"; do [[ "$changed_item" == "$item" ]] && continue 2; done
     changed+=("$item")
-  done < <(git -C "$CLONE" diff --name-only "$clone_sha" FETCH_HEAD -- "${TOP_LIST[@]}" scripts 2>/dev/null || true)
+  done < <(git -C "$CLONE" diff --name-only "$clone_sha" FETCH_HEAD -- "${TOP_LIST[@]}" scripts plugins-rune 2>/dev/null || true)
   if [[ ${#changed[@]} -eq 0 ]]; then
     info "no changed items"
   else
@@ -700,7 +792,7 @@ action_diff() { # <ref>
 }
 
 action_remove() {
-  local top child a rel src name
+  local top child a rel src name id
   step "Remove → $GLOBAL_CFG"
   for top in "${TOP_LIST[@]}"; do
     [[ -d "$GLOBAL_CFG/$top" ]] || continue
@@ -732,6 +824,21 @@ action_remove() {
       else
         rm -f "$child"
         ok "unlinked bin/$name"
+      fi
+    done
+  fi
+  step "Rune → $RUNE_DST"
+  if [[ -d "$RUNE_DST" ]]; then
+    for child in "$RUNE_DST"/*; do
+      [[ -L "$child" ]] || continue
+      is_managed_rune_link "$child" || continue
+      id="$(basename "$child")"
+      item_selected "rune/$id" || continue
+      if [[ $DRY -eq 1 ]]; then
+        plan_row unlink "rune/$id" "managed Rune symlink"
+      else
+        rm -f "$child"
+        ok "unlinked rune/$id"
       fi
     done
   fi

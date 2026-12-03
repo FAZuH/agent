@@ -17,7 +17,7 @@
 ### Requirements
 
 - OpenCode v2 on your `PATH`.
-- `git`, `cargo`, `npx`, `rsync`, `python3`, `jq`, and `gh`. The `jq` scripts
+- `git`, `cargo`, `npx`, `python3`, `jq`, and `gh`. The `jq` scripts
   back the OpenCode v2 skills; `gh` backs every PR, issue, and release skill.
 - `ffmpeg` only for the bonus install.
 
@@ -58,9 +58,9 @@ From this repository, with no upstream:
 - Every executable file in `scripts/` into
   `${XDG_DATA_HOME:-$HOME/.local/share}/fazuh-agent/bin/`, then symlinked into
   `~/.local/bin/`.
-- The Rust package `agent`, giving you `octask`, `phone-digest`, and
-  `mail-digest`.
-- `.agent-values`, created from `.agent-values.example` on the first run.
+- `plugins-rune/<name>/` as symlinks into Rune's plugin dir
+  (`~/.local/share/rune-opencode/plugins/` on Linux), pointing at this checkout.
+- The Rust package `agent`, giving you `octask`.
 
 In these managed directories a symlink belongs to the repository and a real file
 or directory belongs to this machine. Never hand-edit a deployed copy in the
@@ -69,9 +69,11 @@ live config. Change the repository and deploy again.
 The install also adds `~/.config/opencode/instructions/*.md` to the
 `instructions` array in `~/.config/opencode/opencode.json`, so every file in
 `instructions/` loads in every session, on any project. The glob is the entry:
-a new instruction file needs no config change, only a deploy. The two always-on
-skills, `terse` and `antislop-copywriting`, are linked into that directory from
-their deployed `SKILL.md`, so their bodies load without a `skill` call.
+a new instruction file needs no config change, only a deploy. No other file is
+preloaded by default. To preload extra instructions, list their paths in
+`configs/extra-instructions.conf` and run `./install.sh --extra-instructions`. That
+links each path into `instructions/` and exits; a normal install leaves session
+context at its default size.
 
 From an upstream, vendored under `skills/external/` and `skills/bonus/`. Each
 category has a committed `skills-lock.json`. `sync.sh` deploys the vendored
@@ -94,8 +96,6 @@ vendored. Never hand-edit a vendored copy.
   `simple-english`.
 - [FAZuH/bgrun](https://github.com/FAZuH/bgrun): the `bgrun` skill and the
   `bgrun` CLI, which runs a command as a systemd user unit.
-- [vercel/board](https://github.com/vercel/board): the `board` skill for
-  channels, threads, tasks, and waits. Loaded on demand, not in every session.
 - [miqdadbadjuber/anti-slop](https://github.com/miqdadbadjuber/anti-slop): 4
   skills: `antislop`, `antislop-code`, `antislop-copywriting`,
   `antislop-layoutmobile`.
@@ -163,6 +163,7 @@ registration), or `--instructions` to drop the entry.
 ./install.sh                 # once
 git switch deploy            # local promotion branch
 ./sync.sh deploy             # promote and link
+./install.sh --extra-instructions  # optional: preload paths in configs/extra-instructions.conf
 ```
 
 Commit reviewed work to the local `deploy` branch, then run `./sync.sh deploy`.
@@ -170,10 +171,12 @@ The tool fetches that branch into a clone at
 `${XDG_DATA_HOME:-$HOME/.local/share}/fazuh-agent/config`. The clone's origin is
 this checkout, so no remote push is needed. `main` is not the promotion source.
 
-`sync.sh` updates the clone and reconciles links in the global config. `list`
-shows managed links beside private entries, `diff` compares the clone with the
-promoted branch, and `remove` unlinks managed items. Use `-t` to filter by
-`tags.conf`, `-x` to exclude tagged items, `-n` for a dry run, and `-f` to adopt
+`sync.sh` updates the clone and reconciles links in the global config. It also
+links `plugins-rune/<name>/` into Rune's plugin dir; unlike config items, those
+links point at this checkout, so edits land on reload. `list` shows managed
+links beside private entries, `diff` compares the clone with the promoted
+branch, and `remove` unlinks managed items. Use `-t` to filter by
+`configs/tags.conf`, `-x` to exclude tagged items, `-n` for a dry run, and `-f` to adopt
 colliding real entries. Run `./sync.sh --help` for the full command set.
 
 `sync.sh deploy -n` materializes the promoted `deploy` ref in a temporary tree.
