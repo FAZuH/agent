@@ -6,6 +6,8 @@ config dirs a symlink is repo-managed; a real file is machine-private.
 each item into `~/.config/opencode/`; script executables are linked from
 `~/.local/bin/`. `install.sh` installs the Rust `agent` package.
 
+OpenCode hot-reloads most components; never tell the user to restart after a change. Restart only a component verified not to reload.
+
 ## Commands
 
 - Check install health: `./install.sh --check` (read-only, exits 1 when a
