@@ -58,6 +58,8 @@ From this repository, with no upstream:
 - Every executable file in `scripts/` into
   `${XDG_DATA_HOME:-$HOME/.local/share}/fazuh-agent/bin/`, then symlinked into
   `~/.local/bin/`.
+- `plugins-rune/<name>/` as symlinks into Rune's plugin dir
+  (`~/.local/share/rune-opencode/plugins/` on Linux), pointing at this checkout.
 - The Rust package `agent`, giving you `octask`.
 
 In these managed directories a symlink belongs to the repository and a real file
@@ -171,9 +173,11 @@ The tool fetches that branch into a clone at
 `${XDG_DATA_HOME:-$HOME/.local/share}/fazuh-agent/config`. The clone's origin is
 this checkout, so no remote push is needed. `main` is not the promotion source.
 
-`sync.sh` updates the clone and reconciles links in the global config. `list`
-shows managed links beside private entries, `diff` compares the clone with the
-promoted branch, and `remove` unlinks managed items. Use `-t` to filter by
+`sync.sh` updates the clone and reconciles links in the global config. It also
+links `plugins-rune/<name>/` into Rune's plugin dir; unlike config items, those
+links point at this checkout, so edits land on reload. `list` shows managed
+links beside private entries, `diff` compares the clone with the promoted
+branch, and `remove` unlinks managed items. Use `-t` to filter by
 `configs/tags.conf`, `-x` to exclude tagged items, `-n` for a dry run, and `-f` to adopt
 colliding real entries. Run `./sync.sh --help` for the full command set.
 
