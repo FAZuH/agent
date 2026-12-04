@@ -1,0 +1,3 @@
+[submodule "plugins-rune/activity"]
+	path = plugins-rune/activity
+	url = https://github.com/FAZuH/opencode-activity.git
