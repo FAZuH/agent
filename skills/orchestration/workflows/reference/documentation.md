@@ -1,12 +1,10 @@
 # Documentation / decisions
 
-> **Load the @following-procedures skill first.** It defines how you run this
-> numbered procedure: live deviation logging and a fixed post-run report. Always follow the rules in the *Gates* section at the
-> bottom.
+> **Load @following-procedures first**; always follow *Gates* below.
 
 ## When to use
 
-ADRs, glossary, or runbook updates, or recording an architectural decision.
+ADRs, glossary/runbook updates, architectural decisions.
 
 ## State machine
 
@@ -23,10 +21,10 @@ START (docs / decision request)
 
 | # | State | Owner | Action |
 |---|---|---|---|
-| 1 | DELEGATE | `document` | Delegate ADRs, glossary, and runbook updates to `document`. |
-| 2 | GLOSSARY | you / `document` | Keep the project's `CONTEXT.md` glossary sharp: when a new term solidifies during work, run @domain-modeling or have `document` capture it. A stale glossary is worse than none. |
-| 3 | ADR | `document` | For architectural decisions, have `document` record an ADR with context, decision, and consequences (via @documentation-and-adrs). |
-| 4 | LOG | you | Log the decision with @session when it affects an active plan. |
+| 1 | DELEGATE | `document` | Delegate ADRs, glossary/runbook updates. |
+| 2 | GLOSSARY | you / `document` | New term solidifies → @domain-modeling or `document` captures it in `CONTEXT.md`; stale glossary worse than none. |
+| 3 | ADR | `document` | Record architectural decisions: context, decision, consequences, via @documentation-and-adrs. |
+| 4 | LOG | you | Log decision with @session when it affects an active plan. |
 
 ## Dependency graph
 
@@ -34,5 +32,5 @@ START (docs / decision request)
 
 ## Gates
 
-- GLOSSARY maintenance is continuous: trigger whenever a new term solidifies.
-- LOG runs only when the decision affects an active plan.
+- GLOSSARY continuous: trigger whenever a new term solidifies.
+- LOG only when decision affects active plan.

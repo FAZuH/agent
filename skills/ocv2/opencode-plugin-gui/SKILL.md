@@ -10,17 +10,15 @@ description: >-
 
 # OpenCode plugin GUI
 
-Build plugin Desktop panels that look like OpenCode's Preferences screen. The
-app's UI components live inside the Desktop bundle and are not exported to
-`@opencode/plugin/gui`. Mirror their structure and tokens in your own scoped
+Build plugin Desktop panels matching OpenCode's Preferences screen. Its UI components live in the Desktop
+bundle, not `@opencode/plugin/gui`; mirror their structure and tokens in scoped
 CSS. One `Style` string per plugin is the existing pattern.
 
 ## Screen structure
 
-Two columns: a sticky left nav and a content column. These are host-app
-conventions to mirror where the panel has room. A side-region panel cannot
-build the 240px nav; reuse the header, card, row, and token rules below
-instead of recreating it.
+Two columns: sticky left nav and content. Mirror these host conventions where
+there is room. A side-region panel cannot build the 240px nav; reuse the header,
+card, row, and token rules instead.
 
 - Screen: raised card, `--v2-background-bg-base`, 10px radius, flex row.
 - Nav: 240px wide (328px at large widths), sticky; groups 16px apart;
@@ -60,8 +58,8 @@ Inputs use `--v2-elevation-input`, `--v2-background-bg-base`, 6px radius,
 
 ## Names
 
-OpenCode builds settings UI with SolidJS templates compiled to
-`data-component` and `data-slot` attributes. Mirror that naming:
+OpenCode SolidJS settings templates compile to `data-component` and `data-slot`
+attributes. Mirror the naming:
 
 - `data-component="settings-row"` on each row.
 - `data-slot="settings-row-copy"`, `settings-row-title`,
@@ -149,7 +147,7 @@ Take a screenshot of the panel and compare it against OpenCode Preferences.
 
 ## Sources
 
-Conventions extracted from the installed OpenCode Desktop app
+Conventions from the installed OpenCode Desktop app
 (`opencode-desktop-bin` 2.3.0, `app.asar`):
 
 - `/tmp/opencode/ocsettings/settings.expanded.css` — layout, rows, tokens.

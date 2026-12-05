@@ -12,8 +12,7 @@ Contents:
 
 ## 1. The pattern
 
-A trait for a type you do not own. The trait supplies the
-methods; the impl attaches them:
+A trait supplies methods for a type you do not own; the impl attaches them:
 
 ```rust
 pub trait StrExt {
@@ -29,9 +28,8 @@ impl StrExt for str {
 // "hello".non_empty() == Some("hello"), once StrExt is imported
 ```
 
-Only way to extend `str`, `Vec`, `Iterator`, `Result`, and
-every other upstream type. Canonical example: `itertools`'
-`Itertools` trait.
+The only way to extend `str`, `Vec`, `Iterator`, `Result`, and other upstream types.
+Example: `itertools`' `Itertools` trait.
 
 ## 2. Import hygiene
 
@@ -53,16 +51,15 @@ Two consequences:
 
 Two failure shapes:
 
-- **Upstream adds a same-named inherent method**: inherent methods win
-  silently, and your trait method stops being called with no error. The
-  behavior of existing code changes under a minor upstream bump.
-- **Upstream adds a same-named trait** that is also in scope: calls
-  become ambiguous: a compile error (annoying, but at least loud).
+- **Upstream adds a same-named inherent method**: it wins silently; the trait
+  method stops being called without error, changing existing behavior on a
+  minor upstream bump.
+- **Upstream adds a same-named trait** also in scope: calls become ambiguous,
+  causing a compile error.
 
-Defense: prefix-worthy names (`iter_chunks` rather than `chunks`),
-document the collision risk, and prefer
-explicit paths (`<str as StrExt>::non_empty(s)`) where silence
-is dangerous.
+Defense: prefix-worthy names (`iter_chunks` rather than `chunks`), document
+collision risk, and prefer explicit paths (`<str as StrExt>::non_empty(s)`)
+where silence is dangerous.
 
 ## 4. Generic extensions
 
@@ -85,11 +82,9 @@ pattern powers `itertools` (`impl<I: Iterator> Itertools for I`) and
 
 - Only for types you do **not** own. If you own the type, an inherent
   impl is simpler, more discoverable, and collision-proof.
-- Small surface: every method must earn its place. Forty methods is a
-  dependency imposed on every reader.
-- Extension traits cannot see private state: if the "extension"
-  needs internals, it is not an extension; it belongs in the owning
-  module.
+- Small surface: every method must earn its place. Forty methods burden every reader.
+- Extension traits cannot see private state: code needing internals belongs in
+  the owning module, not an extension.
 - Keep implementations side-effect free or obviously named; a method
   on `str` that writes a file fails the principle of least surprise.
 - Do not blanket-impl over broad std traits without checking the

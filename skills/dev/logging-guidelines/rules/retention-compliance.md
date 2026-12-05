@@ -8,7 +8,7 @@ tags: logging, retention, compliance, gdpr, audit
 
 **Impact: MEDIUM**
 
-Operational wide events (this skill's subject) and security/audit logs are different things. Never share a retention policy by default, though both are "logs."
+Operational wide events and security/audit logs differ; never share a retention policy by default.
 
 | | Operational wide events | Security/audit logs |
 |---|---|---|
@@ -18,10 +18,16 @@ Operational wide events (this skill's subject) and security/audit logs are diffe
 | Storage | Standard object storage | Immutable/WORM storage |
 | Sensitive fields | Hash/mask (`rules/security.md`) | Access-controlled, not stripped |
 
-Auth attempts, privilege escalation, access-control changes are audit-log category, even as fields in an operational event: SOC 2 Type II and PCI DSS expect separate, far longer retention, part (often 90 days) in immediately queryable "hot" storage.
+Auth attempts, privilege escalation, access-control changes → audit logs even
+inside operational events. SOC 2 Type II and PCI DSS expect separate, longer
+retention, partly (often 90 days) immediately queryable in "hot" storage.
 
 ### The GDPR Tension
 
-GDPR minimization (Article 5(1)(c)) and the right to be forgotten tension against `rules/security.md` salted HMAC correlation: engineers treat salted hashes as anonymized enough to keep; regulators can classify a hash as still-personal when the organization holds the salt/key, which operational setups must, since that is what makes the hash correlatable.
+GDPR minimization (Article 5(1)(c))/right to be forgotten vs
+`rules/security.md` salted HMAC: regulators may consider hashes personal when
+organization holds salt/key, as correlation requires.
 
-Compliance-policy question, never unilateral code call. EU user data in logs: get an explicit privacy-owner answer on whether hashed identifiers fall under deletion requests, before treating hashing as a complete solution.
+Compliance policy, never unilateral code call. EU user data in logs → explicit
+privacy-owner answer on hashed identifiers/deletion requests before treating
+hashing as complete solution.

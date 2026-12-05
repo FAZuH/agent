@@ -1,11 +1,8 @@
 # Authoring a PDF
 
-Markdown in, PDF out. Verification is the gate in `SKILL.md`; it applies here
-unchanged.
+The verification gate in `SKILL.md` applies unchanged.
 
 ## Pipeline
-
-One command builds the diagrams and the document:
 
 ```bash
 pdf-build            # main.md in the current directory
@@ -16,8 +13,6 @@ pdf-build paper.md   # that specific file
 `pdf-build` renders `.mmd` to `.png` (`mmdc`), builds Markdown to `.pdf`
 (Pandoc), records hashes in `pdf-build.lock`, and skips unchanged work. Delete
 the lock to force a rebuild.
-
-The underlying calls, when you need them directly:
 
 ```bash
 mmdc -i diagram.mmd -o diagram.png -b white --size 1600
@@ -43,8 +38,8 @@ L[i-1,j-1] + 1 & \text{jika } x_i = y_j, \\[4pt]
 $$
 ```
 
-Pandoc's default template loads `amsmath` and `amssymb`, so `cases`, `\text`,
-`\ne`, `\max`, and `\bigl` all work without preamble edits.
+Pandoc's default template loads `amsmath` and `amssymb`: `cases`, `\text`,
+`\ne`, `\max`, and `\bigl` need no preamble edits.
 
 **Never type a Unicode math symbol.** A literal `Θ` or `≠` in the source either
 fails the build or renders as a box. Write `$\Theta(nm)$` and `$\ne$`.
@@ -65,8 +60,7 @@ pandoc cover.md --pdf-engine=xelatex --standalone \
 
 - Geometry wins over `papersize`, so the two together are not a conflict.
 - `paperwidth=210mm` is 595.28 pt, the A4 width a merge normalizes to.
-- `paperheight` fits a page to its content. Names on a full A4 are mostly
-  blank, and the blank is what `paperheight` removes.
+- `paperheight` fits a page to its content, removing blank space.
 - `pagestyle:empty` drops the page number. Without it Pandoc prints one at the
   bottom of every page, including a single-page cover.
 - `xelatex` handles the Unicode a non-English document needs. `pdflatex` fails
@@ -89,8 +83,8 @@ pandoc cover.md --pdf-engine=xelatex --standalone \
   2. Second Member (2406342120)
   ```
 
-- **Raw LaTeX passes through**, so `\newpage` is a legitimate way to control
-  pagination. It is invisible in the Markdown reading, which is the point.
+- **Raw LaTeX passes through**: `\newpage` controls pagination but is invisible
+  in Markdown reading.
 - **`{ width=NN% }`** on an image is honoured. Full width is rarely right; see
   layout below.
 - **Keep related prose, its table, and its algorithm on the same flow.** A

@@ -1,8 +1,6 @@
 # Unit and/or integration tests
 
-> **Load the @following-procedures skill first.** It defines how you run this
-> numbered procedure: live deviation logging and a fixed post-run report. Always follow the rules in the *Gates* section at the
-> bottom.
+> **Load @following-procedures first**; always follow *Gates* below.
 
 ## When to use
 
@@ -26,13 +24,13 @@ START (test work requested)
 
 | # | State | Owner | Action |
 |---|---|---|---|
-| 1 | PLAN | you | Create a plan in Plan mode with @test-guidelines (add @gui-test-guidelines if the suite touches the UI). |
-| 2 | TRIM | you | Adjust the plan: remove testing that "tests apples is apples" and drop tautological or redundant cases. |
-| 3 | BUILD | you | Proceed in Build mode with `/goal`. |
-| 4 | IMPLEMENT | `implement` | Delegate test-first implementation and suite execution; it owns both writing and running tests. |
-| 5 | ITERATE | `implement` | Iterate until the suite passes and the new tests add real signal. |
-| 6 | REVIEW | `review` | Review the test work if the user wants it. |
-| 7 | FINISH | `finish` | Mark the plan complete; @finish to cleanup. Finish proposes grouped commit messages, you restate them to the user for approval, then commit yourself. |
+| 1 | PLAN | you | Plan mode + @test-guidelines; add @gui-test-guidelines for UI. |
+| 2 | TRIM | you | Remove tautological/redundant cases ("tests apples is apples"). |
+| 3 | BUILD | you | Build mode with `/goal`. |
+| 4 | IMPLEMENT | `implement` | Delegate test-first writing and suite execution. |
+| 5 | ITERATE | `implement` | Iterate to gate below. |
+| 6 | REVIEW | `review` | Review if the user wants it. |
+| 7 | FINISH | `finish` | Mark plan complete; @finish cleanup. Restate grouped commit proposals for user approval, then commit yourself. |
 
 ## Dependency graph
 
@@ -41,7 +39,6 @@ START (test work requested)
 
 ## Gates
 
-- REVIEW is optional, only on user request.
-- FINISH depends on ITERATE, never on REVIEW: a skipped or failed review does
-  not block finish; a red suite does.
-- Iteration ends when the suite is green and the new tests add real signal.
+- REVIEW optional, only on user request.
+- FINISH depends on ITERATE, never REVIEW: skipped/failed review doesn't block finish; red suite does.
+- Iteration ends when suite green and new tests add real signal.

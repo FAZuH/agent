@@ -10,9 +10,8 @@ description: >-
 
 # Verify a plugin GUI visually
 
-Check a plugin panel or settings tab by sight without taking over the desktop.
-Never send desktop input or capture while the desktop is in use. Choose one of
-two paths from where the surface lives.
+Check a plugin panel or settings tab without taking over the desktop. Never
+send desktop input or capture while it is in use. Choose the path by surface.
 
 ## Decision gate
 
@@ -25,9 +24,9 @@ region, outside the web UI. Default to the static-render path for them.
 
 ## Browser path
 
-Open a tab, snapshot before acting, and act only on refs from the latest
-snapshot. Screenshots need a visible tab. If the target tab sits on a hidden
-window, switch to the static-render path instead of retrying.
+Open a tab; snapshot before acting and use only refs from the latest snapshot.
+Screenshots need a visible tab. If its window is hidden, switch to static render
+instead of retrying.
 
 When login needs a service password, read it from the local service config
 through a short-lived loopback endpoint and feed it to the form in the browser
@@ -36,7 +35,7 @@ helper as soon as login succeeds, then close the tab when done.
 
 ## Static-render path
 
-Build a standalone HTML file that renders the shipped markup and CSS.
+Build standalone HTML rendering the shipped markup and CSS.
 
 1. Copy the component's CSS declarations verbatim into a `<style>` block. Keep
    selector names and custom properties exact.
@@ -68,14 +67,14 @@ Confirm the PNG exists and is readable before using it as evidence.
 
 ## Evidence hand-off
 
-Give the critic three things together:
+Give the critic together:
 
 - The screenshot, captioned as a live capture or a static render.
 - The source files and exact CSS values the render came from.
 - Test counts and bundle check results.
 
-Say which claims came from the screenshot and which from source inspection, so
-design fidelity and correctness are judged separately. Plugin files hot-reload;
+Distinguish screenshot claims from source inspection so fidelity and correctness
+are judged separately. Plugin files hot-reload;
 no Desktop or service restart is needed.
 
 ## Hygiene gate

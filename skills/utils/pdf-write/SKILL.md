@@ -9,12 +9,8 @@ license: MIT
 
 # PDF Writer
 
-Produce a PDF, and prove it actually looks right. The failure mode is a build
-that exits 0 and still ships a broken document: literal asterisks, unrendered
-math, a figure alone on a page, a merged file whose pages are four different
-widths.
-
-Two branches. Load one reference file and follow it.
+Produce a PDF and prove it looks right. An exit-0 build can still have literal asterisks, unrendered math, a lone
+figure, or mixed page widths. Load and follow the applicable reference:
 
 | The request is | Load |
 | --- | --- |
@@ -31,12 +27,11 @@ A submission bundle needs both: author the typed parts, then assemble them.
 - **Keep the sources.** The delivered PDF is a build artifact; part PDFs,
   `.md`, and scans stay on disk, so a later edit rebuilds one part, not all.
 - **One width across one delivered file.** Unless the user asks otherwise,
-  every page in a single PDF agrees on width. Mixed page boxes are the defect
-  this branch exists to prevent.
+  every page in a single PDF agrees on width.
 - **Name the output what the user asked for.** `Group B_Tugas 2.pdf` is the
   name, not a generated one.
-- **Say the merge order out loud** with more than two inputs, so a wrong
-  order is caught before the file is read.
+- **Say the merge order out loud** with more than two inputs to catch mistakes
+  before the file is read.
 
 ## Verify before delivering: mandatory
 
@@ -54,7 +49,7 @@ pdftoppm -png -r 90 out.pdf /tmp/opencode/page        # then READ the images
 - `pdftotext` returns nothing on a scanned or image page. That is the expected
   result, not a defect, so text extraction proves nothing there and only
   reading the render does.
-- Reading the renders catches the real defects: bullets as literal
+- Reading renders catches defects: bullets as literal
   asterisks, raw math, a lone figure on a near-empty page, a member list
   collapsed into one run-on line, content squashed against a re-rendered box.
 

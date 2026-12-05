@@ -8,10 +8,9 @@ description: >-
 
 # scheduled-agent
 
-Run an OpenCode agent unattended on a systemd user timer. Two pieces: (1) a
-**restricted agent definition** safe to run human-free, (2) a **timer**
-invoking `opencode run --agent <id>`. Live example: `octask-autocommit-notes.timer`
-running the `autocommit` agent (see "Reference implementation").
+An unattended OpenCode agent run on a systemd user timer needs a **restricted agent definition** and a **timer**
+invoking `opencode run --agent <id>`. Example: `octask-autocommit-notes.timer`
+runs `autocommit` (see "Reference implementation").
 
 Timer mechanics (`octask` CLI, OnCalendar, listing, editing, removal, the
 shared `octask-` prefix) live in @scheduled-task.
@@ -75,14 +74,13 @@ Rules and gotchas:
   selected.
 - **Last matching rule wins.** Broad `"*"` deny goes first, narrow allows
   after, and specific denies (e.g. `git push*`) last of all.
-- **`ask` is unusable unattended**, no human answers it. Treat every rule you
-  would write as `ask` as `deny`.
+- **`ask` is unusable unattended**: no human answers it. Use `deny` instead.
 - Shell resources match **raw command text** (`~`/`$HOME` are NOT expanded for
   `shell`; they ARE expanded for `read`/`edit` resources). Match the literal
   command, e.g. `git *`.
 - Deny destructive commands explicitly after the broad allow: `git push*`,
   `git reset*`, `git checkout*`, `git clean*`.
-- Keep the `model` cheap and `steps` low: unattended runs fail cheap.
+- Keep `model` cheap and `steps` low to limit unattended failure cost.
 - **Gates run in auto only if configured.** A headless run cannot answer
   `question` forms, so they auto-dismiss and any fired gate blocks its action.
   The run mode comes only from the user: bake "run in auto mode" into the

@@ -14,7 +14,7 @@ description: >-
 ## 1. Build the dossier
 
 Write the prompt verbatim to `/tmp/opencode/route-prompt.txt`, then dump the
-compact dossier to a file:
+compact dossier:
 
 ```sh
 route.py brief --compact --prompt-file /tmp/opencode/route-prompt.txt > /tmp/opencode/route-brief.json
@@ -35,9 +35,9 @@ transcript is the thing to search:
 route.py sessions --query "term anotherterm" --detail > /tmp/opencode/route-hits.json
 ```
 
-Read the file. Omit `--project` to search every project; pass `--any` to match any
-term instead of all of them. The session whose first prompt is the prompt itself
-is the routing turn, not a destination.
+Read the file. Omit `--project` to search every project; pass `--any` to match
+any term instead of all. A session whose first prompt is the prompt itself is
+the routing turn, not a destination.
 
 `route.py doctor` checks the registry, index, and API. Exit codes: 0 ok, 2 error.
 
@@ -76,7 +76,7 @@ dispatcher is not a destination.
 
 Resume when the prior session's first prompt matches this task and recent text has not drifted. Start a new session when the work is different, or the old session is a child or archived. A `parent` session is a valid resume target even when the destination repo is a subdirectory.
 
-Read `first_user_prompt`, `last_user_prompts`, `last_assistant_excerpts`, and `drift_evidence`. A title is not evidence: titles drift.
+Read `first_user_prompt`, `last_user_prompts`, `last_assistant_excerpts`, and `drift_evidence`. Titles drift; they are not evidence.
 
 Write the handoff prompt to `/tmp/opencode/route-handoff.txt`: the task, the decision so far, the next action, and the files or paths to start from. This is what the target receives. Never replay the discovery prompt, and never paste the whole dossier.
 
@@ -96,8 +96,8 @@ route.py dispatch --prompt-file /tmp/opencode/route-handoff.txt --session ses_..
   [--agent NAME] [--model provider/model] [--title TITLE] --dry-run
 ```
 
-Repeat with `--yes` after the gate. `--dry-run` prints the plan and changes
-nothing. `--yes` is required to create or prompt a session.
+After the gate repeat with `--yes`. `--dry-run` prints the plan without changes;
+`--yes` is required to create or prompt a session.
 
 - A new session defaults to `orchestrator` and the server's model.
 - A resumed session keeps its own agent, model, and title. Pass `--agent` only
@@ -124,10 +124,9 @@ The watcher fires only when the target is fully idle:
 - every `--sentinel PATH` file present, one per detached worker;
 - two quiet samples 5 seconds apart.
 
-On fire it writes a `.result.json` and posts a `[route-watch]` prompt to the
-caller. Treat that prompt as a completion notice: verify the target, report the
-outcome, and end the turn. Do not redispatch from it. The watcher never starts
-work itself.
+On fire, it writes `.result.json` and posts a `[route-watch]` prompt to the
+caller. Treat this as a completion notice: verify the target, report the outcome
+and end the turn. Do not redispatch; the watcher never starts work itself.
 
 ## 7. Report and propose signals
 

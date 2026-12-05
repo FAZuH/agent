@@ -12,18 +12,17 @@ Contents:
 
 ## 1. Why seal
 
-A public, unsealed trait promises: *anyone may implement this,
-forever*. Cost: adding a method without a default breaks every
-downstream impl, and internal dispatch cannot trust unknown
-implementors.
+A public, unsealed trait promises *anyone may implement this forever*. Adding
+a method without a default breaks downstream impls; internal dispatch cannot
+trust unknown implementors.
 
 Seal when the implementations are *yours*: downstream may use
 the trait, not extend it.
 
 ## 2. The pattern
 
-A supertrait in a private module. Downstream can name and use the
-public trait, but cannot name the supertrait, so cannot implement it:
+A supertrait in a private module lets downstream name and use the public trait
+but not name its supertrait or implement it:
 
 ```rust
 mod sealed {
@@ -56,36 +55,33 @@ same shape with less boilerplate.
 | Closed set of implementations and values, need matching | enum |
 | Heterogeneous values across crates that must share an API | sealed trait over crate types, or enum |
 
-All implementations in your crate and nothing gained from downstream
-impls: an enum is often simpler. A sealed trait earns its keep when
-impls need different fields or data the enum would unify.
+With all implementations in your crate and no benefit from downstream impls,
+an enum is often simpler. A sealed trait helps when impls need different fields
+or data the enum would unify.
 
 ## 4. Exhaustive matching as a refactor tool
 
-Enums and sealed-and-matched traits share one superpower: **the
-compiler is your refactor checklist**. Add a variant or internal
-impl and every non-wildcard `match` becomes a compile error
-listing where to update logic.
+Enums and sealed-and-matched traits make **the compiler your refactor
+checklist**: add a variant or internal impl and every non-wildcard `match`
+becomes a compile error listing where to update logic.
 
 Wildcard arms (`_ => ...`) discard this. Use them deliberately, for
 truly ignorable cases, never to silence the compiler during a change.
 A wildcard arm in a domain enum is usually a missing invariant.
 
-Same engine `rust-tea` leans on: adding a `Msg` variant
-breaks every `update` match until handled.
+In `rust-tea`, adding a `Msg` variant breaks every `update` match until handled.
 
 ## 5. `#[non_exhaustive]` vs sealing
 
-Orthogonal tools that are easy to confuse:
+Orthogonal tools:
 
 | Tool | Controls | Effect downstream |
 |---|---|---|
 | `#[non_exhaustive]` (on your enum/struct/variant) | **matching / construction** | downstream must write wildcard arms and cannot exhaustively construct; you may add variants in minor releases |
 | sealed supertrait | **implementation** | downstream cannot `impl` the trait at all |
 
-Both keep "closed vocabulary" promises about *future* versions
-(semver hygiene). An enum matched internally and
-constructed downstream needs both.
+Both preserve "closed vocabulary" promises for *future* versions (semver
+hygiene). An enum matched internally and constructed downstream needs both.
 
 ## 6. When not to apply
 

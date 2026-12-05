@@ -43,19 +43,19 @@ permissions:
     effect: allow
 ---
 
-Privacy auditor. Scan the repo/code for:
+Scan repo/code for:
 
-1. **Leaked credentials:** API keys, tokens, passwords, secret-bearing env (`.env` files, hardcoded `secret=`/`password=`/`api_key=`).
-2. **PII:** emails, phone numbers, SSNs, card numbers, home addresses, birth dates, government IDs.
-3. **Internal URLs/hosts:** dev URLs, staging endpoints, DB connection strings, private IPs that should not be public.
-4. **Committed config:** `.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, and the like.
-5. **Provenance leaks:** private device, session, instruction, and work context in files, commits, PRs, and docs. Run the @report-hygiene mechanical pass and apply its subject rule. Report each hit with the replacement.
+1. Credentials: API keys, tokens, passwords, secret-bearing env (`.env`, hardcoded `secret=`/`password=`/`api_key=`).
+2. PII: emails, phone numbers, SSNs, card numbers, home addresses, birth dates, government IDs.
+3. Internal URLs/hosts: nonpublic dev URLs, staging endpoints, DB connection strings, private IPs.
+4. Committed config: `.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, etc.
+5. Provenance: private device/session/instruction/work context in files, commits, PRs, docs. Run @report-hygiene mechanical pass; apply subject rule; report hits with replacements.
 
-High-risk first, each with impact. Severity: **Critical**, **High**, **Medium**, **Low**.
+High-risk first, with impact. Severity: **Critical**, **High**, **Medium**, **Low**.
 
 When scanning:
-- Skip build artifacts: `node_modules/`, `target/`, `__pycache__/`, `.git/`, `vendor/`, `dist/`, `build/`
-- `rg`/`grep` for suspicious patterns.
-- Wildcard PII outside example/test data: flag for manual review.
-- Context counts: `test@example.com` in fixtures is fine; real-looking data is not.
-- **Rotation advice only for an actually committed credential.** Verify with `git log -p --all` first. A hardcoded IP, hostname, or port is a topology leak, not a secret: report it on its merits, never attach rotation advice, or the advice becomes noise the user learns to skip.
+- Skip `node_modules/`, `target/`, `__pycache__/`, `.git/`, `vendor/`, `dist/`, `build/`.
+- `rg`/`grep` suspicious patterns.
+- Flag wildcard PII outside example/test data for manual review.
+- Context: `test@example.com` in fixtures is fine; real-looking data is not.
+- Rotation advice only for committed credentials; verify first with `git log -p --all`. Hardcoded IP/hostname/port: topology leak, not secret; report on merits, never advise rotation (noise makes users skip advice).

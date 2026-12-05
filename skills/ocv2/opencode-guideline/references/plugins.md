@@ -4,10 +4,9 @@ Load this when writing or changing OpenCode v2 plugins: the real plugin contract
 
 # Writing OpenCode v2 plugins
 
-Measured on a live v2 host, not read from docs. **The published plugin docs
-and the shipped type definitions both describe a shape that does not exist
-at runtime.** Where the two disagree, this document is right and the types are
-wrong; where unsettled, it says so.
+Measured on a live v2 host. **Published plugin docs and shipped type definitions
+describe a shape that does not exist at runtime.** Where they disagree, this
+document is right and the types are wrong; unsettled points are marked.
 
 Most work is the contract below. External service, settings, or host-blocking
 needs one more thing: [decision plugins](decision-plugins.md).
@@ -30,9 +29,8 @@ directory into `~/.config/opencode/plugins/`. A repository edit is not live
 until the work is committed to `deploy` and `./sync.sh deploy` runs. Hot-reload
 makes restart rarely the fix: `references/pluginhealth.md` covers loading.
 
-**A local dir plugin gets no `node_modules`.** No `solid-js`, no
-`@opentui/solid`, no `createComponent`, and therefore no JSX. This single
-constraint shapes the whole TUI story, and it stays invisible until hit.
+**A local dir plugin gets no `node_modules`.** No `solid-js`,
+`@opentui/solid`, `createComponent`, or therefore JSX.
 
 ## The server contract
 
@@ -75,8 +73,8 @@ subagent calls, so a policy hook covers subagent work, verified live on one
 session and one subagent: enough to refute bypass, not to call the boundary
 airtight.
 
-Argument shapes differ per tool: `apply_patch` uses `patchText`, not
-`filePath`. Match on presence, never assume one name.
+Arguments differ per tool: `apply_patch` uses `patchText`, not `filePath`. Match
+on presence, never assume one name.
 
 ### Commands
 
@@ -154,8 +152,8 @@ trace(JSON.stringify({
 }))
 ```
 
-One line, ends hours of guessing. A plugin that renders a panel
-should write its own diagnostics: a TUI failure is otherwise **silent**: the
+A plugin rendering a panel should write its own diagnostics: a TUI failure is
+otherwise **silent**: the
 command runs, throws, and the keymap swallows it, so the symptom is "nothing
 happens" with no error anywhere.
 
@@ -176,8 +174,6 @@ both behaviours survive without a duplicate.
 
 ## Verify it works
 
-Loading is not working.
-
 ```bash
 opencode2 api get /api/plugin     # state.status, features, state.error
 opencode2 api get /api/command    # which commands actually registered
@@ -187,8 +183,7 @@ Then **drive a real call** through the HTTP API against a free model and read
 the output. Schema-valid is not correct; only a real call shows the decision.
 Pick a free model per the host `AGENTS.md` `## ocv2-models` section.
 
-A stub `ctx` is a genuine testing tool and it caught several real bugs here:
-it exercises `setup`, tool `execute`, hook dispatch, command registration, and
+A stub `ctx` exercises `setup`, tool `execute`, hook dispatch, command registration, and
 dialog lifecycle without a TUI. It cannot check pixels, and any
 `DialogSelect`-shaped assumption is only as good as the stub.
 

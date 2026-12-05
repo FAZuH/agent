@@ -17,7 +17,7 @@ Default to zero words. Every sentence must earn its place. Chat replies are excl
 Before writing any comment, ask: **if I delete this comment, does the reader lose something the code itself cannot tell them?**
 
 - If no → don't write it.
-- If yes → shortest comment stating only the missing piece, present tense, as if the code had always been this way.
+- If yes → shortest present-tense comment stating only the missing piece, as if the code had always been this way.
 
 "Missing piece" means one of:
 - **A non-obvious constraint** ("must run before X initializes network")
@@ -47,7 +47,7 @@ Restates what the next line already says.
 -- ❌
 scroll_factor = 0.4, -- sets the scroll factor to 0.4
 ```
-If no one needs the comment to understand the line, don't write it. Includes prose restatements of names ("loop through the users" above `for user in users`).
+If no one needs the comment to understand the line, don't write it. Includes restating names ("loop through the users" above `for user in users`).
 
 ### 2. Decision-log / narration-of-the-edit comments
 Comments describing the edit, not the result: "fixed," "pinned," "inverted-feel fix," "was slower," "restored," "removed."
@@ -69,7 +69,7 @@ References to code, tools, or configs that no longer exist.
 -- ❌ Dropped (tool gone): hyper-clear blur/opacity, hyprlay, record.sh...
 -- ❌ hl.unbind("SUPER + SHIFT + B") -- was: browser (still on SUPER+F)
 ```
-Gone is gone. "What used to be here" lives in git history, not the file. Never comment on something absent from the file.
+"What used to be here" lives in git history, not the file. Never comment on something absent from the file.
 
 ### 4. History / provenance headers
 Multi-line banners recording when/why a file was ported or touched, written as PR description to a future maintainer.
@@ -106,7 +106,7 @@ def get_user(user_id: int) -> User:
 Docstrings only for public API where callers cannot see the implementation, and only for what the signature lacks: units, ownership, errors, side effects, thread-safety. Never a name restatement.
 
 ### 8. Prose restating its own heading
-A paragraph repeating the heading in longer words. The heading already says it; delete the paragraph.
+A paragraph repeating the heading in longer words: delete it.
 
 ## What survives
 
@@ -120,11 +120,11 @@ A paragraph repeating the heading in longer words. The heading already says it; 
 
 ## Workflow
 
-**When writing new code/config:** test every comment before writing it. In doubt, leave it out. A deleted comment costs nothing; the user asks if they wanted the explanation.
+**When writing new code/config:** test every comment before writing it. In doubt, leave it out.
 
 **When asked to add comments:** still test per line. "Add comments" never means narrate. Write only what survives.
 
-**When editing a file that already has comments (even for an unrelated change):** add no new violations, but leave unrelated comments alone. That is a separate pass, not incidental work.
+**When editing a file with comments (even for an unrelated change):** add no new violations; leave unrelated comments for a separate pass.
 
 **When asked to clean up / de-slop / audit comments or docs prose:** go sentence by sentence in file order:
 1. Apply the matching test above.

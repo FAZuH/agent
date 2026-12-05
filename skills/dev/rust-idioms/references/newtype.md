@@ -11,7 +11,7 @@ Contents:
 
 ## 1. The pattern
 
-Tuple struct, private field, fallible constructor. Privacy means no invalid instance outside the defining module (Encapsulation):
+Tuple struct, private field, fallible constructor. Privacy prevents invalid instances outside the defining module (Encapsulation):
 
 ```rust
 pub struct Email(String);
@@ -42,8 +42,8 @@ impl FromStr for Email {
 
 Rules:
 
-- Constructor is named for what it does (`parse`, `new`, `try_from`-style)
-  and returns `Result`: never a silently-lossy `From<String>`.
+- Name the constructor for its action (`parse`, `new`, `try_from`-style);
+  return `Result`, never a silently-lossy `From<String>`.
 - Offer explicit accessors (`as_str`), not `Deref`. `Deref` re-exposes the
   inner type's full API and silently voids the invariant (reserved for smart pointers).
 - Implement `From<Email> for String` for the *safe* outward direction
@@ -52,7 +52,7 @@ Rules:
   newtype is zero-cost at runtime.
 
 Two-value domain: an enum, never two `bool` parameters. `send(&msg, true, false)`
-is unreadable and un-extensible. Name the states:
+is unreadable and un-extensible; name the states:
 
 ```rust
 pub enum Delivery { Sync, Async }
@@ -61,10 +61,9 @@ pub fn send(msg: &Msg, via: Delivery) -> Result<Receipt, SendError>
 
 ## 2. Parse, don't validate
 
-Credit: Alexis King's essay of the same name. The rule: **parse at the
-boundary, never validate on the way through.**
+Credit: Alexis King's essay. **Parse at the boundary, never validate on the way through.**
 
-Anti-pattern: validation without a type change discards the proof, so downstream re-checks or trusts:
+Anti-pattern: validation without a type change discards proof; downstream re-checks or trusts:
 
 ```rust
 fn send(input: &str) -> Result<Receipt, SendError> {
@@ -75,8 +74,8 @@ fn send(input: &str) -> Result<Receipt, SendError> {
 }
 ```
 
-Fix: the check *changes the type*. Proof travels with the
-value; downstream needs no checks:
+Fix: the check *changes the type*; proof travels with the value, so downstream
+needs no checks:
 
 ```rust
 fn main() -> Result<(), AppError> {
@@ -88,10 +87,9 @@ fn main() -> Result<(), AppError> {
 fn send(email: Email) -> Result<Receipt, SendError> { /* no checks */ }
 ```
 
-Boundary: `main`/CLI parsing, HTTP route handlers,
-config loading, socket message decode. Interior receives
-already-parsed types. `validate_*` returning
-`bool` or `Result<()>` with discarded proof is the finding: make them constructors.
+Boundary: `main`/CLI parsing, HTTP route handlers, config loading, socket
+message decode. Interior receives parsed types. Replace `validate_*` returning
+`bool` or `Result<()>` with discarded proof with constructors.
 
 ## 3. Acceptance traits (fold-in)
 
@@ -128,7 +126,7 @@ This is the inbound mirror of the newtype's outbound `From`.
   newtype pattern applied to *sensitivity*: secrets are typed so they
   cannot be logged accidentally.
 
-Both replace boilerplate, not thinking. Invariant design stays yours.
+Both replace boilerplate, not invariant design.
 
 ## 5. When not to apply
 

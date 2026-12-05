@@ -18,8 +18,8 @@ Contents:
 | `dyn Trait` (`&dyn Store`) | dynamic (vtable) | open, decided at runtime | one copy, indirect calls |
 | `enum` (`enum AnyStore { S3(S3Store), Fs(FsStore) }`) | static (`match`) | closed, only the crate's variants | one copy, exhaustive |
 
-All three mean "some behavior, multiple implementations". Decide on *who may add implementations* and *when the set is
-known*, not speed first.
+All three support multiple implementations. Decide *who may add them* and
+*when the set is known* before speed.
 
 ## 2. Decision table
 
@@ -33,9 +33,8 @@ known*, not speed first.
 | One implementation exists, second is hypothetical | concrete type: refactor when the second arrives (YAGNI) |
 | Values must be serialized, compared, or exhaustively matched | enum |
 
-Useful pairing: **generics in, `dyn` out**
-(`fn build(cfg: &Config) -> Box<dyn Store>`): flexible internals,
-one monomorphized entry point. The reverse is rarely what you want.
+Pair **generics in, `dyn` out** (`fn build(cfg: &Config) -> Box<dyn Store>`):
+flexible internals, one monomorphized entry point. The reverse is rarely useful.
 
 ## 3. Object safety (dyn compatibility)
 
@@ -73,15 +72,12 @@ impl AnyStore {
 }
 ```
 
-Properties: no vtable, no monomorphization explosion, serializable,
-exhaustive matches keep the compiler in the refactor loop
-(`sealed-traits.md` §4). Cost: every new backend edits this
-`match`. That is the point when the set is closed. The
-`enum_dispatch` crate generates this shape from a trait definition
-(verify current).
+Properties: no vtable or monomorphization explosion; serializable; exhaustive
+matches engage the compiler in refactoring (`sealed-traits.md` §4). Cost: each
+new backend edits this `match`, appropriate for a closed set. `enum_dispatch`
+generates this shape from a trait definition (verify current).
 
-Keep a trait *behind* the enum: arms stay
-one-liners and per-impl logic lives with its type.
+Keep a trait *behind* the enum: one-line arms; per-impl logic lives with its type.
 
 ## 5. Costs, honestly
 
@@ -93,13 +89,12 @@ one-liners and per-impl logic lives with its type.
   measure before paying generics' ergonomics for speed.
 - enum: cheapest runtime and most rigid API, correct when closed.
 
-In hot loops doing real work (I/O, parsing), dispatch rarely
-registers on a profile. Measure; do not pre-optimize the vtable.
+In hot loops doing real work (I/O, parsing), dispatch rarely registers in a
+profile. Measure; do not pre-optimize the vtable.
 
 ## 6. When not to apply
 
-- Generic parameter with a single concrete caller: inline the type
-  (Speculative generality).
+- Generic parameter with one concrete caller: inline the type (Speculative generality).
 - `T: Into<String>`-style bounds scattered "for flexibility": accept
   what you need (see `newtype.md` §3) or take `&str`.
 - A trait with one impl "so tests can mock it": mocking wants an

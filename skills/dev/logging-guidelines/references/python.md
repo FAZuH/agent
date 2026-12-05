@@ -1,6 +1,6 @@
 # Python: Wide Events with `structlog`
 
-`structlog` plus stdlib `contextvars` is the Python "single logger + middleware" (`references/typescript.md`). `contextvars` is async-safe: a module-level dict leaks fields across concurrent `asyncio` requests.
+`structlog` plus stdlib `contextvars` implements Python "single logger + middleware" (`references/typescript.md`). `contextvars` is async-safe; a module-level dict leaks fields across concurrent `asyncio` requests.
 
 ## Setup
 
@@ -24,7 +24,7 @@ logger = structlog.get_logger()
 
 ## The Wide-Event Pattern (FastAPI middleware)
 
-`bind_contextvars` flows fields into every later `logger.info(...)` in the same async context: no `wideEvent` threading through signatures.
+`bind_contextvars` flows fields into every later `logger.info(...)` call in the same async context: no `wideEvent` threading through signatures.
 
 ```python
 import time
@@ -81,7 +81,7 @@ async def checkout(user: User = Depends(get_current_user)):
 
 ## Redacting Sensitive Fields (see `rules/security.md`)
 
-A processor runs on every event before rendering. The enforcement point, never scattered handler checks.
+Enforce with a processor on every event before rendering, never scattered handler checks.
 
 ```python
 SENSITIVE_KEYS = {"password", "token", "authorization", "api_key"}
@@ -107,7 +107,7 @@ def test_checkout_redacts_token(monkeypatch):
 
 ## Porting to `loguru`
 
-Many codebases standardize on **`loguru`** (no direct entry in this skill's list). Process-wide singleton `logger`, contextvars-based `contextualize`: structlog mechanics port nearly one-to-one. Two loguru specifics below.
+**`loguru`** (no direct entry in this skill's list) has a process-wide singleton `logger` and contextvars-based `contextualize`: structlog mechanics port nearly one-to-one.
 
 ### Concept mapping
 
@@ -119,14 +119,13 @@ Many codebases standardize on **`loguru`** (no direct entry in this skill's list
 | `structlog.testing.LogCapture` | `logger.add(list.append, format=lambda r: ...)` (capture records in memory) |
 | processors (redaction, sanitize) | a `filter=`/sink/`format=`-stage function that mutates `record["extra"]` |
 
-Env base fields (commit hash, version, environment) attach to every record via
+Attach env base fields (commit hash, version, environment) to every record via
 `logger.configure(patcher=...)`: **not** `logger.patch(...)`, which is
 per-instance and misses other modules' `from loguru import logger`.
 
 ### ⚠️ Gotcha: `format=` callables return TEMPLATES, not literal strings
 
-The most common loguru trap, and it silently drops records.
-`logger.add(..., format=my_callable)` treats the callable's **return value as a
+This loguru trap silently drops records: `logger.add(..., format=my_callable)` treats the callable's **return value as a
 template** parsed by `str.format_map` plus loguru's color-markup regex. Never written as-is:
 
 - A return value containing literal JSON braces (`{"a": 1}`) raises `KeyError`.
@@ -138,11 +137,11 @@ Two safe options:
 1. **A custom sink** (recommended): `logger.add(sink)` where `sink` is a
    callable `def sink(message): ...` receiving a `LogRecord`-like `message`
    with `message.record`. Serialize `record["extra"]` + base fields to JSON
-   there with `json.dumps` (never manual concatenation). The cleanest boundary, and the one `rules/security.md` assumes.
+    there with `json.dumps` (never manual concatenation). This boundary is assumed by `rules/security.md`.
 2. **An escaping `format=` adapter**: keep `json_format(record) -> str` as the
    pure boundary, wrap it to double `{`/`}`
    and emit `<`/`>` as `\u003c`/`\u003e` so the template
-   parser misinterprets nothing. Round-trips exactly through `json.loads`, but
+   parser misinterprets nothing. Round-trips exactly through `json.loads`, but is
    harder to reason about: prefer a custom sink.
 
 Always emit JSON via `json.dumps`; never concatenate
@@ -150,7 +149,7 @@ strings (see `rules/security.md`).
 
 ### Redaction at the boundary
 
-Serialization happens in the sink: redact + sanitize there (or a `filter=`), every record before it leaves the process. The enforcement point, never ad hoc `if` checks. Reuse `rules/security.md` key + URL-pattern redaction, recursed over `record["extra"]` and the message, control chars stripped, length capped (CWE-117).
+Redact + sanitize every record in the sink (or a `filter=`) before it leaves the process, never ad hoc `if` checks. Reuse `rules/security.md` key + URL-pattern redaction recursively over `record["extra"]` and the message; strip control chars and cap length (CWE-117).
 
 ### Testing
 
@@ -168,4 +167,4 @@ never appear unredacted in captured output (see `rules/testing.md`).
 
 ### Open Question
 
-Split: pure `structlog` everywhere, or wrap stdlib `logging` via `structlog.stdlib.ProcessorFormatter`. Pure is simpler and faster; wrapping is usually necessary anyway, since third-party dependencies (Uvicorn, Gunicorn, SQLAlchemy) log through stdlib and you want one JSON schema, not two streams.
+Choose pure `structlog` or wrap stdlib `logging` via `structlog.stdlib.ProcessorFormatter`. Pure is simpler and faster; wrapping is usually necessary because third-party dependencies (Uvicorn, Gunicorn, SQLAlchemy) use stdlib and need one JSON schema, not two streams.
