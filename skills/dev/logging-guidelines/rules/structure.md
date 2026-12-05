@@ -8,15 +8,11 @@ tags: logging, json, structured-logging, schema, middleware
 
 **Impact: HIGH**
 
-Structure turns logs from text files into queryable data.
-
 ### Use a Single Logger Throughout the Codebase
 
-One logger instance, configured at startup, imported everywhere. Consistent format, levels, destinations. Node/pino config: `references/typescript.md` Setup.
-
-**Benefits:**
-- Consistent log format across all modules
-- Single place to change log level, redaction rules, or destination
+One logger instance, configured at startup, imported everywhere: consistent
+format and one place for levels, redaction and destination. Node/pino config:
+`references/typescript.md` Setup.
 
 **Avoid** new loggers per file or `console.log`/`print` bypasses (counter-example: `references/typescript.md` Setup).
 
@@ -28,7 +24,7 @@ Wrap all handlers in middleware: init, timing, finally-block emission, enrichmen
 
 ### Use JSON Format
 
-Log JSON. Universally supported, nested, portable, parseable.
+Log JSON: supported, nested, portable, parseable.
 
 ```json
 {
@@ -58,9 +54,9 @@ Consistent field names across services: `user_id` vs `userId` breaks queries. Na
 
 ### Log Levels: A Deliberate Simplification, Not a Universal Rule
 
-Default: two levels, `info` (normal operations, all wide events) and `error` (unexpected failures needing attention). Rationale: TRACE/DEBUG/INFO/WARN/ERROR/FATAL hierarchies breed `warn`-vs-`error` disagreement, compounding across services. Two levels fit one-event-per-unit-of-work: no scattered debug lines.
+Default: `info` (normal operations, all wide events) and `error` (unexpected failures needing attention). TRACE/DEBUG/INFO/WARN/ERROR/FATAL hierarchies breed `warn`-vs-`error` disagreement across services. Two levels fit one-event-per-unit-of-work without scattered debug lines.
 
-Opinionated, not settled. Tradeoffs:
+Tradeoffs:
 
 - **Keeping `warn`**: degraded-but-not-failed states (cache-miss fallback, open circuit breaker, retried-then-succeeded) alert *before* outages. Alerting stacks expect `warn`-rate thresholds. General-purpose libraries (pino, zap, structlog, tracing, logback) default to full hierarchies for this reason.
 - **Two levels**: encode degraded states as fields on the `info` event (`degraded_execution: true`, `cache_fallback: true`, `retry_count: 2`). Queryable and dashboardable without a third level. Cost: alerting on field values instead of level volume, real setup work if the stack expects `warn`.
@@ -79,6 +75,6 @@ Every log is structured with queryable fields. `console.log('User logged in')` i
   "payment": { "error": { "message": "card declined" } }
 }
 ```
-Now it's queryable: `WHERE order.status = 'created'`.
+Queryable: `WHERE order.status = 'created'`.
 
-Tempted by `console.log('something happened')`: ask which fields make it queryable, then add them to the wide event.
+For `console.log('something happened')`, add queryable fields to the wide event instead.

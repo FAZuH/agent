@@ -10,12 +10,11 @@ description: >-
 
 Keep the README short, scannable, and in `FAZuH/*` shape.
 
-Before you write or rewrite a README, load @report-hygiene and run its gate on
-the text.
+Before writing or rewriting a README, load @report-hygiene and gate the text.
 
 ## Top pattern (exact)
 
-Every README starts with this exact header block. Tagline is bold and repo-specific.
+Every README starts with this exact header; the tagline is bold and repo-specific.
 
 ```md
 <div align="center">
@@ -41,11 +40,11 @@ Optional sections extend the outline in section order:
 
 Rules for the outline:
 
-- The outline lives inside `<div align="center"> … </div>` right after `<hr>`.
-- Entries are separated by ` ﻿ ` (`SPACE` + `U+FEFF ZERO WIDTH NO-BREAK SPACE` + `SPACE`). GitHub collapses normal double-spaces, so the FEFF keeps the gap. Never plain spaces.
+- Place the outline inside `<div align="center"> … </div>` right after `<hr>`.
+- Separate entries with ` ﻿ ` (`SPACE` + `U+FEFF ZERO WIDTH NO-BREAK SPACE` + `SPACE`). GitHub collapses normal double-spaces; FEFF keeps the gap. Never plain spaces.
 - Each entry starts with `● ` (U+25CF BLACK CIRCLE + SPACE) plus `<a href="#slug">Title</a>`.
 - Keep the outline on as few lines as needed; `<br>` only past ~4 entries. The reference style (`pwr-bot`) uses: `Features · Discord Setup · Installation & Usage` on line 1, `Configuration · Command Registration · Notes and Tips` on line 2, `Bug Reports and Feature Requests · License` on line 3; adapt breaks to actual sections.
-- `href` must match the heading's GitHub slug (lowercase, spaces → `-`). List only existing headings: no `Preview` link when omitted, `Setup` only when the section exists.
+- `href` must match the GitHub heading slug (lowercase, spaces → `-`). List only existing headings: no `Preview` link when omitted, `Setup` only when the section exists.
 - Title and tagline live in their own `<div align="center">` with a blank line after the opening `<div>` and before `</div>`. GitHub renders markdown inside HTML only with separating blank lines. Keep `# <repo>` as a markdown heading (not `<h1 align="center">`) so its anchor still generates.
 
 Example adapted from `pwr-bot`:
@@ -60,17 +59,17 @@ Example adapted from `pwr-bot`:
 
 ## Section ordering
 
-Top to bottom:
+Order:
 
-1. **Installation**: download and install only (prebuilt binaries to `$PATH`, `cargo install`, package manager, `docker pull`). Copy-pasteable commands, no essays. Further setup (accounts, tokens, `auth.json`, `service.env`, `hyprlay install`, portals): one-line pointer (e.g. `See [Token Exchange](docs/token-exchange.md)`). Long setup (multi-step, external portal) gets its own section.
+1. **Installation**: download and install only (prebuilt binaries to `$PATH`, `cargo install`, package manager, `docker pull`). Copy-pasteable commands, no essays. Further setup (accounts, tokens, `auth.json`, `service.env`, `hyprlay install`, portals): one-line pointer (e.g. `See [Token Exchange](docs/token-exchange.md)`). Long setup (multi-step, external portal) gets a section.
 2. **Setup**: optional, only when installation alone cannot run the app and the steps would clutter Installation (e.g. create Discord application → redirect URI → `hyprlay install` → authorize). Single pointer stays a one-liner in Installation; skip this section.
 3. **Preview / Screenshots**: what it looks like. Real screenshots/GIFs over text. Hyprlay-style **captioned HTML table**, not stacked `<img>` tags: `### heading + <table><tr><td>one-line caption</td><td><img src="…" width="100%"></td></tr>…</table>`. Empty means omit entirely, outline link included. Never an empty placeholder.
-4. **Simple usage with example**: the 30-second happy path. One minimal sequence proving it works (e.g. `hyprlay daemon` → `hyprlay status` → `hyprlay set visible`). Full guide lives in `docs/`; link it.
+4. **Simple usage with example**: the 30-second happy path. One minimal sequence proving it works (e.g. `hyprlay daemon` → `hyprlay status` → `hyprlay set visible`). Link the full guide in `docs/`.
 5. *(Middle, only if essential)*: short Features or Quick-start extras. Total README under ~150 lines; longer belongs in `docs/`.
 6. **Docs**: curated user and developer links (see below).
 7. **License**: always last, one line (`MIT` with SPDX link or `LICENSE` pointer).
 
-Canonical full order: `Installation → [Setup] → [Preview] → Usage → … → Docs → License`. Do not place Docs or License before Installation/Setup/Usage.
+Full order: `Installation → [Setup] → [Preview] → Usage → … → Docs → License`. Do not place Docs or License before Installation/Setup/Usage.
 
 ## What belongs where
 
@@ -85,7 +84,7 @@ Keep the README free of:
 
 ### `docs/`: user guides
 
-Anything a user needs beyond the happy path:
+User needs beyond the happy path:
 
 - `docs/installation.md`, `docs/usage.md`, `docs/configuration.md`, `docs/cli.md`, `docs/service.md`
 - `docs/token-exchange.md`, `docs/troubleshooting.md`, etc.
@@ -114,7 +113,7 @@ Architecture, internals, and contributor-facing material:
 - `docs/dev/changelog.md`: changelog guide (Keep a Changelog)
 - `docs/dev/logging.md`, `docs/dev/architecture.md`, etc.
 
-Never inline this material into the README. Link it from **Docs** with human titles, like the user guides above.
+Never inline this material into the README. Link it from **Docs** with human titles, like user guides.
 
 ## Docs section style
 

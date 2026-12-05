@@ -8,30 +8,27 @@ description: >-
 
 # Update fazuh agent
 
-> **Load the @following-procedures skill first.** It defines how to run a
-> numbered procedure. Follow the rules in the *Rules* section at the bottom.
+> **Load @following-procedures first.** Follow the *Rules* section below.
 
 ## Find the repository
 
-The checkout path is not fixed: deploy writes it to
-`~/.config/opencode/.agent-repo` (one line, absolute path). Read it; never
-hardcode a path, never guess. This pointer names the editable checkout, not the
-deployed clone.
+Deploy writes the checkout path to `~/.config/opencode/.agent-repo` (one line,
+absolute path). Read it; never hardcode or guess. This points to the editable
+checkout, not the deployed clone.
 
 ```bash
 cat ~/.config/opencode/.agent-repo
 ```
 
-If the file is missing, this setup predates it. Ask the user for the checkout
-path, or run `./sync.sh deploy` from the checkout once to create it. Never
-fall back to a guessed directory.
+If missing, ask the user for the checkout path, or run `./sync.sh deploy` from
+the checkout once to create it. Never fall back to a guessed directory.
 
 ## Steps
 
 1. **Resolve the repository path** with the command above. Missing or
    not a git repository: stop and report. Every later step depends on it.
 
-2. **Record the starting state**, so the report shows what moved:
+2. **Record starting state** for the report:
 
    ```bash
    git -C "$repo" rev-parse --short HEAD
@@ -49,8 +46,8 @@ fall back to a guessed directory.
    git -C "$repo" pull --ff-only
    ```
 
-   A non-fast-forward, conflict, or authentication failure stops the run.
-   Report it; never force, never retry with reset.
+   Stop and report on non-fast-forward, conflict, or authentication failure;
+   never force or retry with reset.
 
 5. **Update submodules** (if any):
 
@@ -58,7 +55,7 @@ fall back to a guessed directory.
    git -C "$repo" submodule update --init
    ```
 
-6. **Read what the pull changed** between the starting and ending commits:
+6. **Read pull changes** between starting and ending commits:
 
    ```bash
    git -C "$repo" log --oneline <before>..<after>
@@ -84,7 +81,7 @@ fall back to a guessed directory.
    cd "$repo" && ./sync.sh deploy
    ```
 
-   The tool updates the clone at
+   Deploy updates the clone at
    `${XDG_DATA_HOME:-$HOME/.local/share}/fazuh-agent/config`, then reconciles
    the config symlinks and the `~/.local/bin` symlinks. It keeps the
    `.agent-repo` pointer aimed at this checkout. Preview with
@@ -92,8 +89,8 @@ fall back to a guessed directory.
    exits non-zero on a collision.
 
 9. **Verify the result:** `./sync.sh diff` must report every item in sync. A
-   managed item that differs was edited outside the promoted branch. Report
-   the path instead of overwriting it.
+   managed difference was edited outside the promoted branch. Report its path
+   instead of overwriting it.
 
 10. **Reinstall only when the pull really needs it.** `./install.sh` deploys the
     vendored skills. `./install.sh -b` adds the bonus ones. Skip it for a routine
@@ -102,8 +99,7 @@ fall back to a guessed directory.
     when a new external or bonus item was added, or when the user asks. Moving a
     pin forward is the `update-pins` skill's job, not this one.
 
-11. **Report**: commits pulled, what was deployed, checks run, what
-    still needs a restart, what was skipped and why.
+11. **Report**: commits pulled, deployment, checks, restart needs, and skips with reasons.
 
 ## Restart rule
 

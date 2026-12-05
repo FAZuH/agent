@@ -1,8 +1,6 @@
 # Feature implementation / bug fixes
 
-> **Load the @following-procedures skill first.** It defines how you run this
-> numbered procedure: live deviation logging and a fixed post-run report. Always follow the rules in the *Gates* section at the
-> bottom.
+> **Load @following-procedures first**; always follow *Gates* below.
 
 ## When to use
 
@@ -33,52 +31,45 @@ START (user request: feature / ticket / bug fix)
 
 | # | State | Owner | Action |
 |---|---|---|---|
-| 1 | RECALL | you | Hindsight MCP `recall` (query = the request, budget `mid`) before planning; @hindsight-docs for tool details. Server down → note it, continue. |
-| 2 | PLAN | you | Create a plan in Plan mode. |
-| 3 | GRILL | you | On plan gaps: @grilling or @grill-with-docs. Plan too large for one session: @wayfinder. |
-| 4 | PERSIST | you | @grill-with-docs leaves a `CONTEXT.md` glossary + `docs/adr/` paper trail; read them before implementation so names match the domain language. Persist the plan with @session, and log plan deviations with @session as they surface. |
-| 5 | RESEARCH | `research-discovery` | Delegate a preliminary pass to map the code and gather library/API facts, then read the files it points to. A deeper external fact a decision waits on: @deep-research, which delegates back to `research-discovery` for a cited findings file. |
-| 6 | IMPLEMENT | `implement` | Spawn or resume `implement` with the research report. Role handoffs stay subagents. |
-| 7 | VERIFY | `implement` | Ask `implement` to run checks in verification-only mode before review. Checks fail → resume IMPLEMENT (step 6). |
-| 8 | REVIEW | `review` | Spawn or resume `review` with the implement report. Fixes found → resume an implement session; never switch a running child to another agent. |
-| 9 | REMEMBER | you | After review passes: hindsight MCP `retain`: decisions, deviations, outcomes. Server down → note it, continue. |
-| 10 | FINISH | `finish` | Commit only on explicit user request. Delegate to `finish` to propose grouped commit messages, restate them for approval, then run the `git add` + `git commit` yourself. |
+| 1 | RECALL | you | Hindsight MCP `recall` (query = request, budget `mid`) before planning; @hindsight-docs for tools. Server down → note, continue. |
+| 2 | PLAN | you | Plan in Plan mode. |
+| 3 | GRILL | you | Gaps: @grilling or @grill-with-docs; plan too large for one session → @wayfinder. |
+| 4 | PERSIST | you | @grill-with-docs leaves `CONTEXT.md` glossary + `docs/adr/` trail; read before implementation for domain names. @session persists plan and logs plan deviations as they surface. |
+| 5 | RESEARCH | `research-discovery` | Delegate code map + library/API facts; read pointed-to files. Decision awaits deeper external fact → @deep-research delegates cited findings file to `research-discovery`. |
+| 6 | IMPLEMENT | `implement` | Spawn/resume with research report; role handoffs stay subagents. |
+| 7 | VERIFY | `implement` | Checks in verification-only mode. Fail → resume IMPLEMENT (step 6). |
+| 8 | REVIEW | `review` | Spawn/resume with implement report. Fixes → resume implement session; never switch running child to another agent. |
+| 9 | REMEMBER | you | After review passes: hindsight MCP `retain` decisions/deviations/outcomes. Server down → note, continue. |
+| 10 | FINISH | `finish` | Commit only on explicit user request. Delegate grouped commit proposals to `finish`, restate for approval, run `git add` + `git commit` yourself. |
 
 ## Dependency graph
 
 - strictly linear: each step depends on the one before it (the state machine
   carries the order)
 
-**Parallel lanes.** When the work decomposes into independent units touching
-different files, fan out per `reference/parallel-lanes.md` instead of
-serialising the chain. The steps inside a lane stay a chain; the lanes run
-concurrently, and a file two lanes need becomes a chain of its own. Lanes share
-the working directory, so parallel writers need separate worktrees. Procedure:
-`reference/parallel-lanes.md`.
+**Parallel lanes:** independent units touching different files → fan out per
+`reference/parallel-lanes.md`. Steps within each lane remain a chain; lanes run
+concurrently; shared files form chains. Lanes share working directory, so
+parallel writers need separate worktrees.
 
 ## Gates
 
-- RECALL runs on every loop entry; a hindsight MCP failure is a skip, not a failure.
-- GRILL only runs on plan gaps.
-- A step skipped because its gate did not fire is not failed, and later steps still run.
-- REMEMBER fires once review passes; IMPROVE stays inside FINISH and keeps its explicit-user-request gate.
-- FINISH only runs on explicit user request.
-- VERIFY always runs before REVIEW; no implementation reaches review with failing tests.
-- Loop REVIEW → IMPLEMENT → VERIFY while review turns up fixes; always resume the same sessions.
-- A lane starts only when its scope is disjoint from every other lane's scope.
+- RECALL every loop entry; hindsight MCP failure → skip, not failure.
+- GRILL only on plan gaps.
+- Gate not fired → step skipped, not failed; later steps run.
+- REMEMBER after review passes; IMPROVE inside FINISH retains explicit-user-request gate.
+- FINISH only on explicit user request.
+- VERIFY always before REVIEW; no implementation reaches review with failing tests.
+- REVIEW → IMPLEMENT → VERIFY while fixes found; always resume same sessions.
+- Lane starts only with scope disjoint from every other lane.
 
 ## Parallel multi-repo batches
 
-When one piece of work spans multiple repositories (e.g. a dependee/dependency
-pair), run the batch in parallel. This is a lane batch with one lane per repo;
-`reference/parallel-lanes.md` holds the general procedure.
+Work spans multiple repositories (e.g. dependee/dependency pair) → parallel
+batch, one lane/repo; `reference/parallel-lanes.md` owns procedure.
 
-- One independent `implement` agent per repo. Never share a session across repos.
-- Downstream compile gate: after any change that affects a dependee's view
-  (visibility, public signatures, message shapes), run `cargo check` (or the
-  equivalent) in the dependee before declaring the batch green.
-- Bounded retry: when a sibling repo's tree is dirty, retry the dependee check in a
-  tight window (a few tries) rather than serializing the whole batch.
-- Never-touch-sibling: each `implement` agent edits only its own repo; cross-repo
-  coupling is resolved by the downstream gate, not by editing both.
-- Keep review gates per repo (delegate `review` for each repo independently).
+- One independent `implement`/repo; never share sessions across repos.
+- Downstream compile gate: change affects dependee view (visibility, public signatures, message shapes) → `cargo check` or equivalent in dependee before batch green.
+- Dirty sibling tree → retry dependee check in tight window (a few tries), not serialize batch.
+- Each `implement` edits only its own repo; resolve cross-repo coupling via downstream gate, not editing both.
+- Per-repo review gates: delegate `review` independently for each.

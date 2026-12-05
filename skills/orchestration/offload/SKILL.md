@@ -8,8 +8,8 @@ description: >-
 
 # offload
 
-Delegate builds, checks, or agent runs to a remote host over ssh. The local
-tree is the single writer for commits; the remote never commits.
+Run builds, checks, or agents on a remote host over ssh. The local tree is the
+single writer for commits; the remote never commits.
 
 > **Load @following-procedures skill first.** It owns deviation logging and the post-run report.
 >
@@ -24,8 +24,8 @@ PROJECT="$(basename "$LOCAL_ROOT")"
 BRANCH="$(git branch --show-current)"
 ```
 
-Memory file `$LOCAL_ROOT/.opencode/offload.md`: read it first when it exists.
-It carries `remote_host`, `remote_root`, `excludes`, the check command (§1).
+Read `$LOCAL_ROOT/.opencode/offload.md` first when it exists. It carries
+`remote_host`, `remote_root`, `excludes`, the check command (§1).
 Never assume remote paths from the local layout: the first run confirms
 `remote_host` and `remote_root` with the user (suggestion
 `<remote-base>/$PROJECT`), later runs read them from memory and skip
@@ -104,7 +104,7 @@ dubiously owned). Done when the remote tree matches local modulo excludes.
 
 ## Flaky links
 
-Home LAN behind tailscale, laptop on wifi: long single-shot commands stall.
+Home LAN behind tailscale, laptop on wifi: long single-shot commands can stall.
 
 - ssh keepalives in `~/.ssh/config` for that host: `ServerAliveInterval 15` +
   `ServerAliveCountMax 4` (kill dead connections early), `ConnectTimeout 10`
@@ -124,7 +124,7 @@ ssh <remote-host> 'tmux new-session -d -s <name> "cd $REMOTE_ROOT && { <check-co
 # poll: tail the log; done when `tmux has-session -t <name>` fails
 ```
 
-Done when the log shows the full check output and the tmux session is gone.
+Done: log shows full check output and tmux session is gone.
 
 ## 4. Launch a remote agent batch
 
@@ -152,7 +152,7 @@ ssh <remote-host> 'chmod +x <remote-script>; tmux kill-session -t <name> 2>/dev/
 ## 5. Pull-back (remote edits → local; remote never commits)
 
 Default: never rsync over a live working tree. Stage in a disposable detached
-worktree, inspect, adopt:
+worktree; inspect and adopt:
 
 ```sh
 # 1. stage at the branch tip (avoids branch-checkout clash)

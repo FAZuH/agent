@@ -8,16 +8,15 @@ description: >-
 
 # secrets-argv
 
-Never pass a secret as a command-line argument. argv is world-readable
-(`/proc/<pid>/cmdline`, `ps auxfw`) and captured by shell history, sudo/audit
-logs, and agent transcripts.
+Never pass secrets in argv: world-readable (`/proc/<pid>/cmdline`, `ps auxfw`);
+shell history, sudo/audit logs, agent transcripts capture it.
 
 ## The pattern: secret goes in a protected file, argv carries only the path
 
-1. Write the secret to a `mktemp` file, `chmod 600` immediately.
-2. Point the command's "read from file" flag at that path.
-3. Never echo, `debug:`-print, or log the secret or the file contents.
-4. Always delete the file afterwards, including on failure.
+1. Secret → `mktemp` file; `chmod 600` immediately.
+2. Command's "read from file" flag → path.
+3. Never echo, `debug:`-print, or log secret/file contents.
+4. Always delete file afterwards, including on failure.
 
 ### Ansible
 
@@ -46,12 +45,9 @@ logs, and agent transcripts.
   no_log: true
 ```
 
-The essential bits:
-
-- `no_log: true` **and** `diff: false` on every task that touches the secret;
-  `no_log` alone still shows diffs.
-- argv carries only the file **path** (`--auth-file=…`, `--auth-key=file:…`).
-- Cleanup in an `always` block so failure paths don't leave the file behind.
+- Every secret-touching task: `no_log: true` **and** `diff: false`; `no_log` alone shows diffs.
+- argv: file **path** only (`--auth-file=…`, `--auth-key=file:…`).
+- Cleanup in `always` block for failure paths.
 
 ### Raw shell
 
@@ -65,16 +61,16 @@ tool --auth-file="$AUTH"   # not: tool --password="$SECRET"
 
 ### curl / HTTP
 
-PUT the payload in a file and use `--data-binary @file`, or `-K` (config
-file) for header tokens. Never `curl -H "Authorization: Bearer $TOKEN"`.
+PUT file with `--data-binary @file`; `-K` (config file) for header tokens.
+Never `curl -H "Authorization: Bearer $TOKEN"`.
 
 ## Preference order
 
-1. The tool's native secret-file/stdin option (`--auth-key=file:…`,
-   `--password-stdin`, `-K`): no staging needed.
-2. Protected tempfile + path (this pattern).
-3. Prompt/askpass, for interactive flows only.
+1. Native secret-file/stdin (`--auth-key=file:…`, `--password-stdin`, `-K`): no staging.
+2. Protected tempfile + path.
+3. Prompt/askpass, interactive only.
 
 ## Why not env vars?
 
-`FOO=secret cmd` avoids argv but still lands in history and xtrace. Env is acceptable from a guarded file (`ENV_FILE`) with `set -x` care; file/stdin stays safest.
+`FOO=secret cmd` avoids argv but lands in history/xtrace. Env from guarded file
+(`ENV_FILE`) with `set -x` care is acceptable; file/stdin safest.

@@ -12,9 +12,8 @@ Contents:
 
 ## 1. RAII in Rust
 
-Resource Acquisition Is Initialization: lifetime bound
-to a value; release happens in `Drop`. The compiler inserts the drop
-at scope end, on early return, and on unwinding.
+Resource Acquisition Is Initialization: bind lifetime to a value; release in
+`Drop`. The compiler inserts drop at scope end, early return, and unwinding.
 
 std is built on it: `MutexGuard` releases the lock, `File` closes the
 descriptor, scoped `JoinHandle` joins. Copy this shape:
@@ -48,15 +47,15 @@ impl Drop for Transaction<'_> {
 }
 ```
 
-Types enforce: cleanup runs on every path (`Drop`), no double-commit
-(`commit` takes `self`), no use after commit (moved).
+Types enforce cleanup on every path (`Drop`), no double-commit (`commit` takes
+`self`), and no use after commit (moved).
 
 ## 2. Guard types
 
-A guard is a small RAII value for one scoped invariant:
-permission changes, "currently rendering" flags, session scopes,
-metric timers, test fixtures. Shape: acquire in the constructor,
-release in `Drop`, expose only what the guarded region may do.
+A guard is a small RAII value for one scoped invariant: permission changes,
+"currently rendering" flags, session scopes, metric timers, test fixtures.
+Acquire in the constructor, release in `Drop`, expose only what the guarded
+region may do.
 
 Pair with capability tokens (`typestate.md` §5) when the region
 must *prove* it holds the resource:
@@ -70,9 +69,8 @@ impl<'a> RenderGuard<'a> {
 
 ## 3. Drop bombs
 
-Inverse: a guard that *panics, aborts, or logs loudly* when
-dropped without defuse. It turns a forgotten step
-into an immediate, located failure:
+Inverse: a guard *panics, aborts, or logs loudly* when dropped without defuse,
+turning a forgotten step into an immediate, located failure:
 
 ```rust
 pub struct CriticalSection { armed: bool }
@@ -102,8 +100,8 @@ and `guard` for one-off cleanup closures (verify current API).
   bubble.
 - **No IO beyond cleanup** in `Drop`; surprising side effects in drop
   are a review finding even when correct.
-- **Explicit `drop(x)`** for eager release, most important for locks
-  (release before a long section) and for scope timing.
+- **Explicit `drop(x)`** for eager release, especially locks before a long
+  section, and for scope timing.
 - **Do not encode logical outcomes in Drop.** Rollback-on-drop is
   cleanup; *commit* is a semantic action and stays explicit. If a
   caller can be surprised by "it did the thing when it fell out of
@@ -111,8 +109,8 @@ and `guard` for one-off cleanup closures (verify current API).
 
 ## 5. Async hazard
 
-A guard held across `.await` stays held for the suspension: a
-locked `MutexGuard` across await is the classic deadlock (plus a
+A guard held across `.await` stays held during suspension: a
+locked `MutexGuard` across await risks deadlock (plus a
 `Send` problem with `std::sync::Mutex`). Review rule: any
 non-`Send` guard alive across await is a finding. End guards
 before the await, or use runtime primitives

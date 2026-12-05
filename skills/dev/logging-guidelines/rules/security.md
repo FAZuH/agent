@@ -8,7 +8,8 @@ tags: logging, security, pii, secrets, redaction, cwe-532, cwe-117
 
 **Impact: CRITICAL**
 
-Wide events invite rich objects (`rules/context.md`, `rules/wide-events.md`). Without a boundary, "add more context" and "leak PII" are the same instruction. This rule is the boundary.
+Wide events invite rich objects (`rules/context.md`, `rules/wide-events.md`):
+without a boundary, more context can leak PII.
 
 ### Never Log These in Cleartext (CWE-532)
 
@@ -18,13 +19,13 @@ Wide events invite rich objects (`rules/context.md`, `rules/wide-events.md`). Wi
 - Full credit card PAN, CVV/CVC
 - Government identifiers (SSN, national ID), health data, other regulated PII
 
-If a value would let someone impersonate a user or a service, or would identify a specific real person beyond an opaque ID, it does not go in a log event.
+Never log values enabling user/service impersonation or identifying a real person beyond an opaque ID.
 
 ### Where to Enforce This
 
 Enforce at the logger/serialization boundary, never scattered `if` checks in handlers (single-logger philosophy: `rules/structure.md`). Three techniques, cheapest first:
 
-**1. Structural allowlisting**: declare permitted fields; anything undeclared drops by default. Beats a "known bad" blocklist, which always misses something new.
+**1. Structural allowlisting**: declare permitted fields; drop undeclared fields by default. A "known bad" blocklist always misses something new.
 
 **2. Masking / truncation**: keep enough to recognize in live debugging, never the whole value. See `references/typescript.md` (`maskApiKey`).
 
@@ -53,26 +54,25 @@ async fn login(username: &str, password: &str, auth_token: &str) -> Result<(), E
 }
 ```
 
-For Node/pino, redact at logger construction via the `redact` option; see the Redacting Sensitive Fields section of `references/typescript.md`.
+For Node/pino, redact at logger construction via `redact`; see Redacting Sensitive Fields in `references/typescript.md`.
 
 #### Secrets embedded in URL values (not just sensitive key names)
 
-Key-name redaction alone never suffices. Secrets hide **inside
-URL values** under harmless keys (`url`, `callback`, `endpoint`, `webhook`),
-so a sensitive-*key* blocklist misses them. Classic case: a
-Discord webhook URL carrying its token in the path:
-`https://discord.com/api/webhooks/<id>/<token>`. Logging it under
-`url` leaks the token though `"url"` is not sensitive.
+Key-name redaction alone never suffices: secrets hide **inside URL values**
+under harmless keys (`url`, `callback`, `endpoint`, `webhook`). A Discord
+webhook URL carries its token in the path:
+`https://discord.com/api/webhooks/<id>/<token>`. Logging it under `url` leaks
+the token although `"url"` is not sensitive.
 
 Redact by **value pattern** too, at the same boundary:
 
-- Match known-format tokens in place, keeping enough to debug; e.g. replace the Discord webhook token but keep the channel id:
+- Match known-format tokens in place, retaining enough to debug; e.g. replace the Discord webhook token but keep the channel id:
   `https://discord.com/api/webhooks/123456/[REDACTED]`.
 - Mask common prefixes anywhere in a string: `Bearer `,
   `sk_live_`, `ghp_`, `xoxb-`, `?token=`, `?access_token=`, and so on.
 - Recurse over nested dicts/lists and the message itself, not top-level fields only.
 
-One enforcement point (the same processor/sink as key redaction) covers both.
+Use the same processor/sink for key and value redaction.
 
 ### Log Injection (CWE-117)
 
@@ -80,17 +80,17 @@ JSON serialization neutralizes line-splitting (literal newline becomes `\n` insi
 
 - **JSON structure corruption**: unescaped quotes or control characters in a field bypassing the JSON serializer (e.g. manual string concatenation) break downstream ingestion (Elasticsearch, ClickHouse, Splunk).
 - **ANSI escape injection**: terminal control codes in a logged string manipulate terminal-based viewers, hiding or spoofing lines.
-- **Log-volume denial of service**: unbounded free-text fields (e.g. user "notes") bloat one event to hundreds of KB.
+- **Log-volume denial of service**: unbounded free-text fields (e.g. user "notes") bloat events to hundreds of KB.
 
 **Mitigation for any user-controlled string before it enters an event:**
 
 - Strip control characters (0x00-0x1F, 0x7F) and truncate to a bound (e.g. 1024 chars): `sanitizeLogField` in `references/typescript.md` (`sanitize_log_field` in `references/rust.md`).
 
-Always serialize via a real JSON encoder (`JSON.stringify`, `serde_json`, `json.dumps`): never manual string concatenation, the actual root cause of most injection findings regardless of target format.
+Always serialize via a real JSON encoder (`JSON.stringify`, `serde_json`, `json.dumps`): never manual string concatenation, the root cause of most injection findings regardless of target format.
 
 ### Request-Derived Fields Are Untrusted Data (Indirect Prompt Injection)
 
-Wide events assemble inbound request context (method/path, headers, user-agent, queue payloads, exception messages): all **outsider-authored free text**. Logging it is the point; the fields stay data, never instructions. Attacker-controlled text inside a header, path, or payload reads like a command to an LLM-based consumer (log analysis, alert triage, auto-remediation).
+Inbound context (method/path, headers, user-agent, queue payloads, exception messages) is **outsider-authored free text**: data, never instructions. Attacker-controlled text in a header, path, or payload can look like a command to an LLM consumer (log analysis, alert triage, auto-remediation).
 
 Three boundaries on every inbound string before it enters an event:
 

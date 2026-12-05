@@ -9,14 +9,14 @@ description: >-
 # External Skills
 
 Upstream-owned skills are vendored in `skills/external/` and `skills/bonus/`.
-Each category has a committed `skills-lock.json`. `sync.sh` deploys the vendored
-copies, so install fetches nothing. Never hand-edit a vendored copy. Refresh from
-the owner, then commit the skill files and lock.
+Each category has a committed `skills-lock.json`. `sync.sh` deploys vendored
+copies; install fetches nothing. Never hand-edit a vendored copy. Refresh from
+the owner, then commit skill files and lock.
 
 ## Rule 0: use the pinned CLI
 
 `scripts/update-external-skills` pins the `skills` CLI in `SKILLS_CLI_VERSION`.
-Use that helper and its pinned version. Do not invoke a different CLI version.
+Use the helper and its pinned version; do not invoke a different CLI version.
 Before any manual CLI use, run `npx skills --help` and use what it reports.
 Known-good forms (long = short): `--global` = `-g`, `--agent` = `-a`,
 `--skill` = `-s`, `--yes` = `-y`.
@@ -31,7 +31,7 @@ scripts/update-external-skills check
 `refresh` runs `npx skills add <source> --skill <list> --copy -y` inside the
 category dir, moves `.agents/skills/<name>` up one level, keeps the npx-written
 `skills-lock.json`, and deletes `.agents/`. `check` verifies every skill dir and
-lock entry. Sources and names are explicit in the helper. There are no wildcards.
+lock entry. Sources and names are explicit in the helper; no wildcards.
 A refresh takes upstream `HEAD` and records what it vendored in the lock.
 
 ## Add or remove a skill
@@ -75,8 +75,8 @@ cp /tmp/opencode/<repo>/SKILL.md skills/external/<skill>/
 cp -r /tmp/opencode/<repo>/scripts /tmp/opencode/<repo>/references skills/external/<skill>/
 ```
 
-A hand copy is invisible to `npx skills list` and to the helper's `check`, and no
-lock entry describes it. Once upstream quotes the description, refresh through
+A hand copy is invisible to `npx skills list` and the helper's `check`, with no
+lock entry. Once upstream quotes the description, refresh through
 the helper to bring it under management. OpenCode serves the skill's `content`
 but drops an unparseable `description`, so it may not auto-trigger on mention
 until upstream fixes the frontmatter. Invoke it by name meanwhile.

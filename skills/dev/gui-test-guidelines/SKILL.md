@@ -8,7 +8,7 @@ description: >-
 
 # GUI Testing Guidelines
 
-Fundamentals (falsifiability, isolation, doubles, coverage) live in @test-guidelines: load it alongside, never re-derive here. When invoked, you MUST:
+Fundamentals (falsifiability, isolation, doubles, coverage): load @test-guidelines alongside; never re-derive here. When invoked, you MUST:
 
 1. **Reference these guidelines explicitly** (e.g., "Per the GUI testing guidelines, this couples the test to implementation detail...")
 2. **Apply them to the task**: new tests, reviews, architecture, flake triage
@@ -16,15 +16,15 @@ Fundamentals (falsifiability, isolation, doubles, coverage) live in @test-guidel
 
 ## 1. Foundational Validity
 
-**A GUI test must have a deterministic, bounded mechanism to fail when the application misbehaves.** No plausible defect that fails it means dead weight. Three forms:
+**A GUI test must have a deterministic, bounded mechanism to fail when the application misbehaves.** Without a plausible defect that fails it, it is dead weight:
 
-- **Assertion-free navigation ("smoke") scripts**: clicks and fills happen, nothing is asserted. Fails only on a hard crash, so it misses functional regressions, silent data loss, and visual corruption entirely.
-- **Un-diffed visual snapshots**: screenshots captured and stored but never compared against a baseline.
-- **Decoupled/tautological assertions**: asserting against a local test-context variable or driver return status instead of the live DOM/accessibility tree (e.g. asserting a boolean flipped rather than asserting the UI actually shows the new state).
+- **Assertion-free navigation ("smoke") scripts**: clicks and fills without assertions fail only on hard crashes, missing functional regressions, silent data loss and visual corruption.
+- **Un-diffed visual snapshots**: screenshots stored but never compared to a baseline.
+- **Decoupled/tautological assertions**: assert on a local test-context variable or driver status instead of the live DOM/accessibility tree (e.g. a flipped boolean instead of the UI's new state).
 
 ### Testing business logic through the UI is a boundary violation
 
-Domain logic (calculations, invariants, state-machine transitions, authorization) belongs in unit tests. Presentation logic (rendering state, gestures into commands, layout/routing) belongs in GUI tests. Heuristic: algorithm changes, visuals unaffected means domain logic; visuals fail on untouched algorithm means presentation logic. 50 discount edge cases through a checkout form means 50 browser sessions; against the domain layer they run in milliseconds with zero flake.
+Unit-test domain logic (calculations, invariants, state-machine transitions, authorization); GUI-test presentation logic (rendering state, gestures into commands, layout/routing). Heuristic: algorithm changes without visual changes indicate domain logic; visuals fail with untouched algorithm indicates presentation logic. 50 checkout discount cases need 50 browser sessions; at the domain layer they run in milliseconds with zero flake.
 
 ### Assert on observable state, not implementation
 
@@ -35,15 +35,11 @@ Domain logic (calculations, invariants, state-machine transitions, authorization
 | Focus state (`document.activeElement`) | Internal component state (React fiber, Vue instance data) |
 | Interactivity (enabled/disabled, visibility) | Specific layout/styling values |
 
-`aria-expanded="true"` serves users and assistive tech. A `.menu-open` class assertion breaks on a styling swap with nothing user-facing changed.
+`aria-expanded="true"` serves users and assistive tech; `.menu-open` breaks on a styling swap without user-facing change.
 
 ## 2. The GUI Test Tradeoff Space
 
-The **Testing Pyramid** (Cohn/Fowler), the
-**Testing Trophy** (Kent C. Dodds), and the **Testing Diamond** are three answers to one
-question: where does the browser belong?
-
-None holds on a rich client. Pyramid misses client-side integration blind spots (state, routing). Trophy over-indexes mocked-network integration; latency, CORS, locks, token expiry still escape. Diamond's useful part is the E2E cap plus full-E2E vs component-test separation; tier names are decoration. Choose by risk, then say which and why.
+The **Testing Pyramid** (Cohn/Fowler), **Testing Trophy** (Kent C. Dodds), and **Testing Diamond** locate the browser differently. None holds on a rich client: Pyramid misses client integration (state, routing); Trophy over-indexes mocked-network integration, missing latency, CORS, locks and token expiry. Diamond's E2E cap and full-E2E/component separation help; tier names are decoration. Choose by risk; say which and why.
 
 ### Decision heuristics by layer
 
@@ -61,8 +57,8 @@ Execution time, flakiness, and maintenance all grow unit → component → E2E.
 
 ### Priority order (accessibility-first)
 
-1. **WAI-ARIA role + accessible name**: `getByRole('button', { name: 'Submit Payment' })`. Maps directly to the accessibility tree the browser exposes. If a button becomes an unlabeled `<div>`, this locator fails, catching an accessibility regression as a side effect.
-2. **Explicit label association**: `getByLabel('Email Address')`. Mirrors how a screen reader announces a form field.
+1. **WAI-ARIA role + accessible name**: `getByRole('button', { name: 'Submit Payment' })`. Uses the browser accessibility tree; fails if a button becomes an unlabeled `<div>`, catching an accessibility regression.
+2. **Explicit label association**: `getByLabel('Email Address')`. Mirrors a screen reader's form-field announcement.
 3. **Accessible text content**: `getByText(...)`. For non-interactive elements (headings, static messages) with no distinct role.
 4. **`data-testid`**: resilient fallback, not a default.
 5. **Prohibited**: structural/styling selectors (`div.main > form > button:nth-child(3)`). Couples the test to transient DOM shape and class-naming decisions.
@@ -83,22 +79,22 @@ Selectors **must not** break on: CSS class renames, utility-class changes, DOM n
 | macOS | NSAccessibility / XCUITest | `AXUIElement` | `elementType` + `label`/`identifier` |
 | Linux | AT-SPI2 / dogtail | D-Bus accessibility node | `roleName` + `name` |
 
-The same accessibility-first principle applies: query the native accessibility tree by role + name, the native `getByRole`.
+Query the native accessibility tree by role + name: the native `getByRole`.
 
 ## 4. Synchronization and Determinism
 
-Flakiness is timing skew: the driver outruns async transitions and re-render.
+Timing flakiness: the driver outruns async transitions and re-render.
 
-- **Sleep is an anti-pattern.** `Thread.sleep(3000)` / `page.waitForTimeout(3000)` is wastefully long or fails under CI load. No synchronization contract.
+- **Sleep is an anti-pattern.** `Thread.sleep(3000)` / `page.waitForTimeout(3000)` wastes time or fails under CI load; no synchronization contract.
 - **Explicit waits** poll (e.g. every ~100ms, up to ~5000ms) until a condition holds or the timeout expires.
 - **Auto-waiting engines** (Playwright-style) check before every gesture: attached → visible → stable (~2 frames) → receives events → enabled.
 - **Animations/transitions**: neutralize globally in test context (`* { transition-duration: 0s !important; animation-duration: 0s !important; }`) or emulate `prefers-reduced-motion`.
-- **Debounced inputs**: a ~300ms-debounce search box needs an explicit wait on the side effect (spinner). Never assert right after typing. Alternative: fake/advance the clock.
+- **Debounced inputs**: for a ~300ms-debounce search box, explicitly wait for a side effect (spinner). Never assert immediately after typing; alternatively fake/advance the clock.
 - **Network + time**: intercept at the network boundary; fake timers for time.
 
 ### Visual regression determinism
 
-Non-determinism: font anti-aliasing, GPU vs CPU rasterization, dynamic image decoding, volatile content (timestamps, avatars, ads). Mitigate: deterministic Linux containers with fixed fonts and `--disable-gpu`, perceptual diff (SSIM/pixelmatch) at **0.05–0.1** color-delta tolerance (never exact match), mask volatile regions (`page.screenshot({ mask: [...] })`).
+Non-determinism: font anti-aliasing, GPU vs CPU rasterization, dynamic image decoding, volatile content (timestamps, avatars, ads). Mitigate with deterministic Linux containers, fixed fonts and `--disable-gpu`; perceptual diff (SSIM/pixelmatch) at **0.05–0.1** color-delta tolerance (never exact match); mask volatile regions (`page.screenshot({ mask: [...] })`).
 
 ### GUI-specific race conditions
 
@@ -109,11 +105,11 @@ Non-determinism: font anti-aliasing, GPU vs CPU rasterization, dynamic image dec
 
 ### Page Object Model (POM)
 
-Encapsulates per-page selectors and interactions (`checkoutPage.enterPaymentDetails(...)`). **Failure modes**: SRP violations as pages grow into God Objects; layout churn forcing large class edits; shared-component (headers, modals) duplication without inheritance discipline.
+Encapsulates per-page selectors and interactions (`checkoutPage.enterPaymentDetails(...)`). **Failure modes**: SRP violations and God Objects; layout churn forcing large class edits; shared-component (headers, modals) duplication without inheritance discipline.
 
 ### Screenplay (Journey) pattern
 
-Actor-centric, not page-centric. Five pillars: **Actors** (who), **Abilities** (`BrowseTheWeb`), **Tasks** (`CompleteCheckout`), **Interactions** (`Click.on(...)`), **Questions** (`Text.of(...)`). Higher upfront class cost; tasks survive layout shifts, decoupling intent from driver mechanics.
+Actor-centric, not page-centric: **Actors** (who), **Abilities** (`BrowseTheWeb`), **Tasks** (`CompleteCheckout`), **Interactions** (`Click.on(...)`), **Questions** (`Text.of(...)`). Higher upfront class cost; tasks survive layout shifts, decoupling intent from driver mechanics.
 
 ### Component Object Model (COM) / Flow Model
 
@@ -128,7 +124,7 @@ Models design-system components (`DataTableComponent`, `DatePickerWidget`), not 
 | Rate of UI change | Low | High: Tasks absorb it | High: localized to component models |
 | Upfront cost | Low | High class density, needs DSL discipline | Moderate, mirrors component hierarchy |
 
-No universally correct pattern. POM is the default for a small, stable app; Screenplay pays off only once team size or workflow complexity creates real duplication pain. A tradeoff, not a maturity ladder: never migrate for "more advanced."
+POM defaults for a small, stable app; Screenplay pays off only when team size or workflow complexity creates duplication pain. This is a tradeoff, not a maturity ladder: never migrate for "more advanced."
 
 ## 6. Test Doubles and Mocking Rules for GUI Tests
 
@@ -145,11 +141,11 @@ Tradeoff: real backend gives max confidence, slow and environment-dependent; int
 
 ### Full rendering, not shallow rendering
 
-Shallow rendering asserts on implementation (`<ChildComponent />` exists) instead of observable output (child DOM rendered and handlers bound). Modern engines render full trees fast; shallow buys no performance and costs confidence. Deprecated.
+Shallow rendering asserts on implementation (`<ChildComponent />` exists), not observable output (child DOM rendered and handlers bound). Full trees render fast; shallow costs confidence without performance benefit. Deprecated.
 
 ### API-based setup, UI-based verification
 
-Never drive multi-step setup (login → navigate → add to cart) through the UI to reach the screen under test. Seed state via API/DB, inject the auth token, navigate straight to the URL. Reserve UI interaction for the one behavior under test. Highest-leverage cut to suite runtime and failure isolation.
+Never drive multi-step setup (login → navigate → add to cart) through the UI to reach the screen under test. Seed via API/DB, inject the auth token, navigate directly to the URL. Reserve UI interaction for the one behavior under test; this reduces runtime and isolates failures.
 
 ## 7. Visual Regression Testing
 
@@ -174,7 +170,7 @@ test('verify accessible page state', async ({ page }) => {
 
 **Limits.** Automated scanners (axe-core and equivalents) catch roughly **10–30%** of WCAG defects: missing attributes, contrast below ~4.5:1, missing alt, unlabeled inputs, duplicate IDs. They miss an estimated **70–89%**: tab order, alt-text accuracy, focus trapping, error-handling clarity. A floor, never a substitute for manual/screen-reader testing. Never call a passing axe-core run "accessible."
 
-Accessibility-first selectors (Section 3) double as passive a11y regression checks: a `<button>` degrading to an unlabeled `<div onClick>` fails `getByRole('button', { name: 'Save' })` because the app just became unusable by assistive tech, not because the test is brittle.
+Accessibility-first selectors (Section 3) passively check a11y regressions: a `<button>` degrading to an unlabeled `<div onClick>` fails `getByRole('button', { name: 'Save' })` because assistive tech cannot use it, not because the test is brittle.
 
 ## 9. Named Anti-Patterns
 
@@ -229,11 +225,11 @@ Native toolkits expose layout through OS accessibility APIs (UIA/NSAccessibility
 | Network interception | Native service-worker/network-layer stubbing | Needs an external HTTP proxy (WireMock) |
 | Execution latency | Fast: process-level browser contexts | Slow: OS window allocation, focus management |
 
-Tooling gap, not a reason to skip: Iced reducer-testability and Dioxus `dioxus-ssr` sidestep it for logic coverage; egui is sharpest (no tree short of AccessKit).
+The tooling gap is no reason to skip: Iced reducer tests and Dioxus `dioxus-ssr` sidestep it for logic coverage; egui has no tree without AccessKit.
 
 ## 13. Coverage Philosophy for GUI Tests
 
-Exhaustive GUI permutation coverage is combinatorially intractable: N fields with M states each scales exponentially. Split by risk: **Tier 1 (Critical User Journeys)** (checkout, renewal, auth, onboarding) gets full E2E. **Tier 2 (edge cases/permutations)** (validation rules, conditional formatting) drops to unit/component tests where exhaustive coverage is cheap.
+Exhaustive GUI permutations scale exponentially: N fields with M states each. Split by risk: **Tier 1 (Critical User Journeys)** (checkout, renewal, auth, onboarding) gets full E2E; **Tier 2 (edge cases/permutations)** (validation rules, conditional formatting) gets unit/component tests, where exhaustive coverage is cheap.
 
 **Mutation testing does not translate to GUI suites.** 500 E2E tests at 20 minutes times 1000 mutants is months of compute. Mutated CSS/layout breaks visuals without tripping DOM assertions (false "survivors"). A killed mutant cannot say whether the UI caught it or a backend dependency crashed; the signal is too coarse. Reserve mutation for the unit layer (see @test-guidelines).
 

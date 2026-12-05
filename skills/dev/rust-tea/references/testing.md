@@ -1,8 +1,7 @@
 # testing: what TEA makes easy and how to keep it easy
 
-TEA tests well: `update` is pure over (model, message),
-effects are data, and outside capabilities are injected ports.
-Test the core headlessly; CI never needs a renderer.
+`update` is pure over (model, message), effects are data, and outside
+capabilities are injected ports. Test core headlessly; CI never needs a renderer.
 
 Contents:
 
@@ -29,20 +28,17 @@ Highest value per effort first:
 
 ## 2. Injection points
 
-- Core is generic over `E: EffectHandler`; tests pass a
-  double. Construction lives in `AppCore::new`, so a test
-  core is three lines.
-- Other capabilities (sound, notify, repos) are port traits; doubles
-  implement them the same way.
+- Core is generic over `E: EffectHandler`; tests pass a double. Construction
+  lives in `AppCore::new`, so a test core is three lines.
+- Other capabilities (sound, notify, repos) are port traits; doubles implement them likewise.
 
 ```rust
 let mut core = AppCore::new(MockEffects::default());
 core.dispatch(Msg::Timer(PomodoroMsg::Start(t0)));
 ```
 
-A test needing the real filesystem or live socket means
-the injection point is missing. That is the finding, not a reason for
-fixtures.
+A test needing the real filesystem or live socket indicates a missing injection
+point, not a reason for fixtures.
 
 ## 3. Test doubles
 
@@ -69,8 +65,8 @@ fixtures.
 
 ## 4. Test through the public API
 
-- Drive via `dispatch(Msg)` (or the public `update` free function) and
-  assert via public getters, the same doors production uses.
+- Drive via `dispatch(Msg)` (or public `update`) and assert via public getters,
+  as production does.
 - Do not reach into private fields, and do not add `#[cfg(test)]` setters
   because that breaks Encapsulation and couples tests to implementation instead
   of behavior.
@@ -97,16 +93,14 @@ fn session_end_advances_and_alarms() {
 - `Instant` is std and pure, so it is fine in core. No wall-clock reads inside
   `update`; the host stamps real time into messages, tests pass chosen
   instants.
-- Long spans do not need many ticks: jump straight to the interesting
-  instant (`t0 + FOCUS_LEN`).
+- Long spans need not have many ticks: jump to the interesting instant (`t0 + FOCUS_LEN`).
 
 ## 6. Testing views
 
 - Prefer testing the model-derived facts a view would display
   (`core.router().active_page()`, `format!("{}", pomodoro.remaining_time())`).
-- View with real logic (filtering, sorting, grouping): extract
-  it into core and test there; the view
-  stays a thin renderer over tested data.
+- View with real logic (filtering, sorting, grouping): extract and test it in
+  core; the view stays a thin renderer over tested data.
 - Widget trees themselves: rely on type-checking plus manual/visual
   checks. Full render-snapshot tests are framework-bound and optional.
   do not reach for them first.

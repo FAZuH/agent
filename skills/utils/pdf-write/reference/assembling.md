@@ -1,8 +1,7 @@
 # Assembling a PDF
 
-Convert and merge material that already exists as files: hand-written scans,
-typed parts already built, or PDFs from elsewhere. One file out, pages at one
-width, every source still on disk.
+Convert and merge existing hand-written scans, typed parts or PDFs into one file with
+uniform page widths; keep every source on disk.
 
 Steps run in order. Step 1 applies per input; steps 2 to 5 apply to the whole.
 
@@ -56,8 +55,7 @@ its native density can be 1662 pt, and an older merge can be 596 pt.
 
 ## 3. Re-render each page at the target width
 
-Ghostscript writes the page box it is told and scales content to fit, so
-widths become equal here. Two details carry the recipe:
+Ghostscript writes the specified page box and scales content to fit:
 
 - **`-dFIXEDMEDIA` is required.** With it the device points become the page
   box. Without it, `-dDEVICEWIDTHPOINTS` sets the width and leaves the height
@@ -138,8 +136,7 @@ The gate is in `SKILL.md`. On a merged file the check that matters is
 
 ## Rebuild after one part changes
 
-Regenerate the changed part, then merge again. Inputs that did not change
-stay: the merge is cheap and the sources are still on disk.
+Regenerate the changed part, then merge again. Keep unchanged inputs.
 
 ## Traps
 

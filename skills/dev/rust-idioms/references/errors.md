@@ -21,10 +21,9 @@ Contents:
 | Design goal | stable, matchable variants | human-readable context chain |
 | Contains | domain data per variant | source chain + context strings |
 
-Libraries give every distinct *actionable* failure its own typed variant;
-callers decide what matters. Applications usually just report, so one
-dynamic error type with a context chain is cheaper. Convert typed
-library errors at the app module boundary.
+Libraries give each distinct *actionable* failure a typed variant; callers
+decide what matters. Applications usually report, so one dynamic error with a
+context chain is cheaper. Convert typed library errors at the app module boundary.
 
 ## 2. Library errors: typed and matchable
 
@@ -48,8 +47,8 @@ pub enum ConfigError {
 
 Conventions:
 
-- One enum per subsystem (`ConfigError`, `StoreError`), not one god
-  enum per crate; callers match on the subsystem they touch.
+- One enum per subsystem (`ConfigError`, `StoreError`), not one god enum per
+  crate; callers match the subsystem they touch.
 - Variants carry **structured data** (`field`, `retry_after`, `path`);
   `Display` renders prose only at the edge.
 - `#[from]` for automatic `?` conversion; `#[source]`/`#[error(...,
@@ -80,8 +79,8 @@ fn load_user_config() -> Result<Config> {
 
 ## 4. Error-as-data (fold-in)
 
-When control flow must *act* on a failure (retry, skip, degrade),
-keep the error structured to the decider:
+When control flow must *act* on failure (retry, skip, degrade), keep the error
+structured to the decider:
 
 ```rust
 pub enum StoreError {
@@ -99,10 +98,9 @@ match store.put(&entry) {
 }
 ```
 
-Collapsing this to `Err(anyhow!("rate limited"))` at the library edge
-destroys the decision: the decider is back to string matching
-(Primitive obsession). Rule: **errors that cross a decision boundary
-are data; errors that cross a reporting boundary are context chains.**
+Collapsing this to `Err(anyhow!("rate limited"))` at the library edge forces
+string matching (Primitive obsession). **Errors crossing a decision boundary are
+data; errors crossing a reporting boundary are context chains.**
 
 This is the shape `rust-tea` effect results use: `Msg::TaskResult(`
 `Result<TaskOutput, TaskError>)` re-enters `update`, where the model,
@@ -110,9 +108,9 @@ the only policy owner, decides what a failure means.
 
 ## 5. Panics: only on unrecoverable state
 
-A panic is a bug report, not an error channel. Panic only on a broken
-internal invariant that would corrupt state or silently produce wrong
-output. Everything else (I/O, network, user input, parsing) is a `Result`.
+A panic is a bug report, not an error channel. Panic only on a broken internal
+invariant that would corrupt state or silently produce wrong output. Everything
+else (I/O, network, user input, parsing) is a `Result`.
 
 | Situation | Response |
 |---|---|
@@ -123,8 +121,8 @@ output. Everything else (I/O, network, user input, parsing) is a `Result`.
 
 Rules:
 
-- `expect("invariant: <what held>")` over bare `unwrap`: the message
-  names the invariant, not the emotion.
+- Prefer `expect("invariant: <what held>")` over bare `unwrap`: name the
+  invariant, not the emotion.
 - Never panic on data that crossed a trust boundary (user input,
   network, file contents): corrupt or hostile input becomes a remote
   DoS. Validate instead; return a typed variant.
@@ -150,13 +148,12 @@ Related: a wrong-state method that panics means the typestate failed
 Error strings follow std-library conventions:
 
 - Lowercase, no trailing period: `"failed to read file"`.
-- Actions in past tense (`"failed to connect to database"`); states
-  as noun phrases (`"missing required field: name"`, `"empty input"`).
-  No imperatives (`"try again"`) and no `Error:` prefix. The `Err`
-  type already says it.
+- Actions in past tense (`"failed to connect to database"`); states as noun
+  phrases (`"missing required field: name"`, `"empty input"`). No imperatives
+  (`"try again"`) or `Error:` prefix: `Err` already says it.
 - Include the relevant value, briefly: `"invalid port: {port}"`.
-- Don't repeat context the caller adds: inner `"file not found"`,
-  outer `.context("failed to load config")` joins the chain.
+- Don't repeat caller context: inner `"file not found"`, outer
+  `.context("failed to load config")` joins the chain.
 
 ## 7. Rules
 
@@ -194,4 +191,4 @@ Error strings follow std-library conventions:
   error handling.
 - `catch_unwind` around ordinary bugs: a crash converted into
   corruption.
-- One crate-wide god error enum: split per subsystem.
+- Crate-wide god error enum: split per subsystem.

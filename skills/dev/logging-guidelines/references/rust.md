@@ -1,8 +1,8 @@
 # Rust: Wide Events with `tracing`
 
-Rust has no request-scoped logger object. `tracing` accumulates context on **spans**, not a shared struct. A span plays the `wideEvent` role (`references/typescript.md`): field accumulation over a unit of work, emitted as one record.
+Rust has no request-scoped logger object. `tracing` accumulates context on **spans**, not a shared struct. A span plays `wideEvent` (`references/typescript.md`): accumulate fields over a unit of work, emit one record.
 
-Unit of work is never only HTTP: queue message, cron tick, daemon iteration, CLI invocation, request. Pattern identical (`rules/non-http.md`); only root-span creation moves.
+Units of work include queue messages, cron ticks, daemon iterations, CLI invocations and HTTP requests. The pattern is identical (`rules/non-http.md`); only root-span creation moves.
 
 ## Setup
 
@@ -30,11 +30,11 @@ pub fn init_telemetry_stdout() {
 
 **Where the wide event lands:** the formatter emits `{timestamp, level, target, fields, span, spans}`: root-span fields ride nested under `"span"`, the root-to-leaf list under `"spans"`. No flag merges span fields flat the way pino reads; point ingest at `span.<field>` (Vector, Loki, ELK flatten trivially), or implement a custom `FormatEvent` for one flat object per unit of work.
 
-Filter verbosity with `EnvFilter` (`tracing_subscriber::EnvFilter::from_default_env()`) as usual, but `EnvFilter` filters by level/target only. Not a sampler; see [Sampling](#sampling-see-rules_samplingmd) below.
+Filter verbosity with `EnvFilter` (`tracing_subscriber::EnvFilter::from_default_env()`): level/target only, not sampling. See [Sampling](#sampling-see-rules_samplingmd).
 
 ### Writing to a file: hold the `WorkerGuard` for the process lifetime
 
-`tracing_appender::non_blocking` writes through a background thread with a bounded buffer. The returned `WorkerGuard` flushes on drop, so it stays alive until process exit. Early drop (binding as `_`, storing in a startup-dying config struct) silently discards buffered lines at shutdown: data loss with no error at the drop site.
+`tracing_appender::non_blocking` writes via a background thread with a bounded buffer. Its `WorkerGuard` flushes on drop; keep it until process exit. Early drop (binding as `_`, storing in a startup-dying config struct) silently discards buffered lines at shutdown, without an error at the drop site.
 
 No `std::mem::forget`. The contract is a named binding in `main`:
 
@@ -95,11 +95,11 @@ pub fn env_base() -> &'static EnvBase {
 }
 ```
 
-Every root-span example below seeds these four. No root-span ownership (e.g. library wrapping a third-party server): fallback is a custom `Layer` injecting fields at span open. More machinery; prefer owning the root span.
+Each root-span example seeds these four. Without root-span ownership (e.g. a library wrapping a third-party server), use a custom `Layer` to inject fields at span open. Prefer owning the root span: it needs less machinery.
 
 ## Sanitizing Untrusted Strings (see `rules/security.md`)
 
-Headers, paths, query strings, queue payloads, exception messages are outsider-authored free text. Strip control chars, cap length before any span field. JSON escapes output; it neither neutralizes ANSI escapes nor bounds volume (CWE-117):
+Headers, paths, query strings, queue payloads and exception messages are outsider-authored. Strip control chars and cap length before recording any span field. JSON escaping neither neutralizes ANSI escapes nor bounds volume (CWE-117):
 
 ```rust
 /// Apply to any user-controlled string before recording it on a span.
@@ -115,13 +115,13 @@ pub fn sanitize_log_field(input: &str, max_len: usize) -> String {
 }
 ```
 
-Two safe-side differences from TypeScript `sanitizeLogField` (`references/typescript.md`): `char::is_control()` also strips C1 (0x80–0x9F), and truncation counts `char`s, not bytes: byte slicing panics inside a multibyte codepoint.
+Differences from TypeScript `sanitizeLogField` (`references/typescript.md`): `char::is_control()` also strips C1 (0x80–0x9F); truncation counts `char`s, not bytes, since byte slicing panics inside a multibyte codepoint.
 
 ## The Wide-Event Pattern: One Root Span per Unit of Work
 
-Whatever the unit of work, one shape:
+For every unit of work:
 
-1. **One root `info_span!`**, declaring *every* field ever filled. Field sets fix at creation: undeclared fields can never record later. Unknown-later fields start as `tracing::field::Empty`, plus environment base fields.
+1. **One root `info_span!`**, declaring *every* field ever filled. Field sets fix at creation: undeclared fields can never record later. Start unknown-later fields as `tracing::field::Empty`, plus environment base fields.
 2. **Record as known** via `Span::current()`.
 3. **Exactly one `info!`/`error!` at completion**, success or failure. Rust has no `finally`; put one emit on the shared exit path: run the work, then log once on the result.
 
@@ -175,7 +175,7 @@ async fn process_message(msg: QueueMessage) {
 }
 ```
 
-`.instrument(span)` attaches the future (terminal event plus recorded fields) to the root; `Span::current()` retrieves it inside. CLI: `main` is `process_message`: root span around the parsed command, one emit at the end.
+`.instrument(span)` attaches the future (terminal event plus recorded fields) to the root; `Span::current()` retrieves it inside. CLI: `main` is `process_message`: root span around the parsed command, emit once at the end.
 
 ### Enriching from handlers and helpers
 
@@ -201,7 +201,7 @@ async fn handle_checkout(payload: CheckoutPayload) -> Result<(), CheckoutError> 
 }
 ```
 
-Reserve `#[instrument]` for nested operations worth timing: **child spans** supply the step timeline one wide event deliberately lacks (`rules/wide-events.md` Known Limitations). `skip(...)` stays the strongest redaction: skipped args never enter any span.
+Reserve `#[instrument]` for nested operations worth timing: **child spans** supply the step timeline absent from a wide event (`rules/wide-events.md` Known Limitations). `skip(...)` is strongest redaction: skipped args never enter any span.
 
 ```rust
 #[instrument(skip(password, auth_token))] // skipped args never enter ANY span
@@ -334,7 +334,7 @@ Correlatable identifiers without raw values: HMAC them (`hmac` + `sha2` crates),
 
 ## Sampling (see `rules/sampling.md`)
 
-Negative first: **`EnvFilter` is not a sampler.** Level/target only: verbosity, never retention. Cost control needs another mechanism:
+**`EnvFilter` is not a sampler.** Level/target controls verbosity, never retention. Cost control needs another mechanism:
 
 - **Wide-event-native head sampling (no extra infra):** decide in the wrapper before the terminal emit: always retain errors and slow units, downsample healthy ones, record the denominator on retained events for multiply-back queries. In-process counters never coordinate across instances (same caveat as `rules/sampling.md`).
 
@@ -453,7 +453,7 @@ Rust counterpart to the pino in-memory stream (`references/typescript.md` Testin
 
 ## Correlation (see `rules/correlation.md`)
 
-`tracing-opentelemetry` bridges spans to OTel `trace_id`/`span_id`: preferable to hand-rolled `request_id`, since span propagation is already `tracing`'s mechanism. Correlation comes free once the OTel layer wires in. Without OTel: extract `x-request-id` (or `traceparent`) at the edge, record on the root span, propagate outbound.
+`tracing-opentelemetry` bridges spans to OTel `trace_id`/`span_id`: prefer it to hand-rolled `request_id`, since `tracing` already propagates spans. The OTel layer supplies correlation. Without OTel: extract `x-request-id` (or `traceparent`) at the edge, record on the root span, propagate outbound.
 
 ## Open Question
 

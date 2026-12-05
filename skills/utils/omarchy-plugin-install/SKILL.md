@@ -8,14 +8,13 @@ description: >-
 
 # omarchy-plugin-install
 
-Install an Omarchy plugin end to end from a third-party repo URL. Phases run
-in order; phase 1 gates all (non-CLEAN stops the run).
+Install from a third-party repo URL. Run phases in order; phase 1 gates all
+(non-CLEAN stops the run).
 
 Requires [Omarchy](https://omarchy.org) (Hyprland + the `omarchy` CLI).
 
-Machine-specific paths (your Hyprland keybind file, your dotfiles repo and how
-it tracks files) are stated in `AGENTS.md`. Read it before phases 4-6 and use
-those values instead of any example path below.
+Before phases 4-6, read `AGENTS.md` for machine-specific Hyprland keybind and
+dotfiles paths and tracking; use those values instead of example paths.
 
 ## Phase 1: Malware audit (DELEGATE, never audit in the main session)
 
@@ -106,7 +105,7 @@ dotfiles repo.
 
 ## Phase 6: Persist (dotfiles sync loop)
 
-Copy live files over their dotfiles twins: the keybind file,
+Copy live files over their dotfiles twins: keybind file,
 `~/.config/omarchy/shell.json`, helper scripts under `~/.local/bin/`.
 One concern per commit with that repo's scopes, then push.
 `shell.json` entries: commit only once placement is settled.

@@ -9,10 +9,9 @@ description: >-
 
 # Long-horizon runs
 
-Keep work moving for hours while the orchestrator idles, the network drops, or
-the service restarts. An idle LLM session does not keep running, and goal
-auto-continue is untrustworthy for long runs. Move liveness **outside** the
-session.
+Keep work moving for hours through orchestrator idle, network drops, or service
+restarts. An idle LLM session does not run; goal auto-continue is untrustworthy
+for long runs. Move liveness **outside** the session.
 
 > **Load @following-procedures skill first.** It owns deviation logging and the post-run report.
 
@@ -29,7 +28,7 @@ Follow the *Rules* section below.
 2. **Supervisor** (`scripts/supervisor.sh`). A dumb loop: health-gate (N-of-M
    pings), restart dead workers, skip exhausted tracks, stop on a FOUND
    sentinel, exit when all tracks are done. Logs every spawn with its PID so a
-   double-spawn is forensically decidable. Before launch, arrange a stop after
+   double-spawn can be diagnosed. Before launch, arrange a stop after
    three confirmed failed starts in one chain. The supplied template does not
    enforce this limit. Honor stricter task limits and existing backoff.
 3. **Heartbeat** (`scripts/heartbeat.sh`). External watchdog that wakes the
@@ -84,8 +83,8 @@ re-firing the settled report. Rming the marker re-fires that report forever,
 because revived sessions never flip their outcome back to busy. On a wake,
 match the report to the current task/lane and attempt before settling it.
 
-If a start has an unknown outcome, inspect the child and landed work before
-retrying. Unknown counts as neither failure nor success. Stop or isolate the
+For an unknown start outcome, inspect the child and landed work before retrying.
+Unknown counts as neither failure nor success. Stop or isolate the
 old writer before replacement. Stall means no new child message for ~45 min.
 Re-notify hourly. A stall alone does not prove failure or cancel legitimate backoff.
 

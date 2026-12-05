@@ -9,44 +9,35 @@ description: >-
 
 # workflows
 
-Workflows live as state machines in `reference/`: load the matching file and
-follow it. This file picks the subagent and the procedure.
-
-Skill selection is @agent-map's job: it inventories every installed skill and
-what it is for. Load one from there when a task needs it.
+Skill selection: @agent-map inventories installed skills; load as needed.
 
 ## Subagent routing
 
 | Task | Subagent |
 |---|---|
-| Implement a ticket/spec/plan; run suites; own dev servers | `implement` |
-| Review a diff/branch/PR (Standards + Spec, read-only) | `review` |
-| Write ADRs, docs, changelogs | `document` |
-| Map the codebase to file:line pointers, or write one cited findings file | `research-discovery` |
-| Search several web sources, return a cited brief | `research-synthesis` |
-| Explore the codebase, investigate | `general` / `explore` |
+| Ticket/spec/plan implementation; suites; dev servers | `implement` |
+| Diff/branch/PR review (Standards + Spec, read-only) | `review` |
+| ADRs/docs/changelogs | `document` |
+| Codebase map to file:line pointers or one cited findings file | `research-discovery` |
+| Multiple web sources → cited brief | `research-synthesis` |
+| Codebase exploration/investigation | `general` / `explore` |
 | Malicious-code scan | `malware-check` |
-| PII and secret scan | `pii-check` |
+| PII/secret scan | `pii-check` |
 
 ## Workflows at a glance
 
 | Workflow | What it does | When to use | Load |
 |---|---|---|---|
-| Feature implementation / bug fixes | Plan → grill → research → implement → verify → review → finish | A feature, ticket/spec/plan, or a bug fix | `reference/feature-development.md` |
-| Unit & integration tests | Plan with test guidelines, trim tautologies, implement test-first, iterate | Writing or running a test suite | `reference/testing.md` |
-| Hard-bug diagnosis | Tight feedback loop first, then fix with a regression test | A bug that resists a quick fix | `reference/bug-diagnosis.md` |
-| Documentation / decisions | ADRs, glossary, runbooks via `document`; ADR paper trail | Docs or architectural decisions | `reference/documentation.md` |
-| Parallel lanes | Declare scopes → dispatch every lane (subagent) → gate the shared files → collect → verify once | Work that decomposes into units touching different files | `reference/parallel-lanes.md` |
-| Recover an interrupted subagent spawn | yourself | Spawn aborted / server restarted mid-task | `reference/interrupted-delegation.md` |
-| Batch of user requests needs validity check | yourself, before grilling | N items in, claims unverified | `reference/claim-audit-intake.md` |
+| Feature implementation / bug fixes | Plan → grill → research → implement → verify → review → finish | Feature, ticket/spec/plan, bug fix | `reference/feature-development.md` |
+| Unit & integration tests | Plan with guidelines → trim tautologies → test-first → iterate | Write/run suite | `reference/testing.md` |
+| Hard-bug diagnosis | Tight feedback loop → fix + regression test | Resists quick fix | `reference/bug-diagnosis.md` |
+| Documentation / decisions | ADRs/glossary/runbooks via `document`; ADR trail | Docs/architectural decisions | `reference/documentation.md` |
+| Parallel lanes | Scope → dispatch every lane (subagent) → gate shared files → collect → verify once | Units touching different files | `reference/parallel-lanes.md` |
+| Interrupted subagent spawn | yourself | Spawn aborted/server restarted mid-task | `reference/interrupted-delegation.md` |
+| Batch requests validity check | yourself, before grilling | N items, unverified claims | `reference/claim-audit-intake.md` |
 
 ## Loading rules
 
-- Load the reference file for the workflow you are about to run and follow its
-  procedure.
-- When a workflow hands a step to a subagent, follow the @orchestrate
-  delegation rules: assignment contract, task/attempt correlation, and session
-  reuse. If dispatch has an unknown outcome, inspect before retrying.
-- Non-trivial ticket work: build the context packet in @session before the
-  first delegation, then pass each worker its role projection and the packet
-  path, never raw research transcripts.
+- Workflow → load and follow its reference.
+- Subagent handoff → @orchestrate delegation: assignment contract, task/attempt correlation, session reuse. Unknown dispatch outcome → inspect before retry.
+- Non-trivial ticket → @session context packet before first delegation; each worker gets role projection + packet path, never raw research transcripts.

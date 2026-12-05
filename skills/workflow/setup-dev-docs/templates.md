@@ -1,9 +1,9 @@
 # docs/dev templates
 
-Skeletons for bootstrap and update. Keep each doc short: purpose, verified
-commands, rules, checklist. Replace angle brackets; delete unsupported
-sections. Every kept command comes from repo evidence (manifest, Makefile, CI
-workflow); each doc names its source.
+For bootstrap and update, keep each doc short: purpose, verified commands,
+rules, checklist. Replace angle brackets; delete unsupported sections. Each
+command comes from repo evidence (manifest, Makefile, CI workflow); each doc
+names its source.
 
 ## docs/dev/README.md (index: always first)
 
@@ -101,7 +101,7 @@ Navigation, not design history: decisions live in `docs/adr/`, terms in
 - [ ] Every command in every `docs/dev/` file exists in repo config
       (manifest, Makefile, CI workflow).
 - [ ] Every relative link and referenced path resolves.
-- [ ] No claim contradicts the current tree.
+- [ ] No claim contradicts the tree.
 - [ ] No content restated from `CONTEXT.md`, `docs/adr/`, or `.scratch/`.
 - [ ] No credential or token value in any doc.
 - [ ] Unverified facts are listed in the report, not asserted.

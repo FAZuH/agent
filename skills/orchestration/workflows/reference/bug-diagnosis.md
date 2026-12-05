@@ -1,8 +1,6 @@
 # Bug reports / hard bugs
 
-> **Load the @following-procedures skill first.** It defines how you run this
-> numbered procedure: live deviation logging and a fixed post-run report. Always follow the rules in the *Gates* section at the
-> bottom.
+> **Load @following-procedures first**; always follow *Gates* below.
 
 ## When to use
 
@@ -25,10 +23,10 @@ START (bug report)
 
 | # | State | Owner | Action |
 |---|---|---|---|
-| 1 | DIAGNOSE | you | Do not guess. Run @diagnosing-bugs: get a tight feedback loop (one command that already goes red on this bug), then fix with a regression test. |
-| 2 | MAP | `research-discovery` | Only for an unfamiliar codebase: delegate a first pass to map where the failing code lives before diagnosing. |
-| 3 | FIX | `implement` | Delegate the fix. |
-| 4 | TEST | `implement` | Delegate the regression test run in verification-only mode. |
+| 1 | DIAGNOSE | you | Do not guess. @diagnosing-bugs: tight loop (one command already red on bug), then fix + regression test. |
+| 2 | MAP | `research-discovery` | Delegate first pass mapping failing code before diagnosis. |
+| 3 | FIX | `implement` | Delegate fix. |
+| 4 | TEST | `implement` | Delegate regression run in verification-only mode. |
 | 5 | REVIEW / FINISH | `review` / `finish` | As in `feature-development.md`. |
 
 ## Dependency graph
@@ -37,6 +35,6 @@ START (bug report)
 
 ## Gates
 
-- MAP only runs on an unfamiliar codebase.
-- FIX hangs off DIAGNOSE, never off MAP.
-- Review and commit follow the feature-development workflow exactly.
+- MAP only for unfamiliar codebase.
+- FIX depends on DIAGNOSE, never MAP.
+- Review and commit follow feature-development exactly.

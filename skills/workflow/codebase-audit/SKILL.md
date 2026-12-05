@@ -50,8 +50,7 @@ Done when: the scope and exclusions are fixed and can be printed in the report.
 
 ## Item IDs
 
-Every kept finding carries one ID, so the user can name it in a reply without
-quoting the path.
+Every kept finding carries one ID so the user can refer to it without a path.
 
 | Prefix | List |
 |---|---|
@@ -101,8 +100,8 @@ Complete each class over the whole scope. Finish the class, not the first hit.
 | Inefficient | repeated work per call; N+1 queries; full-file reads where a range would do; a blocking call on a live path; rebuilding or recopying unchanged artifacts; a dependency pulled in for one trivial function |
 | No longer needed | dead code; unused exports and dependencies; superseded scripts; commented-out blocks; orphaned files; docs describing removed behaviour; config for a removed target |
 
-An inconsistency and a removal often share a root cause. Report the cause once,
-with every site, not once per site.
+An inconsistency and a removal can share a root cause. Report it once with
+every site.
 
 Done when: each class was swept across the whole scope and every hit is either
 kept with evidence or dropped in step 3.
@@ -126,9 +125,8 @@ consequence.
 
 ## 4. Triage: confident or needs your call
 
-Every kept finding goes into exactly one list. The split keeps the report
-honest: an assertion the agent can defend, and a decision that belongs to the
-owner, are not the same thing.
+Every kept finding goes into exactly one list: a defensible assertion or an
+owner decision.
 
 | List | Test |
 |---|---|

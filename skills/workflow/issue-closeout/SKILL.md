@@ -14,7 +14,7 @@ and the conversation named none.
 
 ## 1. Collect references
 
-Gather candidate issues from two places:
+Gather candidate issues:
 
 - The merged PR body (`gh pr view <pr> --json body`): both `Closes #N` and
   `Refs #N` lines.
@@ -32,10 +32,9 @@ GitHub auto-close silently fails.
 
 ## 2. Post the closeout comment
 
-Before you compose the comment, load @report-hygiene and run its gate on the
-comment text.
+Before composing, load @report-hygiene and run its gate on the comment.
 
-One comment per issue, naming what a reader needs to audit the fix:
+One auditable comment per issue:
 
 ```sh
 gh issue comment <n> --body "Merged via #<pr> (<merge-sha>). Commits: <short-sha> (<scope>), ... . Notes: <anything non-obvious, e.g. deviations or gate evidence>."

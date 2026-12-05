@@ -12,10 +12,8 @@ Contents:
 
 ## 1. The pattern
 
-Encode lifecycle states as zero-sized type parameters.
-Methods exist only where legal; transitions
-consume `self`. Once moved, the old
-state is unusable:
+Encode lifecycle states as zero-sized type parameters. Methods exist only
+where legal; transitions consume `self`, making the old state unusable:
 
 ```rust
 use std::marker::PhantomData;
@@ -48,10 +46,9 @@ impl Connection<Authenticated> {
 }
 ```
 
-Here `Connection::query` on a fresh connection is a *compile
-error*. Double `connect` is impossible; the first move consumed it.
-Temporal coupling ("authenticate before you query") becomes a type
-error, not a panic or doc comment.
+`Connection::query` on a fresh connection is a *compile error*. Double
+`connect` is impossible; the first move consumed it. Temporal coupling
+("authenticate before you query") becomes a type error, not a panic or doc comment.
 
 Shared behavior across states lives on a generic impl:
 
@@ -70,9 +67,8 @@ impl<State> Connection<State> {
 - **No partial recovery**: a consuming transition takes the whole value.
   Keep long-lived shared data behind `Arc`/`Inner` before transitioning,
   not re-borrowed afterwards.
-- **Combinatorics**: 5 states with data-carrying transitions gets
-  heavy. Fighting the borrow checker more than modelling the
-  domain: use an enum (§3).
+- **Combinatorics**: 5 states with data-carrying transitions get heavy. If
+  fighting the borrow checker more than modelling the domain, use an enum (§3).
 
 ## 3. Typestate vs enum state
 
@@ -84,9 +80,9 @@ impl<State> Connection<State> {
 | Protocol handshakes with distinct per-state method sets | typestate |
 | Configured once, then used one way | typestate (or plain methods) |
 
-Rule of thumb: typestate models *linear* lifecycles known at compile
-time; enums model *branching* runtime state. A two-state toggle never
-needs either: an enum with two variants is already the whole story.
+Typestate models *linear* lifecycles known at compile time; enums model
+*branching* runtime state. A two-state toggle never needs either: an enum with
+two variants is already the whole story.
 
 ## 4. Builders as mild typestate
 
@@ -102,8 +98,8 @@ class; runtime builders otherwise.
 
 ## 5. Capability tokens (fold-in)
 
-A capability is proof of authority *held* as a value.
-Zero-sized, unconstructable from outside, revocable by drop:
+A capability is authority proved by a *held* value: zero-sized, unconstructable
+from outside, revocable by drop:
 
 ```rust
 pub struct SessionToken { _priv: () }   // _priv: () blocks external construction
@@ -118,9 +114,8 @@ impl Vault {
 
 Properties:
 
-- **Held, not accessible**: holding `&Vault` proves nothing; holding
-  `SessionToken` proves you unlocked it. Who-calls-what is a type
-  fact.
+- **Held, not accessible**: `&Vault` proves nothing; `SessionToken` proves
+  you unlocked it. Who-calls-what is a type fact.
 - Zero-sized: no runtime cost.
 - The `_priv: ()` field is the struct-level cousin of trait sealing
   (see `sealed-traits.md`): outsiders can hold `&SessionToken` returned
