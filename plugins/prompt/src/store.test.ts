@@ -6,7 +6,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -32,7 +32,7 @@ describe("appendPrompt / readPrompts", () => {
   })
 
   test("a broken file reads as empty", () => {
-    writeFileSync(join(store.PROMPTS_DIR, "ses_bad.json"), "{not json")
+    writeFileSync(join(store.promptsDir(), "ses_bad.json"), "{not json")
     expect(store.readPrompts("ses_bad")).toEqual([])
   })
 
@@ -43,7 +43,7 @@ describe("appendPrompt / readPrompts", () => {
 
   test("a foreign record is dropped on read", () => {
     writeFileSync(
-      join(store.PROMPTS_DIR, "ses_mixed.json"),
+      join(store.promptsDir(), "ses_mixed.json"),
       JSON.stringify([prompt("ok"), { id: "bad" }]),
     )
     expect(store.readPrompts("ses_mixed").map((item) => item.id)).toEqual(["ok"])
@@ -79,7 +79,26 @@ describe("appendPrompt / readPrompts", () => {
 
   test("the file is written whole, never left half-written", () => {
     store.appendPrompt(prompt("atomic"))
-    const raw = readFileSync(join(store.PROMPTS_DIR, "ses_1.json"), "utf8")
+    const raw = readFileSync(join(store.promptsDir(), "ses_1.json"), "utf8")
     expect(() => JSON.parse(raw)).not.toThrow()
+  })
+})
+
+describe("state home resolution", () => {
+  test("the state home follows the environment at call time, not at import", () => {
+    const second = mkdtempSync(join(tmpdir(), "prompt-store-second-"))
+    const prior = process.env.OPENCODE_PROMPT_STATE_HOME
+    try {
+      expect(store.promptsDir()).toBe(join(dir, "prompts"))
+      process.env.OPENCODE_PROMPT_STATE_HOME = second
+      expect(store.promptsDir()).toBe(join(second, "prompts"))
+      store.appendPrompt(prompt("moved", "ses_moved", 1))
+      expect(JSON.parse(readFileSync(join(second, "prompts", "ses_moved.json"), "utf8"))).toHaveLength(1)
+      expect(existsSync(join(dir, "prompts", "ses_moved.json"))).toBe(false)
+    } finally {
+      if (prior === undefined) delete process.env.OPENCODE_PROMPT_STATE_HOME
+      else process.env.OPENCODE_PROMPT_STATE_HOME = prior
+      rmSync(second, { recursive: true, force: true })
+    }
   })
 })

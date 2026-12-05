@@ -26,6 +26,8 @@ function harness(overrides: Partial<PromptRPC> = {}, dialogOverrides: Partial<Pr
     reopen: async () => ({ ok: true }),
     dismiss: async () => ({ ok: true }),
     dismissAll: async () => ({ ok: true, count: 0 }),
+    report: async () => ({ ok: true, reported: true }),
+    resolveReport: async () => ({ ok: true }),
     subscribe: () => () => {},
     ...overrides,
   }
@@ -97,6 +99,298 @@ describe("dismiss", () => {
 
     expect(errors).toEqual(["Server unreachable"])
     expect(states.at(-1)?.prompts[0]?.dismissedAt).toBeUndefined()
+    view.dispose()
+  })
+
+  test("shows the server reason when a dismissal is refused", async () => {
+    const { view, errors, states } = harness({
+      list: async () => ({ prompts: [prompt] }),
+      dismiss: async () => ({ ok: false, error: "An outcome is being sent. Mark it sent or retry it first." }),
+    })
+    await view.load(["ses_child"])
+
+    await view.dismiss("ses_child", "desktop-check")
+
+    expect(errors).toEqual(["An outcome is being sent. Mark it sent or retry it first."])
+    expect(states.at(-1)?.prompts[0]?.dismissedAt).toBeUndefined()
+    view.dispose()
+  })
+})
+
+describe("resolveReport", () => {
+  test("forwards the decision and reloads on success", async () => {
+    const sent: unknown[] = []
+    let lists = 0
+    let records = [prompt]
+    const { view } = harness({
+      list: async () => {
+        lists++
+        return { prompts: records }
+      },
+      resolveReport: async (input) => {
+        sent.push(input)
+        records = [{ ...prompt, reportedAt: 5 }]
+        return { ok: true }
+      },
+    })
+    await view.load(["ses_child"])
+
+    expect(await view.resolveReport("ses_child", "desktop-check", true, "t1")).toBe(true)
+    expect(sent).toEqual([
+      { sessionID: "ses_child", promptID: "desktop-check", delivered: true, reportToken: "t1" },
+    ])
+    expect(lists).toBe(2)
+    view.dispose()
+  })
+
+  test("keeps the record and shows the error when the resolve is refused", async () => {
+    const { view, errors } = harness({
+      resolveReport: async () => ({ ok: false, error: "The record changed before it could be released." }),
+    })
+
+    expect(await view.resolveReport("ses_child", "desktop-check", false)).toBe(false)
+    expect(errors).toEqual(["The record changed before it could be released."])
+    view.dispose()
+  })
+
+  test("a lost resolve response adopts a recorded send", async () => {
+    let lists = 0
+    const { view, errors } = harness({
+      list: async () => {
+        lists++
+        return lists === 1 ? { prompts: [prompt] } : { prompts: [{ ...prompt, reportedAt: 5 }] }
+      },
+      resolveReport: async () => {
+        throw new Error("connection reset")
+      },
+    })
+    await view.load(["ses_child"])
+
+    expect(await view.resolveReport("ses_child", "desktop-check", true, "t1")).toBe(true)
+    expect(lists).toBe(2)
+    expect(errors).toEqual([])
+    view.dispose()
+  })
+
+  test("a lost resolve response adopts a cleared claim", async () => {
+    let lists = 0
+    const { view, errors } = harness({
+      list: async () => {
+        lists++
+        return lists === 1
+          ? { prompts: [{ ...prompt, reportingAt: 5, reportToken: "t1" }] }
+          : { prompts: [prompt] }
+      },
+      resolveReport: async () => {
+        throw new Error("connection reset")
+      },
+    })
+    await view.load(["ses_child"])
+
+    expect(await view.resolveReport("ses_child", "desktop-check", false, "t1")).toBe(true)
+    expect(lists).toBe(2)
+    expect(errors).toEqual([])
+    view.dispose()
+  })
+})
+
+describe("report", () => {
+  test("sends the record's owning session, prompt id, and comment, then reloads", async () => {
+    const sent: unknown[] = []
+    let lists = 0
+    let records = [prompt]
+    const { view, states } = harness({
+      list: async () => {
+        lists++
+        return { prompts: records }
+      },
+      report: async (input) => {
+        sent.push(input)
+        records = [
+          {
+            ...prompt,
+            prompts: { procedures: [{ title: "run", steps: ["one"] }] },
+            reportedAt: 2,
+            outcome: { comment: input.comment, at: 2 },
+          },
+        ]
+        return { ok: true, reported: true }
+      },
+    })
+    await view.load(["ses_child"])
+    expect(lists).toBe(1)
+
+    expect(await view.report("ses_child", "desktop-check", "Worked.\nDone.")).toEqual({
+      ok: true,
+      reported: true,
+    })
+
+    expect(sent).toEqual([{ sessionID: "ses_child", promptID: "desktop-check", comment: "Worked.\nDone." }])
+    expect(lists).toBe(2)
+    expect(states.at(-1)?.prompts[0]?.reportedAt).toBe(2)
+    view.dispose()
+  })
+
+  test("forwards an explicit quick choice with its notes", async () => {
+    const sent: unknown[] = []
+    const { view } = harness({
+      report: async (input) => {
+        sent.push(input)
+        return { ok: true, reported: true }
+      },
+    })
+
+    expect(await view.report("ses_child", "desktop-check", "Took a retry.", "issue")).toEqual({
+      ok: true,
+      reported: true,
+    })
+    expect(sent).toEqual([
+      {
+        sessionID: "ses_child",
+        promptID: "desktop-check",
+        comment: "Took a retry.",
+        choice: "issue",
+      },
+    ])
+    view.dispose()
+  })
+
+  test("a report with no choice sends no choice", async () => {
+    const sent: any[] = []
+    const { view } = harness({
+      report: async (input) => {
+        sent.push(input)
+        return { ok: true, reported: true }
+      },
+    })
+
+    await view.report("ses_child", "desktop-check", "Only notes.")
+
+    expect(sent[0].choice).toBeUndefined()
+    view.dispose()
+  })
+
+  test("a duplicate report counts as done and reloads", async () => {
+    let lists = 0
+    const { view, errors } = harness({
+      list: async () => {
+        lists++
+        return { prompts: [prompt] }
+      },
+      report: async () => ({ ok: false, duplicate: true, error: "already" }),
+    })
+    await view.load(["ses_child"])
+
+    expect(await view.report("ses_child", "desktop-check", "done")).toEqual({
+      ok: true,
+      duplicate: true,
+      error: "already",
+    })
+    expect(lists).toBe(2)
+    expect(errors).toEqual([])
+    view.dispose()
+  })
+
+  test("an unconfirmed report keeps the error and reloads to show the claim", async () => {
+    let lists = 0
+    const { view, errors } = harness({
+      list: async () => {
+        lists++
+        return { prompts: [prompt] }
+      },
+      report: async () => ({
+        ok: false,
+        unconfirmed: true,
+        error: "An earlier outcome may have been sent. Check the record before retrying.",
+      }),
+    })
+    await view.load(["ses_child"])
+
+    const result = await view.report("ses_child", "desktop-check", "retry")
+
+    expect(result.ok).toBe(false)
+    expect(result.unconfirmed).toBe(true)
+    expect(lists).toBe(2)
+    expect(errors).toEqual(["An earlier outcome may have been sent. Check the record before retrying."])
+    view.dispose()
+  })
+
+  test("an unconfirmed report reconciles to the stored reported record as done", async () => {
+    let lists = 0
+    const { view, errors } = harness({
+      list: async () => {
+        lists++
+        return lists === 1 ? { prompts: [prompt] } : { prompts: [{ ...prompt, reportedAt: 5 }] }
+      },
+      report: async () => ({
+        ok: false,
+        unconfirmed: true,
+        error: "An earlier outcome may have been sent. Check the record before retrying.",
+      }),
+    })
+    await view.load(["ses_child"])
+
+    expect(await view.report("ses_child", "desktop-check", "retry")).toEqual({
+      ok: true,
+      duplicate: true,
+    })
+    expect(lists).toBe(2)
+    expect(errors).toEqual([])
+    view.dispose()
+  })
+
+  test("a thrown report failure is shown and the draft stays with the caller", async () => {
+    const { view, errors } = harness({
+      report: async () => {
+        throw { message: "Server unreachable" }
+      },
+    })
+
+    expect(await view.report("ses_child", "desktop-check", "retry")).toEqual({
+      ok: false,
+      error: "Server unreachable",
+    })
+    expect(errors).toEqual(["Server unreachable"])
+    view.dispose()
+  })
+
+  test("a lost report response adopts a stored sent outcome", async () => {
+    let lists = 0
+    const { view, errors } = harness({
+      list: async () => {
+        lists++
+        return lists === 1 ? { prompts: [prompt] } : { prompts: [{ ...prompt, reportedAt: 5 }] }
+      },
+      report: async () => {
+        throw new Error("connection reset")
+      },
+    })
+    await view.load(["ses_child"])
+
+    expect(await view.report("ses_child", "desktop-check", "retry")).toEqual({
+      ok: true,
+      duplicate: true,
+    })
+    expect(lists).toBe(2)
+    expect(errors).toEqual([])
+    view.dispose()
+  })
+
+  test("a lost report response adopts the stored unconfirmed claim", async () => {
+    const { view, errors } = harness({
+      list: async () => ({ prompts: [{ ...prompt, reportingAt: 5, reportToken: "t1" }] }),
+      report: async () => {
+        throw new Error("connection reset")
+      },
+    })
+    await view.load(["ses_child"])
+
+    const result = await view.report("ses_child", "desktop-check", "retry")
+
+    expect(result.ok).toBe(false)
+    expect(result.unconfirmed).toBe(true)
+    expect(result.error).toBe("connection reset")
+    expect(errors).toEqual(["connection reset"])
     view.dispose()
   })
 })

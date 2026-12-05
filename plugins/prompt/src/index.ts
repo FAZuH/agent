@@ -16,23 +16,32 @@ import {
   answerText,
   answersOfForm,
   isEmpty,
+  isOutcomeChoice,
+  kindOf,
+  outcomeText,
   promptsOf,
   promptID,
   promptIDOfForm,
+  statusOf,
+  type OutcomeChoice,
   type Prompt,
+  type PromptOutcome,
   type Prompts,
 } from "./shared.ts"
-import { appendPrompt, claimPrompt, PROMPTS_DIR, readMany, readPrompts, updatePrompt } from "./store.ts"
+import { acquireSendLease, PromptLockError, sendInFlight, withSessionLock, withSessionLockSync } from "./lock.ts"
+import { appendPrompt, claimPrompt, promptsDir, readMany, readPrompts, updatePrompt } from "./store.ts"
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-/** The visibility toggles live beside the prompt records, in one state home. */
-const SETTINGS_FILE = join(dirname(PROMPTS_DIR), "settings.json")
+/** The visibility toggles live beside the prompt records, in the current state home. */
+function settingsFile(): string {
+  return join(dirname(promptsDir()), "settings.json")
+}
 
 /** Missing, partial, or broken settings fall back to the shipped defaults. */
 export function readSettings(): SettingsInfo {
   try {
-    const row = JSON.parse(readFileSync(SETTINGS_FILE, "utf8")) as Record<string, unknown> | null
+    const row = JSON.parse(readFileSync(settingsFile(), "utf8")) as Record<string, unknown> | null
     return {
       sidebar: row?.sidebar !== false,
       showPrompts: row?.showPrompts !== false,
@@ -47,10 +56,11 @@ export function writeSetting(key: unknown, value: unknown): { ok: boolean; error
   if (!SETTING_KEYS.includes(key as SettingKey)) return { ok: false, error: "invalid setting key" }
   if (typeof value !== "boolean") return { ok: false, error: "value must be a boolean" }
   const next = { ...readSettings(), [key as SettingKey]: value }
-  mkdirSync(dirname(SETTINGS_FILE), { recursive: true })
-  const temp = `${SETTINGS_FILE}.${process.pid}.tmp`
+  const file = settingsFile()
+  mkdirSync(dirname(file), { recursive: true })
+  const temp = `${file}.${process.pid}.tmp`
   writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, { encoding: "utf8", mode: 0o600 })
-  renameSync(temp, SETTINGS_FILE)
+  renameSync(temp, file)
   return { ok: true }
 }
 
@@ -96,6 +106,7 @@ const promptInput = {
     },
     procedures: {
       type: "array",
+      minItems: 1,
       items: {
         type: "object",
         properties: {
@@ -109,6 +120,7 @@ const promptInput = {
     },
     questions: {
       type: "array",
+      minItems: 1,
       items: {
         type: "object",
         properties: {
@@ -122,6 +134,11 @@ const promptInput = {
     },
   },
   required: ["description"],
+  // One kind per call: both properties are refused even when one array is empty.
+  oneOf: [
+    { required: ["procedures"], not: { required: ["questions"] } },
+    { required: ["questions"], not: { required: ["procedures"] } },
+  ],
   additionalProperties: false,
 } as const
 
@@ -133,6 +150,7 @@ function shortDescription(value: unknown): string | undefined {
 
 export default {
   id: "fazuh.prompt",
+  tui: true,
   setup: async (ctx: any) => {
     function emitChanged(prompt: Prompt): void {
       if (!runtime.emit) return
@@ -173,20 +191,39 @@ export default {
     ) {
       const prompt = readPrompts(sessionID).find((item) => item.id === promptID)
       if (!prompt) return { ok: false, delivered: false, error: "prompt not found" }
+      if (prompt.reportingAt != null) {
+        return { ok: false, delivered: false, error: "An outcome is being sent. Mark it sent or retry it first." }
+      }
       // One answer per record. A second call comes from a repeated keybind, a
       // leaked handler, or the native card and the panel being answered both.
-      const claimed = claimPrompt(
-        sessionID,
-        promptID,
-        (current) => Boolean(current.answeredAt),
-        (current) => ({
-          ...current,
-          answers: { ...(current.answers ?? {}), ...answers },
-          answeredAt: Date.now(),
-          revision: (current.revision ?? 0) + 1,
-        }),
-      )
-      if (!claimed) return { ok: true, delivered: false, duplicate: true }
+      // The session lock makes the read-modify-write atomic across processes,
+      // and the claim check re-tests a report claim that landed in between.
+      let claimed: Prompt | undefined
+      try {
+        claimed = await withSessionLock(sessionID, () =>
+          claimPrompt(
+            sessionID,
+            promptID,
+            (current) => Boolean(current.answeredAt) || current.reportingAt != null,
+            (current) => ({
+              ...current,
+              answers: { ...(current.answers ?? {}), ...answers },
+              answeredAt: Date.now(),
+              revision: (current.revision ?? 0) + 1,
+            }),
+          ),
+        )
+      } catch (error) {
+        if (error instanceof PromptLockError) return { ok: false, delivered: false, error: error.message }
+        throw error
+      }
+      if (!claimed) {
+        const current = readPrompts(sessionID).find((item) => item.id === promptID)
+        if (current?.reportingAt != null) {
+          return { ok: false, delivered: false, error: "An outcome is being sent. Mark it sent or retry it first." }
+        }
+        return { ok: true, delivered: false, duplicate: true }
+      }
       runtime.forms.delete(promptID)
       emitChanged(claimed)
       const waiter = runtime.blocked.get(promptID)
@@ -204,40 +241,367 @@ export default {
         error = message(cause)
         // Nothing reached the agent, so release the claim and let the next
         // answer try again.
-        const released = updatePrompt(sessionID, promptID, (current) => ({
-          ...current,
-          answeredAt: undefined,
-          revision: (current.revision ?? 0) + 1,
-        }))
+        const released = await withSessionLock(sessionID, () =>
+          updatePrompt(sessionID, promptID, (current) => ({
+            ...current,
+            answeredAt: undefined,
+            revision: (current.revision ?? 0) + 1,
+          })),
+        ).catch(() => undefined)
         if (released) emitChanged(released)
       }
       return { ok: true, delivered, ...(error ? { error } : {}) }
     }
 
-    function settleDismiss(sessionID: string, promptID: string) {
-      const waiter = runtime.blocked.get(promptID)
-      runtime.blocked.delete(promptID)
-      dropForm(sessionID, promptID)
-      const updated = updatePrompt(sessionID, promptID, (current) => ({
-        ...current,
-        dismissedAt: Date.now(),
-        revision: (current.revision ?? 0) + 1,
-      }))
-      if (updated) emitChanged(updated)
-      waiter?.({ type: "dismissed" })
-      return { ok: Boolean(updated) }
+    /** Why a procedure outcome cannot be sent, or nothing when it can. */
+    function reportRefusal(prompt: Prompt):
+      | { ok: false; duplicate?: boolean; unconfirmed?: boolean; error: string }
+      | undefined {
+      if (kindOf(prompt) !== "procedure") {
+        return { ok: false, error: "Only procedure prompts can report an outcome." }
+      }
+      if (prompt.dismissedAt != null) return { ok: false, error: "The prompt was dismissed." }
+      if (prompt.answeredAt != null) return { ok: false, error: "The prompt already has an answer." }
+      if (prompt.reportedAt != null) {
+        return { ok: false, duplicate: true, error: "The outcome was already sent." }
+      }
+      if (prompt.reportingAt != null) {
+        return {
+          ok: false,
+          unconfirmed: true,
+          error: "An earlier outcome may have been sent. Resolve it in the Prompts panel before retrying.",
+        }
+      }
+      return undefined
     }
 
-    function settleDefer(sessionID: string, promptID: string) {
+    /** Claim, then deliver; a throw can follow an enqueue, so the claim stays for manual reconcile. */
+    async function settleReport(sessionID: string, promptID: string, comment: string, choice: unknown) {
+      const body = String(comment ?? "").trim()
+      let picked: OutcomeChoice | undefined
+      if (choice !== undefined && choice !== null && choice !== "") {
+        if (!isOutcomeChoice(choice)) return { ok: false, error: "Invalid outcome choice." }
+        picked = choice
+      }
+      // A choice can stand alone; free text needs no choice.
+      if (!picked && !body) {
+        return { ok: false, error: "A comment is required when no outcome is chosen." }
+      }
+      const prompt = readPrompts(sessionID).find((item) => item.id === promptID)
+      if (!prompt) return { ok: false, error: "Prompt not found in that session." }
+      const refusal = reportRefusal(prompt)
+      if (refusal) return refusal
+
+      // One delivery per record across every server sharing the state dir. The
+      // delivery lock is the cross-process mutex: the kernel drops a dead
+      // owner's lock, and the claim it left is settled by the user, never
+      // resent automatically.
+      let lease: Awaited<ReturnType<typeof acquireSendLease>>
+      try {
+        lease = await acquireSendLease(sessionID, promptID)
+      } catch (error) {
+        if (error instanceof PromptLockError) return { ok: false, error: error.message }
+        throw error
+      }
+      if (!lease) {
+        const current = readPrompts(sessionID).find((item) => item.id === promptID)
+        return current
+          ? (reportRefusal(current) ?? {
+              ok: false,
+              unconfirmed: true,
+              error: "Another outcome is being sent. Wait for it to finish, then check the record.",
+            })
+          : { ok: false, error: "Prompt not found in that session." }
+      }
+
+      const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+      const pending: PromptOutcome = { ...(picked ? { choice: picked } : {}), comment: body, at: Date.now() }
+      let claimed: Prompt | undefined
+      let refusalNow: any
+      try {
+        const started = await withSessionLock(sessionID, () => {
+          const current = readPrompts(sessionID).find((item) => item.id === promptID)
+          if (!current) return { refusal: { ok: false as const, error: "Prompt not found in that session." } }
+          const refused = reportRefusal(current)
+          if (refused) return { refusal: refused }
+          const next = claimPrompt(
+            sessionID,
+            promptID,
+            (item) => reportRefusal(item) !== undefined,
+            (item) => ({
+              ...item,
+              reportingAt: Date.now(),
+              reportToken: token,
+              pendingOutcome: pending,
+              revision: (item.revision ?? 0) + 1,
+            }),
+          )
+          if (!next) {
+            const latest = readPrompts(sessionID).find((item) => item.id === promptID)
+            return {
+              refusal: latest
+                ? (reportRefusal(latest) ?? { ok: false as const, error: "Could not start the report." })
+                : { ok: false as const, error: "Prompt not found in that session." },
+            }
+          }
+          return { claimed: next }
+        })
+        claimed = started.claimed
+        refusalNow = started.refusal
+      } catch (error) {
+        lease.release()
+        if (error instanceof PromptLockError) return { ok: false, error: error.message }
+        throw error
+      }
+      if (!claimed) {
+        lease.release()
+        return refusalNow ?? { ok: false, error: "Could not start the report." }
+      }
+
+      try {
+        // The claim is stored but not announced: a mid-send reload must not
+        // offer a release for a send that is still running. A settled throw is
+        // announced so the user can resolve it.
+        try {
+          await ctx.session.prompt({
+            sessionID: claimed.sessionID,
+            text: outcomeText(claimed, body, picked),
+            delivery: "steer",
+          })
+        } catch {
+          emitChanged(claimed)
+          return {
+            ok: false,
+            unconfirmed: true,
+            error: "The outcome may not have reached the agent. Check the conversation, then mark it sent or retry in the Prompts panel.",
+          }
+        }
+
+        const finalized = await withSessionLock(sessionID, () => {
+          const at = Date.now()
+          const current = readPrompts(sessionID).find((item) => item.id === promptID)
+          if (!current) {
+            return {
+              result: {
+                ok: false,
+                delivered: true,
+                reported: false,
+                error: "The outcome reached the agent, but the record is gone. Do not resend it.",
+              },
+            }
+          }
+          if (current.reportToken === token) {
+            const saved = claimPrompt(
+              sessionID,
+              promptID,
+              (item) => item.reportToken !== token,
+              (item) => ({
+                ...item,
+                reportingAt: undefined,
+                reportToken: undefined,
+                pendingOutcome: undefined,
+                reportedAt: at,
+                outcome: pending,
+                revision: (item.revision ?? 0) + 1,
+              }),
+            )
+            if (saved) return { saved }
+          }
+          if (current.reportedAt != null) return { result: { ok: true, delivered: true, reported: true } }
+          if (current.reportToken != null) {
+            return {
+              result: {
+                ok: false,
+                delivered: true,
+                unconfirmed: true,
+                error: "The outcome was delivered while a newer attempt was in progress. Check the record.",
+              },
+            }
+          }
+          // Released as not delivered while the send was in flight; the message did land.
+          const late = claimPrompt(
+            sessionID,
+            promptID,
+            (next) =>
+              next.reportedAt != null ||
+              next.reportToken != null ||
+              next.answeredAt != null ||
+              next.dismissedAt != null,
+            (next) => ({
+              ...next,
+              reportingAt: undefined,
+              reportToken: undefined,
+              pendingOutcome: undefined,
+              reportedAt: at,
+              outcome: pending,
+              revision: (next.revision ?? 0) + 1,
+            }),
+          )
+          if (late) return { saved: late, late: true }
+          return {
+            result: {
+              ok: false,
+              delivered: true,
+              unconfirmed: true,
+              error: "The outcome was delivered after the record changed. Check it before retrying.",
+            },
+          }
+        })
+        if (finalized.saved) {
+          emitChanged(finalized.saved)
+          return finalized.late ? { ok: true, delivered: true, reported: true } : { ok: true, reported: true }
+        }
+        return finalized.result
+      } finally {
+        lease.release()
+      }
+    }
+
+    /**
+     * Resolve one claim by token: mark it sent, or release it for an explicit
+     * retry. A send in another process holds the delivery lock, so a released
+     * claim can never race a live delivery; the kernel drops a dead owner's lock.
+     */
+    async function settleResolve(sessionID: string, promptID: string, delivered: boolean, reportToken?: string) {
+      try {
+        if (await sendInFlight(sessionID, promptID)) {
+          return { ok: false, error: "The outcome is still being sent. Wait for it to finish." }
+        }
+      } catch (error) {
+        // A delivery lock that cannot be read is not evidence that nothing is
+        // being sent, so the resolve is refused rather than allowed to release
+        // a live claim into a duplicate retry.
+        if (error instanceof PromptLockError) return { ok: false, error: error.message }
+        throw error
+      }
+      try {
+        return await withSessionLock(sessionID, () => settleResolveLocked(sessionID, promptID, delivered, reportToken))
+      } catch (error) {
+        if (error instanceof PromptLockError) return { ok: false, error: error.message }
+        throw error
+      }
+    }
+
+    function settleResolveLocked(sessionID: string, promptID: string, delivered: boolean, reportToken?: string) {
+      const prompt = readPrompts(sessionID).find((item) => item.id === promptID)
+      if (!prompt) return { ok: false, error: "Prompt not found in that session." }
+      if (kindOf(prompt) !== "procedure") {
+        return { ok: false, error: "Only procedure prompts can report an outcome." }
+      }
+      if (delivered) {
+        if (prompt.reportedAt != null) return { ok: true }
+        if (prompt.reportingAt == null) return { ok: false, error: "No outcome is waiting to be marked sent." }
+        if (prompt.reportToken != null && reportToken !== prompt.reportToken) {
+          return { ok: false, error: "The claim changed. Check the record and try again." }
+        }
+        const pending = prompt.pendingOutcome
+        if (!pending) return { ok: false, error: "No saved outcome to mark as sent." }
+        const at = Date.now()
+        const saved = claimPrompt(
+          sessionID,
+          promptID,
+          (current) =>
+            current.reportedAt != null ||
+            current.reportingAt == null ||
+            current.reportToken !== prompt.reportToken ||
+            current.pendingOutcome == null,
+          (current) => ({
+            ...current,
+            reportingAt: undefined,
+            reportToken: undefined,
+            pendingOutcome: undefined,
+            reportedAt: at,
+            outcome: pending,
+            revision: (current.revision ?? 0) + 1,
+          }),
+        )
+        if (!saved) {
+          const current = readPrompts(sessionID).find((item) => item.id === promptID)
+          if (current?.reportedAt != null) return { ok: true }
+          return { ok: false, error: "The record changed before it could be marked sent." }
+        }
+        emitChanged(saved)
+        return { ok: true }
+      }
+      if (prompt.reportingAt == null) return { ok: true }
+      if (prompt.reportToken != null && reportToken !== prompt.reportToken) {
+        return { ok: false, error: "The claim changed. Check the record and try again." }
+      }
+      const released = claimPrompt(
+        sessionID,
+        promptID,
+        (current) => current.reportingAt == null || current.reportToken !== prompt.reportToken,
+        (current) => ({
+          ...current,
+          reportingAt: undefined,
+          reportToken: undefined,
+          revision: (current.revision ?? 0) + 1,
+        }),
+      )
+      if (!released) return { ok: false, error: "The claim changed before it could be released." }
+      emitChanged(released)
+      return { ok: true }
+    }
+
+    async function settleDismiss(sessionID: string, promptID: string) {
+      let updated: Prompt | undefined
+      try {
+        updated = await withSessionLock(sessionID, () => {
+          const prompt = readPrompts(sessionID).find((item) => item.id === promptID)
+          if (!prompt) return undefined
+          if (prompt.reportingAt != null) return undefined
+          return updatePrompt(sessionID, promptID, (current) => ({
+            ...current,
+            dismissedAt: Date.now(),
+            revision: (current.revision ?? 0) + 1,
+          }))
+        })
+      } catch (error) {
+        if (error instanceof PromptLockError) return { ok: false, error: error.message }
+        throw error
+      }
+      if (!updated) {
+        const prompt = readPrompts(sessionID).find((item) => item.id === promptID)
+        if (!prompt) return { ok: false, error: "Prompt not found in that session." }
+        return { ok: false, error: "An outcome is being sent. Mark it sent or retry it first." }
+      }
       const waiter = runtime.blocked.get(promptID)
       runtime.blocked.delete(promptID)
       dropForm(sessionID, promptID)
-      const updated = updatePrompt(sessionID, promptID, (current) => ({
-        ...current,
-        deferredAt: Date.now(),
-        revision: (current.revision ?? 0) + 1,
-      }))
-      if (updated) emitChanged(updated)
+      emitChanged(updated)
+      waiter?.({ type: "dismissed" })
+      return { ok: true }
+    }
+
+    async function settleDefer(sessionID: string, promptID: string) {
+      let updated: Prompt | undefined
+      try {
+        updated = await withSessionLock(sessionID, () => {
+          const prompt = readPrompts(sessionID).find((item) => item.id === promptID)
+          if (!prompt) return undefined
+          if (prompt.reportingAt != null) return undefined
+          return updatePrompt(sessionID, promptID, (current) => ({
+            ...current,
+            deferredAt: Date.now(),
+            revision: (current.revision ?? 0) + 1,
+          }))
+        })
+      } catch (error) {
+        if (error instanceof PromptLockError) return { ok: false, error: error.message }
+        throw error
+      }
+      if (!updated) {
+        const prompt = readPrompts(sessionID).find((item) => item.id === promptID)
+        if (prompt?.reportingAt != null) {
+          return { ok: false, error: "An outcome is being sent. Mark it sent or retry it first." }
+        }
+        // A missing record is a no-op deferral, as before.
+        return { ok: true }
+      }
+      const waiter = runtime.blocked.get(promptID)
+      runtime.blocked.delete(promptID)
+      dropForm(sessionID, promptID)
+      emitChanged(updated)
       waiter?.({ type: "deferred" })
       return { ok: true }
     }
@@ -271,16 +635,18 @@ export default {
       if (!opened?.created) return { ok: false, reason: "Could not reopen the prompt as a question card." }
       runtime.forms.set(target.id, opened.id)
       if (target.deferredAt) {
-        const updated = claimPrompt(
-          sessionID,
-          target.id,
-          (current) => JSON.stringify(current) !== JSON.stringify(target),
-          (current) => ({
-            ...current,
-            deferredAt: undefined,
-            revision: (current.revision ?? 0) + 1,
-          }),
-        )
+        const updated = await withSessionLock(sessionID, () =>
+          claimPrompt(
+            sessionID,
+            target.id,
+            (current) => JSON.stringify(current) !== JSON.stringify(target),
+            (current) => ({
+              ...current,
+              deferredAt: undefined,
+              revision: (current.revision ?? 0) + 1,
+            }),
+          ),
+        ).catch(() => undefined)
         if (updated) emitChanged(updated)
       }
       return { ok: true }
@@ -311,6 +677,20 @@ export default {
           dismiss: async (input: any) =>
             settleDismiss(String(input?.sessionID ?? ""), String(input?.promptID ?? "")),
           defer: async (input: any) => settleDefer(String(input?.sessionID ?? ""), String(input?.promptID ?? "")),
+          resolveReport: async (input: any) =>
+            settleResolve(
+              String(input?.sessionID ?? ""),
+              String(input?.promptID ?? ""),
+              input?.delivered === true,
+              typeof input?.reportToken === "string" ? input.reportToken : undefined,
+            ),
+          report: async (input: any) =>
+            settleReport(
+              String(input?.sessionID ?? ""),
+              String(input?.promptID ?? ""),
+              typeof input?.comment === "string" ? input.comment : "",
+              input?.choice,
+            ),
           reopen: async (input: any) =>
             reopenLatest(
               String(input?.sessionID ?? ""),
@@ -325,7 +705,15 @@ export default {
               // Read first: settleDismiss emits a changed event and closes any
               // open card, so the snapshot keeps this pass to its own prompts.
               for (const prompt of readPrompts(sessionID)) {
-                if (!prompt.answeredAt && !prompt.dismissedAt && settleDismiss(sessionID, prompt.id).ok) count++
+                if (
+                  !prompt.answeredAt &&
+                  !prompt.dismissedAt &&
+                  !prompt.reportedAt &&
+                  prompt.reportingAt == null &&
+                  (await settleDismiss(sessionID, prompt.id)).ok
+                ) {
+                  count++
+                }
               }
             }
             return { ok: true, count }
@@ -362,7 +750,7 @@ export default {
               if (event.type === "form.replied") {
                 await settleAnswer(sessionID, promptID, answersOfForm(event?.data?.answer), "steer")
               } else if (event.type === "form.cancelled") {
-                settleDefer(sessionID, promptID)
+                await settleDefer(sessionID, promptID)
               }
             }
           })()
@@ -382,25 +770,27 @@ export default {
         prompts,
       }
       prompt.title = prompts.questions?.[0]?.title ?? prompts.procedures?.[0]?.title ?? "Prompts"
-      appendPrompt(prompt)
+      withSessionLockSync(sessionID, () => appendPrompt(prompt))
       return prompt
     }
 
-    async function openCard(prompt: Prompt, reopen = false): Promise<void> {
+    async function openCard(prompt: Prompt, reopen = false): Promise<boolean> {
       const opened = await openNativeForm(prompt, reopen)
-      if (opened) runtime.forms.set(prompt.id, opened.id)
+      if (!opened) return false
+      runtime.forms.set(prompt.id, opened.id)
+      return true
     }
 
     await ctx.tool.transform((tools: any) => {
       tools.add({
         name: "prompt_list",
         description:
-          "Read stored questions, procedures, status and answers from the caller session only. Read-only: does not reopen, answer or dismiss prompts. Use for recovery before asking again. Pending, deferred, dismissed or missing answers never imply approval.",
+          "Read stored questions, procedures, status, answers and procedure outcomes from the caller session only. Read-only: does not reopen, answer, report or dismiss prompts. Use for recovery before asking again. Pending, deferred, dismissed or missing answers never imply approval; an outcome is not an answer.",
         input: {
           type: "object",
           properties: {
             promptID: { type: "string" },
-            status: { type: "string", enum: ["pending", "answered", "dismissed", "deferred"] },
+            status: { type: "string", enum: ["pending", "answered", "dismissed", "deferred", "reported", "unconfirmed"] },
             limit: { type: "integer", minimum: 1, maximum: 50, default: 10 },
             offset: { type: "integer", minimum: 0, default: 0 },
           },
@@ -423,23 +813,21 @@ export default {
           }
           if (
             input?.status !== undefined &&
-            !["pending", "answered", "dismissed", "deferred"].includes(input.status)
+            !["pending", "answered", "dismissed", "deferred", "reported", "unconfirmed"].includes(input.status)
           ) {
             return { content: JSON.stringify({ error: "invalid status" }) }
           }
           const matching = readPrompts(sessionID)
             .filter((prompt) => prompt.sessionID === sessionID)
             .reverse()
-            .map((prompt) => ({
-              ...prompt,
-              status: prompt.answeredAt
-                ? "answered"
-                : prompt.dismissedAt
-                  ? "dismissed"
-                  : prompt.deferredAt
-                    ? "deferred"
-                    : "pending",
-            }))
+            .map((prompt) => {
+              const listed = { ...prompt, kind: kindOf(prompt), status: statusOf(prompt) }
+              // The token is server bookkeeping; the draft is only meaningful
+              // while the claim is unresolved.
+              delete listed.reportToken
+              if (listed.reportingAt == null) delete listed.pendingOutcome
+              return listed
+            })
             .filter((prompt) => input?.promptID === undefined || prompt.id === input.promptID)
             .filter((prompt) => input?.status === undefined || prompt.status === input.status)
           const offset = input.offset ?? 0
@@ -449,7 +837,7 @@ export default {
           for (const prompt of matching.slice(offset, offset + limit)) {
             const record =
               Buffer.byteLength(JSON.stringify(prompt)) > 60_000
-                ? { id: prompt.id.slice(0, 200), status: prompt.status, contentOmitted: true }
+                ? { id: prompt.id.slice(0, 200), status: prompt.status, kind: prompt.kind, contentOmitted: true }
                 : prompt
             const candidate = JSON.stringify({
               prompts: [...prompts, record],
@@ -470,7 +858,7 @@ export default {
       tools.add({
         name: "prompt_user",
         description:
-          "Call this instead of printing the prompt-user block in your reply. It stores the procedures and questions, opens them as a native question card on every client, and lists them in the Prompts view. `description` is required: the short slot label, at most 35 characters. Do not repeat them in the reply. Calls are non-blocking by default: the tool returns immediately and the answer arrives as a new message. Set `block: true` only when the user explicitly asks to wait for the answer in this turn; blocking needs at least one question. Use when the user must decide something or run steps, per the @prompt-user skill.",
+          "Call this instead of printing the prompt-user block in your reply. Send exactly one kind per call: procedures or questions, never both. Questions open as a native question card on every client; procedures are listed in the Prompts view on Desktop, where the user reports the outcome. `description` is required: the short slot label, at most 35 characters. Do not repeat them in the reply. Calls are non-blocking by default: the tool returns immediately and the answer arrives as a new message. Set `block: true` only when the user explicitly asks to wait for the answer in this turn; blocking needs at least one question. Use when the user must decide something or run steps, per the @prompt-user skill.",
         input: promptInput,
         execute: async (input: any, tctx: any) => {
           const sessionID = typeof tctx?.sessionID === "string" ? tctx.sessionID : ""
@@ -478,6 +866,10 @@ export default {
           const description = shortDescription(input?.description)
           if (!description) {
             return { content: "prompt_user failed: description is required and must be at most 35 characters." }
+          }
+          // One kind per call. Both properties mean both kinds, even when one is empty.
+          if (input?.procedures !== undefined && input?.questions !== undefined) {
+            return { content: "prompt_user failed: send either procedures or questions, not both." }
           }
           const prompts = promptsOf(input)
           if (isEmpty(prompts)) return { content: "prompt_user failed: no procedures or questions." }
@@ -507,11 +899,18 @@ export default {
                   else signal.addEventListener("abort", onAbort, { once: true })
                 })
               : undefined
-            await openCard(prompt)
+            const opened = await openCard(prompt)
             emitChanged(prompt)
             if (!waiting) {
+              if (kindOf(prompt) === "procedure") {
+                return {
+                  content: `Saved as prompt ${prompt.id}; it is in the Prompts view on Desktop, where the user reports the outcome. Do not repeat it here.`,
+                }
+              }
               return {
-                content: `Saved as prompt ${prompt.id}; it is in the Prompts view and open as a question card. Do not repeat it here.`,
+                content: opened
+                  ? `Saved as prompt ${prompt.id}; it is in the Prompts view and open as a question card. Do not repeat it here.`
+                  : `Saved as prompt ${prompt.id}; it is in the Prompts view. Do not repeat it here.`,
               }
             }
             const outcome = await waiting
@@ -540,7 +939,7 @@ export default {
     await ctx.command.transform((draft: any) => {
       draft.add({
         name: "prompt-latest",
-        description: "Reopen the latest unanswered prompt as a question card.",
+        description: "Reopen the latest unanswered question as a question card.",
         execute: async (input: any) => {
           const sessionID = String(input?.sessionID ?? "")
           const result = await reopenLatest(sessionID)
