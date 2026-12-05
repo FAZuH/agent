@@ -56,3 +56,48 @@ test("the shipped GUI renders OpenCode-style settings rows", () => {
   expect(code).toContain("data-component=settings-list")
   expect(code).toContain("data-slot=settings-row-description")
 })
+
+test("the shipped GUI wraps tabs and action labels instead of breaking words", () => {
+  const code = readFileSync(join(import.meta.dir, "../dist/gui-experimental.cjs"), "utf8")
+  expect(code).toContain(".fazuh-prompts-tabs { display: flex; flex-wrap: wrap;")
+  expect(code).toContain(
+    ".fazuh-prompts-tab { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-weak); font-size: 13px; flex-shrink: 0; max-width: 100%; }",
+  )
+  expect(code).toContain(".fazuh-prompts-actions { display: flex; flex-wrap: wrap;")
+  expect(code).toContain(".fazuh-prompts-actions > * { flex-shrink: 0; max-width: 100%; }")
+})
+
+test("the shipped GUI links Escape handlers on the report dialog body and footer", () => {
+  const code = readFileSync(join(import.meta.dir, "../dist/gui-experimental.cjs"), "utf8")
+  expect(code).toContain(".fazuh-prompts-report-body, .fazuh-prompts-report-footer { display: contents; }")
+  expect(code).toContain('key!=="Escape"||')
+  expect(code).toContain("isComposing")
+  expect(code).toContain("fazuh-prompts-report-footer>")
+})
+
+test("the shipped GUI resolves an unconfirmed outcome and links a subagent header", () => {
+  const code = readFileSync(join(import.meta.dir, "../dist/gui-experimental.cjs"), "utf8")
+  expect(code).toContain("Mark outcome sent")
+  expect(code).toContain("Retry outcome")
+  expect(code).toContain("Outcome unconfirmed")
+  expect(code).toContain("No question prompts in ")
+  expect(code).toContain("fazuh-prompts-head-link")
+  expect(code).toContain(".fazuh-prompts-badge[data-state=unconfirmed]")
+  expect(code).toContain("data-status=unconfirmed")
+})
+
+test("the shipped GUI separates prompt kinds, filters them, and reports outcomes", () => {
+  const code = readFileSync(join(import.meta.dir, "../dist/gui-experimental.cjs"), "utf8")
+  expect(code).toContain("Question + procedure (legacy)")
+  expect(code).toContain("Open question card")
+  expect(code).toContain("Report outcome")
+  expect(code).toContain("What happened?")
+  expect(code).toContain("Send to agent")
+  expect(code).toContain("Worked as expected")
+  expect(code).toContain("Hit an issue")
+  expect(code).toContain("Couldn't run it")
+  expect(code).toContain("Add notes (optional)")
+  expect(code).toContain("Main session")
+  expect(code).toContain("Responses")
+  expect(code).toContain("Show all types")
+})

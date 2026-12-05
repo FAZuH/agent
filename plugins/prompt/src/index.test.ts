@@ -9,7 +9,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
+
+import { OUTCOME_CHOICES } from "./shared.ts"
 
 let dir: string
 let plugin: any
@@ -17,6 +19,10 @@ let tools: any[]
 let handlers: Record<string, any>
 let prompts: string[]
 let deliveries: string[]
+let deliveredTo: string[]
+let failNextPrompt: Error | undefined
+let failAfterEnqueue: Error | undefined
+let duringDelivery: (() => void | Promise<void>) | undefined
 let store: typeof import("./store.ts")
 let formEmit: (event: any) => void
 let emits: { topic: string; payload: any }[]
@@ -44,8 +50,20 @@ async function setupHost() {
     event: { subscribe: () => stream },
     session: {
       prompt: async (input: any) => {
+        if (failNextPrompt) {
+          const error = failNextPrompt
+          failNextPrompt = undefined
+          throw error
+        }
         prompts.push(String(input?.text ?? ""))
         deliveries.push(String(input?.delivery ?? ""))
+        deliveredTo.push(String(input?.sessionID ?? ""))
+        await duringDelivery?.()
+        if (failAfterEnqueue) {
+          const error = failAfterEnqueue
+          failAfterEnqueue = undefined
+          throw error
+        }
       },
     },
     rpc: {
@@ -72,6 +90,10 @@ beforeAll(async () => {
   handlers = {}
   prompts = []
   deliveries = []
+  deliveredTo = []
+  failNextPrompt = undefined
+  failAfterEnqueue = undefined
+  duringDelivery = undefined
   emits = []
   plugin = (await import("./index.ts")).default
   store = await import("./store.ts")
@@ -84,6 +106,12 @@ afterAll(() => {
   delete process.env.OPENCODE_PROMPT_STATE_HOME
   delete process.env.OPENCODE_PROMPT_NO_NATIVE_FORM
   rmSync(dir, { recursive: true, force: true })
+})
+
+beforeEach(() => {
+  failNextPrompt = undefined
+  failAfterEnqueue = undefined
+  duringDelivery = undefined
 })
 
 describe("tools", () => {
@@ -157,7 +185,7 @@ describe("tools", () => {
 
     expect(Buffer.byteLength(result.content)).toBeLessThanOrEqual(64_000)
     expect(JSON.parse(result.content)).toEqual({
-      prompts: [{ id: "large-question", status: "pending", contentOmitted: true }],
+      prompts: [{ id: "large-question", status: "pending", kind: "question", contentOmitted: true }],
       nextOffset: null,
     })
     expect(readFileSync(file, "utf8")).toBe(before)
@@ -291,7 +319,7 @@ describe("tools", () => {
     const result = JSON.parse((await list.execute({}, { sessionID: "ses_recovery" })).content)
 
     expect(result).toEqual({
-      prompts: [{ ...record, status: "pending" }],
+      prompts: [{ ...record, kind: "mixed", status: "pending" }],
       nextOffset: null,
     })
     expect(readFileSync(file, "utf8")).toBe(before)
@@ -305,22 +333,50 @@ describe("tools", () => {
     expect(tool?.description).toContain("non-blocking by default")
   })
 
-  test("prompt_user saves the procedures and questions the RPC lists", async () => {
+  test("prompt_user saves a procedure prompt the RPC lists", async () => {
     const prompt = tools.find((tool) => tool.name === "prompt_user")
     const result = await prompt.execute(
       {
-        description: "Run and pick",
+        description: "Run it",
         procedures: [{ title: "run", steps: ["one"] }],
-        questions: [{ title: "pick", body: "why", recommendation: "this" }],
       },
-      { sessionID: "ses_1" },
+      { sessionID: "ses_procedure_only" },
     )
     expect(result.content).toContain("Saved as prompt")
-    const stored = store.readPrompts("ses_1")
+    expect(result.content).toContain("reports the outcome")
+    expect(result.content).not.toContain("question card")
+    const stored = store.readPrompts("ses_procedure_only")
     expect(stored).toHaveLength(1)
     expect(stored[0]?.prompts?.procedures).toEqual([{ title: "run", description: undefined, steps: ["one"] }])
+    expect(stored[0]?.prompts?.questions).toBeUndefined()
+    expect((await handlers.list({ sessionIDs: ["ses_procedure_only"] })).prompts).toHaveLength(1)
+  })
+
+  test("prompt_user saves a question prompt the RPC lists", async () => {
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    const result = await prompt.execute(
+      { description: "Pick", questions: [{ title: "pick", body: "why", recommendation: "this" }] },
+      { sessionID: "ses_question_only" },
+    )
+    expect(result.content).toContain("Saved as prompt")
+    expect(result.content).not.toContain("open as a question card")
+    const stored = store.readPrompts("ses_question_only")
+    expect(stored).toHaveLength(1)
     expect(stored[0]?.prompts?.questions?.[0]?.title).toBe("pick")
-    expect((await handlers.list({ sessionIDs: ["ses_1"] })).prompts).toHaveLength(1)
+    expect(stored[0]?.prompts?.procedures).toBeUndefined()
+  })
+
+  test.each([
+    ["both kinds", { procedures: [{ title: "run", steps: ["one"] }], questions: [{ title: "pick", body: "" }] }],
+    ["both with one empty", { procedures: [], questions: [{ title: "pick", body: "" }] }],
+    ["both with the other empty", { procedures: [{ title: "run", steps: ["one"] }], questions: [] }],
+    ["neither kind", {}],
+  ])("prompt_user rejects %s before writing a record", async (_name, fields) => {
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    const sessionID = `ses_invalid_${String(_name).replace(/\W/g, "_")}`
+    const result = await prompt.execute({ description: "Nope", ...fields }, { sessionID })
+    expect(result.content).toContain("prompt_user failed")
+    expect(store.readPrompts(sessionID)).toHaveLength(0)
   })
 
   test("answer records the answers and prompts the reporting session", async () => {
@@ -412,6 +468,587 @@ describe("tools", () => {
     expect(stored.answers).toBeUndefined()
     expect(prompts.some((text) => text.includes("Dismiss me"))).toBe(false)
     expect((await handlers.dismiss({ sessionID: "ses_dismiss", promptID: "missing" })).ok).toBe(false)
+  })
+
+  describe("procedure outcomes", () => {
+    const procedurePrompt = (sessionID: string, id = "proc-report") => ({
+      id,
+      sessionID,
+      at: 1,
+      title: "Run the migration",
+      description: "Migration",
+      prompts: { procedures: [{ title: "Run the migration", steps: ["backup", "run"] }] },
+    })
+
+    test("sends one outcome with the stored title and id, delivered to the owning session", async () => {
+      const sessionID = "ses_report_ok"
+      store.appendPrompt(procedurePrompt(sessionID))
+      const before = prompts.length
+
+      const result = await handlers.report({
+        sessionID,
+        promptID: "proc-report",
+        comment: "Worked.\nThe migration took 4 minutes.",
+      })
+
+      expect(result).toEqual({ ok: true, reported: true })
+      expect(prompts.length).toBe(before + 1)
+      expect(deliveredTo.at(-1)).toBe(sessionID)
+      expect(deliveries.at(-1)).toBe("steer")
+      expect(prompts.at(-1)).toContain("# Procedure outcome: Migration")
+      expect(prompts.at(-1)).toContain("Prompt proc-report: Run the migration")
+      expect(prompts.at(-1)).toContain("Worked.\nThe migration took 4 minutes.")
+      const stored = store.readPrompts(sessionID)[0]!
+      expect(stored.outcome).toEqual({ comment: "Worked.\nThe migration took 4 minutes.", at: expect.any(Number) })
+      expect(stored.reportedAt).toBeGreaterThan(0)
+      expect(stored.reportingAt).toBeUndefined()
+      expect(stored.answers).toBeUndefined()
+      expect(emits.some((event) => event.payload?.prompt?.id === "proc-report")).toBe(true)
+    })
+
+    test.each(OUTCOME_CHOICES)(
+      "sends the $label quick choice with no notes",
+      async ({ value, label }) => {
+        const sessionID = `ses_report_choice_${value}`
+        store.appendPrompt(procedurePrompt(sessionID))
+
+        const result = await handlers.report({
+          sessionID,
+          promptID: "proc-report",
+          choice: value,
+          comment: "  ",
+        })
+
+        expect(result).toEqual({ ok: true, reported: true })
+        expect(prompts.at(-1)).toContain(`Outcome: ${label}`)
+        expect(store.readPrompts(sessionID)[0]?.outcome).toEqual({
+          choice: value,
+          comment: "",
+          at: expect.any(Number),
+        })
+      },
+    )
+
+    test("a quick choice carries optional notes", async () => {
+      const sessionID = "ses_report_choice_notes"
+      store.appendPrompt(procedurePrompt(sessionID))
+
+      const result = await handlers.report({
+        sessionID,
+        promptID: "proc-report",
+        choice: "issue",
+        comment: "  One step needed a retry.  ",
+      })
+
+      expect(result).toEqual({ ok: true, reported: true })
+      expect(prompts.at(-1)).toContain("Outcome: Hit an issue")
+      expect(prompts.at(-1)).toContain("One step needed a retry.")
+      expect(store.readPrompts(sessionID)[0]?.outcome).toEqual({
+        choice: "issue",
+        comment: "One step needed a retry.",
+        at: expect.any(Number),
+      })
+    })
+
+    test("rejects an unknown quick choice without delivering", async () => {
+      const sessionID = "ses_report_choice_invalid"
+      store.appendPrompt(procedurePrompt(sessionID))
+      const before = prompts.length
+
+      expect(
+        await handlers.report({ sessionID, promptID: "proc-report", choice: "great", comment: "notes" }),
+      ).toEqual({ ok: false, error: "Invalid outcome choice." })
+      expect(prompts.length).toBe(before)
+      expect(store.readPrompts(sessionID)[0]?.reportingAt).toBeUndefined()
+      expect(store.readPrompts(sessionID)[0]?.outcome).toBeUndefined()
+    })
+
+    test("rejects a blank report with neither choice nor comment", async () => {
+      const sessionID = "ses_report_blank"
+      store.appendPrompt(procedurePrompt(sessionID))
+      const before = prompts.length
+
+      expect(await handlers.report({ sessionID, promptID: "proc-report", comment: "  \n " })).toEqual({
+        ok: false,
+        error: "A comment is required when no outcome is chosen.",
+      })
+      expect(prompts.length).toBe(before)
+      expect(store.readPrompts(sessionID)[0]?.reportingAt).toBeUndefined()
+      expect(store.readPrompts(sessionID)[0]?.reportedAt).toBeUndefined()
+    })
+
+    test.each([
+      [
+        "a question",
+        {
+          id: "proc-report",
+          sessionID: "ses_report_kind",
+          at: 1,
+          title: "Pick",
+          prompts: { questions: [{ title: "Pick", body: "" }] },
+        },
+      ],
+      [
+        "a legacy mixed record",
+        {
+          id: "proc-report",
+          sessionID: "ses_report_kind",
+          at: 1,
+          title: "Both",
+          prompts: {
+            procedures: [{ title: "Run", steps: ["one"] }],
+            questions: [{ title: "Pick", body: "" }],
+          },
+        },
+      ],
+    ])("rejects %s", async (_name, record) => {
+      store.writePrompts("ses_report_kind", [record])
+      const before = prompts.length
+
+      const result = await handlers.report({
+        sessionID: "ses_report_kind",
+        promptID: "proc-report",
+        comment: "done",
+      })
+
+      expect(result.ok).toBe(false)
+      expect(result.error).toContain("Only procedure prompts")
+      expect(prompts.length).toBe(before)
+    })
+
+    test("rejects a dismissed record and a missing or mismatched session", async () => {
+      const sessionID = "ses_report_refused"
+      store.appendPrompt(procedurePrompt(sessionID))
+      await handlers.dismiss({ sessionID, promptID: "proc-report" })
+      const before = prompts.length
+
+      expect(await handlers.report({ sessionID, promptID: "proc-report", comment: "done" })).toEqual({
+        ok: false,
+        error: "The prompt was dismissed.",
+      })
+      expect(await handlers.report({ sessionID, promptID: "missing", comment: "done" })).toEqual({
+        ok: false,
+        error: "Prompt not found in that session.",
+      })
+      expect(await handlers.report({ sessionID: "ses_other", promptID: "proc-report", comment: "done" })).toEqual({
+        ok: false,
+        error: "Prompt not found in that session.",
+      })
+      expect(prompts.length).toBe(before)
+    })
+
+    test("a repeated report sends nothing the second time", async () => {
+      const sessionID = "ses_report_duplicate"
+      store.appendPrompt(procedurePrompt(sessionID))
+      const before = prompts.length
+
+      const first = await handlers.report({ sessionID, promptID: "proc-report", comment: "first" })
+      const second = await handlers.report({ sessionID, promptID: "proc-report", comment: "second" })
+
+      expect(first).toEqual({ ok: true, reported: true })
+      expect(second.ok).toBe(false)
+      expect(second.duplicate).toBe(true)
+      expect(prompts.length).toBe(before + 1)
+      expect(store.readPrompts(sessionID)[0]?.outcome?.comment).toBe("first")
+    })
+
+    test("parallel reports deliver one outcome and leave the other unconfirmed", async () => {
+      const sessionID = "ses_report_parallel"
+      store.appendPrompt(procedurePrompt(sessionID))
+      const before = prompts.length
+
+      const results = await Promise.all([
+        handlers.report({ sessionID, promptID: "proc-report", comment: "one" }),
+        handlers.report({ sessionID, promptID: "proc-report", comment: "two" }),
+      ])
+
+      expect(results.filter((result) => result.ok)).toHaveLength(1)
+      expect(results.some((result) => result.unconfirmed)).toBe(true)
+      expect(prompts.length).toBe(before + 1)
+    })
+
+    test("a thrown delivery keeps the claim and the draft until the user resolves it", async () => {
+      const sessionID = "ses_report_retry"
+      store.appendPrompt(procedurePrompt(sessionID))
+      failNextPrompt = new Error("sidecar unavailable")
+
+      const failed = await handlers.report({ sessionID, promptID: "proc-report", comment: "keep me" })
+
+      expect(failed).toEqual({
+        ok: false,
+        unconfirmed: true,
+        error:
+          "The outcome may not have reached the agent. Check the conversation, then mark it sent or retry in the Prompts panel.",
+      })
+      const held = store.readPrompts(sessionID)[0]!
+      expect(held.reportingAt).toBeGreaterThan(0)
+      expect(held.reportToken).toBeTruthy()
+      expect(held.pendingOutcome?.comment).toBe("keep me")
+      expect(held.reportedAt).toBeUndefined()
+      expect(held.outcome).toBeUndefined()
+
+      const before = prompts.length
+      const blocked = await handlers.report({ sessionID, promptID: "proc-report", comment: "keep me" })
+      expect(blocked.ok).toBe(false)
+      expect(blocked.unconfirmed).toBe(true)
+      expect(prompts.length).toBe(before)
+
+      expect(
+        await handlers.resolveReport({
+          sessionID,
+          promptID: "proc-report",
+          delivered: false,
+          reportToken: held.reportToken,
+        }),
+      ).toEqual({ ok: true })
+      const released = store.readPrompts(sessionID)[0]!
+      expect(released.reportingAt).toBeUndefined()
+      expect(released.reportedAt).toBeUndefined()
+      expect(released.pendingOutcome?.comment).toBe("keep me")
+
+      const retried = await handlers.report({ sessionID, promptID: "proc-report", comment: "keep me" })
+      expect(retried).toEqual({ ok: true, reported: true })
+      expect(store.readPrompts(sessionID)[0]?.outcome?.comment).toBe("keep me")
+    })
+
+    test("a quick choice survives a thrown delivery, a release, and a retry", async () => {
+      const sessionID = "ses_report_choice_retry"
+      store.appendPrompt(procedurePrompt(sessionID))
+      failNextPrompt = new Error("sidecar unavailable")
+
+      const failed = await handlers.report({
+        sessionID,
+        promptID: "proc-report",
+        choice: "couldnt-run",
+        comment: "",
+      })
+
+      expect(failed.ok).toBe(false)
+      expect(failed.unconfirmed).toBe(true)
+      const held = store.readPrompts(sessionID)[0]!
+      expect(held.pendingOutcome?.choice).toBe("couldnt-run")
+      expect(held.reportedAt).toBeUndefined()
+
+      await handlers.resolveReport({
+        sessionID,
+        promptID: "proc-report",
+        delivered: false,
+        reportToken: held.reportToken,
+      })
+
+      const retried = await handlers.report({
+        sessionID,
+        promptID: "proc-report",
+        choice: "couldnt-run",
+        comment: "The service was down.",
+      })
+      expect(retried).toEqual({ ok: true, reported: true })
+      expect(prompts.at(-1)).toContain("Outcome: Couldn't run it")
+      expect(store.readPrompts(sessionID)[0]?.outcome).toEqual({
+        choice: "couldnt-run",
+        comment: "The service was down.",
+        at: expect.any(Number),
+      })
+    })
+
+    test("a throw after the host enqueued the outcome delivers once and stays unconfirmed", async () => {
+      const sessionID = "ses_report_enqueued"
+      store.appendPrompt(procedurePrompt(sessionID))
+      const before = prompts.length
+      failAfterEnqueue = new Error("transport closed")
+
+      const result = await handlers.report({ sessionID, promptID: "proc-report", comment: "landed once" })
+
+      expect(result.ok).toBe(false)
+      expect(result.unconfirmed).toBe(true)
+      expect(prompts.length).toBe(before + 1)
+      const claimed = store.readPrompts(sessionID)[0]!
+      expect(claimed.reportingAt).toBeGreaterThan(0)
+
+      expect(
+        await handlers.resolveReport({
+          sessionID,
+          promptID: "proc-report",
+          delivered: true,
+          reportToken: claimed.reportToken,
+        }),
+      ).toEqual({ ok: true })
+      const stored = store.readPrompts(sessionID)[0]!
+      expect(stored.reportingAt).toBeUndefined()
+      expect(stored.reportedAt).toBeGreaterThan(0)
+      expect(stored.outcome?.comment).toBe("landed once")
+      expect(prompts.length).toBe(before + 1)
+    })
+
+    test("marking an unconfirmed claim sent records the stored outcome without resending", async () => {
+      const sessionID = "ses_report_mark_sent"
+      store.writePrompts(sessionID, [
+        { ...procedurePrompt(sessionID), reportingAt: 10, reportToken: "t1", pendingOutcome: { comment: "sent before", at: 5 } },
+      ])
+      const list = tools.find((tool) => tool.name === "prompt_list")
+      const before = prompts.length
+
+      const listed = JSON.parse((await list.execute({ status: "unconfirmed" }, { sessionID })).content)
+      expect(listed.prompts.map((prompt: any) => prompt.id)).toEqual(["proc-report"])
+
+      expect(
+        await handlers.resolveReport({
+          sessionID,
+          promptID: "proc-report",
+          delivered: true,
+          reportToken: "t1",
+        }),
+      ).toEqual({ ok: true })
+      const stored = store.readPrompts(sessionID)[0]!
+      expect(stored.reportingAt).toBeUndefined()
+      expect(stored.reportToken).toBeUndefined()
+      expect(stored.reportedAt).toBeGreaterThan(0)
+      expect(stored.outcome?.comment).toBe("sent before")
+      expect(prompts.length).toBe(before)
+    })
+
+    test("resolving a claim as not delivered keeps the draft and releases the record", async () => {
+      const sessionID = "ses_report_release"
+      store.writePrompts(sessionID, [
+        { ...procedurePrompt(sessionID), reportingAt: 10, reportToken: "t1", pendingOutcome: { comment: "draft", at: 5 } },
+      ])
+
+      expect(
+        await handlers.resolveReport({
+          sessionID,
+          promptID: "proc-report",
+          delivered: false,
+          reportToken: "t1",
+        }),
+      ).toEqual({ ok: true })
+      const stored = store.readPrompts(sessionID)[0]!
+      expect(stored.reportingAt).toBeUndefined()
+      expect(stored.reportToken).toBeUndefined()
+      expect(stored.reportedAt).toBeUndefined()
+      expect(stored.pendingOutcome?.comment).toBe("draft")
+    })
+
+    test("a dismissal is refused while a claim is in flight and works after it is released", async () => {
+      const sessionID = "ses_report_dismiss"
+      store.writePrompts(sessionID, [
+        { ...procedurePrompt(sessionID), reportingAt: 10, reportToken: "t1", pendingOutcome: { comment: "in flight", at: 5 } },
+      ])
+
+      const refused = await handlers.dismiss({ sessionID, promptID: "proc-report" })
+      expect(refused.ok).toBe(false)
+      expect(refused.error).toBe("An outcome is being sent. Mark it sent or retry it first.")
+      expect(store.readPrompts(sessionID)[0]?.dismissedAt).toBeUndefined()
+
+      await handlers.resolveReport({
+        sessionID,
+        promptID: "proc-report",
+        delivered: false,
+        reportToken: "t1",
+      })
+      expect((await handlers.dismiss({ sessionID, promptID: "proc-report" })).ok).toBe(true)
+      expect(store.readPrompts(sessionID)[0]?.dismissedAt).toBeGreaterThan(0)
+    })
+
+    test("a claim cleared by another process mid-send still records the late delivery once", async () => {
+      const sessionID = "ses_report_late"
+      store.appendPrompt(procedurePrompt(sessionID))
+      const before = prompts.length
+      let cleared: unknown
+      // Another process without the in-flight guard can clear the claim while
+      // this send runs; the late success must not duplicate the outcome.
+      duringDelivery = async () => {
+        cleared = store.updatePrompt(sessionID, "proc-report", (current) => ({
+          ...current,
+          reportingAt: undefined,
+          reportToken: undefined,
+          revision: (current.revision ?? 0) + 1,
+        }))
+      }
+
+      const result = await handlers.report({ sessionID, promptID: "proc-report", comment: "late" })
+
+      expect(cleared).toBeTruthy()
+      expect(result).toEqual({ ok: true, delivered: true, reported: true })
+      expect(prompts.length).toBe(before + 1)
+      const stored = store.readPrompts(sessionID)[0]!
+      expect(stored.reportingAt).toBeUndefined()
+      expect(stored.reportedAt).toBeGreaterThan(0)
+      expect(stored.outcome?.comment).toBe("late")
+    })
+
+    test("a second report and a release are refused while the first send is in flight", async () => {
+      const sessionID = "ses_report_inflight"
+      store.appendPrompt(procedurePrompt(sessionID))
+      const before = prompts.length
+      let second: any
+      let release: any
+      let emitted = -1
+      duringDelivery = async () => {
+        emitted = emits.filter(
+          (event) => event.payload?.sessionID === sessionID && event.payload?.prompt?.id === "proc-report",
+        ).length
+        second = await handlers.report({ sessionID, promptID: "proc-report", comment: "second" })
+        release = await handlers.resolveReport({
+          sessionID,
+          promptID: "proc-report",
+          delivered: false,
+          reportToken: store.readPrompts(sessionID)[0]!.reportToken,
+        })
+      }
+
+      const first = await handlers.report({ sessionID, promptID: "proc-report", comment: "first" })
+
+      expect(first).toEqual({ ok: true, reported: true })
+      expect(emitted).toBe(0)
+      expect(second.ok).toBe(false)
+      expect(second.unconfirmed).toBe(true)
+      expect(release).toEqual({ ok: false, error: "The outcome is still being sent. Wait for it to finish." })
+      expect(prompts.length).toBe(before + 1)
+      expect(store.readPrompts(sessionID)[0]?.outcome?.comment).toBe("first")
+    })
+
+    test("an unreadable delivery lock refuses the resolve instead of releasing the claim", async () => {
+      const sessionID = "ses_report_lockfail"
+      store.writePrompts(sessionID, [
+        {
+          ...procedurePrompt(sessionID),
+          reportingAt: 10,
+          reportToken: "tok",
+          pendingOutcome: { comment: "draft", at: 5 },
+        },
+      ])
+      // The lock databases sit beside the prompt records; derive the path from
+      // the loaded store so this file keeps one state home.
+      const blocked = join(dirname(store.promptsDir()), "locks", `${sessionID}.proc-report.delivery.db`)
+      mkdirSync(blocked, { recursive: true })
+      try {
+        const result = await handlers.resolveReport({
+          sessionID,
+          promptID: "proc-report",
+          delivered: false,
+          reportToken: "tok",
+        })
+        expect(result.ok).toBe(false)
+        expect(result.error).toContain("Could not open the prompt lock database")
+        const stored = store.readPrompts(sessionID)[0]!
+        expect(stored.reportingAt).toBe(10)
+        expect(stored.reportToken).toBe("tok")
+      } finally {
+        rmSync(blocked, { recursive: true, force: true })
+      }
+    })
+
+    test("a resolve with a stale claim token is refused and leaves the claim", async () => {
+      const sessionID = "ses_report_token"
+      store.writePrompts(sessionID, [
+        { ...procedurePrompt(sessionID), reportingAt: 10, reportToken: "new", pendingOutcome: { comment: "draft", at: 5 } },
+      ])
+
+      expect(
+        await handlers.resolveReport({ sessionID, promptID: "proc-report", delivered: false, reportToken: "old" }),
+      ).toEqual({ ok: false, error: "The claim changed. Check the record and try again." })
+      expect(store.readPrompts(sessionID)[0]?.reportingAt).toBe(10)
+
+      expect(
+        await handlers.resolveReport({ sessionID, promptID: "proc-report", delivered: true, reportToken: "old" }),
+      ).toEqual({ ok: false, error: "The claim changed. Check the record and try again." })
+      expect(store.readPrompts(sessionID)[0]?.reportedAt).toBeUndefined()
+    })
+
+    test("marking sent is refused when no claim is waiting", async () => {
+      const sessionID = "ses_report_noclaim"
+      store.writePrompts(sessionID, [
+        { ...procedurePrompt(sessionID), pendingOutcome: { comment: "draft", at: 5 } },
+      ])
+
+      expect(
+        await handlers.resolveReport({ sessionID, promptID: "proc-report", delivered: true }),
+      ).toEqual({ ok: false, error: "No outcome is waiting to be marked sent." })
+      expect(store.readPrompts(sessionID)[0]?.reportedAt).toBeUndefined()
+    })
+
+    test("defer and answer are refused while a claim is in flight", async () => {
+      const sessionID = "ses_report_competitors"
+      store.writePrompts(sessionID, [
+        { ...procedurePrompt(sessionID), reportingAt: 10, reportToken: "t1", pendingOutcome: { comment: "in flight", at: 5 } },
+      ])
+
+      expect(await handlers.defer({ sessionID, promptID: "proc-report" })).toEqual({
+        ok: false,
+        error: "An outcome is being sent. Mark it sent or retry it first.",
+      })
+      expect(store.readPrompts(sessionID)[0]?.deferredAt).toBeUndefined()
+
+      const answered = await handlers.answer({ sessionID, promptID: "proc-report", answers: { "0": "x" } })
+      expect(answered.ok).toBe(false)
+      expect(answered.error).toBe("An outcome is being sent. Mark it sent or retry it first.")
+      expect(store.readPrompts(sessionID)[0]?.answeredAt).toBeUndefined()
+    })
+
+    test("prompt_list hides the claim token and the draft outside a claim", async () => {
+      const sessionID = "ses_report_private"
+      store.writePrompts(sessionID, [
+        { ...procedurePrompt(sessionID), pendingOutcome: { comment: "draft", at: 5 } },
+      ])
+      const list = tools.find((tool) => tool.name === "prompt_list")
+
+      const pending = JSON.parse((await list.execute({}, { sessionID })).content).prompts[0]
+      expect(pending.reportToken).toBeUndefined()
+      expect(pending.pendingOutcome).toBeUndefined()
+
+      store.writePrompts(sessionID, [
+        { ...procedurePrompt(sessionID), reportingAt: 10, reportToken: "t1", pendingOutcome: { comment: "maybe", at: 5 } },
+      ])
+      const claimed = JSON.parse((await list.execute({}, { sessionID })).content).prompts[0]
+      expect(claimed.reportToken).toBeUndefined()
+      expect(claimed.pendingOutcome).toEqual({ comment: "maybe", at: 5 })
+    })
+
+    test("a delivered outcome whose record vanished is reported as delivered but unsaved", async () => {
+      const sessionID = "ses_report_vanished"
+      store.appendPrompt(procedurePrompt(sessionID))
+      const file = join(dir, "prompts", `${sessionID}.json`)
+      duringDelivery = () => rmSync(file, { force: true })
+
+      const result = await handlers.report({ sessionID, promptID: "proc-report", comment: "gone" })
+
+      expect(result).toEqual({
+        ok: false,
+        delivered: true,
+        reported: false,
+        error: "The outcome reached the agent, but the record is gone. Do not resend it.",
+      })
+      expect(prompts.at(-1)).toContain("gone")
+    })
+
+    test("an unconfirmed earlier claim is not resent automatically", async () => {
+      const sessionID = "ses_report_lost"
+      store.writePrompts(sessionID, [{ ...procedurePrompt(sessionID), reportingAt: 10 }])
+      const before = prompts.length
+
+      const result = await handlers.report({ sessionID, promptID: "proc-report", comment: "retry" })
+
+      expect(result.ok).toBe(false)
+      expect(result.unconfirmed).toBe(true)
+      expect(prompts.length).toBe(before)
+      expect(store.readPrompts(sessionID)[0]?.reportingAt).toBe(10)
+      expect(store.readPrompts(sessionID)[0]?.reportedAt).toBeUndefined()
+    })
+
+    test("prompt_list reports the outcome apart from answers", async () => {
+      const sessionID = "ses_report_list"
+      store.appendPrompt(procedurePrompt(sessionID))
+      await handlers.report({ sessionID, promptID: "proc-report", comment: "done" })
+      const list = tools.find((tool) => tool.name === "prompt_list")
+
+      const result = JSON.parse((await list.execute({ status: "reported" }, { sessionID })).content)
+
+      expect(result.prompts).toHaveLength(1)
+      expect(result.prompts[0].kind).toBe("procedure")
+      expect(result.prompts[0].status).toBe("reported")
+      expect(result.prompts[0].answers).toBeUndefined()
+      expect(result.prompts[0].outcome.comment).toBe("done")
+    })
   })
 
   test("an answer to a missing prompt is refused", async () => {
@@ -727,6 +1364,27 @@ describe("tools", () => {
     expect(records.find((record) => record.id === "da-dismissed")?.dismissedAt).toBe(1)
   })
 
+  test("dismissAll leaves a reported procedure untouched", async () => {
+    const sid = "ses_dismiss_all_reported"
+    store.writePrompts(sid, [
+      {
+        id: "da-reported",
+        sessionID: sid,
+        at: 1,
+        title: "Procedure",
+        description: "Procedure",
+        prompts: { procedures: [{ title: "run", steps: ["one"] }] },
+        reportedAt: 2,
+        outcome: { comment: "done", at: 2 },
+      },
+    ])
+
+    const result = await handlers.dismissAll({ sessionIDs: [sid] })
+
+    expect(result).toEqual({ ok: true, count: 0 })
+    expect(store.readPrompts(sid)[0]?.dismissedAt).toBeUndefined()
+  })
+
   test("dismissAll dismisses a procedure-only prompt with no questions", async () => {
     const sid = "ses_dismiss_all_procedure"
     store.appendPrompt({
@@ -807,6 +1465,28 @@ describe("settings RPC", () => {
     expect(await handlers.setSetting({ key: "showPrompts", value: false })).toEqual({ ok: true })
     expect(await handlers.getSettings({})).toEqual({ sidebar: true, showPrompts: false })
     expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({ sidebar: true, showPrompts: false })
+  })
+
+  test("settings follow the state home at call time, not the one captured at import", async () => {
+    const second = mkdtempSync(join(tmpdir(), "prompt-plugin-second-"))
+    const prior = process.env.OPENCODE_PROMPT_STATE_HOME
+    try {
+      expect(await handlers.setSetting({ key: "sidebar", value: false })).toEqual({ ok: true })
+      process.env.OPENCODE_PROMPT_STATE_HOME = second
+      expect(await handlers.setSetting({ key: "sidebar", value: false })).toEqual({ ok: true })
+      expect(JSON.parse(readFileSync(join(second, "settings.json"), "utf8"))).toEqual({
+        sidebar: false,
+        showPrompts: true,
+      })
+      expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"))).toEqual({
+        sidebar: false,
+        showPrompts: true,
+      })
+    } finally {
+      if (prior === undefined) delete process.env.OPENCODE_PROMPT_STATE_HOME
+      else process.env.OPENCODE_PROMPT_STATE_HOME = prior
+      rmSync(second, { recursive: true, force: true })
+    }
   })
 
   test("setSetting refuses a key outside the two real settings", async () => {

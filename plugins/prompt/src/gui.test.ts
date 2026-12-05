@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
   createPromptView,
+  emptyTextOf,
   tabOf,
   type PromptDialogs,
   type PromptRPC,
@@ -25,6 +26,8 @@ function harness(overrides: Partial<PromptRPC> = {}, dialogOverrides: Partial<Pr
     reopen: async () => ({ ok: true }),
     dismiss: async () => ({ ok: true }),
     dismissAll: async () => ({ ok: true, count: 0 }),
+    report: async () => ({ ok: true, reported: true }),
+    resolveReport: async () => ({ ok: true }),
     subscribe: () => () => {},
     ...overrides,
   }
@@ -45,6 +48,38 @@ describe("tabOf", () => {
 
   test("counts a prompt with both timestamps as answered", () => {
     expect(tabOf({ ...prompt, answeredAt: 2, dismissedAt: 3 })).toBe("answered")
+  })
+
+  test("keeps a deferred prompt in awaiting", () => {
+    expect(tabOf({ ...prompt, deferredAt: 2 })).toBe("awaiting")
+  })
+
+  test("counts a reported procedure as a response", () => {
+    const procedureOnly: Prompt = {
+      ...prompt,
+      prompts: { procedures: [{ title: "run", steps: ["one"] }] },
+      reportedAt: 2,
+      outcome: { comment: "done", at: 2 },
+    }
+    expect(tabOf(procedureOnly)).toBe("answered")
+  })
+
+  test("keeps an unconfirmed claim in awaiting", () => {
+    const procedureOnly: Prompt = {
+      ...prompt,
+      prompts: { procedures: [{ title: "run", steps: ["one"] }] },
+      reportingAt: 2,
+      pendingOutcome: { comment: "sent?", at: 1 },
+    }
+    expect(tabOf(procedureOnly)).toBe("awaiting")
+  })
+})
+
+describe("emptyTextOf", () => {
+  test("names the active type filter and tab", () => {
+    expect(emptyTextOf("question", "Responses")).toBe("No question prompts in Responses.")
+    expect(emptyTextOf("procedure", "Awaiting")).toBe("No procedure prompts in Awaiting.")
+    expect(emptyTextOf("all", "Dismissed")).toBe("No prompts in Dismissed.")
   })
 })
 

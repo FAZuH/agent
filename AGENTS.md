@@ -33,7 +33,8 @@ OpenCode hot-reloads most components; never tell the user to restart after a cha
 - `./sync.sh list` shows managed links beside private entries; `./sync.sh diff [ref]`
   compares the clone with the promoted ref; `./sync.sh remove` unlinks managed
   items only.
-- Rune Luau plugins live in `plugins-rune/<name>/` and are part of the normal
+- Rune plugins live in `plugins-rune/<name>/` (Luau or JavaScript source; some
+  folders are git submodules) and are part of the normal
   `./sync.sh` deploy: `deploy` links them into Rune's data dir, `list` shows
   them, `remove` unlinks them. On Linux Rune reads
   `~/.local/share/rune-opencode/plugins`, not `opencode-rune`.
