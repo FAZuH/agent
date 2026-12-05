@@ -1,15 +1,33 @@
 import { DEFAULT_SETTINGS, type SettingKey, type SettingsInfo } from "./rpc.ts"
-import type { Prompt } from "./shared.ts"
+import { statusOf, type OutcomeChoice, type Prompt, type PromptKindFilter } from "./shared.ts"
 
 const MAX_SESSION_IDS = 200
 
 export type PromptTab = "awaiting" | "answered" | "dismissed" | "settings"
 export { type SettingsInfo } from "./rpc.ts"
 
+/** Both a question answer and a procedure outcome land in Responses. */
 export function tabOf(prompt: Prompt): PromptTab {
-  if (prompt.answeredAt != null) return "answered"
-  if (prompt.dismissedAt != null) return "dismissed"
+  const status = statusOf(prompt)
+  if (status === "answered" || status === "reported") return "answered"
+  if (status === "dismissed") return "dismissed"
   return "awaiting"
+}
+
+/** The list's no-match message names the active type filter and tab. */
+export function emptyTextOf(kind: PromptKindFilter, tabLabel: string): string {
+  if (kind === "question") return `No question prompts in ${tabLabel}.`
+  if (kind === "procedure") return `No procedure prompts in ${tabLabel}.`
+  return `No prompts in ${tabLabel}.`
+}
+
+export interface PromptReportResult {
+  ok: boolean
+  reported?: boolean
+  delivered?: boolean
+  duplicate?: boolean
+  unconfirmed?: boolean
+  error?: string
 }
 
 export interface PromptChangedEvent {
@@ -21,8 +39,20 @@ export interface PromptChangedEvent {
 export interface PromptRPC {
   list(input: { sessionIDs: string[] }): Promise<{ prompts: Prompt[] }>
   reopen(input: { sessionID: string; promptID?: string }): Promise<{ ok: boolean; reason?: string }>
-  dismiss(input: { sessionID: string; promptID: string }): Promise<{ ok: boolean }>
+  dismiss(input: { sessionID: string; promptID: string }): Promise<{ ok: boolean; error?: string }>
   dismissAll(input: { sessionIDs: string[] }): Promise<{ ok: boolean; count: number }>
+  report(input: {
+    sessionID: string
+    promptID: string
+    comment: string
+    choice?: OutcomeChoice
+  }): Promise<PromptReportResult>
+  resolveReport(input: {
+    sessionID: string
+    promptID: string
+    delivered: boolean
+    reportToken?: string
+  }): Promise<{ ok: boolean; error?: string }>
   getSettings(): Promise<SettingsInfo>
   setSetting(input: { key: SettingKey; value: boolean }): Promise<{ ok: boolean; error?: string }>
   subscribe(listener: (event: PromptChangedEvent) => void): () => void
@@ -146,12 +176,85 @@ export function createPromptView(rpc: PromptRPC, dialogs: PromptDialogs) {
       try {
         const result = await rpc.dismiss({ sessionID, promptID })
         if (!result.ok) {
-          dialogs.error("Could not dismiss the prompt")
+          dialogs.error(result.error || "Could not dismiss the prompt")
           return
         }
         if (family.length) await load(family)
       } catch (error) {
         dialogs.error(errorText(error))
+      }
+    },
+    /** Mark an uncertain outcome sent, or release it, scoped to the claim token. */
+    async resolveReport(sessionID: string, promptID: string, delivered: boolean, reportToken?: string) {
+      try {
+        const result = await rpc.resolveReport({ sessionID, promptID, delivered, reportToken })
+        if (!result.ok) {
+          dialogs.error(result.error || "Could not resolve the outcome")
+          if (family.length) await load(family)
+          return false
+        }
+        if (family.length) await load(family)
+        return true
+      } catch (error) {
+        // A lost response is not a lost change. The stored record decides, as
+        // the report path does: a recorded send or a cleared claim is done.
+        const message = errorText(error)
+        if (family.length) {
+          await load(family)
+          const stored = state.prompts.find(
+            (prompt) => prompt.sessionID === sessionID && prompt.id === promptID,
+          )
+          if (delivered ? stored?.reportedAt != null : stored?.reportingAt == null) return true
+        }
+        dialogs.error(message)
+        return false
+      }
+    },
+    /**
+     * Send one procedure outcome from the record's own session and refresh.
+     * A duplicate means the record already reports; treat it as done.
+     */
+    async report(
+      sessionID: string,
+      promptID: string,
+      comment: string,
+      choice?: OutcomeChoice,
+    ): Promise<PromptReportResult> {
+      try {
+        const result = await rpc.report({ sessionID, promptID, comment, choice })
+        if (result.ok || result.duplicate) {
+          if (family.length) await load(family)
+          return { ...result, ok: true }
+        }
+        // Delivery might have landed before the response was lost. The stored
+        // record decides: a reported record is done, an unconfirmed one is not.
+        if (result.unconfirmed && family.length) {
+          await load(family)
+          const stored = state.prompts.find(
+            (prompt) => prompt.sessionID === sessionID && prompt.id === promptID,
+          )
+          if (stored?.reportedAt != null) return { ok: true, duplicate: true }
+        }
+        const message = result.error || "Could not send the outcome"
+        dialogs.error(message)
+        return { ...result, error: message }
+      } catch (error) {
+        // A lost response is not a lost send: reload and let the stored record
+        // decide, as the returned-unconfirmed branch does.
+        const message = errorText(error)
+        if (family.length) {
+          await load(family)
+          const stored = state.prompts.find(
+            (prompt) => prompt.sessionID === sessionID && prompt.id === promptID,
+          )
+          if (stored?.reportedAt != null) return { ok: true, duplicate: true }
+          if (stored?.reportingAt != null) {
+            dialogs.error(message)
+            return { ok: false, unconfirmed: true, error: message }
+          }
+        }
+        dialogs.error(message)
+        return { ok: false, error: message }
       }
     },
     /** Dismiss every awaiting prompt in the family and refresh once. */

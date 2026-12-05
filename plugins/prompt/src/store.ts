@@ -6,6 +6,9 @@
  * the server owns writes, the TUI reads through the RPC, and a half-written
  * file must never be observable. Write a sibling temp file, then rename it
  * over the old one.
+ *
+ * Mutations are serialized across processes by `lock.ts`; this module only
+ * reads and writes.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
@@ -13,10 +16,22 @@ import { join } from "node:path"
 
 import type { Prompt } from "./shared.ts"
 
-const STATE_HOME =
-  process.env.OPENCODE_PROMPT_STATE_HOME ??
-  join(process.env.XDG_STATE_HOME ?? join(homedir(), ".local", "state"), "opencode", "prompt")
-export const PROMPTS_DIR = join(STATE_HOME, "prompts")
+/**
+ * The state home, resolved on every call rather than captured at import: one
+ * process can serve several state directories over its life, and the tests
+ * point each file at its own. The environment is the only source.
+ */
+function stateHome(): string {
+  return (
+    process.env.OPENCODE_PROMPT_STATE_HOME ??
+    join(process.env.XDG_STATE_HOME ?? join(homedir(), ".local", "state"), "opencode", "prompt")
+  )
+}
+
+/** Where the prompt records live, under the current state home. */
+export function promptsDir(): string {
+  return join(stateHome(), "prompts")
+}
 
 /** How many prompts one session keeps. The view lists the newest first. */
 export const PROMPTS_LIMIT = 50
@@ -25,7 +40,7 @@ const SAFE_ID = /^[A-Za-z0-9._-]+$/
 
 function fileOf(sessionID: string): string {
   if (!SAFE_ID.test(sessionID)) throw new Error(`unsafe session id: ${sessionID}`)
-  return join(PROMPTS_DIR, `${sessionID}.json`)
+  return join(promptsDir(), `${sessionID}.json`)
 }
 
 function valid(value: unknown): value is Prompt {
@@ -59,7 +74,7 @@ export function readMany(sessionIDs: readonly string[], limit = 100): Prompt[] {
 /** Write a session's whole list atomically. */
 export function writePrompts(sessionID: string, list: Prompt[]): void {
   const file = fileOf(sessionID)
-  mkdirSync(PROMPTS_DIR, { recursive: true })
+  mkdirSync(promptsDir(), { recursive: true })
   const temp = `${file}.${process.pid}.tmp`
   writeFileSync(temp, `${JSON.stringify(list, null, 2)}\n`, { encoding: "utf8", mode: 0o600 })
   renameSync(temp, file)

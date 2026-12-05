@@ -500,7 +500,18 @@ function History(props: {
         {" · "}
         {ago(prompt().at)}
         {prompt().answeredAt ? " · answered" : ""}
+        {prompt().reportedAt ? " · outcome sent" : ""}
+        {prompt().reportingAt && !prompt().reportedAt && !prompt().answeredAt && !prompt().dismissedAt
+          ? " · outcome unconfirmed"
+          : ""}
         {prompt().dismissedAt ? " · dismissed" : ""}
+        {prompt().deferredAt &&
+        !prompt().answeredAt &&
+        !prompt().reportedAt &&
+        !prompt().reportingAt &&
+        !prompt().dismissedAt
+          ? " · deferred"
+          : ""}
       </text>
       <Rule ctx={props.ctx} />
       <Show when={prompt().description}>
@@ -776,7 +787,10 @@ export default {
 
     async function deferPrompt(prompt: Prompt) {
       try {
-        await rpc.defer({ sessionID: prompt.sessionID, promptID: prompt.id })
+        const result = await rpc.defer({ sessionID: prompt.sessionID, promptID: prompt.id })
+        if (!result.ok) {
+          ctx.ui.toast.show({ message: result.error ?? "Could not defer the prompt.", variant: "error" })
+        }
       } catch {}
     }
 
