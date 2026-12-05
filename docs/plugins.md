@@ -2,8 +2,9 @@
 
 Each plugin is one directory under `plugins/` with its own `package.json`.
 Shared dependencies live in `plugins/package.json`. A plugin that adds TUI
-commands ships a `tui.ts` at its own directory root: the CLI resolves the TUI
-entry as `<plugin-dir>/tui` and loads nothing otherwise.
+commands ships a `tui.ts` at its own directory root and sets `tui: true` in
+its default export: the CLI resolves the TUI entry as `<plugin-dir>/tui`, and
+loads nothing without either one.
 
 Plugin IDs are `fazuh.<name>`. Deploy links each plugin directory into the
 OpenCode config from the XDG clone.
@@ -228,33 +229,121 @@ fallback for hosts without the plugin.
 
 - **`prompt_user`** (`description`, `procedures?`, `questions?`, `block?`): the
   @prompt-user block for a standalone ask. `description` is required and at
-  most 35 characters. Calls are non-blocking by default: the tool returns
-  immediately and the answer arrives as a new message. Set `block: true` only
-  when the user explicitly asks to wait for the answer in the same turn; it
-  needs at least one question. A dismissed blocking prompt returns as
-  dismissed, and a deferred one returns as deferred and stays unanswered.
+  most 35 characters. Send exactly one kind: `procedures` or `questions`, never
+  both, even when one array is empty. Several items of the same kind are fine.
+  Calls are non-blocking by default: the tool returns immediately and the
+  answer arrives as a new message. Set `block: true` only when the user
+  explicitly asks to wait for the answer in the same turn; it needs at least
+  one question. A dismissed blocking prompt returns as dismissed, and a
+  deferred one returns as deferred and stays unanswered.
 - A question left blank, on a card submitted with no field values or in the TUI,
   is recorded with no answer and shown as "Not answered" in the agent's text
   and the views. The recommendation stays a hint on the card and is never used
   as an answer.
+- A procedure opens no question card. The user reports what happened from the
+  Desktop Prompts panel, optionally with a quick choice plus notes or notes
+  alone. The server sends that report to the record's own session as a new
+  message and stores it as a separate `outcome` with status `reported`. An
+  outcome is not a question answer. The TUI, web, and mobile have no procedure
+  report control.
 - `prompt_list` (`promptID?`, `status?`, `limit?`, `offset?`) reads the caller
-  session's stored prompts and answers without changing cards. Status is
-  `pending`, `answered`, `dismissed`, or `deferred`. Results are newest first;
-  pages default to 10 records, allow at most 50, and return `nextOffset`.
-  Output is capped at 64,000 bytes; oversized records have `contentOmitted`.
-  Missing, blank, deferred, dismissed, or omitted answers grant no approval.
-  Historical deferrals without a stored timestamp appear pending.
+  session's stored prompts, answers, and outcomes without changing cards.
+  Status is `pending`, `answered`, `dismissed`, `deferred`, `reported`, or
+  `unconfirmed`; the panel labels them **Awaiting**, **Answered**, **Dismissed**,
+  **Deferred**, **Outcome sent**, and **Outcome unconfirmed**. `unconfirmed`
+  means an outcome was attempted and its delivery is unknown. Results are newest
+  first; pages default to 10 records, allow at most 50, and return `nextOffset`.
+  Output is capped at 64,000 bytes; oversized records keep `id`, `status`,
+  `kind`, and `contentOmitted`. An unconfirmed record also carries
+  `pendingOutcome`, the draft being reconciled. `prompt_list` strips the
+  internal `reportToken`; the RPC `prompt.list` keeps it so the panel can scope
+  a resolution to the claim it started. Missing, blank, deferred, dismissed, or
+  omitted answers grant no approval, and a reported outcome grants none. Historical
+  deferrals without a stored timestamp appear pending. Each record carries a
+  derived `kind`: `question`, `procedure`, or `mixed` for an old record that
+  carried both.
 
 Records are one JSON file per session under
 `${XDG_STATE_HOME:-~/.local/state}/opencode/prompt/prompts/`, newest last,
 capped at 50; `OPENCODE_PROMPT_STATE_HOME` overrides the root. The server
 writes them atomically and exposes `prompt.list({sessionIDs})`,
-`prompt.answer`, `prompt.dismiss`, `prompt.defer`,
-`prompt.reopen({sessionID, promptID?})`, and a `changed` event over RPC. The
-view passes the routed session's family (`data.session.family`), so a
-subagent's prompts appear in the parent's view. Forks stay out of the family.
+`prompt.answer`, `prompt.report({sessionID, promptID, comment, choice?})`,
+`prompt.resolveReport({sessionID, promptID, delivered, reportToken?})`,
+`prompt.dismiss`, `prompt.defer`, `prompt.reopen({sessionID, promptID?})`, and a
+`changed` event over RPC. `resolveReport` settles an uncertain outcome by its
+claim token: `delivered: true` records it as sent without sending again,
+`delivered: false` releases the claim and keeps the draft. A token that no
+longer matches is refused, and a resolution is refused while another process
+still holds the delivery lease. The token scopes a resolution to the claim it
+names; it is not a credential, because `prompt.list` returns it to every panel
+on the state directory and any local client can read the same files.
 
-The server also opens each prompt as a native question card through
+Record changes are serialized across processes sharing the state directory by a
+SQLite `BEGIN IMMEDIATE` transaction on small database files under
+`<state>/locks/`: one per session for a read-modify-write, one per prompt held
+across a delivery. SQLite takes an OS file lock, which the kernel grants to one
+process at a time and releases when that process exits, including a crash or a
+`SIGKILL`. More than one server on one directory — Desktop, a TUI, a second
+`opencode2` process — therefore cannot claim the same record twice, and a dead
+holder leaves nothing to reap: there is no owner record, no expiry, and no PID
+check. Ownership is a file descriptor inside one kernel: processes in different
+PID namespaces on the same host share the lock, while different hosts do not —
+which is why a network filesystem is refused. That check reads the filesystem
+the state directory presents; it does not inspect the storage behind it. A disk
+image, loop file, SAN LUN, or virtual disk formatted with a local filesystem
+presents that local filesystem and is accepted even when the image itself sits
+on a network share. Never point two hosts at state directories backed by one
+image, loop file, LUN, or VM disk: those are separate kernels with separate
+locks. A matching mount name or type number proves what the kernel mounted, not
+where the bytes live. A live holder that stalls keeps its lock; the record
+waits rather than risk a second delivery, and while that process runs,
+**Retry outcome** is refused. Restart it and the kernel releases
+the lock, after which **Retry outcome** releases the claim. This requires a
+filesystem it can name as local, so the directory is resolved through symlinks
+(a directory that does not exist yet inherits its nearest existing parent's
+mount) and its filesystem is identified from the mount table, or from `statfs`
+where there is no mount table. Only a filesystem known to be local is accepted:
+NFS, CIFS/SMB, 9p, sshfs, virtiofs, and other remote names or type numbers are
+refused, and any name or number this plugin does not recognise is refused too,
+as is a runtime without `bun:sqlite`. A local encryption layer such as
+gocryptfs is trusted by its mount name, on the assumption that the directory it
+encrypts is itself local. When no source can identify the filesystem the
+mutation is refused rather than attempted: on such a host saved prompts still
+list, but none can be created, answered, reported, or dismissed, and the error
+names `OPENCODE_PROMPT_STATE_HOME`.
+
+The platforms differ in what they expose. Linux reads the mount table. macOS
+keeps none, and numbers its filesystems in registration order rather than a
+fixed ABI (`statfs` `f_type` is documented as archaic in XNU), so there the
+state directory is accepted only when its type matches the boot volume's. That
+compares the mounted format, not the volume: an APFS disk image or sparsebundle
+hosted on a share has the boot volume's type and passes, so never share such an
+image between Macs. A directory on a filesystem of another type, network mounts
+included, is refused.
+Windows reports no usable type, so prompt changes are refused there, though
+saved prompts still list. Neither platform path has been exercised on hardware
+in this tree. An `overlay` mount is accepted only when the filesystem holding
+its upper directory is itself accepted, so a container whose upper directory is
+not visible from its own mount namespace is refused; give such a container a
+state directory on a mounted volume. The verdict is cached until the state
+directory's device changes, so a remount is noticed and a same-device swap is
+not. The lock
+databases are tiny and are never removed while a server runs: deleting one a
+live process holds open would let two processes take the same lock. They can be
+deleted only with every server stopped, and are recreated on the next
+mutation.
+
+Run one plugin version per state directory. The lock only orders processes that
+take it: an older plugin build still serving the same directory writes records
+without the mutex and can claim the same outcome twice. Stop every server that
+shares the directory — Desktop, the TUI, each `opencode2` process — before the
+new version starts, rather than upgrading under a running one.
+
+The view passes the routed session's family
+(`data.session.family`), so a subagent's prompts appear in the parent's view.
+Forks stay out of the family.
+
+The server also opens each question prompt as a native question card through
 `POST /api/session/{id}/form`, with `metadata.kind: "question"` because Desktop
 and the web client render only that kind (and `mcp-elicitation` and
 `websearch.provider`). Creating it server-side is what reaches the mobile web
@@ -265,41 +354,82 @@ its own, and newlines collapse, so each description leads with a bracketed
 title to keep it distinct from the body. The server
 listens for `form.replied` and `form.cancelled` and settles the same record the
 RPC handles, so answering the card, the TUI section, or the Desktop panel all
-take one path. `/prompt-latest` reopens the latest unanswered prompt as a new
+take one path. `/prompt-latest` reopens the latest unanswered question as a new
 card when the old one is still pending or has scrolled away. It is registered
 once, server-side, so TUI, Desktop, and mobile autocomplete each show a single
 entry. GUI errors are read from the object's `message` field so RPC failures do
 not render as `[object Object]`.
 
-The Desktop panel is read-only history in three tabs: **Awaiting**, **Answered**
-and **Dismissed**, each with a count. One tab shows at a time; the session bar
-switches sessions when the family has more than one. A card shows the title, a
-one-line preview and the session with a relative time, plus **Reopen card** and
-**Dismiss** for an awaiting record. **View full prompt** replaces the list with
-the whole prompt: a state badge, the session line, the Markdown, and the same
-two actions. A single `← Prompts` button returns to the tabbed list. The panel does not answer through
-its own dialogs, so the native card is the only answer surface. **Reopen card**
-calls `prompt.reopen` with the prompt id. Because the host shows one card at a
-time and queues later ones, `prompt.reopen` cancels every card this plugin has
-open in that session before creating the new one: the selected prompt replaces
-the card on screen instead of waiting behind it. The prompts themselves stay
-unanswered. **Dismiss** asks for confirmation in both the card and the full
-view, then calls `prompt.dismiss` with the session and prompt id.
+The Desktop panel is history and reporting in four tabs: **Awaiting**,
+**Responses**, **Dismissed**, and **Settings**. Responses holds both question
+answers and procedure outcomes. Each tab shows a count for the selected session
+and prompt type. A type filter — **All**, **Questions**, **Procedures** — sits
+under the tabs and defaults to All; legacy mixed records (stored before the
+one-kind rule) appear only under All. A no-match result names the active type
+and tab (for example "No question prompts in Responses") and offers **Show all
+types**, which resets only the type filter. The session bar switches
+sessions when the family has more than one. A card shows the kind with its icon
+and label, a one-line preview (a question's body or a procedure's step count),
+the status when it is not plain awaiting, and the session with a relative time.
+A main session shows only the time; a subagent's title opens or focuses that
+conversation through `ctx.tabs.open`. If the session is no longer known, the
+card says **Session unavailable** without a link. **View full prompt** replaces
+the list with the whole prompt: kind and status badges, the session line, the
+Markdown, and the same actions.
+
+An awaiting question offers **Open question card**, which calls `prompt.reopen`
+with the prompt id. Because the host shows one card at a time and queues later
+ones, `prompt.reopen` cancels every card this plugin has open in that session
+before creating the new one: the selected prompt replaces the card on screen
+instead of waiting behind it. The prompts themselves stay unanswered. An
+awaiting procedure offers **Report outcome** instead: a dialog with the
+procedure title, three optional quick outcomes — **Worked as expected**,
+**Hit an issue**, **Couldn't run it** — a multiline **What happened?** field,
+**Send to agent**, and **Cancel**. None is selected by default and selecting
+one sends nothing by itself; clicking the selected choice again clears it. A
+choice can be sent with optional notes, and without a choice the comment is
+required. A blank report is refused. Before a send starts, Cancel or Escape
+changes nothing; once it is in flight both are ignored, and closing the dialog
+from the host header or backdrop does not abort the send. The server takes the
+delivery lease and claims the record before sending, then sends one
+`# Procedure outcome: …` block naming the stored title, prompt id, and the
+outcome when one was picked, to the record's own session. A second process that
+tries to send the same record finds the lease held and does not send. A throw
+from the transport is uncertain, because the host may have enqueued the message
+first: the claim stays, the record shows **Outcome unconfirmed** in Awaiting,
+and it is never resent automatically. If the sending process dies, the kernel
+releases its lock and a later **Retry outcome** can claim the record again, but
+the record still waits for the user. The user
+checks the conversation, then picks **Mark outcome sent** to record it without
+sending again or **Retry outcome** to release the claim and reopen the dialog
+with the draft. A successful report moves the record to Responses and shows the choice
+and notes in detail. **Dismiss** asks for confirmation in both the card and the
+full view, then calls `prompt.dismiss` with the session and prompt id; it is
+refused while an outcome claim is unresolved, as are an answer and a deferral.
+
+A question with `deferredAt` shows **Deferred** in the list and detail and
+stays in Awaiting. A successful **Open question card** clears the deferral; a
+failed open leaves it. Closing the report dialog is not a deferral.
 
 The Awaiting tab has a bulk bar with the family-wide awaiting count and
-**Dismiss all**. It asks for confirmation, then calls
-`prompt.dismissAll({sessionIDs})` to mark every unresolved prompt in the family
-as dismissed, including prompts with no questions. The bulk handler reads each
-session's prompts before settling any of them, so one pass cannot dismiss a
-prompt twice. It closes any card those prompts had open and leaves answered and
-already-dismissed records untouched.
+**Dismiss all**. It asks for confirmation and names the scope: every
+unresolved prompt in the family, including prompts the session or type filters
+hide. It then calls `prompt.dismissAll({sessionIDs})` to mark them dismissed,
+including prompts with no questions. The bulk handler reads each session's
+prompts before settling any of them, so one pass cannot dismiss a prompt twice.
+It closes any card those prompts had open and leaves answered, reported, and
+already-dismissed records untouched, and skips a record whose outcome is still
+being sent.
 
 The TUI half (`./tui`) adds one sidebar section, a slot per agent (the routed
 session and each subagent that has a record). OpenCode Desktop's
 `./gui-experimental` half adds **Prompts** to the session panel menu. It lists
 the same family, opens each agent's prompt history, and offers **Answer** and
-**Dismiss**. Answering walks the questions, then offers steer or queue;
-cancelling defers the prompt without answering. Both delivery modes wait for
+**Dismiss**. Procedure records stay in the terminal history and show a sent
+outcome in their Markdown, or "outcome unconfirmed" while a claim waits to be resolved;
+there is no terminal report control. Answering walks
+the questions, then offers steer or queue; cancelling defers the prompt
+without answering. Both delivery modes wait for
 a running turn to end; steer also wakes an idle agent. Rebuild its shipped
 `dist/gui-experimental.cjs` with `bun run --cwd plugins/prompt build:gui` or
 `./dev.sh gui`. The TUI dot is yellow while a record has questions without
