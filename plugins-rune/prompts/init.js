@@ -81,7 +81,7 @@ function titleOf(item) {
 
 function previewOf(item) {
     const questions = (item.prompts && item.prompts.questions) || [];
-    const body = questions.length > 0 && questions[0].body ? String(questions[0].body).trim() : "";
+    const body = questions.length > 0 && questions[0].body ? String(questions[0].body).replace(/\s+/g, " ").trim() : "";
     if (body) return body;
     const procedures = (item.prompts && item.prompts.procedures) || [];
     if (procedures.length > 0) {
@@ -551,8 +551,18 @@ module.exports = plugin.defineWindow((ctx) => {
                 return ui.badge({ key: "status-badge:" + item.id, text: statusLabel(status) });
             }
 
+            function kindIcon(kind) {
+                if (kind === "procedure") return "checklist";
+                if (kind === "mixed") return "unified";
+                return "speech-bubble";
+            }
+
             function kindText(item) {
-                return ui.text(kindLabel(kindOf(item)), { size: 12, color: "text-weak" });
+                const kind = kindOf(item);
+                return ui.row({ gap: 4, align: "center" }, [
+                    ui.icon(kindIcon(kind), { size: 12, color: "text-base" }),
+                    ui.text(kindLabel(kind), { size: 12, color: "text-base" }),
+                ]);
             }
 
             function sessionLine(item) {
@@ -601,7 +611,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     ui.text("\u00b7", { size: 12, color: "text-weak" }),
                     sessionLine(item),
                 ]));
-                copy.push(ui.text(previewOf(item), { size: 12, color: "text-weak", wrap: true }));
+                copy.push(ui.text(previewOf(item), { size: 12, color: "text-weak", noWrap: true, fadeOut: true }));
                 if (tabOf(item) === "answered") {
                     for (const line of responseLines(item)) copy.push(ui.text(line, { size: 12, color: "text-base", wrap: true }));
                 }
