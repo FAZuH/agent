@@ -38,12 +38,6 @@ function kindLabel(kind) {
     return "Question";
 }
 
-function kindIcon(kind) {
-    if (kind === "procedure") return "checklist";
-    if (kind === "mixed") return "task";
-    return "help";
-}
-
 function matchesKindFilter(item, filter) {
     return filter === "all" || kindOf(item) === filter;
 }
@@ -64,14 +58,6 @@ function statusLabel(status) {
     if (status === "dismissed") return "Dismissed";
     if (status === "deferred") return "Deferred";
     return "Awaiting";
-}
-
-function statusColor(status) {
-    if (status === "answered" || status === "reported") return "status-success";
-    if (status === "unconfirmed") return "status-danger";
-    if (status === "dismissed") return "text-weak";
-    if (status === "deferred") return "status-warning";
-    return "status-warning";
 }
 
 // Both a question answer and a procedure outcome land in Responses.
@@ -559,18 +545,14 @@ module.exports = plugin.defineWindow((ctx) => {
             const viewed = () => (s.viewing ? s.prompts.find((item) => item.id === s.viewing) : null);
             const tabLabel = () => (TABS.find((item) => item.key === s.tab) || {}).label || "Prompts";
 
-            function statusNode(item, always) {
+            function statusBadge(item, always) {
                 const status = statusOf(item);
                 if (status === "pending" && !always) return null;
-                return ui.text(statusLabel(status), { size: 11, color: statusColor(status) });
+                return ui.badge({ key: "status-badge:" + item.id, text: statusLabel(status) });
             }
 
-            function kindNode(item) {
-                const kind = kindOf(item);
-                return ui.row({ gap: 4, align: "center" }, [
-                    ui.icon(kindIcon(kind), { size: 12, color: "icon-weak" }),
-                    ui.text(kindLabel(kind), { size: 11, color: "text-weak" }),
-                ]);
+            function kindText(item) {
+                return ui.text(kindLabel(kindOf(item)), { size: 12, color: "text-weak" });
             }
 
             function sessionLine(item) {
@@ -578,58 +560,64 @@ module.exports = plugin.defineWindow((ctx) => {
                 if (!isMain(item.sessionID)) {
                     const info = sessionInfo(item.sessionID);
                     if (info) {
-                        children.push(ui.button({ text: sessionLabel(item.sessionID), variant: "ghost", size: "small", onPress: view.Handler(() => openSession(item.sessionID)) }));
+                        children.push(ui.button({ text: sessionLabel(item.sessionID), variant: "ghost-muted", size: "small", onPress: view.Handler(() => openSession(item.sessionID)) }));
                     } else {
-                        children.push(ui.text("Session unavailable", { size: 11, color: "text-weak" }));
+                        children.push(ui.text("Session unavailable", { size: 12, color: "text-weak" }));
                     }
-                    children.push(ui.text("\u00b7", { size: 11, color: "text-weak" }));
+                    children.push(ui.text("\u00b7", { size: 12, color: "text-weak" }));
                 }
-                children.push(ui.text(ago(item.at), { size: 11, color: "text-weak" }));
+                children.push(ui.text(ago(item.at), { size: 12, color: "text-weak" }));
                 return ui.row({ gap: 4, align: "center", wrap: true }, children);
             }
 
             function actionsNode(item) {
                 const buttons = [];
-                buttons.push(ui.button({ text: "View full prompt", variant: "ghost", size: "small", onPress: view.Handler(() => { s.viewing = item.id; changed.Fire(); }) }));
+                buttons.push(ui.button({ text: "View", variant: "ghost-muted", size: "small", onPress: view.Handler(() => { s.viewing = item.id; changed.Fire(); }) }));
                 if (needsAnswer(item)) {
-                    buttons.push(ui.button({ text: "Open question card", variant: "contrast", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => action(sid, directory, "reopen", { sessionID: item.sessionID, promptID: item.id }))) }));
+                    buttons.push(ui.button({ text: "Open card", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => action(sid, directory, "reopen", { sessionID: item.sessionID, promptID: item.id }))) }));
                 }
                 if (statusOf(item) === "unconfirmed") {
-                    buttons.push(ui.button({ text: "Mark outcome sent", variant: "contrast", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => resolveOutcome(sid, directory, item, true))) }));
-                    buttons.push(ui.button({ key: "retry-outcome:" + item.id, text: "Retry outcome", variant: "ghost", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => resolveOutcome(sid, directory, item, false))) }));
+                    buttons.push(ui.button({ text: "Mark sent", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => resolveOutcome(sid, directory, item, true))) }));
+                    buttons.push(ui.button({ key: "retry-outcome:" + item.id, text: "Retry", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => resolveOutcome(sid, directory, item, false))) }));
                 } else {
                     if (kindOf(item) === "procedure" && tabOf(item) === "awaiting") {
-                        buttons.push(ui.button({ key: "report-launch:" + item.id, text: "Report outcome", variant: "contrast", size: "small", disabled: s.busy, onPress: view.Handler(() => openReport(sid, directory, item)) }));
+                        buttons.push(ui.button({ key: "report-launch:" + item.id, text: "Report outcome", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => openReport(sid, directory, item)) }));
                     }
                     if (tabOf(item) === "awaiting") {
-                        buttons.push(ui.button({ text: "Dismiss", variant: "danger", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => dismissPrompt(sid, directory, item))) }));
+                        buttons.push(ui.button({ text: "Dismiss", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => dismissPrompt(sid, directory, item))) }));
                     }
                 }
-                return ui.row({ gap: 4, wrap: true }, buttons);
+                return ui.row({ gap: 0, align: "center", justify: "end", wrap: true }, buttons);
             }
 
-            function cardNode(item) {
-                const children = [];
-                const top = [kindNode(item)];
-                const status = statusNode(item);
-                if (status) top.push(status);
-                children.push(ui.row({ gap: 8, align: "center", w: "full" }, top));
-                children.push(ui.text(titleOf(item), { weight: "semibold", wrap: true }));
-                children.push(ui.text(previewOf(item), { size: 12, color: "text-weak", wrap: true }));
+            function rowNode(item) {
+                const copy = [];
+                const titleLine = [ui.text(titleOf(item), { weight: "semibold", size: 13, wrap: true, grow: 1 })];
+                const status = statusBadge(item);
+                if (status) titleLine.push(status);
+                copy.push(ui.row({ gap: 6, align: "center", w: "full", wrap: true }, titleLine));
+                copy.push(ui.row({ gap: 6, align: "center", wrap: true }, [
+                    kindText(item),
+                    ui.text("\u00b7", { size: 12, color: "text-weak" }),
+                    sessionLine(item),
+                ]));
+                copy.push(ui.text(previewOf(item), { size: 12, color: "text-weak", wrap: true }));
                 if (tabOf(item) === "answered") {
-                    for (const line of responseLines(item)) children.push(ui.text(line, { size: 12, color: "text-base", wrap: true }));
+                    for (const line of responseLines(item)) copy.push(ui.text(line, { size: 12, color: "text-base", wrap: true }));
                 }
-                children.push(sessionLine(item));
-                children.push(actionsNode(item));
-                return ui.col({ w: "full", gap: 4, py: 12 }, children);
+                return ui.row({ key: "prompt-row:" + item.id, w: "full", gap: 12, align: "center", py: 12 }, [
+                    ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, copy),
+                    actionsNode(item),
+                ]);
             }
 
             function detailNode(item) {
                 const children = [];
-                children.push(ui.button({ text: "\u2190 Prompts", variant: "ghost", size: "small", onPress: view.Handler(() => { s.viewing = null; changed.Fire(); }) }));
-                const head = [ui.row({ gap: 4, align: "center" }, [kindNode(item), statusNode(item, true)])];
-                head.push(ui.text(titleOf(item), { size: 15, weight: "semibold", wrap: true }));
-                children.push(ui.col({ gap: 2, key: "detail-heading:" + item.id, focusable: true }, head));
+                children.push(ui.button({ text: "\u2190 Prompts", variant: "ghost-muted", size: "small", onPress: view.Handler(() => { s.viewing = null; changed.Fire(); }) }));
+                children.push(ui.col({ gap: 4, key: "detail-heading:" + item.id, focusable: true }, [
+                    ui.row({ gap: 6, align: "center", wrap: true }, [kindText(item), statusBadge(item, true)]),
+                    ui.text(titleOf(item), { size: 15, weight: "semibold", wrap: true }),
+                ]));
                 children.push(sessionLine(item));
                 children.push(ui.markdown({ source: content(item), w: "full" }));
                 if (tabOf(item) === "awaiting") children.push(actionsNode(item));
@@ -638,10 +626,10 @@ module.exports = plugin.defineWindow((ctx) => {
 
             return view.Memo("prompts:" + sid, changed.Version() + ":" + Sessions.Changed.Version(), () => {
                 const children = [];
-                if (s.loading) children.push(ui.text("Loading prompts..."));
+                if (s.loading) children.push(ui.text("Loading prompts\u2026", { size: 12, color: "text-weak" }));
                 if (s.error) {
-                    children.push(ui.text(s.error, { color: "status-danger", wrap: true }));
-                    children.push(ui.button({ text: "Retry", onPress: view.Handler(() => refresh(sid, directory)) }));
+                    children.push(ui.text(s.error, { size: 12, color: "status-danger", wrap: true }));
+                    children.push(ui.button({ text: "Retry", variant: "ghost-muted", size: "small", onPress: view.Handler(() => refresh(sid, directory)) }));
                 }
 
                 const current = viewed();
@@ -650,55 +638,56 @@ module.exports = plugin.defineWindow((ctx) => {
                 } else {
                     const groupNow = group();
                     if (groups().length > 0 && s.tab !== "settings") {
-                        const head = [];
-                        if (groupNow && !isMain(groupNow.sessionID)) {
-                            head.push(ui.button({ text: sessionLabel(groupNow.sessionID), variant: "ghost", size: "small", onPress: view.Handler(() => openSession(groupNow.sessionID)) }));
-                        }
-                        head.push(ui.text(visible().length + " prompts \u00b7 " + counts().awaiting + " awaiting", { size: 12, color: "text-weak" }));
-                        children.push(ui.row({ gap: 8, align: "center", wrap: true }, head));
+                        children.push(ui.text(visible().length + " prompts", { size: 12, color: "text-weak" }));
                     }
                     if (s.tab !== "settings" && groups().length > 1) {
                         const chips = groups().map((item) => {
                             const awaiting = item.prompts.filter((prompt) => tabOf(prompt) === "awaiting").length;
                             const label = isMain(item.sessionID) ? "Main session" : sessionLabel(item.sessionID);
-                            return ui.button({
-                                text: shortTitle(label) + (awaiting > 0 ? " (" + awaiting + ")" : ""),
-                                variant: groupNow && groupNow.sessionID === item.sessionID ? "neutral" : "ghost",
-                                size: "small",
-                                pressed: !!groupNow && groupNow.sessionID === item.sessionID,
-                                onPress: view.Handler(() => { s.active = item.sessionID; changed.Fire(); }),
-                            });
+                            const selected = !!groupNow && groupNow.sessionID === item.sessionID;
+                            return ui.row({ gap: 4, align: "center" }, [
+                                ui.button({
+                                    text: shortTitle(label),
+                                    variant: selected ? "neutral" : "ghost-muted",
+                                    size: "small",
+                                    pressed: selected,
+                                    onPress: view.Handler(() => { s.active = item.sessionID; changed.Fire(); }),
+                                }),
+                                awaiting > 0 ? ui.badge({ text: String(awaiting) }) : null,
+                            ]);
                         });
-                        children.push(ui.row({ gap: 6, wrap: true }, chips));
+                        children.push(ui.row({ gap: 8, wrap: true, align: "center" }, chips));
                     }
 
-                    const tabs = TABS.map((tab) =>
+                    const tabs = TABS.map((tab) => ui.row({ gap: 4, align: "center" }, [
                         ui.button({
-                            text: tab.key === "settings" ? tab.label : tab.label + " " + counts()[tab.key],
+                            text: tab.label,
                             variant: s.tab === tab.key ? "neutral" : "ghost-muted",
                             size: "small",
                             pressed: s.tab === tab.key,
                             onPress: view.Handler(() => { s.tab = tab.key; changed.Fire(); }),
-                        })
-                    );
-                    children.push(ui.row({ w: "full", wrap: true, gap: 4 }, tabs));
+                        }),
+                        tab.key === "settings" ? null : ui.badge({ key: "tab-count:" + tab.key, text: String(counts()[tab.key]) }),
+                    ]));
+                    children.push(ui.row({ w: "full", wrap: true, gap: 8, align: "center" }, tabs));
 
                     if (s.tab !== "settings") {
-                        const filters = KIND_FILTERS.map((filter) =>
-                            ui.button({
-                                text: filter.label,
-                                variant: s.kind === filter.key ? "neutral" : "ghost-muted",
-                                size: "small",
-                                pressed: s.kind === filter.key,
-                                onPress: view.Handler(() => { s.kind = filter.key; changed.Fire(); }),
-                            })
-                        );
-                        children.push(ui.row({ gap: 4, wrap: true }, filters));
+                        const controls = [
+                            ui.select({
+                                key: "kind-filter",
+                                value: s.kind,
+                                options: KIND_FILTERS.map((filter) => ({ value: filter.key, label: filter.label })),
+                                grow: 1,
+                                onChange: view.Handler((event) => { s.kind = event.value; changed.Fire(); }),
+                            }),
+                        ];
+                        if (s.tab === "awaiting" && familyAwaiting() > 0) {
+                            controls.push(ui.button({ text: "Dismiss all", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => dismissAllPrompts(sid, directory))) }));
+                        }
+                        children.push(ui.row({ w: "full", gap: 8, align: "center" }, controls));
                     }
 
                     if (s.tab === "settings") {
-                        children.push(ui.text("Settings", { size: 15, weight: "semibold" }));
-                        children.push(ui.text("Control which prompt sections appear.", { color: "text-weak", wrap: true }));
                         const rows = [];
                         for (const setting of [
                             { key: "sidebar", title: "Sidebar", note: "Master visibility toggle" },
@@ -718,27 +707,19 @@ module.exports = plugin.defineWindow((ctx) => {
                                 )
                             );
                         }
-                        children.push(ui.settingsList({ title: "Panel visibility", w: "full" }, rows));
-                    }
-
-                    if (s.tab === "awaiting" && familyAwaiting() > 0) {
-                        children.push(ui.row({ w: "full", align: "center", gap: 8 }, [
-                            ui.text(familyAwaiting() + " awaiting", { color: "text-weak", grow: 1 }),
-                            ui.button({ text: "Dismiss all", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => dismissAllPrompts(sid, directory))) }),
-                        ]));
+                        children.push(ui.settingsList({ title: "General", w: "full" }, rows));
                     }
 
                     if (s.tab !== "settings") {
                         const list = tabPrompts();
                         if (list.length === 0 && !s.loading && !s.error) {
-                            children.push(ui.text(emptyTextOf(s.kind, tabLabel()), { color: "text-weak" }));
+                            children.push(ui.text(emptyTextOf(s.kind, tabLabel()), { size: 12, color: "text-weak" }));
                             if (s.kind !== "all") {
-                                children.push(ui.button({ text: "Show all types", variant: "ghost", size: "small", onPress: view.Handler(() => { s.kind = "all"; changed.Fire(); }) }));
+                                children.push(ui.button({ text: "Show all types", variant: "ghost-muted", size: "small", onPress: view.Handler(() => { s.kind = "all"; changed.Fire(); }) }));
                             }
                         }
-                        for (const item of list) {
-                            if (children.length > 0) children.push(ui.divider());
-                            children.push(cardNode(item));
+                        if (list.length > 0) {
+                            children.push(ui.settingsList({ catalog: true, w: "full" }, list.map(rowNode)));
                         }
                     }
                 }
@@ -766,7 +747,7 @@ module.exports = plugin.defineWindow((ctx) => {
         render: (view) => {
             return view.Memo("prompts-report", changed.Version(), () => {
                 const item = report.prompt;
-                if (!item) return ui.text("No prompt selected.", { color: "text-weak" });
+                if (!item) return ui.text("No prompt selected.", { size: 12, color: "text-weak" });
                 const choices = OUTCOME_CHOICES.map((choice) =>
                     ui.button({
                         text: choice.label,
@@ -784,7 +765,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 const canSend = !report.sending && !report.locked && (report.choice != null || typed.length > 0);
                 const children = [
                     ui.text(titleOf(item), { size: 12, color: "text-weak", wrap: true }),
-                    ui.text("Quick outcome", { size: 12, color: "text-weak" }),
+                    ui.text("Outcome", { size: 12, weight: "semibold" }),
                     ui.row({ gap: 6, wrap: true }, choices),
                     ui.field({
                         label: "What happened?",
@@ -796,10 +777,10 @@ module.exports = plugin.defineWindow((ctx) => {
                         onSubmit: view.Handler(() => task.spawn(() => sendReport(report.sid, report.directory))),
                     }),
                 ];
-                if (report.error) children.push(ui.text(report.error, { color: "status-danger", wrap: true }));
+                if (report.error) children.push(ui.text(report.error, { size: 12, color: "status-danger", wrap: true }));
                 children.push(ui.row({ gap: 8, justify: "end", w: "full" }, [
                     ui.button({ text: "Cancel", variant: "ghost", disabled: report.sending, onPress: view.Handler(() => closeReport()) }),
-                    ui.button({ text: "Send to agent", variant: "primary", disabled: !canSend, loading: report.sending, onPress: view.Handler(() => task.spawn(() => sendReport(report.sid, report.directory))) }),
+                    ui.button({ text: "Send to agent", variant: "neutral", disabled: !canSend, loading: report.sending, onPress: view.Handler(() => task.spawn(() => sendReport(report.sid, report.directory))) }),
                 ]));
                 return ui.col({ w: "full", gap: 12, pad: 16 }, children);
             });
