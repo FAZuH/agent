@@ -16,15 +16,15 @@ The scanner (`scripts/build_graph.py`) reads three sources:
 - Agent definitions: `~/.config/opencode/agents/*.md`.
 - Documented references: `~/.config/opencode/AGENTS.md`.
 
-From each SKILL.md body it extracts two reference forms:
+From each SKILL.md body it extracts:
 
 - `@name`: the canonical skill/agent invocation form. Every at-mention
   must resolve to a skill id or an agent definition; anything else is a
-  `broken-ref` finding (high). No suppression list: a reference to
-  something that does not exist is always reported.
+  `broken-ref` finding (high). No suppression list: nonexistent references are
+  always reported.
 - Backticked spans that exactly match an agent id: subagent delegation,
-  recorded as `routes` edges. Other backticked prose tokens are ambiguous by
-  design and produce nothing.
+  recorded as `routes` edges. Other backticked prose tokens are ambiguous and
+  produce nothing.
 
 OpenCode v2 discovers skills in: built-ins < `.claude` < `.agents` < `config`
 (`~/.config/opencode/skills`) < project `.opencode` < explicit skills-config;
@@ -91,7 +91,7 @@ command so their tooling rewrites the copy. Owned roots you may edit directly:
 5. Optional: view the graph with `scripts/skill-graph` (repo `scripts/`,
    installed flat to `~/.local/bin` via `sync.sh deploy`). It regenerates the
    interactive page beside `graph.json` and opens it (`--no-open` to skip;
-   `--json`/`--out` to redirect paths). If browser tools reject `file://` or no
+   `--json`/`--out` redirect paths). If browser tools reject `file://` or no
    desktop bridge is connected, serve the XDG data directory on localhost and
    open `graph.html` there. Never hand-roll a Playwright viewer for this.
 

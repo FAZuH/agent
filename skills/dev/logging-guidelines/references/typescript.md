@@ -1,10 +1,10 @@
 # TypeScript/Node: Wide Events with `pino` (Hono style)
 
-Idiomatic Node stack: **pino** for the single logger, **Hono** for HTTP middleware. Pino `redact` redacts at logger level without handler checks; Hono `c.set`/`c.get` threads a request-scoped wide-event object. Ports to Express/Fastify; only middleware plumbing changes.
+Node stack: **pino** for the single logger, **Hono** for HTTP middleware. Pino `redact` works at logger level without handler checks; Hono `c.set`/`c.get` threads a request-scoped wide-event object. Ports to Express/Fastify change only middleware plumbing.
 
 ## Setup
 
-One logger at startup (see `rules/structure.md`), imported everywhere. Environment base fields and redaction live here, in one place.
+One logger at startup (see `rules/structure.md`), imported everywhere. Configure environment base fields and redaction here.
 
 ```typescript
 // lib/logger.ts - Single logger configuration
@@ -45,7 +45,7 @@ console.log('some event');   // Bypasses the logger entirely
 
 ## The Wide-Event Pattern (Hono middleware)
 
-The middleware initializes the event, captures timing, emits in `finally`, exposes the event for enrichment (see `rules/wide-events.md`, `rules/structure.md`).
+Middleware initializes the event, captures timing, emits in `finally` and exposes it for enrichment (`rules/wide-events.md`, `rules/structure.md`).
 
 ```typescript
 // middleware/wideEvent.ts
@@ -126,7 +126,7 @@ app.post('/checkout', async (c) => {
 
 ### Inline Pattern (no middleware: scripts, CLIs, ad hoc handlers)
 
-No middleware (scripts, CLIs, ad hoc handlers): build through the lifecycle, emit once in `finally`:
+Without middleware (scripts, CLIs, ad hoc handlers): build through the lifecycle; emit once in `finally`:
 
 ```typescript
 app.post('/articles', async (c) => {
@@ -174,11 +174,11 @@ app.post('/articles', async (c) => {
 // Single event with all context - queryable by any field
 ```
 
-The replaced anti-pattern: scattered `console.log` lines through the handler. 6 disconnected lines, scattered context, unanswerable "all article creates by free trial users."
+Anti-pattern: 6 disconnected `console.log` lines scatter context; "all article creates by free trial users" is unanswerable.
 
 ## Environment Characteristics (see `rules/context.md`)
 
-Attach deployment and infrastructure context. Prefer logger `base` config (Setup) or middleware `envContext`; the full field set:
+Attach deployment and infrastructure context. Prefer logger `base` (Setup) or middleware `envContext`; full field set:
 
 ```typescript
 const wideEvent = {
@@ -213,7 +213,7 @@ const wideEvent = {
 
 ## Non-HTTP Work Units (see `rules/non-http.md`)
 
-One-event-per-unit-of-work for queue consumers. Emit once per message on ack/reject, never per internal step:
+Queue consumers: emit once per message on ack/reject, never per internal step:
 
 ```typescript
 async function processMessage(message: QueueMessage) {
@@ -321,4 +321,4 @@ function createTestLogger() {
 
 ## Open Question
 
-Node has no built-in async-context equivalent to Python `contextvars` or Rust span-based `tracing`. Two options: thread the `wideEvent` object through every signature (explicit, no magic, verbose), or rely on `AsyncLocalStorage` so handlers attach fields without passing the object (cleaner handlers, hidden coupling, real footgun when an `await` boundary or pooled worker breaks context). The middleware above passes context explicitly: least surprising. `AsyncLocalStorage` earns its keep once signatures run too deep to thread.
+Node has no built-in async-context equivalent to Python `contextvars` or Rust span-based `tracing`. Either thread `wideEvent` through every signature (explicit, no magic, verbose), or use `AsyncLocalStorage` for field attachment without passing it (cleaner handlers, hidden coupling, context can break at an `await` boundary or pooled worker). The middleware above passes context explicitly: least surprising. Use `AsyncLocalStorage` once signatures run too deep to thread.

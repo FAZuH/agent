@@ -18,13 +18,22 @@ import {
   formIDOf,
   groupBySession,
   isEmpty,
+  isOutcomeChoice,
+  kindLabel,
+  kindOf,
   markdownOf,
+  matchesKindFilter,
   needsAnswer,
   nextSessionOf,
+  OUTCOME_CHOICES,
+  outcomeChoiceLabel,
+  outcomeText,
   promptMarkdown,
   promptsOf,
   promptIDOfForm,
   reopenFormIDOf,
+  statusLabel,
+  statusOf,
   titleOf,
   type Prompt,
   type PromptGroup,
@@ -49,6 +58,70 @@ describe("isEmpty", () => {
     expect(isEmpty({})).toBe(true)
     expect(isEmpty({ questions: [{ title: "q", body: "" }] })).toBe(false)
     expect(isEmpty({ procedures: [{ title: "run", steps: ["one"] }] })).toBe(false)
+  })
+})
+
+describe("kindOf", () => {
+  test("infers a single kind and keeps an old mixed record mixed", () => {
+    expect(kindOf({ ...base, prompts: { questions: [question] } })).toBe("question")
+    expect(kindOf({ ...base, prompts: { procedures: [{ title: "run", steps: ["one"] }] } })).toBe("procedure")
+    expect(
+      kindOf({
+        ...base,
+        prompts: {
+          questions: [question],
+          procedures: [{ title: "run", steps: ["one"] }],
+        },
+      }),
+    ).toBe("mixed")
+  })
+
+  test("labels each kind so the type reads without color", () => {
+    expect(kindLabel("question")).toBe("Question")
+    expect(kindLabel("procedure")).toBe("Procedure")
+    expect(kindLabel("mixed")).toBe("Question + procedure (legacy)")
+  })
+
+  test("mixed records appear only under All", () => {
+    const mixed = {
+      ...base,
+      prompts: { questions: [question], procedures: [{ title: "run", steps: ["one"] }] },
+    }
+    const questionPrompt = { ...base, prompts: { questions: [question] } }
+    const procedurePrompt = { ...base, prompts: { procedures: [{ title: "run", steps: ["one"] }] } }
+
+    expect(matchesKindFilter(mixed, "all")).toBe(true)
+    expect(matchesKindFilter(mixed, "question")).toBe(false)
+    expect(matchesKindFilter(mixed, "procedure")).toBe(false)
+    expect(matchesKindFilter(questionPrompt, "question")).toBe(true)
+    expect(matchesKindFilter(procedurePrompt, "procedure")).toBe(true)
+  })
+})
+
+describe("statusOf", () => {
+  test("a sent outcome is reported, apart from an answer", () => {
+    expect(statusOf({ ...base })).toBe("pending")
+    expect(statusOf({ ...base, answeredAt: 1 })).toBe("answered")
+    expect(statusOf({ ...base, dismissedAt: 1 })).toBe("dismissed")
+    expect(statusOf({ ...base, deferredAt: 1 })).toBe("deferred")
+    expect(statusOf({ ...base, reportedAt: 1 })).toBe("reported")
+  })
+
+  test("an in-flight claim outranks deferral but loses to a settled outcome", () => {
+    expect(statusOf({ ...base, reportingAt: 1 })).toBe("unconfirmed")
+    expect(statusOf({ ...base, reportingAt: 1, deferredAt: 2 })).toBe("unconfirmed")
+    expect(statusOf({ ...base, reportingAt: 1, dismissedAt: 2 })).toBe("dismissed")
+    expect(statusOf({ ...base, reportingAt: 1, answeredAt: 2 })).toBe("answered")
+    expect(statusOf({ ...base, reportingAt: 1, reportedAt: 2 })).toBe("reported")
+  })
+
+  test("labels a status for the list and detail", () => {
+    expect(statusLabel("pending")).toBe("Awaiting")
+    expect(statusLabel("answered")).toBe("Answered")
+    expect(statusLabel("reported")).toBe("Outcome sent")
+    expect(statusLabel("unconfirmed")).toBe("Outcome unconfirmed")
+    expect(statusLabel("dismissed")).toBe("Dismissed")
+    expect(statusLabel("deferred")).toBe("Deferred")
   })
 })
 
@@ -107,6 +180,114 @@ describe("markdownOf", () => {
 
   test("a record with no content is just the heading", () => {
     expect(markdownOf({ ...base })).toBe("## Prompts")
+  })
+
+  test("a sent outcome is shown apart from the question answers", () => {
+    const text = markdownOf({
+      ...base,
+      prompts: { procedures: [{ title: "Run", steps: ["one"] }] },
+      reportedAt: 3,
+      outcome: { comment: "Worked.\nNo issues.", at: 3 },
+    })
+    expect(text).toContain("### 🏁 Outcome")
+    expect(text).toContain("Worked.\nNo issues.")
+    expect(text).not.toContain("> **Answer:**")
+  })
+
+  test("a quick choice and its notes are both shown", () => {
+    const text = markdownOf({
+      ...base,
+      prompts: { procedures: [{ title: "Run", steps: ["one"] }] },
+      reportedAt: 3,
+      outcome: { choice: "issue", comment: "Needed a retry.", at: 3 },
+    })
+    expect(text).toContain("### 🏁 Outcome")
+    expect(text).toContain("**Hit an issue**")
+    expect(text).toContain("Needed a retry.")
+  })
+
+  test("a quick choice with no notes still shows the choice", () => {
+    const text = markdownOf({
+      ...base,
+      prompts: { procedures: [{ title: "Run", steps: ["one"] }] },
+      reportedAt: 3,
+      outcome: { choice: "worked", comment: "", at: 3 },
+    })
+    expect(text).toContain("**Worked as expected**")
+  })
+})
+
+describe("outcome choices", () => {
+  test("the three choices have stable values and labels", () => {
+    expect(OUTCOME_CHOICES).toEqual([
+      { value: "worked", label: "Worked as expected" },
+      { value: "issue", label: "Hit an issue" },
+      { value: "couldnt-run", label: "Couldn't run it" },
+    ])
+  })
+
+  test("only a declared choice is accepted", () => {
+    expect(isOutcomeChoice("worked")).toBe(true)
+    expect(isOutcomeChoice("issue")).toBe(true)
+    expect(isOutcomeChoice("couldnt-run")).toBe(true)
+    expect(isOutcomeChoice("great")).toBe(false)
+    expect(isOutcomeChoice(undefined)).toBe(false)
+  })
+
+  test("labels a choice", () => {
+    expect(outcomeChoiceLabel("worked")).toBe("Worked as expected")
+    expect(outcomeChoiceLabel("issue")).toBe("Hit an issue")
+    expect(outcomeChoiceLabel("couldnt-run")).toBe("Couldn't run it")
+    expect(outcomeChoiceLabel(undefined)).toBeUndefined()
+  })
+})
+
+describe("outcomeText", () => {
+  test("names the stored title and id and keeps the comment's line breaks", () => {
+    const text = outcomeText(
+      {
+        ...base,
+        id: "prompt-7",
+        description: "Migration",
+        prompts: { procedures: [{ title: "Run the migration", steps: ["one"] }] },
+      },
+      "  line one\nline two  ",
+    )
+    expect(text).toBe(
+      "# Procedure outcome: Migration\n\nPrompt prompt-7: Run the migration\n\nline one\nline two",
+    )
+  })
+
+  test("a quick choice is delivered with and without notes", () => {
+    const prompt: Prompt = {
+      ...base,
+      id: "prompt-7",
+      description: "Migration",
+      prompts: { procedures: [{ title: "Run the migration", steps: ["one"] }] },
+    }
+
+    expect(outcomeText(prompt, "", "worked")).toBe(
+      "# Procedure outcome: Migration\n\nPrompt prompt-7: Run the migration\n\nOutcome: Worked as expected",
+    )
+    expect(outcomeText(prompt, "Took 4 minutes.", "issue")).toBe(
+      "# Procedure outcome: Migration\n\nPrompt prompt-7: Run the migration\n\nOutcome: Hit an issue\n\nTook 4 minutes.",
+    )
+  })
+
+  test("names the stored title when it differs from the derived one", () => {
+    const text = outcomeText(
+      {
+        ...base,
+        id: "prompt-9",
+        title: "Stored label",
+        description: "Migration",
+        prompts: { procedures: [{ title: "Run the migration", steps: ["one"] }] },
+      },
+      "done",
+    )
+
+    expect(text).toContain("Prompt prompt-9: Stored label")
+    expect(text).not.toContain("Run the migration")
   })
 })
 

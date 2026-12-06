@@ -1,0 +1,4 @@
+id = "settle"
+name = "Settle"
+version = "0.1.0"
+contract = "1.15"

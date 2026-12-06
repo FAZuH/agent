@@ -18,7 +18,7 @@ description: >-
 
 Resolve the PR first. Bare `gh pr merge` picks the current branch's PR, so run from the branch the user means.
 
-Check whether the PR has any CI checks or runs:
+Check CI checks and runs:
 
 ```bash
 gh pr checks
@@ -39,11 +39,11 @@ Watch the in-progress run(s) until they finish. Use `--exit-status` so the watch
 gh run watch <run-id> --exit-status
 ```
 
-Several runs: watch each one. Bare `gh run watch` follows the current branch's most recent run, fine for a single workflow.
+Watch each run. Bare `gh run watch` follows the current branch's most recent run, suitable for a single workflow.
 
 Run each long watch with `background: true`. It returns immediately and notifies on completion; wait for that, never poll.
 
-`gh run watch` prints progress and returns on completion. Then check the final state:
+On completion, check the final state:
 
 ```bash
 gh run view <run-id>

@@ -21,7 +21,7 @@ skill owns provenance.
 
 ## The window
 
-A report sits between two limits.
+A report has two limits:
 
 - **Floor: comprehension.** A stranger must understand and act on it.
 - **Ceiling: provenance.** It must not identify the device, accounts, session,
@@ -63,8 +63,8 @@ One rule: **a private detail stays only if it is the subject of the report.**
 
 ## Replace, do not delete
 
-If a private detail is load-bearing, replace it. Use the least specific form
-that still passes the comprehension floor.
+Replace load-bearing private details with the least specific form that passes
+the comprehension floor.
 
 1. **Exact:** `admin@client-a.example`
 2. **Role:** "the admin account"
@@ -83,7 +83,7 @@ Examples (the values are placeholders):
 | "the user asked to stash it" | "the change is kept off the branch" |
 | "the answer key is at <url>" | "the reference implementation" |
 
-A redacted report that no longer makes sense is also a failure.
+A redacted report that makes no sense also fails.
 
 ## Comprehension floor
 
@@ -114,10 +114,9 @@ Common residue to remove:
 
 ## Mechanical pass
 
-Run this on the target before the cold read. It finds candidates, not verdicts.
-Set `TARGET` to the file, directory, or diff you are about to publish. The pass
-is a floor: it will miss private work names, provider names, and device
-fingerprints. The cold read is the real check.
+Before the cold read, set `TARGET` to the file, directory, or diff to publish
+and run this. It finds candidates, not verdicts, and misses private work names,
+provider names and device fingerprints. The cold read is the real check.
 
 ```bash
 rg -n --hidden -g '!*.lock' -g '!vendor/**' -g '!node_modules/**' \
@@ -156,8 +155,8 @@ not documentation ranges; replace them.
 
 ## Cold read
 
-With a subagent: give it the artifact and nothing else. Without one: read the
-artifact in a fresh session or after a break, and answer as a stranger would.
+With a subagent: give it only the artifact. Without one: read it in a fresh
+session or after a break, answering as a stranger.
 
 1. Read the artifact with no conversation history.
 2. List every proper noun, path, host, ID, version, and first-person sentence.

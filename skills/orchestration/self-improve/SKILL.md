@@ -8,9 +8,8 @@ description: >-
 
 # Self-improve
 
-Run the collect + validate check, then offer the sweep. This skill collects
-proposals and validates them; the friction loop below applies what the user
-approves.
+Collect and validate, then offer the sweep. The friction loop applies what the
+user approves.
 
 > **Load @following-procedures skill first.** It owns deviation logging and the post-run report.
 
@@ -46,8 +45,7 @@ Follow the *Rules* section below.
 
 ## 1. Mine the session and its config
 
-Walk back through the conversation, then the config it ran under, and look for
-five things:
+Review the conversation and its config for five things:
 
 1. **Friction hit**: tool fights, dead ends, permission denials, silent
    workarounds, retries that should not have been needed.
@@ -64,17 +62,16 @@ five things:
    None qualifies: state `No new-skill candidate.` and move on. That is a
    valid outcome.
 
-Mine both config levels, so a finding lands on the surface that can hold it:
+Mine both config levels to place findings correctly:
 
 - **Global**: `~/.config/opencode/{skills,agents,plugins}`, `opencode.json`.
 - **Repo-local**: the repository's own agent configuration: `AGENTS.md` /
   `CLAUDE.md`, the repo's `agents/`, `skills/` and `plugins/`, its project
   `opencode.json`, `.opencode/`, and `docs/dev/*`.
 
-A lesson that only holds in this repo belongs in its `AGENTS.md` or repo
-skill; a general one belongs on a global surface. Re-read the repo-local files
-before proposing: a fix already documented there is a no-op finding, and a
-missing one is the cheapest proposal you can file.
+A repo-only lesson belongs in its `AGENTS.md` or repo skill; a general one
+belongs globally. Re-read repo-local files before proposing: a documented fix
+is a no-op finding; a missing one is the cheapest proposal.
 
 ## 2. Propose (do not file yet)
 
@@ -155,15 +152,13 @@ Then report a compact **filed** table:
 
 ## The friction loop
 
-A feedback loop where the agent learns from its own friction: capture problems
-while working, then convert them into improvements to skills, agent
-definitions, tooling, and process. Proposals arrive from §1 to §4 or direct
-capture (the friction contract in the global instructions); this section curates and
-applies them.
+Capture problems while working, then improve skills, agent definitions, tooling
+and process. Proposals come from §1–§4 or direct capture (the global friction
+contract); this section curates and applies them.
 
-One store: Hindsight, tag-filtered (`type:friction`, `status:open`). A single
-bank serves every project and node; entries carry `machine:`/`project:` tags
-instead of living in per-repo files.
+One Hindsight store, tag-filtered (`type:friction`, `status:open`). One bank
+serves every project and node; entries carry `machine:`/`project:` tags, not
+per-repo files.
 
 ### Capture rules
 

@@ -44,9 +44,8 @@ license: MIT
      render + read visually.
    - `uv` gated: image rendering + vision only.
    - Every relevant tool gated: say plainly what is unavailable and stop.
-5. Fallbacks are preferences, not straitjackets. Pick the best approach the
-   available tools allow (Known Issues holds the pdfplumber-over-pdftotext
-   rule).
+5. Choose the best available fallback (see the pdfplumber-over-pdftotext rule
+   in Known Issues).
 
 ## Decision Tree
 
@@ -73,7 +72,7 @@ pdftotext file.pdf out.txt  # file
 
 ## Approach 2: rga / ripgrep-all (search PDFs for keywords/patterns)
 
-Fast full-text search across PDFs. Uses `pdftotext` under the hood with ripgrep's matching, context lines, and formatting.
+Uses `pdftotext` with ripgrep matching, context lines, and formatting.
 
 ```bash
 rga "keyword" file.pdf            # search single PDF
@@ -84,11 +83,9 @@ rga -C 3 "keyword" file.pdf       # 3 lines of context
 
 Matches are prefixed with the page number by default (`Page 2: beta two needle`), no flag needed.
 
-Best for: locating terms, extracting keyword context, finding pages before going deeper with pdfplumber or vision.
-
 ## Approach 3: pdfplumber (text-based table/multi-column PDFs)
 
-Preserves row and column structure. Preferred over pdftotext for any PDF with tables.
+Preserves rows and columns. Prefer over pdftotext for any PDF with tables.
 
 ```bash
 uv run --with pdfplumber python3 - << 'EOF'
@@ -126,7 +123,7 @@ EOF
 
 ## Approach 4: image rendering + vision (most reliable, any PDF)
 
-Best for complex layouts, mixed formats, or pdfplumber failure. The model reads the visual layout directly.
+Use for complex layouts, mixed formats, or pdfplumber failure.
 
 ```bash
 # render all pages as PNG at 150 DPI

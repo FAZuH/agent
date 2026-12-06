@@ -4,8 +4,8 @@ Load this when a plugin is not loading, when a PluginSupervisor / ResolveMessage
 
 # OpenCode v2 plugin inspection
 
-Verified live against `opencode2` beta builds. Serve-mode differences are
-called out; they cause most wrong conclusions.
+Live-verified against `opencode2` beta builds. Serve-mode differences cause
+wrong conclusions.
 
 ## The one command that answers most questions
 
@@ -13,7 +13,7 @@ called out; they cause most wrong conclusions.
 opencode2 api get /api/plugin
 ```
 
-Returns JSON: `{ location, data: [...] }` where each entry has:
+Returns JSON `{ location, data: [...] }`; each entry has:
 
 - `id`: plugin id (present for local/default-exported plugins; package
   entries carry `source.target` instead)
@@ -23,8 +23,8 @@ Returns JSON: `{ location, data: [...] }` where each entry has:
   only on failures (no stack trace via the API)
 - `features`: e.g. `{ server: true }`
 
-Prefer `scripts/oc-plugins.sh [--failed-only]`: same table,
-exits 1 when any plugin failed so callers can gate on it.
+Prefer `scripts/oc-plugins.sh [--failed-only]`: same table, exits 1 if any
+plugin failed for gating.
 
 A bad plugin never blocks others. Scan the whole list, not just the first failure.
 
@@ -67,8 +67,7 @@ Gotchas 1 to 4 (plain serve lists nothing, global-location-only endpoints, proje
 
 ## Verifying a plugin actually ran its setup
 
-Plugin list status proves *loaded*; `setup()` execution needs what setup
-produces:
+Plugin list status proves *loaded*; prove `setup()` execution from its output:
 
 ```bash
 opencode2 api get /api/command
@@ -87,8 +86,8 @@ while loaded (2026-09-13, v2.0.3).
 
 ## Loading a plugin outside the service
 
-A loaded, healthy-listed plugin can still fail every call,
-because nothing in `/api/plugin` executes `setup()`. Run the loader probe:
+A healthy-listed plugin can still fail every call: `/api/plugin` does not
+execute `setup()`. Run the loader probe:
 
 ```bash
 bun ~/.config/opencode/skills/opencode-guideline/scripts/oc-plugin-load.mjs \
@@ -131,8 +130,7 @@ fixed at start.
 
 ## Writing one instead
 
-This skill diagnoses loading. To author one, read
-`references/plugins.md`.
+For authoring, read `references/plugins.md`.
 
 ## Memory
 

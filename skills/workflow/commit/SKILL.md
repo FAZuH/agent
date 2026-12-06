@@ -25,7 +25,7 @@ This skill remains read-only with respect to commits: it never runs
 `git add`, `git commit`, or `git push`. It only proposes groups for the
 orchestrator.
 
-Your job is only to PLAN the grouping and PROPOSE one `type(scope): description` message per logical group. Return them to the orchestrator.
+Plan groups and propose one `type(scope): description` message per group to the orchestrator.
 
 Before you propose a group, load @report-hygiene and run its gate on the
 proposed message and the changed files. A message that names the session, the
@@ -45,7 +45,7 @@ When the repo has a commit-scopes vocabulary (`docs/dev/commit-scopes.md` or equ
 
 Identify the files changed this session. Only those belong in the groups.
 
-One commit per logical change. Group changed files by logical change first. Never stage everything into one commit by default.
+Group files by logical change, one commit per group. Never stage everything into one commit by default.
 
 Nothing to commit: say so and skip the rest.
 

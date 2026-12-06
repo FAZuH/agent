@@ -1,10 +1,10 @@
-Load this when the user wants the v2 HTTP API: says "call the API", "opencode2 api", "where are the API docs", "how do I fork/switch model via API", or pastes an OpenAPI path and needs the exact `opencode2 api` invocation and auth/docs gotchas.
+Load for the v2 HTTP API: "call the API", "opencode2 api", "where are the API docs", "how do I fork/switch model via API", or an OpenAPI path needing exact `opencode2 api` invocation and auth/docs gotchas.
 
 ---
 
 # opencode2 api & the v2 HTTP API docs
 
-`opencode2 api` is the authenticated wrapper around the v2 HttpApi. It targets the background service (`--service`) and handles auth; raw `curl` needs manual basic auth.
+`opencode2 api` wraps the v2 HttpApi, targeting the background service (`--service`) with auth; raw `curl` needs manual basic auth.
 
 ## Command
 
@@ -71,12 +71,12 @@ opencode2 api get /api/model                            # list models
 curl -s -u "opencode:$PASSWORD" http://127.0.0.1:PORT/api/plugin
 ```
 
-Password is printed at `opencode2 serve` startup (`server password …`). Bearer/`x-opencode-password` return `401` with empty body, so an empty response is usually auth/port, not missing data.
+`opencode2 serve` prints the password at startup (`server password …`). Bearer/`x-opencode-password` return `401` with empty body; an empty response is usually auth/port, not missing data.
 
 ## Large responses
 
 Session message lists can exceed the shell output limit (>250KB). Truncated JSON
-kills `python3 json.load` with `Unterminated string`. Never pipe a big `message`
+breaks `python3 json.load` with `Unterminated string`. Never pipe a big `message`
 list into python. Instead:
 
 - `GET /api/session/{id}/message/{msgID}`: single message, always small

@@ -20,8 +20,6 @@ run, CLI invocation) per service, with sensitive fields redacted before serializ
 
 ## Workflow
 
-Order of work. Each step names its rule; the rule carries the reason.
-
 0. **Load your language reference**: read `references/typescript.md`, `references/python.md`, or `references/rust.md` for the language you are working in (see Language Support).
 1. **Configure single logger** (`rules/structure.md`)
 2. **Add wide event middleware** (`rules/wide-events.md`, `rules/non-http.md`)
@@ -40,7 +38,7 @@ Emit **one context-rich event per unit of work per service** in a `finally` bloc
 
 ### 2. High Cardinality & Dimensionality (CRITICAL)
 
-Include high-cardinality fields (user IDs, request IDs) and high dimensionality (20+ fields per event). Queryable by specific values; answers questions unanticipated at write time.
+Include high-cardinality fields (user IDs, request IDs) and high dimensionality (20+ fields per event), queryable by specific values to answer unanticipated questions.
 
 ### 3. Business Context (CRITICAL)
 
@@ -48,7 +46,7 @@ Always include business context: subscription tier, cart value, feature flags, a
 
 ### 4. Environment Characteristics (CRITICAL)
 
-Include environment and deployment info in every event: commit hash, service version, region, instance ID. Without these, no deployment or region correlation.
+Include environment and deployment info in every event for deployment/region correlation: commit hash, service version, region, instance ID.
 
 ### 5. No Secrets or PII in Cleartext (CRITICAL)
 
@@ -68,7 +66,7 @@ Middleware (or non-HTTP wrapper) owns timing, status, environment, redaction, em
 
 ### 9. Correlation via Distributed Tracing (HIGH)
 
-Prefer W3C Trace Context (`traceparent`/`tracestate`) and OpenTelemetry `trace_id`/`span_id` over ad hoc `x-request-id` where tracing exists: interoperable across languages and vendors, with parent-child relationships a flat ID lacks. See `rules/correlation.md`.
+Where tracing exists, prefer W3C Trace Context (`traceparent`/`tracestate`) and OpenTelemetry `trace_id`/`span_id` over ad hoc `x-request-id`: interoperable across languages/vendors, with parent-child relationships a flat ID lacks. See `rules/correlation.md`.
 
 ### 10. Structure & Consistency (HIGH)
 
@@ -78,11 +76,11 @@ Prefer W3C Trace Context (`traceparent`/`tracestate`) and OpenTelemetry `trace_i
 
 ### 11. Sampling for Cost Control (HIGH once volume is a real constraint)
 
-High-dimensionality wide events at volume become an ingestion/storage cost problem. Once real, retain 100% of errors/outliers and sample healthy high-volume traffic; never drop fields to save space. See `rules/sampling.md`.
+When high-dimensionality events create real ingestion/storage costs, retain 100% of errors/outliers and sample healthy high-volume traffic; never drop fields to save space. See `rules/sampling.md`.
 
 ### 12. Non-HTTP Work Units (MEDIUM)
 
-One wide event per unit of work holds for queue consumers, cron jobs, daemons, CLI tools; only the unit definition changes. Long batch jobs excepted: periodic checkpoints, not one event after hours of silence. See `rules/non-http.md`.
+One wide event per unit applies to queue consumers, cron jobs, daemons, CLI tools; only the unit definition changes. Exception: long batches need periodic checkpoints, not one event after hours of silence. See `rules/non-http.md`.
 
 ### 13. Retention & Compliance (MEDIUM)
 
@@ -90,7 +88,7 @@ Operational wide events and security/audit logs need different retention (SOC 2,
 
 ### 14. Test the Log Output (MEDIUM)
 
-Wide-event schemas feed dashboards and alerts like API schemas feed clients: unreviewed field removal/renaming is a breaking change. CI-scan captured output for unredacted secrets. See `rules/testing.md`.
+Wide-event schemas feed dashboards and alerts; unreviewed field removal/renaming is a breaking change. CI-scan captured output for unredacted secrets. See `rules/testing.md`.
 
 ### 15. Request-Derived Fields Are Untrusted Data (HIGH)
 
@@ -98,13 +96,13 @@ HTTP headers, paths, query strings, queue payloads, exception messages are outsi
 
 ## Language Support
 
-**Mandatory: before writing or reviewing logging code, load your language reference.** `rules/` is language-neutral; the implementation lives in the references. Skipping it means working without the prescribed code.
+**Mandatory: before writing or reviewing logging code, load your language reference.** `rules/` is language-neutral; implementation lives in the references.
 
 - **TypeScript/Node** (`pino` + Hono): `references/typescript.md`
 - **Rust** (`tracing` + `tracing-subscriber`): `references/rust.md`
 - **Python** (`structlog` + `contextvars`, FastAPI-style): `references/python.md` includes a port to `loguru`, which has no direct entry in this list; see the "Porting to `loguru`" section for the concept mapping and the `format=` template gotcha.
 
-If the language you're working in isn't listed, follow the language-neutral rules in `rules/` and port the closest reference.
+For unlisted languages, follow language-neutral `rules/` and port the closest reference.
 
 ## References
 

@@ -2,6 +2,7 @@
  * The RPC contract the TUI reads prompts through. Rpc.define is an identity
  * function, so a plain JSON-Schema object works without the host package.
  */
+import { OUTCOME_CHOICES } from "./shared.ts"
 
 /** The two visibility toggles the TUI and Desktop panel both expose. */
 export type SettingKey = "sidebar" | "showPrompts"
@@ -69,6 +70,54 @@ export const Contract = {
         additionalProperties: false,
       },
     },
+    report: {
+      input: {
+        type: "object",
+        properties: {
+          sessionID: { type: "string" },
+          promptID: { type: "string" },
+          comment: { type: "string" },
+          choice: { type: "string", enum: OUTCOME_CHOICES.map((item) => item.value) },
+        },
+        required: ["sessionID", "promptID"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          ok: { type: "boolean" },
+          reported: { type: "boolean" },
+          delivered: { type: "boolean" },
+          duplicate: { type: "boolean" },
+          unconfirmed: { type: "boolean" },
+          error: { type: "string" },
+        },
+        required: ["ok"],
+        additionalProperties: false,
+      },
+    },
+    resolveReport: {
+      input: {
+        type: "object",
+        properties: {
+          sessionID: { type: "string" },
+          promptID: { type: "string" },
+          delivered: { type: "boolean" },
+          reportToken: { type: "string" },
+        },
+        required: ["sessionID", "promptID", "delivered"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          ok: { type: "boolean" },
+          error: { type: "string" },
+        },
+        required: ["ok"],
+        additionalProperties: false,
+      },
+    },
     dismiss: {
       input: {
         type: "object",
@@ -81,7 +130,10 @@ export const Contract = {
       },
       output: {
         type: "object",
-        properties: { ok: { type: "boolean" } },
+        properties: {
+          ok: { type: "boolean" },
+          error: { type: "string" },
+        },
         required: ["ok"],
         additionalProperties: false,
       },
@@ -98,7 +150,10 @@ export const Contract = {
       },
       output: {
         type: "object",
-        properties: { ok: { type: "boolean" } },
+        properties: {
+          ok: { type: "boolean" },
+          error: { type: "string" },
+        },
         required: ["ok"],
         additionalProperties: false,
       },

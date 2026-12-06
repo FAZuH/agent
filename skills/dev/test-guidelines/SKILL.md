@@ -15,10 +15,10 @@ When invoked, you MUST:
 3. **Quote relevant rules**, not summaries
 
 ## Foundational Validity
-- **A test must be falsifiable.** If no plausible code change could make it fail, it is not a test, it is dead code. Delete it.
+- **A test must be falsifiable.** If no plausible code change could make it fail, it is dead code. Delete it.
 - **Write the test before the fix.** When a bug is found, the first commit is a failing test that reproduces it. If you cannot write one, you do not understand the bug.
 - **A unit is a behavior, not a method.** Tests target the public-facing ports or interfaces of a system. Never test private methods or internal implementation details directly. If a test breaks when you rename a private method or restructure an internal loop without changing behavior, the test is wrong.
-- **Test error paths, not just happy paths.** Every branch that can fail (invalid input, missing state, error responses, edge cases) requires a test. Untested branches are untested code.
+- **Test error paths, not just happy paths.** Every branch that can fail (invalid input, missing state, error responses, edge cases) requires a test.
 - **Test the collateral, not only the target.** A test for a delete, sync, or mirror operation must plant a sentinel in *every* path that operation could destroy, not just the one under test; a suite can be green because no fixture ever held the collateral. Falsify it: re-add the destructive flag and confirm the sentinel vanishes.
 
 ## The Trilemma (Know the Tradeoffs)
@@ -41,7 +41,7 @@ Tests that violate these are integration tests: separate suite, separate perform
 
 ## Isolation & Determinism
 - **Tests must not share state.** No global variables, no singleton mutation, no shared DB rows. Each test sets up and tears down its own world.
-- **Tests must not depend on execution order.** Any test must pass in isolation and in any order. If B requires A first, they are one test.
+- **Tests must not depend on execution order.** Every test must pass in isolation and any order. If B requires A first, they are one test.
 - **Eliminate non-determinism.** Clocks, RNGs, network: inject, seed, stub at the boundary. A flaky test is worse than none; it trains the team to ignore failures.
 
 ## Measurement validity
@@ -52,7 +52,7 @@ Tests that violate these are integration tests: separate suite, separate perform
 - **Prove a new predicate before trusting it.** Run it against a known-idle target and a known-busy one. A predicate that only ever ran green against one state is untested; testing the idle case alone hides the false positive.
 
 ## Structure
-- **One concept per test.** Assert one logical thing. Multiple unrelated assertions in a single test obscure which behavior failed.
+- **One concept per test.** Assert one logical thing; unrelated assertions obscure which behavior failed.
 - **Use Arrange-Act-Assert (AAA) / Given-When-Then.** Setup, execute, assert. Keep phases minimal and separated.
 - **No logic in tests.** `if`, `for`, `while`, `switch`, `try/catch`, random generators in a test body are a smell. The test becomes its own bug surface. Use parameterized or table-driven tests instead of loops.
 - **Prefer DAMP over DRY in tests.** Duplication is tolerable when it keeps a test readable and self-contained. Shared setup abstractions cost more readability than they save repetition. Inline what the reader needs.
@@ -75,9 +75,9 @@ Prefer state verification (asserting what the SUT returned or what state changed
 
 ## Data
 - **Use realistic test data.** `"foo"`, `"test"`, `id=1` hide bugs that appear with real inputs: unicode, empty strings, negative numbers, max values, special characters. Use data that resembles what production will send.
-- **Test boundary values explicitly.** Zero, negative, empty string, null, max integer, empty collection; this is where bugs live.
+- **Test boundary values explicitly.** Zero, negative, empty string, null, max integer, empty collection.
 - **Do not use production data in tests.** It is a privacy violation, it makes tests environment-dependent, and it will eventually be unavailable.
-- **Avoid the General Fixture.** Do not create a single massive shared setup object for all tests. Initialize only what the specific test needs. Excess fixture setup obscures the causal link between Given and Then.
+- **Avoid the General Fixture.** Do not create one massive shared setup object. Initialize only what the test needs; excess setup obscures the Given–Then causal link.
 
 ## Anti-Patterns: Named and Defined
 - **Tautological Test / Ugly Mirror**: the test replicates the production logic line for line, so it passes whether or not the logic is correct. Verify output against independently computed expected values, not re-derived ones.
@@ -92,7 +92,7 @@ Prefer state verification (asserting what the SUT returned or what state changed
 ## Integration Tests
 - **Integration tests must test real integrations.** If you mock the database in an integration test, it is not an integration test.
 - **Integrated tests (cross-service) have combinatorial explosion problems.** Two services with N behaviors each need N² tests for full permutation coverage. Use collaboration tests (how a client calls a dependency) plus contract tests (the dependency behaves as assumed) separately.
-- **Integration tests own their data.** Each test seeds what it needs and cleans up after. Never assume the environment is in a known state.
+- **Integration tests own their data.** Seed what each test needs and clean up after. Never assume a known environment state.
 
 ## Coverage
 - **Coverage is not correctness.** A test that executes every line but asserts nothing will reach 100% coverage. High coverage is a necessary condition for a good suite, not a sufficient one.

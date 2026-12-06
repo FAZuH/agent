@@ -13,7 +13,7 @@ The subagent's job:
 
 1. Investigate the question against **primary sources** (official docs, source code, specs, first-party APIs), never a secondary write-up. Trace every claim to the source that owns it.
 2. Write the findings to a single Markdown file, citing each claim's source.
-3. Save it to `docs/research/` (create the dir if needed), the canonical home for research findings; don't scatter files elsewhere.
+3. Save it to `docs/research/` (create the dir if needed); don't scatter files elsewhere.
 
 ## Invocation
 
@@ -24,7 +24,7 @@ Tell the subagent:
 
 ## After it returns
 
-The file is a short-lived asset, not a decision. Quote it into a @grilling or @grill-with-docs session, or point a @to-spec at it. It records what was true the day it was written, and a stale file is worse than none, so archive or delete it once the decision it fed is made. Never treat it as durable architecture context.
+The file records facts as of its writing, not a decision. Quote it into @grilling or @grill-with-docs, or point @to-spec at it. Archive or delete it once its decision is made; stale findings mislead. Never treat it as durable architecture context.
 
 ## Pitfalls to watch for
 

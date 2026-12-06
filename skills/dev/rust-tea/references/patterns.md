@@ -1,7 +1,6 @@
 # patterns: skeleton stubs
 
-Copy-paste skeletons. They compile as one module set; no
-`main.rs` by design: wire the host via
+Copy-paste skeletons compile as one module set; no `main.rs` by design. Wire the host via
 `examples/iced.md` or `examples/ratatui.md`.
 
 Contents:
@@ -170,8 +169,7 @@ impl<E: EffectHandler> AppCore<E> {
 
 ## 5. Free-function update (function form)
 
-Same contract, no trait. Use for flat models or host-required
-function pointers:
+Same contract without a trait; use for flat models or host-required function pointers:
 
 ```rust
 // src/core/update.rs
@@ -247,8 +245,8 @@ fn session_end_advances_and_alarms() {
 
 ## 8. Field registry (data-driven views)
 
-One const table drives rendering, search, tooltips; new setting
-= one row plus its message variant (Open/Closed, DRY):
+One const table drives rendering, search and tooltips; a new setting needs one
+row plus its message variant (Open/Closed, DRY):
 
 ```rust
 // src/ui/fields.rs: shell layer; render fn signature is framework-flavored
@@ -274,9 +272,8 @@ pub fn search_fields(query: &str) -> Vec<&'static str> {
 }
 ```
 
-Pair with drafts for editable numbers: `drafts: HashMap<Key, String>`
-mirrors half-typed config; commit validates and returns the save
-effect, Esc clears.
+For editable numbers, `drafts: HashMap<Key, String>` mirrors half-typed config;
+commit validates and returns the save effect, Esc clears.
 
 ## 9. Tick timer
 
@@ -294,6 +291,6 @@ if event::poll(Duration::from_millis(250))? {
 }
 ```
 
-Tick interval = the smoothest display you need (progress bars:
+Tick interval = smoothest display needed (progress bars:
 100–250 ms; countdown seconds: 250–500 ms). Ticks carry the instant so
 the model stays deterministic (see `testing.md` §5).

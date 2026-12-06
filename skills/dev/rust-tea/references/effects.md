@@ -1,9 +1,7 @@
 # effects: declarative side effects and their host translation
 
-Core returns effects as data; the host (or `EffectHandler`
-adapter) executes them. Covers vocabulary design,
-safe execution, async and blocking work, and results as
-messages.
+Core returns effects as data; the host (or `EffectHandler` adapter) executes
+them. Covers vocabulary, safe execution, async/blocking work and result messages.
 
 Contents:
 
@@ -23,8 +21,7 @@ Contents:
 | iced | `iced::Task<Message>` returned from `update` | the framework |
 | Domain core inside a framework app | own `Effect` enum, translated to `Task` in the shell wrapper | framework, via translation |
 
-Discipline is identical: *describe* work as data, never perform
-it inline. With iced, `Task` constructors
+In each case *describe* work as data, never perform it inline. With iced, `Task` constructors
 (`Task::perform`, `Task::done`, `Task::batch`) are your vocabulary.
 
 Pay the hybrid translation step only when the core must test
@@ -53,8 +50,8 @@ pub trait EffectHandler {
 }
 ```
 
-- The adapter maps one effect to the minimum real-world action. It must
-  not make policy decisions. The model already decided.
+- The adapter maps one effect to the minimum real-world action. It must not
+  make policy decisions; the model already decided.
 - Fast effects (play a short sound, write a small file) may run
   synchronously on the UI thread.
 - Slow effects must not run inside `execute` on the UI thread. See §4.
@@ -63,10 +60,9 @@ pub trait EffectHandler {
 
 ## 4. Blocking and async work
 
-**Hand-rolled TUI.** Keep the core synchronous. For slow work, spawn
-(`std::thread::spawn` or your runtime) and deliver the outcome
-through the host event source. Loop stays: poll input,
-poll results, dispatch messages.
+**Hand-rolled TUI.** Keep core synchronous. Spawn slow work
+(`std::thread::spawn` or your runtime) and deliver the outcome through the host
+event source. Loop: poll input, poll results, dispatch messages.
 
 **iced.** The executor is async; use `Task::perform`:
 
@@ -88,9 +84,9 @@ Blocking work inside the UI thread is the single most common TEA bug.
 
 - `execute` returns `Vec<Msg>` (or the `Task` resolves to a `Msg`):
   success, failure, or empty. There is no side channel.
-- Failure payloads carry enough context to render an error state:
-  `Msg::ConfigSaved(Result<(), ConfigError>)`. The model turns that into
-  a toast or error view state. The adapter never touches UI.
+- Failure payloads carry context to render an error state:
+  `Msg::ConfigSaved(Result<(), ConfigError>)`. The model creates a toast or
+  error view state; the adapter never touches UI.
 - Naming pattern: `<Thing><Past-participle>`: `ConfigSaved`,
   `DaemonReplied`, `SessionLogged`.
 
@@ -108,8 +104,8 @@ Blocking work inside the UI thread is the single most common TEA bug.
 
 ## 7. Save and dirty patterns
 
-- Model keeps `config` and `config_snapshot` (taken at boot and after
-  each successful save).
+- Model keeps `config` and `config_snapshot` (captured at boot and after each
+  successful save).
 - Dirty check is a comparison, not a hand-maintained flag that can drift:
 
   ```rust

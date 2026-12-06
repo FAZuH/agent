@@ -5,12 +5,11 @@ external**, **holds settings**, or **can stop the host**. Contract, TUI,
 verification live in the main file; this is the extra discipline this kind
 needs.
 
-Governing idea: an outside system *informs* the host, never *governs* it.
-Every rule below holds that structurally, not by memory.
+An outside system *informs* the host, never *governs* it.
 
 ## Fail open by construction
 
-Fail-open is a shape property, not a habit. Future edits must not quietly break it.
+Fail-open is structural; future edits must preserve it.
 
 - **One error class may stop the host.** Give that outcome its own error class
   and rethrow only it. All other errors (transport, shape, your own bugs) log
@@ -47,7 +46,7 @@ state, not derived state.
 - Subordinate switches show their **own** stored value, not the gated one.
   Otherwise a disabled plugin displays as "everything off" and looks broken.
 - A switch that is off **refuses before sending**, so it costs nothing and there
-  is no round trip to explain.
+  is no round trip.
 - Keep one name per switch. Three names for one setting is worse than one, and a
   second name that reports instead of editing reads as broken.
 
@@ -104,8 +103,8 @@ Cap append-only logs eventually; unbounded payload logs leak slowly.
 
 - **Give the data directory an env override** and point the suite at a temp one.
   A suite writing the live config is worse than no suite: it silently
-  changes user settings, and the damage reads as a plugin bug.
-  This happened here, twice, both times reading as logic bugs.
+  changes user settings, and the damage reads as a plugin bug. This happened
+  twice, both times appearing to be logic bugs.
 - **A stub `ctx` is a real test surface.** It exercises `setup`, tool
   `execute`, hook dispatch, command registration, and dialog lifecycle, in
   milliseconds.
@@ -114,14 +113,12 @@ Cap append-only logs eventually; unbounded payload logs leak slowly.
 - Test properties, not shape: every item returned, master gates without
   touching subordinates, invalid number keeps the old value instead of
   writing a NaN that JSON turns into null.
-- Keep stubs honest. A stub encoding your assumption tests the
-  assumption. When stub passes and host fails, the stub is wrong:
-  log the real shape and fix the stub.
+- Keep stubs honest: a stub encoding your assumption tests the assumption.
+  If stub passes but host fails, log the real shape and fix the stub.
 
 ## Keep the record honest
 
-Notes and docs ship with the build, and a build record goes stale the
-moment the port lands:
+Notes and docs ship with the build; a build record goes stale when the port lands:
 
 - Date every live observation with provider, plan tier, and cost, so later
   readers know what expired.

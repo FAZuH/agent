@@ -8,16 +8,19 @@ description: >-
 
 # scratch
 
-Non-trivial work lives in `.scratch/`: one date-prefixed directory per feature. It survives forks and compactions, so any session recovers decisions, layout, deviations, and status from workspace plus code.
+Non-trivial work: one date-prefixed `.scratch/` directory per feature. Survives
+forks/compactions; recover decisions, layout, deviations, status from workspace
+and code.
 
 ## Does the repo use `.scratch/`?
 
-Verify first: `ls .scratch/` or glob `.scratch/*/spec.md`. No `.scratch/`: this skill does not apply, use the repo's actual plan/spec docs.
+Verify: `ls .scratch/` or glob `.scratch/*/spec.md`. No `.scratch/`: use repo
+plan/spec docs instead.
 
 ## Slug format
 
 `<YYYY-MM-DD>_<feature-slug>`, e.g. `2026-08-09_opencode-voice`. Use the
-creation date (not the completion date); it never changes afterwards.
+creation date, not completion date; never change it.
 
 ## Layout
 
@@ -38,11 +41,12 @@ creation date (not the completion date); it never changes afterwards.
 `.scratch/<YYYY-MM-DD>_<feature-slug>/spec.md` → execute →
 `.scratch/complete/<YYYY-MM-DD>_<feature-slug>.md`
 
-1. **Plan**: write the spec before implementing (@session owns its sections and templates).
-2. **Split**: too big for one session: tracer-bullet tickets under `.../issues/`.
-3. **Execute**: work the plan; log deviations as they happen.
-4. **Complete**: shipped: archive (next section).
+1. **Plan**: spec before implementation (@session owns sections/templates).
+2. **Split**: too big for one session → tracer-bullet tickets under `.../issues/`.
+3. **Execute**: work plan; log deviations as they happen.
+4. **Complete**: shipped → archive (next section).
 
 ## Completing / archiving a feature
 
-Checklist and steps live in @scratch-finish: load and follow it. The workspace moves from `.scratch/<slug>/` to `.scratch/complete/<slug>.md`; do not duplicate those steps here.
+Load and follow @scratch-finish for checklist/steps. Workspace moves from
+`.scratch/<slug>/` to `.scratch/complete/<slug>.md`; do not duplicate steps here.

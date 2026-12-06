@@ -8,7 +8,8 @@ description: >-
 
 # Worktree branch work
 
-One branch, one git worktree. The main tree keeps all untracked project state, so creating or removing a worktree never touches `.scratch/` or other untracked files.
+One branch, one git worktree. The main tree keeps untracked project state;
+creating or removing a worktree never touches `.scratch/` or other untracked files.
 
 > **Untracked means main-tree only.** `.scratch/` (see @scratch) is untracked, so it lives only in the main tree: never create or edit it inside a worktree.
 >
@@ -28,7 +29,7 @@ A worktree sees tracked files only. A task needing `.scratch/` state belongs to 
 
 ## Creating a worktree
 
-The mechanics below own the branch-name convention, the sibling worktree location, and the `git worktree add` invocation.
+Use these branch-name, sibling-location and `git worktree add` conventions.
 
 1. **Identify the task.** Use the user's stated task or feature description as the goal. If none was given, ask what they want to work on before creating the worktree.
 2. **Start from the main tree**, so the worktree branches off current state.
@@ -89,12 +90,12 @@ The mechanics below own the branch-name convention, the sibling worktree locatio
    code, tests, issue, or PR description, is the user's call, not yours.
    (Vocabulary: the @gate skill.)
 
-   Explain the conflicting choices, likely behavior or compatibility impact, and the files involved. Never commit, push, or discard either choice until the user answers.
+   Explain choices, likely behavior or compatibility impact, and files involved. Never commit, push, or discard either choice until the user answers.
 7. **Finish the worktree.** When the PR is conflict-free and checks pass, report the PR URL, branch, checks, and what changed, and whether the worktree is safe to remove. If the user wants it removed, follow the removal section below to finish and clean up.
 
 ## Removing the worktree
 
-Only when the branch work is done (merged, or the user wants the worktree gone).
+Only when branch work is done (merged, or the user wants the worktree gone).
 
 1. **Run the session finish workflow.** Run the finish workflow as described in the finishing section above: it owns the wrap-up, so never restate or duplicate its steps here. Skip the steps a merge already satisfied. From @pr-to-close the PR is already merged, so the docs scour and the commit proposal are no-ops: re-running them invites "updating" docs for merged work. Left: the archive and the summary.
 2. **Clean up the worktree.** Verify the branch is merged, remove the worktree from the **main** tree, delete the branch, then verify with `git worktree list` that the worktree is gone and that the untracked main-tree items survived:

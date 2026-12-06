@@ -13,10 +13,8 @@ Per-user systemd timers (`systemctl --user`) on this Arch machine. Never
 crontab, anacron, or system-wide timers. "cron job" means an `OnCalendar`
 user timer.
 
-Timer mechanics live here: the `octask` CLI, the `octask-` unit prefix,
-OnCalendar expressions, discovery, editing, removal. The @scheduled-agent
-skill owns the restricted agent definition an unattended `--agent` run
-requires.
+@scheduled-agent owns the restricted agent definition required for an
+unattended `--agent` run.
 
 ## The model
 
@@ -96,8 +94,8 @@ Report: managed units, other timers with next runs, inactive or failed
      runs `systemd-analyze verify` on the generated units after writing.
    - Prefer `--persistent` so missed runs catch up after the machine was off
      (timers do not catch up without it).
-   - Prefer `--delay <span>` (→ `RandomizedDelaySec=`) when several timers
-     share a schedule, so they do not fire in the same instant.
+   - Prefer `--delay <span>` (→ `RandomizedDelaySec=`) to stagger timers
+      sharing a schedule.
 4. Confirm: re-run `octask list` and state the NEXT run time to the user.
 
 Schedule hint for "run every N hours": use `00/N:00:00` (fires on the hour,
@@ -166,9 +164,8 @@ inspection before retry, not a success or failure count.
 The `fazuh.octask` OpenCode plugin (`plugins/octask/`) exposes `octask_list`,
 `octask_show`, `octask_status`, `octask_logs`, `octask_schedule`,
 `octask_update`, `octask_delete`, `octask_run`, `octask_enable`,
-`octask_disable`, `octask_pause` and `octask_resume`. Agents can therefore
-create and manage timers from a conversation. The plugin shells out to the
-`octask` binary; set `OCTASK_BIN` to override its path.
+`octask_disable`, `octask_pause` and `octask_resume`. The plugin shells out to
+`octask`; set `OCTASK_BIN` to override its path.
 
 ## Troubleshooting
 

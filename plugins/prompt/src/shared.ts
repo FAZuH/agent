@@ -26,6 +26,40 @@ export interface Prompts {
   questions?: Question[]
 }
 
+/** A new prompt carries one kind. Records from before the split can carry both. */
+export type PromptKind = "question" | "procedure" | "mixed"
+
+/** The list filter: mixed legacy records appear only under All. */
+export type PromptKindFilter = "all" | "question" | "procedure"
+
+export type PromptStatus = "pending" | "answered" | "dismissed" | "deferred" | "reported" | "unconfirmed"
+
+/** The quick outcomes the report dialog offers. None is selected by default. */
+export const OUTCOME_CHOICES = [
+  { value: "worked", label: "Worked as expected" },
+  { value: "issue", label: "Hit an issue" },
+  { value: "couldnt-run", label: "Couldn't run it" },
+] as const
+
+export type OutcomeChoice = (typeof OUTCOME_CHOICES)[number]["value"]
+
+export function isOutcomeChoice(value: unknown): value is OutcomeChoice {
+  return OUTCOME_CHOICES.some((choice) => choice.value === value)
+}
+
+export function outcomeChoiceLabel(choice: OutcomeChoice | undefined): string | undefined {
+  return OUTCOME_CHOICES.find((item) => item.value === choice)?.label
+}
+
+/** A procedure outcome the user sent, kept apart from question answers. */
+export interface PromptOutcome {
+  /** A quick outcome, when the user picked one. */
+  choice?: OutcomeChoice
+  /** Free-text notes, or the whole report when no choice was picked. */
+  comment: string
+  at: number
+}
+
 /** One field of a native host form, the inline card the question tool uses. */
 export interface FormField {
   key: string
@@ -55,6 +89,16 @@ export interface Prompt {
   /** When the user dismissed the prompts without answering them. */
   dismissedAt?: number
   deferredAt?: number
+  /** Set while one report is being delivered, so parallel reports cannot send twice. */
+  reportingAt?: number
+  /** Identifies one delivery claim, so a late result cannot overwrite a newer attempt. */
+  reportToken?: string
+  /** The outcome being delivered, kept so an uncertain send can be reconciled without retyping. */
+  pendingOutcome?: PromptOutcome
+  /** When the user's procedure outcome was delivered to the agent. */
+  reportedAt?: number
+  /** The procedure outcome the user sent. Never a question answer. */
+  outcome?: PromptOutcome
   revision?: number
 }
 
@@ -106,13 +150,57 @@ export function isEmpty(prompts: Prompts): boolean {
   return !prompts.procedures?.length && !prompts.questions?.length
 }
 
+/** The kind a record carries: inferred for old records, never rewritten. */
+export function kindOf(prompt: Prompt): PromptKind {
+  const hasQuestions = (prompt.prompts?.questions?.length ?? 0) > 0
+  const hasProcedures = (prompt.prompts?.procedures?.length ?? 0) > 0
+  if (hasQuestions && hasProcedures) return "mixed"
+  if (hasProcedures) return "procedure"
+  return "question"
+}
+
+/** The kind as a label, so the two types read apart without color. */
+export function kindLabel(kind: PromptKind): string {
+  if (kind === "procedure") return "Procedure"
+  if (kind === "mixed") return "Question + procedure (legacy)"
+  return "Question"
+}
+
+/** Whether a prompt belongs under the selected kind filter. Mixed legacy records belong only to All. */
+export function matchesKindFilter(prompt: Prompt, filter: PromptKindFilter): boolean {
+  return filter === "all" || kindOf(prompt) === filter
+}
+
+/** The record's status, with a sent outcome counted apart from an answer. */
+export function statusOf(prompt: Prompt): PromptStatus {
+  if (prompt.reportedAt != null) return "reported"
+  if (prompt.answeredAt != null) return "answered"
+  if (prompt.dismissedAt != null) return "dismissed"
+  if (prompt.reportingAt != null) return "unconfirmed"
+  if (prompt.deferredAt != null) return "deferred"
+  return "pending"
+}
+
+export function statusLabel(status: PromptStatus): string {
+  if (status === "answered") return "Answered"
+  if (status === "reported") return "Outcome sent"
+  if (status === "unconfirmed") return "Outcome unconfirmed"
+  if (status === "dismissed") return "Dismissed"
+  if (status === "deferred") return "Deferred"
+  return "Awaiting"
+}
+
 /** The short label a slot shows: the required description, else the title. */
 export function descriptionOf(prompt: Prompt): string {
   return prompt.description?.trim() || titleOf(prompt)
 }
 
 /** Questions and procedures as prose and lists, not bullets of bullets. */
-export function promptMarkdown(prompts: Prompts | undefined, answers: Record<string, string> = {}): string {
+export function promptMarkdown(
+  prompts: Prompts | undefined,
+  answers: Record<string, string> = {},
+  outcome?: PromptOutcome,
+): string {
   if (!prompts) return ""
   const parts: string[] = []
   const procedureList = prompts.procedures ?? []
@@ -137,17 +225,54 @@ export function promptMarkdown(prompts: Prompts | undefined, answers: Record<str
       parts.push("")
     }
   }
+  const outcomeParts = outcomeSection(outcome)
+  if (outcomeParts.length) {
+    parts.push("### 🏁 Outcome", ...outcomeParts, "")
+  }
   return parts.join("\n").trim()
+}
+
+/** A choice label and/or notes, with no heading. */
+function outcomeSection(outcome: PromptOutcome | undefined): string[] {
+  const comment = outcome?.comment?.trim()
+  const label = outcome?.choice ? outcomeChoiceLabel(outcome.choice) : undefined
+  const parts: string[] = []
+  if (label) parts.push(`**${label}**`)
+  if (comment) parts.push(comment)
+  return parts
 }
 
 /** The record as Markdown, for a view's Markdown renderer. */
 export function markdownOf(prompt: Prompt): string {
-  return ["## Prompts", "", promptMarkdown(prompt.prompts, prompt.answers ?? {})].join("\n").trim()
+  const parts = ["## Prompts", "", promptMarkdown(prompt.prompts, prompt.answers ?? {}, prompt.outcome)]
+  if (prompt.reportingAt != null && prompt.pendingOutcome) {
+    const pending = outcomeSection(prompt.pendingOutcome)
+    if (pending.length) parts.push("", "### 🏁 Outcome (unconfirmed)", ...pending)
+  }
+  return parts.join("\n").trim()
 }
 
 /** The record has questions and no answer or dismissal yet. */
 export function needsAnswer(prompt: Prompt): boolean {
-  return (prompt.prompts?.questions?.length ?? 0) > 0 && !prompt.answeredAt && !prompt.dismissedAt
+  return (
+    (prompt.prompts?.questions?.length ?? 0) > 0 &&
+    !prompt.answeredAt &&
+    !prompt.dismissedAt
+  )
+}
+
+/** What the agent reads when the user reports a procedure outcome. */
+export function outcomeText(prompt: Prompt, comment: string, choice?: OutcomeChoice): string {
+  const lines = [
+    `# Procedure outcome: ${descriptionOf(prompt)}`,
+    "",
+    `Prompt ${prompt.id}: ${prompt.title?.trim() || titleOf(prompt)}`,
+  ]
+  const label = choice ? outcomeChoiceLabel(choice) : undefined
+  if (label) lines.push("", `Outcome: ${label}`)
+  const body = String(comment ?? "").trim()
+  if (body) lines.push("", body)
+  return lines.join("\n").trimEnd()
 }
 
 /** One group per session, oldest prompt first. */

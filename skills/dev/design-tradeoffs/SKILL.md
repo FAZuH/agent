@@ -10,55 +10,37 @@ description: >-
 
 ## 1. Clarify the decision
 
-Narrow scope if too broad. Surface implicit constraints: budget, timeline, expertise, stack, scale, maintenance horizon.
+Narrow broad scope; surface budget/timeline/expertise/stack/scale/maintenance horizon.
 
-**Done when:** agreed decision question plus short constraint list.
+**Done when:** agreed question + short constraint list.
 
 ## 2. List the options
 
-Generate 3–5 distinct approaches. No false dichotomies (two only if the user named two). Start from user candidates when present.
+3–5 distinct approaches; no false dichotomies (two only if user named two). Start with user candidates.
 
-Flag constraint-violating options explicitly, never include them silently.
+Flag constraint violations explicitly; never include silently.
 
 ## 3. Analyse each option
 
-For every option, produce this template:
-
-**What it is**: one or two sentences.
-
-**Strengths**: why you would pick it.
-
-**Weaknesses**: why you would avoid it.
-
-**Best for**: scenarios where it shines.
-
-**Worst for**: scenarios where it hurts.
+Every option: **What it is** (one or two sentences), **Strengths**,
+**Weaknesses**, **Best for**, **Worst for**.
 
 ## 4. Cross-cutting comparison
 
-Compare all options side by side. Use only dimensions that matter here:
+Compare all options side by side; only relevant dimensions:
 
-- Complexity (implementation + operational)
-- Flexibility and adaptability to change
-- Maintenance cost over time
-- Learning curve for the team
-- Ecosystem maturity and community
-- Migration effort from current state
-- Performance characteristics
-- Testability
-- Security surface
-- Cost (dollars, compute, time)
+- Complexity (implementation + operational); flexibility/adaptability; maintenance cost;
+  team learning curve; ecosystem maturity/community; migration effort;
+  performance; testability; security surface; cost (dollars, compute, time)
 
 ### Table presentation
 
-Comparison goes in a markdown table:
+Markdown table:
 
-- **Dimensions phrased positively**: name them so ✅ always means "good".
-  (e.g., "No nginx" not "Nginx complexity"; "No CORS" not "CORS needed".)
-- **Boolean values** use ✅ (yes/good) and ❌ (no/bad).
-- **Non-boolean values** (image size, effort, risk level) use plain text.
-- **Header row** lists option names or numbers.
+- Positive dimensions: ✅ always means "good" (e.g., "No nginx" not "Nginx complexity"; "No CORS" not "CORS needed").
+- Boolean: ✅ yes/good, ❌ no/bad; non-boolean (image size/effort/risk level): plain text.
+- Header: option names or numbers.
 
 ## 5. Recommend
 
-State your pick and why. Name one concrete signal that would flip it.
+Pick + why; one concrete signal that flips it.

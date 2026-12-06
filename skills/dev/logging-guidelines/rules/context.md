@@ -8,17 +8,17 @@ tags: logging, context, cardinality, dimensionality
 
 **Impact: CRITICAL**
 
-Events must be context-rich: high cardinality plus high dimensionality. Answers questions unanticipated at write time (unknown unknowns).
+Events must have high cardinality and dimensionality to answer questions unanticipated at write time (unknown unknowns).
 
-> Before adding a field, check `rules/security.md`. Anything identifying a person beyond an opaque ID, or any credential/token/session value, gets redacted, masked, or hashed before entering the event, never added first and cleaned later.
+> Before adding a field, check `rules/security.md`. Redact, mask, or hash anything identifying a person beyond an opaque ID and any credential/token/session value before it enters the event, never afterward.
 
 ### High Cardinality
 
-High cardinality: millions or billions of unique values (user IDs, request IDs, transaction IDs). Must query any specific value; without it, no per-user debugging.
+High cardinality: millions or billions of unique values (user IDs, request IDs, transaction IDs). Must query any specific value for per-user debugging.
 
 ### High Dimensionality
 
-High dimensionality: many fields (20-100+). More dimensions, more questions answered without redeploying.
+High dimensionality: many fields (20-100+), answering more questions without redeploying.
 
 ```json
 {
@@ -65,7 +65,7 @@ High dimensionality: many fields (20-100+). More dimensions, more questions answ
 
 ### Always Include Business Context
 
-Include business context, not just technical details: tier, cart value, flags, account age. Prioritizes issues, shows business impact.
+Include business context, not just technical details: tier, cart value, flags, account age. This prioritizes issues and shows business impact.
 
 ```json
 {
@@ -97,13 +97,11 @@ Include business context, not just technical details: tier, cart value, flags, a
 }
 ```
 
-Now you KNOW this is critical: an enterprise customer ($48.5k LTV) trying to make a $2.5k purchase, with `new_payment_flow` enabled.
-
-Transforms "something broke" into "this $48,500 customer can't complete a $2,499 order." No field is PII beyond opaque `user.id`: the target shape.
+This is critical: an enterprise customer ($48.5k LTV, $48,500) cannot complete a $2.5k ($2,499) purchase with `new_payment_flow` enabled. No field is PII beyond opaque `user.id`: the target shape.
 
 ### Always Include Environment Characteristics
 
-Include environment and deployment info in every event: correlates issues with deploys and regions.
+Include environment and deployment info in every event to correlate issues with deploys and regions.
 
 **Environment fields to include:**
 
@@ -124,7 +122,7 @@ Include environment and deployment info in every event: correlates issues with d
 }
 ```
 
-See the Environment Characteristics section of `references/typescript.md` for reading these from `process.env` at startup.
+Read these from `process.env` at startup; see Environment Characteristics in `references/typescript.md`.
 
 **Why it matters:** `commit_hash` pins the code version; `deployment_id` correlates errors with deploys; `region`/`availability_zone` isolate regional failures; `instance_id` debugs single instances; `version` tracks across releases; `environment` separates prod from staging.
 

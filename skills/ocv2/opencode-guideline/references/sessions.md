@@ -1,12 +1,15 @@
-Load this when the user wants to fork an OpenCode v2 session and control the fork: switching its agent and model, verifying, sending prompts, and polling the outcome. Use when the user says "fork this session", "fork before this message", "switch the model/agent in the fork", or wants to verify a fork change and talk to the new session.
+Load for OpenCode v2 session forks: switching agent/model, verification, prompts,
+and outcome polling. Triggers: "fork this session", "fork before this message",
+"switch the model/agent in the fork", or verifying a fork change and talking to
+the new session.
 
 ---
 
 # Fork & control an OpenCode v2 session
 
 Fork copies projected history through or before a boundary into an independent
-child. Then switch its agent/model, verify, talk via the session API. All calls
-go through `opencode2 api` (see `references/api.md`).
+child. Switch agent/model, verify and talk via `opencode2 api`
+(`references/api.md`).
 
 ## Scripts (preferred)
 
@@ -22,8 +25,8 @@ stderr. Exits 0 on success, 2 on usage/API errors
 - `oc-prompt.sh SESSION TEXT | --file FILE` → user `msg_…` (§5)
 - `oc-wait.sh SESSION [--timeout SECS]` → polls `.data.outcome` (§5)
 
-Message lists go through a tempfile: piped
-`opencode2 api` output truncates at 256 KiB, cutting real history.
+Message lists use a tempfile: piped `opencode2 api` output truncates at 256 KiB,
+cutting real history.
 
 ## 1. Resolve the source session
 
@@ -49,7 +52,7 @@ Response `200`:
 {"data":{"id":"ses_NEW","fork":{"sessionID":"ses_OLD","boundary":{"type":"through","messageID":"msg_…"}},"agent":"…","model":{…}}}
 ```
 
-Save `ses_NEW`. IDs come from `GET /api/session/{id}/message` (newest first); use target `msg_…` for `before`.
+Save `ses_NEW`. Get IDs from `GET /api/session/{id}/message` (newest first); use target `msg_…` for `before`.
 
 ## 3. Switch agent / model (optional, in the fork)
 
@@ -85,7 +88,7 @@ opencode2 api post /api/session/ses_NEW/prompt --data '{"text":"Hello from the f
 # 200 → {data:{id:msg_…,sessionID, type:user, delivery:steer|queue}}
 ```
 
-Then wait. The blocking endpoint may be unavailable, so poll outcome on failure:
+Wait; the blocking endpoint may be unavailable, so poll outcome on failure:
 
 ```sh
 opencode2 api post /api/session/ses_NEW/wait

@@ -8,8 +8,7 @@ description: >-
 
 # Finish a session
 
-End the session, in order: docs, commit, archive, summary, next steps,
-self-improvement.
+Order: docs, commit, archive, summary, next steps, self-improvement.
 
 > **Load @following-procedures skill first.** It owns deviation logging and the post-run report.
 
@@ -29,10 +28,9 @@ Nothing needs a change: say so and skip.
 
 ## 2. File session friction
 
-Anything noticed during the session that was never filed goes to Hindsight now,
-per the friction contract in the global instructions and the entry format in
-@self-improve. Nothing carries past this step unfiled, and it is not a bug
-tracker: one or two sentences each.
+File all unfiled session friction in Hindsight now, per the global friction
+contract and @self-improve format. Nothing carries past this step unfiled;
+this is not a bug tracker: one or two sentences each.
 
 The `/finish` invocation is the approval to file: retain these directly, with
 no further gate. GATE `friction-file` in @self-improve covers only a
@@ -44,8 +42,8 @@ Before loading @commit, load @report-hygiene and run its gate on the session's
 artifacts: proposed commit messages, docs, the summary, and any PR or issue
 text.
 
-Load the @commit skill and follow it exactly. Return its proposed groups
-unchanged. Do not duplicate its steps here.
+Load @commit and follow it exactly. Return its proposed groups unchanged. Do not
+duplicate its steps here.
 
 If a PR merged during this session and @issue-closeout has not run, run it here.
 @pr-watchmerge normally does this at merge time; this is the safety net for
@@ -59,15 +57,14 @@ workspace in place and note it in the summary.
 
 ## 5. Summarize the session
 
-Review the conversation. Concise summary: files changed or created, problems
-solved or features added, decisions made. If the hindsight MCP tools are
-present, `retain` the summary; absent → skip.
+Review the conversation. Summarize files changed or created, problems solved
+or features added, decisions made. If hindsight MCP tools are present, `retain`
+the summary; absent → skip.
 
 ## 6. Suggest next steps
 
 Deferred tasks first (sub-tasks, unstarted phases, postponed work), then
-natural follow-ups (cleanup, testing, docs, adjacent features). Two or three
-at most.
+follow-ups (cleanup, testing, docs, adjacent features). Two or three at most.
 
 ## 7. Run self-improvement
 
