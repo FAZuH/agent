@@ -6,7 +6,7 @@ const ui = require("@opencode/ui");
 
 const MAX_SESSION_IDS = 200;
 const TABS = [
-    { key: "awaiting", label: "Awaiting" },
+    { key: "pending", label: "Pending" },
     { key: "answered", label: "Responses" },
     { key: "dismissed", label: "Dismissed" },
     { key: "settings", label: "Settings" },
@@ -57,7 +57,7 @@ function statusLabel(status) {
     if (status === "unconfirmed") return "Outcome unconfirmed";
     if (status === "dismissed") return "Dismissed";
     if (status === "deferred") return "Deferred";
-    return "Awaiting";
+    return "Pending";
 }
 
 // Both a question answer and a procedure outcome land in Responses.
@@ -65,7 +65,7 @@ function tabOf(item) {
     const status = statusOf(item);
     if (status === "answered" || status === "reported") return "answered";
     if (status === "dismissed") return "dismissed";
-    return "awaiting";
+    return "pending";
 }
 
 function needsAnswer(item) {
@@ -171,7 +171,7 @@ module.exports = plugin.defineWindow((ctx) => {
     function state(sid) {
         if (!states[sid]) {
             states[sid] = {
-                tab: "awaiting",
+                tab: "pending",
                 kind: "all",
                 active: null,
                 viewing: null,
@@ -332,7 +332,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     async function dismissAllPrompts(sid, directory) {
         const confirmed = await Dialog.ConfirmAsync({
-            title: "Dismiss all awaiting prompts?",
+            title: "Dismiss all pending prompts?",
             body: "This is family-wide: every unresolved prompt in every session of this family is marked dismissed, including prompts the session or type filters hide. The records stay.",
             confirmLabel: "Dismiss all",
             destructive: true,
@@ -526,18 +526,13 @@ module.exports = plugin.defineWindow((ctx) => {
 
             const groups = () =>
                 groupBySession(s.prompts).sort((a, b) => {
-                    const awaitingA = a.prompts.some((item) => tabOf(item) === "awaiting") ? 1 : 0;
-                    const awaitingB = b.prompts.some((item) => tabOf(item) === "awaiting") ? 1 : 0;
-                    return awaitingB - awaitingA || ((b.prompts[b.prompts.length - 1] || {}).at || 0) - ((a.prompts[a.prompts.length - 1] || {}).at || 0);
+                    const pendingA = a.prompts.some((item) => tabOf(item) === "pending") ? 1 : 0;
+                    const pendingB = b.prompts.some((item) => tabOf(item) === "pending") ? 1 : 0;
+                    return pendingB - pendingA || ((b.prompts[b.prompts.length - 1] || {}).at || 0) - ((a.prompts[a.prompts.length - 1] || {}).at || 0);
                 });
             const group = () => groups().find((item) => item.sessionID === s.active) || groups()[0];
             const visible = () => ((group() && group().prompts) || []).filter((item) => matchesKindFilter(item, s.kind));
-            const counts = () => {
-                const result = { awaiting: 0, answered: 0, dismissed: 0, settings: 0 };
-                for (const item of visible()) result[tabOf(item)]++;
-                return result;
-            };
-            const familyAwaiting = () => s.prompts.filter((item) => tabOf(item) === "awaiting").length;
+            const familyPending = () => s.prompts.filter((item) => tabOf(item) === "pending").length;
             const tabPrompts = () =>
                 visible()
                     .filter((item) => tabOf(item) === s.tab)
@@ -590,10 +585,10 @@ module.exports = plugin.defineWindow((ctx) => {
                     buttons.push(ui.button({ text: "Mark sent", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => resolveOutcome(sid, directory, item, true))) }));
                     buttons.push(ui.button({ key: "retry-outcome:" + item.id, text: "Retry", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => resolveOutcome(sid, directory, item, false))) }));
                 } else {
-                    if (kindOf(item) === "procedure" && tabOf(item) === "awaiting") {
+                    if (kindOf(item) === "procedure" && tabOf(item) === "pending") {
                         buttons.push(ui.button({ key: "report-launch:" + item.id, text: "Report outcome", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => openReport(sid, directory, item)) }));
                     }
-                    if (tabOf(item) === "awaiting") {
+                    if (tabOf(item) === "pending") {
                         buttons.push(ui.button({ text: "Dismiss", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => dismissPrompt(sid, directory, item))) }));
                     }
                 }
@@ -630,7 +625,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 ]));
                 children.push(sessionLine(item));
                 children.push(ui.markdown({ source: content(item), w: "full" }));
-                if (tabOf(item) === "awaiting") children.push(actionsNode(item));
+                if (tabOf(item) === "pending") children.push(actionsNode(item));
                 return ui.col({ w: "full", gap: 8 }, children);
             }
 
@@ -647,24 +642,18 @@ module.exports = plugin.defineWindow((ctx) => {
                     children.push(detailNode(current));
                 } else {
                     const groupNow = group();
-                    if (groups().length > 0 && s.tab !== "settings") {
-                        children.push(ui.text(visible().length + " prompts", { size: 12, color: "text-weak" }));
-                    }
                     if (s.tab !== "settings" && groups().length > 1) {
                         const chips = groups().map((item) => {
-                            const awaiting = item.prompts.filter((prompt) => tabOf(prompt) === "awaiting").length;
                             const label = isMain(item.sessionID) ? "Main session" : sessionLabel(item.sessionID);
                             const selected = !!groupNow && groupNow.sessionID === item.sessionID;
-                            return ui.row({ gap: 4, align: "center" }, [
-                                ui.button({
-                                    text: shortTitle(label),
-                                    variant: selected ? "neutral" : "ghost-muted",
-                                    size: "small",
-                                    pressed: selected,
-                                    onPress: view.Handler(() => { s.active = item.sessionID; changed.Fire(); }),
-                                }),
-                                awaiting > 0 ? ui.badge({ text: String(awaiting) }) : null,
-                            ]);
+                            return ui.button({
+                                key: "session-chip:" + item.sessionID,
+                                text: shortTitle(label),
+                                variant: selected ? "neutral" : "ghost-muted",
+                                size: "small",
+                                pressed: selected,
+                                onPress: view.Handler(() => { s.active = item.sessionID; changed.Fire(); }),
+                            });
                         });
                         children.push(ui.row({ gap: 8, wrap: true, align: "center" }, chips));
                     }
@@ -677,7 +666,9 @@ module.exports = plugin.defineWindow((ctx) => {
                             pressed: s.tab === tab.key,
                             onPress: view.Handler(() => { s.tab = tab.key; changed.Fire(); }),
                         }),
-                        tab.key === "settings" ? null : ui.badge({ key: "tab-count:" + tab.key, text: String(counts()[tab.key]) }),
+                        tab.key === "pending" && visible().some((item) => statusOf(item) === "pending")
+                            ? ui.box({ key: "pending-dot", w: 6, h: 6, radius: 3, fill: "accent", label: "Pending prompts" })
+                            : null,
                     ]));
                     children.push(ui.row({ w: "full", wrap: true, gap: 8, align: "center" }, tabs));
 
@@ -691,7 +682,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                 onChange: view.Handler((event) => { s.kind = event.value; changed.Fire(); }),
                             }),
                         ];
-                        if (s.tab === "awaiting" && familyAwaiting() > 0) {
+                        if (s.tab === "pending" && familyPending() > 0) {
                             controls.push(ui.button({ text: "Dismiss all", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => dismissAllPrompts(sid, directory))) }));
                         }
                         children.push(ui.row({ w: "full", gap: 8, align: "center" }, controls));
