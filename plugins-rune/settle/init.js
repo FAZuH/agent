@@ -15,8 +15,9 @@ const format = require("./format");
 const view = require("./view");
 
 const PANEL = "deck";
-// The most embeds kept alive for HTML mockups; the oldest closes past it.
-const EMBED_LIMIT = 24;
+// The most embeds kept alive for HTML mockups; the oldest closes past it. The host caps
+// embeds per plugin (16), so stay under it.
+const EMBED_LIMIT = 12;
 
 module.exports = plugin.defineWindow((ctx) => {
     const Server = ctx.GetService("Server");
@@ -320,6 +321,8 @@ module.exports = plugin.defineWindow((ctx) => {
     // HTML mockups live in isolated embeds, made once per block and closed oldest first.
     const embeds = new Map();
     const embedOrder = [];
+    // Embed id -> the block it draws, while that embed is live.
+    const live = new Map();
 
     function document(html) {
         const color = Theme.Resolve("text-base");
@@ -329,32 +332,106 @@ module.exports = plugin.defineWindow((ctx) => {
         return "<!doctype html><html><head><meta charset=\"utf-8\"><style>" + css + "</style></head><body>" + html + "</body></html>";
     }
 
+    // Mockups are static, so once the embed is ready its page is captured to an image and the
+    // live surface is closed: drawing the live surface showed an unpainted first frame.
+    function capture(item) {
+        if (!item.id || item.image || item.capturing) {
+            return;
+        }
+        const id = item.id;
+        const state = Embeds.State(id);
+        if (!state || state.status !== "ready") {
+            return;
+        }
+        item.capturing = true;
+        Embeds.CaptureAsync(id)
+            .then((image) => {
+                item.capturing = false;
+                if (image) {
+                    item.image = image;
+                    item.id = null;
+                    live.delete(id);
+                    Embeds.Close(id);
+                } else if (item.captureTries < 2) {
+                    item.captureTries += 1;
+                    task.delay(1, () => capture(item));
+                } else {
+                    item.captureFailed = true;
+                }
+                refresh();
+            })
+            .catch(() => {
+                item.capturing = false;
+                item.captureFailed = true;
+                refresh();
+            });
+    }
+
+    // Creates the embed for one block, retrying a failed creation a couple of times: the
+    // first creation in a panel can fail while the browser host is still coming up.
+    function make(html, item) {
+        if (!Embeds.Available()) {
+            return;
+        }
+        Embeds.CreateAsync({ html: document(html), backgroundColor: "bg-base", width: 560, height: 220 })
+            .then((id) => {
+                item.id = id;
+                item.error = undefined;
+                live.set(id, item);
+                refresh();
+            })
+            .catch((err) => {
+                item.error = String(err && err.message ? err.message : err);
+                item.tries += 1;
+                if (item.tries < 3) {
+                    task.delay(1, () => {
+                        if (!item.id && embeds.get(html) === item) {
+                            make(html, item);
+                        }
+                    });
+                } else {
+                    refresh();
+                }
+            });
+    }
+
+    // The preview for one HTML block: the captured image once it exists, else the live embed
+    // and its state, and whether the host can show embeds at all.
     function embed(html) {
         let item = embeds.get(html);
-        if (item) {
-            return item.id;
-        }
-        item = { id: null };
-        embeds.set(html, item);
-        embedOrder.push(html);
-        if (Embeds.Available()) {
-            Embeds.CreateAsync({ html: document(html), backgroundColor: "bg-base", width: 560, height: 220 })
-                .then((id) => {
-                    item.id = id;
-                    refresh();
-                })
-                .catch(() => {});
-        }
-        while (embedOrder.length > EMBED_LIMIT) {
-            const old = embedOrder.shift();
-            const stale = embeds.get(old);
-            if (stale && stale.id) {
-                Embeds.Close(stale.id);
+        if (!item) {
+            while (embedOrder.length >= EMBED_LIMIT) {
+                const old = embedOrder.shift();
+                const stale = embeds.get(old);
+                if (stale && stale.id) {
+                    live.delete(stale.id);
+                    Embeds.Close(stale.id);
+                    stale.id = null;
+                }
+                embeds.delete(old);
             }
-            embeds.delete(old);
+            item = { id: null, image: undefined, error: undefined, tries: 0, capturing: false, captureTries: 0, captureFailed: false };
+            embeds.set(html, item);
+            embedOrder.push(html);
+            make(html, item);
         }
-        return item.id;
+        return {
+            id: item.id,
+            image: item.image,
+            error: item.error,
+            available: Embeds.Available(),
+            state: item.id ? Embeds.State(item.id) : undefined,
+            captureFailed: item.captureFailed,
+        };
     }
+
+    Embeds.Changed.Connect((id) => {
+        const item = live.get(id);
+        if (item) {
+            capture(item);
+        }
+        refresh();
+    });
 
     function envFor(sid, v, props) {
         const b = board(sid);

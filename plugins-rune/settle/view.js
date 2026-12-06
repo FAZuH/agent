@@ -69,11 +69,27 @@ function block(env, item) {
                 placeholder: "surface-2",
             });
         case "html": {
-            const id = env.embed(item.html);
-            if (id) {
-                return ui.embed({ embed: id, h: item.height || 220, w: "full", radius: 4, label: "Preview" });
+            const preview = env.embed(item.html);
+            if (preview.image) {
+                return ui.image({
+                    image: preview.image,
+                    w: "full",
+                    h: item.height || 220,
+                    fit: "contain",
+                    radius: 4,
+                    placeholder: "surface-2",
+                    label: "Preview",
+                });
             }
-            return ui.code({ content: item.html, language: "html", wrap: true, maxLines: 12, w: "full" });
+            if (preview.captureFailed && preview.id && preview.state && preview.state.status !== "loading") {
+                return ui.embed({ embed: preview.id, h: item.height || 220, w: "full", radius: 4, label: "Preview" });
+            }
+            if (preview.error || !preview.available) {
+                return ui.markdown({ source: "```html\n" + item.html + "\n```", size: 12, w: "full" });
+            }
+            return ui.box({ w: "full", h: item.height || 220, radius: 4, fill: "surface-2", center: true }, [
+                ui.text("Loading preview\u2026", { size: 12, color: "text-weak" }),
+            ]);
         }
     }
     return null;
