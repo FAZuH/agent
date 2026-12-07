@@ -1,6 +1,7 @@
-// The deck panel: the question over two option cards, the actions under them, and a
-// done view once every decision has an answer. Blocks render as they read: Markdown text,
-// highlighted code, images, and HTML mockups in an isolated embed when the host has one.
+// The settle deck inside the Prompts panel: the question over two option cards, the actions
+// under them, and a done view once every decision has an answer. Blocks render as they read:
+// Markdown text, highlighted code, images, and HTML mockups in an isolated embed when the host
+// has one.
 
 const ui = require("@opencode/ui");
 
