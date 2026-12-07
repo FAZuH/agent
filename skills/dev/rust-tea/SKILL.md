@@ -28,7 +28,7 @@ dataflow:
                                       └─────────┘
 ```
 
-Events become `Message`s. `Update` alone mutates `Model`, never with side effects: it returns `Effect`s as data. `View` reads and renders. `Host` owns the loop, collects events into messages, executes effects.
+Events become `Message`s. `Update` alone mutates `Model`, never with side effects: it returns `Effect`s as data. `View` reads and renders. `Host` owns the loop, translates events into messages and executes effects.
 
 Renderer-agnostic: iced, ratatui/crossterm, egui,
 Dioxus, Slint, hand-rolled. Review in @oop vocabulary; load @oop for findings.
@@ -62,23 +62,23 @@ Read only what the task needs. `SKILL.md` plus `patterns.md` cover most work.
 
 ## Update shape: free function or trait method (guideline, not rule)
 
-Both forms satisfy the invariants. Choose per host and model size; never force one style onto a codebase that picked the other.
+Both forms satisfy the invariants. Choose by host and model size; never force one style onto a codebase that chose the other.
 
 | Form | Shape | Prefer when |
 |---|---|---|
 | Free function | `fn update(model: &mut Model, msg: Msg) -> Vec<Effect>` | The host API demands it (iced passes function pointers), or the model is a single flat struct |
 | Trait method | `impl Updateable<Msg, Effect> for Model { fn update(&mut self, msg: Msg) -> Vec<Effect> }` | The model composes sub-models and each slice should own its transition (Single Responsibility Principle per sub-model) |
 
-A free function and a method can coexist: keep the transition as a method
-on the model and satisfy a framework that wants a free function with a
-one-line wrapper (`fn iced_update(m: &mut Model, msg: Msg) -> Task<Msg> {
+A free function and method can coexist: keep the transition as a model method
+and satisfy a framework requiring a free function with a one-line wrapper
+(`fn iced_update(m: &mut Model, msg: Msg) -> Task<Msg> {
 m.update(msg) }`). The wrapper is an Adapter, not a violation.
 
-Nested sub-models are a guideline, not a requirement. Split on God object smell; stay flat while small (KISS). Promotion pattern stitching nested messages into one top-level enum: `patterns.md`.
+Nested sub-models are a guideline, not a requirement. Split on God object smell; stay flat while small (KISS). Promotion of nested messages into one top-level enum: `patterns.md`.
 
 ## Scaffold checklist
 
-Work top-down. Each step names the principle it protects.
+Work top-down; each step names its principle.
 
 1. **Pure core first.** `crates/<app>-core/` (several
    binaries) or `src/core/` (single binary). Domain types, config,
@@ -118,9 +118,8 @@ Principle: extend by adding, never edit unrelated code):
    messages (`ConfigSaved`, `TaskResult`) for follow-up.
 5. Render any new state in `view`.
 
-If step 2 or 4 edits many modules for one concept, stop:
-Shotgun surgery. Fix the vocabulary first (usually a missing
-message or effect variant).
+If step 2 or 4 edits many modules for one concept, stop: Shotgun surgery.
+Fix the vocabulary first (usually a missing message or effect variant).
 
 ## Review checklist
 
@@ -151,5 +150,4 @@ Lead each finding with the most specific @oop term.
 `examples/ratatui.md` (ratatui 0.30 + crossterm: hand-rolled loop, composed
 sub-models behind `Updateable`, `EffectHandler` adapter, terminal
 redraw discipline) hold idioms from two real TEA
-codebases. Inspiration, not contract: the six invariants are
-the contract.
+codebases. Inspiration, not contract: the six invariants are the contract.

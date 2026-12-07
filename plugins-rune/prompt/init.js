@@ -1,0 +1,1286 @@
+// Prompts: a side panel for the prompt records the app's prompt RPC keeps for a session family.
+// The Settle tab folds in the settle deck: the open decisions an agent hands over, listed as
+// cards and settled in place (see settle-run.js, settle-format.js, settle-view.js).
+// The entry the host loads is init.js (plugin.toml sets no entry, and the manifest default is init.js).
+
+const plugin = require("@opencode/plugin");
+const ui = require("@opencode/ui");
+const settleRun = require("./settle-run");
+const settleFormat = require("./settle-format");
+const settleView = require("./settle-view");
+
+const MAX_SESSION_IDS = 200;
+// The most HTML mockup embeds kept alive; the oldest closes past it (the host caps 16 per plugin).
+const EMBED_LIMIT = 12;
+const TABS = [
+    { key: "pending", label: "Pending" },
+    { key: "answered", label: "Responses" },
+    { key: "dismissed", label: "Dismissed" },
+    { key: "settle", label: "Settle" },
+    { key: "settings", label: "Settings" },
+];
+const KIND_FILTERS = [
+    { key: "all", label: "All" },
+    { key: "question", label: "Questions" },
+    { key: "procedure", label: "Procedures" },
+];
+const OUTCOME_CHOICES = [
+    { value: "worked", label: "Worked as expected" },
+    { value: "issue", label: "Hit an issue" },
+    { value: "couldnt-run", label: "Couldn't run it" },
+];
+
+// The record rules the v2 plugin owns (shared.ts), mirrored here: the Rune
+// panel reads the same records and must name them the same way.
+function kindOf(item) {
+    const hasQuestions = ((item.prompts && item.prompts.questions) || []).length > 0;
+    const hasProcedures = ((item.prompts && item.prompts.procedures) || []).length > 0;
+    if (hasQuestions && hasProcedures) return "mixed";
+    if (hasProcedures) return "procedure";
+    return "question";
+}
+
+function kindLabel(kind) {
+    if (kind === "procedure") return "Procedure";
+    if (kind === "mixed") return "Question + procedure (legacy)";
+    return "Question";
+}
+
+function matchesKindFilter(item, filter) {
+    return filter === "all" || kindOf(item) === filter;
+}
+
+function statusOf(item) {
+    if (item.reportedAt != null) return "reported";
+    if (item.answeredAt != null) return "answered";
+    if (item.dismissedAt != null) return "dismissed";
+    if (item.reportingAt != null) return "unconfirmed";
+    if (item.deferredAt != null) return "deferred";
+    return "pending";
+}
+
+function statusLabel(status) {
+    if (status === "answered") return "Answered";
+    if (status === "reported") return "Outcome sent";
+    if (status === "unconfirmed") return "Outcome unconfirmed";
+    if (status === "dismissed") return "Dismissed";
+    if (status === "deferred") return "Deferred";
+    return "Pending";
+}
+
+// Both a question answer and a procedure outcome land in Responses.
+function tabOf(item) {
+    const status = statusOf(item);
+    if (status === "answered" || status === "reported") return "answered";
+    if (status === "dismissed") return "dismissed";
+    return "pending";
+}
+
+function needsAnswer(item) {
+    return ((item.prompts && item.prompts.questions) || []).length > 0 && !item.answeredAt && !item.dismissedAt;
+}
+
+function titleOf(item) {
+    const questions = (item.prompts && item.prompts.questions) || [];
+    const procedures = (item.prompts && item.prompts.procedures) || [];
+    const title = questions.length > 0 ? questions[0].title : procedures.length > 0 ? procedures[0].title : "";
+    return title || "Prompts";
+}
+
+function previewOf(item) {
+    const questions = (item.prompts && item.prompts.questions) || [];
+    const body = questions.length > 0 && questions[0].body ? String(questions[0].body).replace(/\s+/g, " ").trim() : "";
+    if (body) return body;
+    const procedures = (item.prompts && item.prompts.procedures) || [];
+    if (procedures.length > 0) {
+        let steps = 0;
+        for (const procedure of procedures) steps += (procedure.steps || []).length;
+        return steps + (steps === 1 ? " step" : " steps");
+    }
+    return String(item.description || titleOf(item)).trim();
+}
+
+// Coarse age for lists: now, 5m, 3h, 2d.
+function ago(at) {
+    const seconds = Math.max(0, Math.round((Date.now() - (at || 0)) / 1000));
+    if (seconds < 60) return "now";
+    const minutes = Math.round(seconds / 60);
+    if (minutes < 60) return minutes + "m";
+    const hours = Math.round(minutes / 60);
+    if (hours < 48) return hours + "h";
+    return Math.round(hours / 24) + "d";
+}
+
+function emptyTextOf(kind, tabLabel) {
+    if (kind === "question") return "No question prompts in " + tabLabel + ".";
+    if (kind === "procedure") return "No procedure prompts in " + tabLabel + ".";
+    return "No prompts in " + tabLabel + ".";
+}
+
+function outcomeChoiceLabel(choice) {
+    const found = OUTCOME_CHOICES.find((item) => item.value === choice);
+    return found ? found.label : "";
+}
+
+function shortTitle(value) {
+    const text = String(value || "");
+    return text.length > 28 ? text.slice(0, 27) + "\u2026" : text;
+}
+
+function groupBySession(items) {
+    const byID = {};
+    const groups = [];
+    for (const item of items) {
+        let group = byID[item.sessionID];
+        if (!group) {
+            group = { sessionID: item.sessionID, prompts: [] };
+            byID[item.sessionID] = group;
+            groups.push(group);
+        }
+        group.prompts.push(item);
+    }
+    for (const group of groups) group.prompts.sort((a, b) => (a.at || 0) - (b.at || 0));
+    return groups;
+}
+
+// The answer and outcome lines a Responses card shows under its title.
+function responseLines(item) {
+    const lines = [];
+    const questions = (item.prompts && item.prompts.questions) || [];
+    questions.forEach((question, index) => {
+        const answer = item.answers ? item.answers[String(index)] : undefined;
+        lines.push("Q" + (index + 1) + " " + (question.title || "Question") + ": " + (answer || "Not answered"));
+    });
+    if (item.outcome) {
+        const label = item.outcome.choice ? outcomeChoiceLabel(item.outcome.choice) : "";
+        const detail = [label, item.outcome.comment || ""].filter(Boolean).join(" \u00b7 ");
+        if (detail) lines.push("Outcome: " + detail);
+    }
+    if (item.reportingAt != null && item.pendingOutcome) {
+        lines.push("Outcome unconfirmed \u2014 check the session, then mark it sent or retry.");
+    }
+    return lines;
+}
+
+module.exports = plugin.defineWindow((ctx) => {
+    const Server = ctx.GetService("Server");
+    const Sessions = ctx.GetService("Sessions");
+    const Layout = ctx.GetService("Layout");
+    const Dialog = ctx.GetService("Dialog");
+    const Tabs = ctx.GetService("Tabs");
+    const Toast = ctx.GetService("Toast");
+    const Composer = ctx.GetService("Composer");
+    const System = ctx.GetService("System");
+    const Embeds = ctx.GetService("Embeds");
+    const Theme = ctx.GetService("Theme");
+    const changed = ctx.CreateSignal();
+    const states = {};
+    // The report dialog's multiline field and its state. The editor is made once
+    // so a hot reload keeps the text the user typed.
+    const reportComment = ctx.CreateEditor();
+    const report = { prompt: null, choice: null, sending: false, locked: false, error: null, open: false, launchKey: null };
+
+    function state(sid) {
+        if (!states[sid]) {
+            states[sid] = {
+                tab: "pending",
+                kind: "all",
+                active: null,
+                viewing: null,
+                prompts: [],
+                settings: null,
+                loading: false,
+                busy: false,
+                error: null,
+                generation: 0,
+                // The settle deck list and the deck on show, per session.
+                settle: {
+                    decks: [],
+                    active: null,
+                    viewing: null,
+                    entries: {},
+                    states: {},
+                    histories: {},
+                    errors: {},
+                    attached: {},
+                    loadingDecks: {},
+                    loaded: false,
+                    loading: false,
+                    error: null,
+                },
+            };
+        }
+        return states[sid];
+    }
+
+    function family(sid) {
+        const all = Sessions.List({});
+        const parents = {};
+        for (const session of all) {
+            if (session.parentId) parents[session.id] = session.parentId;
+        }
+        let root = sid;
+        const seen = {};
+        while (parents[root] && !seen[root]) {
+            seen[root] = true;
+            root = parents[root];
+        }
+        const ids = [root];
+        const included = { [root]: true };
+        let added = true;
+        while (added) {
+            added = false;
+            for (const session of all) {
+                if (!included[session.id] && session.parentId && included[session.parentId]) {
+                    included[session.id] = true;
+                    ids.push(session.id);
+                    added = true;
+                }
+            }
+        }
+        if (!included[sid]) ids.push(sid);
+        return ids;
+    }
+
+    async function rpc(method, input, directory) {
+        const path = "/api/rpc/prompt/" + method + "?location%5Bdirectory%5D=" + Server.EncodeUri(directory);
+        const response = await Server.RequestAsync("POST", path, { input });
+        if (!response || !response.ok) {
+            return [null, response ? response.error || response.text || "Request failed" : "Server unavailable"];
+        }
+        const result = response.json;
+        if (!result || typeof result !== "object") return [null, "Invalid server response"];
+        const output = result.output || (result.data && typeof result.data === "object" ? result.data.output : null);
+        if (!output || typeof output !== "object") return [null, "Invalid RPC response"];
+        return [output, null];
+    }
+
+    function errorText(error) {
+        if (error && error.message) return String(error.message);
+        return String(error || "Request failed");
+    }
+
+    async function load(sid, directory) {
+        const s = state(sid);
+        s.generation++;
+        const generation = s.generation;
+        s.loading = true;
+        s.error = null;
+        changed.Fire();
+        try {
+            const ids = family(sid);
+            const prompts = [];
+            for (let first = 0; first < ids.length; first += MAX_SESSION_IDS) {
+                const batch = ids.slice(first, first + MAX_SESSION_IDS);
+                const [result, err] = await rpc("list", { sessionIDs: batch }, directory);
+                if (s.generation !== generation) return;
+                if (err) {
+                    s.error = err;
+                    return;
+                }
+                for (const item of result.prompts || []) prompts.push(item);
+            }
+            prompts.sort((a, b) => (b.at || 0) - (a.at || 0));
+            s.prompts = prompts;
+            const [settings] = await rpc("getSettings", {}, directory);
+            if (s.generation !== generation) return;
+            if (settings) s.settings = settings;
+        } catch (error) {
+            if (s.generation === generation) s.error = errorText(error);
+        } finally {
+            if (s.generation === generation) {
+                s.loading = false;
+                changed.Fire();
+            }
+        }
+    }
+
+    function refresh(sid, directory) {
+        task.spawn(() => load(sid, directory));
+    }
+
+    function sessionInfo(id) {
+        try {
+            return Sessions.Get(id);
+        } catch (error) {
+            return null;
+        }
+    }
+
+    function isMain(id) {
+        const info = sessionInfo(id);
+        return !!info && !info.parentId;
+    }
+
+    function sessionLabel(id) {
+        const info = sessionInfo(id);
+        if (!info) return "Session unavailable";
+        return info.title || id;
+    }
+
+    function openSession(id) {
+        const info = sessionInfo(id);
+        if (!info) {
+            Toast.Error("Prompts", "That session is no longer available.");
+            return;
+        }
+        Tabs.Open({ sessionId: id, server: info.serverId, focus: true });
+    }
+
+    async function action(sid, directory, method, input) {
+        const s = state(sid);
+        if (s.busy) return;
+        s.busy = true;
+        changed.Fire();
+        try {
+            const [result, err] = await rpc(method, input, directory);
+            if (err || !result || !result.ok) {
+                s.error = err || (result && (result.reason || result.error)) || "Action failed";
+                return;
+            }
+            await load(sid, directory);
+        } catch (error) {
+            s.error = errorText(error);
+        } finally {
+            s.busy = false;
+            changed.Fire();
+        }
+    }
+
+    async function dismissPrompt(sid, directory, item) {
+        const confirmed = await Dialog.ConfirmAsync({
+            title: "Dismiss this prompt?",
+            body: "The prompt is marked dismissed. The record stays.",
+            confirmLabel: "Dismiss",
+            destructive: true,
+        });
+        if (confirmed) await action(sid, directory, "dismiss", { sessionID: item.sessionID, promptID: item.id });
+    }
+
+    async function dismissAllPrompts(sid, directory) {
+        const confirmed = await Dialog.ConfirmAsync({
+            title: "Dismiss all pending prompts?",
+            body: "This is family-wide: every unresolved prompt in every session of this family is marked dismissed, including prompts the session or type filters hide. The records stay.",
+            confirmLabel: "Dismiss all",
+            destructive: true,
+        });
+        if (!confirmed) return;
+        const ids = family(sid);
+        for (let first = 0; first < ids.length; first += MAX_SESSION_IDS) {
+            const batch = ids.slice(first, first + MAX_SESSION_IDS);
+            await action(sid, directory, "dismissAll", { sessionIDs: batch });
+            if (state(sid).error) break;
+        }
+    }
+
+    async function resolveOutcome(sid, directory, item, delivered) {
+        const confirmed = await Dialog.ConfirmAsync({
+            title: delivered ? "Mark this outcome sent?" : "Retry this outcome?",
+            body: delivered
+                ? "Only if the outcome appears in the session. This records it without sending again."
+                : "Only after checking the session. This releases the claim so you can send the outcome again.",
+            confirmLabel: delivered ? "Mark sent" : "Retry",
+            destructive: !delivered,
+        });
+        if (!confirmed) return;
+        const s = state(sid);
+        if (s.busy) return;
+        s.busy = true;
+        changed.Fire();
+        try {
+            const [result, err] = await rpc("resolveReport", { sessionID: item.sessionID, promptID: item.id, delivered, reportToken: item.reportToken }, directory);
+            // The reload clears s.error, so the resolve error is restored after it
+            // and stays until the next load (a retry or an event refresh).
+            if (err || !result || !result.ok) {
+                const message = err || (result && result.error) || "Could not resolve the outcome";
+                await load(sid, directory);
+                s.error = message;
+                return;
+            }
+            await load(sid, directory);
+            const stored = state(sid).prompts.find((prompt) => prompt.id === item.id);
+            if (!delivered && stored) {
+                openReport(sid, directory, stored, stored.pendingOutcome);
+                report.launchKey = "retry-outcome:" + stored.id;
+            }
+        } catch (error) {
+            const message = errorText(error);
+            await load(sid, directory);
+            s.error = message;
+        } finally {
+            s.busy = false;
+            changed.Fire();
+        }
+    }
+
+    function openReport(sid, directory, item, initial) {
+        const start = initial || item.pendingOutcome || null;
+        report.prompt = item;
+        report.sid = sid;
+        report.directory = directory;
+        report.choice = start && start.choice ? start.choice : null;
+        report.sending = false;
+        report.locked = false;
+        report.error = null;
+        report.open = true;
+        report.launchKey = "report-launch:" + item.id;
+        reportComment.SetText(start && start.comment ? start.comment : "");
+        Dialog.Open("report");
+        changed.Fire();
+    }
+
+    function closeReport() {
+        if (report.sending) return;
+        const launchKey = report.launchKey;
+        report.prompt = null;
+        report.choice = null;
+        report.error = null;
+        report.open = false;
+        report.launchKey = null;
+        Dialog.Close();
+        changed.Fire();
+        if (launchKey) Layout.Focus(launchKey);
+    }
+
+    function reportSent(sid, directory, item) {
+        report.sending = false;
+        report.locked = false;
+        report.error = null;
+        report.prompt = null;
+        report.open = false;
+        report.launchKey = null;
+        Dialog.Close();
+        const s = state(sid);
+        s.tab = "answered";
+        s.viewing = item.id;
+        changed.Fire();
+        task.spawn(() => Layout.Focus("detail-heading:" + item.id));
+        refresh(sid, directory);
+    }
+
+    // The host owns dialog dismissal, so a send that outlives its dialog
+    // reopens it when the outcome could not be confirmed.
+    function reopenReport(item) {
+        if (report.open) return;
+        report.open = true;
+        report.prompt = item;
+        Dialog.Open("report");
+    }
+
+    async function sendReport(sid, directory) {
+        const item = report.prompt;
+        if (!item || report.sending || report.locked) return;
+        const comment = reportComment.Text().trim();
+        const choice = report.choice || undefined;
+        if (!choice && !comment) return;
+        report.sending = true;
+        report.error = null;
+        changed.Fire();
+        try {
+            const [result, err] = await rpc("report", { sessionID: item.sessionID, promptID: item.id, comment, choice }, directory);
+            if (!err && result && (result.ok || result.duplicate)) {
+                reportSent(sid, directory, item);
+                return;
+            }
+            // A lost response is not a lost send: the stored record decides.
+            await load(sid, directory);
+            const stored = state(sid).prompts.find((prompt) => prompt.id === item.id);
+            if (stored && stored.reportedAt != null) {
+                reportSent(sid, directory, item);
+                return;
+            }
+            if (stored && stored.reportingAt != null) report.locked = true;
+            reopenReport(stored || item);
+            report.error = err || (result && result.error) || "Could not send the outcome.";
+        } catch (error) {
+            reopenReport(item);
+            report.error = errorText(error);
+        } finally {
+            report.sending = false;
+            changed.Fire();
+        }
+    }
+
+    // --- Settle: the deck of open decisions, folded in from the settle plugin. ---
+    // settle-run.js holds the pairwise state machine, settle-format.js the answer text, and
+    // settle-view.js the deck UI; this section wires them to the panel and the settle RPC.
+
+    function settleState(sid) {
+        return state(sid).settle;
+    }
+
+    function settlePlace(sid, directory) {
+        const session = sessionInfo(sid);
+        return {
+            directory: directory || (session ? session.directory : ""),
+            server: session ? session.serverId : undefined,
+        };
+    }
+
+    // The RPC's output, whether the server wraps it as `output` or under `data`.
+    function settleOutput(res) {
+        const json = res && res.json;
+        if (!json || typeof json !== "object") return null;
+        if (json.output !== undefined) return json.output;
+        if (json.data && typeof json.data === "object" && json.data.output !== undefined) return json.data.output;
+        return json;
+    }
+
+    async function settleRpc(method, input, place) {
+        const options = {};
+        if (place && place.directory) options.directory = place.directory;
+        if (place && place.server) options.server = place.server;
+        const res = await Server.RpcAsync("settle", method, input, options);
+        if (!res || !res.ok) throw new Error(res ? res.error || res.text || "HTTP " + res.status : "No answer");
+        return settleOutput(res);
+    }
+
+    // Reads the session's waiting decks, keeps the one on show, then loads its entry.
+    function refreshSettle(sid, directory) {
+        const settle = settleState(sid);
+        if (!sid || settle.loading) return;
+        settle.loading = true;
+        settle.error = null;
+        changed.Fire();
+        const place = settlePlace(sid, directory);
+        // A server that never answers leaves the tab spinning: give up after a while.
+        task.delay(8, () => {
+            if (settle.loading) {
+                settle.loading = false;
+                settle.loaded = true;
+                settle.error = settle.error || "The server did not answer.";
+                changed.Fire();
+            }
+        });
+        task.spawn(async () => {
+            try {
+                const listed = await settleRpc("list", { sessionID: sid }, place);
+                const decks = listed && Array.isArray(listed.decks) ? listed.decks : [];
+                settle.decks = decks.filter((deck) => deck.status !== "sent");
+                if (!settle.active || !settle.decks.some((deck) => deck.id === settle.active)) {
+                    settle.active = settle.decks.length > 0 ? settle.decks[0].id : null;
+                }
+                settle.loaded = true;
+                settle.error = null;
+                if (settle.active) loadSettle(sid, directory, settle.active, false);
+            } catch (error) {
+                settle.error = errorText(error);
+            } finally {
+                settle.loading = false;
+                changed.Fire();
+            }
+        });
+    }
+
+    function loadSettle(sid, directory, deckID, force) {
+        const settle = settleState(sid);
+        if (!deckID || (!force && (settle.entries[deckID] || settle.loadingDecks[deckID] || settle.errors[deckID]))) return;
+        settle.loadingDecks[deckID] = true;
+        const place = settlePlace(sid, directory);
+        task.delay(8, () => {
+            if (settle.loadingDecks[deckID] && !settle.entries[deckID]) {
+                delete settle.loadingDecks[deckID];
+                settle.errors[deckID] = settle.errors[deckID] || "The server did not answer.";
+                changed.Fire();
+            }
+        });
+        task.spawn(async () => {
+            try {
+                const entry = await settleRpc("get", { deckID }, place);
+                if (!entry || !entry.deck) throw new Error("No deck with that ID.");
+                settle.entries[deckID] = entry;
+                if (!settle.states[deckID]) settle.states[deckID] = entry.state || settleRun.start(entry.deck);
+                delete settle.errors[deckID];
+            } catch (error) {
+                settle.errors[deckID] = errorText(error);
+            } finally {
+                delete settle.loadingDecks[deckID];
+                changed.Fire();
+            }
+        });
+    }
+
+    function persistSettle(sid, directory, deckID, next, finish) {
+        const settle = settleState(sid);
+        if (!settle.entries[deckID]) return;
+        const place = settlePlace(sid, directory);
+        task.spawn(async () => {
+            try {
+                await settleRpc(finish ? "finish" : "save", { deckID, state: next }, place);
+                if (finish) {
+                    settle.entries[deckID] = Object.assign({}, settle.entries[deckID], { status: "sent", state: next });
+                    changed.Fire();
+                }
+            } catch (error) {
+                Toast.Error("Couldn't save the deck", errorText(error));
+            }
+        });
+    }
+
+    // Every decision answered: attach the answers as a note on the composer, or copy them
+    // when no composer is open.
+    function completeSettle(sid, deckID, next) {
+        const settle = settleState(sid);
+        const entry = settle.entries[deckID];
+        if (!entry) return;
+        const result = settleRun.result(entry.deck, next);
+        const text = settleFormat.answerText(entry.deck, deckID, result);
+        if (Composer && Composer.Active()) {
+            const old = settle.attached[deckID];
+            if (old) Composer.DetachAttachment(old);
+            const id = Composer.AttachNote({ text: text, title: entry.deck.title, origin: "settle" });
+            if (id) settle.attached[deckID] = id;
+            Composer.Focus();
+            Toast.Success("Answers attached", "Add anything else in the composer, then send it.");
+        } else if (System) {
+            System.CopyText(text);
+            Toast.Info("Answers copied", "No composer is open, so the answers are on the clipboard.");
+        } else {
+            Toast.Info("Answers ready", "Copy them from the deck before leaving it.");
+        }
+        settle.entries[deckID] = Object.assign({}, settle.entries[deckID], { status: "sent", state: next });
+        changed.Fire();
+    }
+
+    function rememberSettle(sid, deckID, previous) {
+        const settle = settleState(sid);
+        const history = settle.histories[deckID] || [];
+        history.push(previous);
+        settle.histories[deckID] = history.slice(-100);
+    }
+
+    function chooseSettle(sid, directory, deckID, side) {
+        const settle = settleState(sid);
+        const entry = settle.entries[deckID];
+        const current = settle.states[deckID];
+        if (!entry || !current || !settleRun.current(entry.deck, current)) return;
+        const next = settleRun.pick(entry.deck, current, side);
+        if (next === current) return;
+        rememberSettle(sid, deckID, current);
+        settle.states[deckID] = next;
+        changed.Fire();
+        const finished = next.queue.length === 0;
+        persistSettle(sid, directory, deckID, next, finished);
+        if (finished) completeSettle(sid, deckID, next);
+    }
+
+    function snoozeSettle(sid, directory, deckID) {
+        const settle = settleState(sid);
+        const current = settle.states[deckID];
+        if (!current || current.queue.length < 2) return;
+        const next = settleRun.snooze(current);
+        rememberSettle(sid, deckID, current);
+        settle.states[deckID] = next;
+        changed.Fire();
+        persistSettle(sid, directory, deckID, next, false);
+    }
+
+    function discardSettle(sid, directory, deckID) {
+        const settle = settleState(sid);
+        const current = settle.states[deckID];
+        if (!current || current.queue.length === 0) return;
+        const next = settleRun.discard(current);
+        rememberSettle(sid, deckID, current);
+        settle.states[deckID] = next;
+        changed.Fire();
+        const finished = next.queue.length === 0;
+        persistSettle(sid, directory, deckID, next, finished);
+        if (finished) completeSettle(sid, deckID, next);
+    }
+
+    function undoSettle(sid, directory, deckID) {
+        const settle = settleState(sid);
+        const history = settle.histories[deckID] || [];
+        const previous = history[history.length - 1];
+        if (!previous) return;
+        settle.histories[deckID] = history.slice(0, -1);
+        settle.states[deckID] = previous;
+        changed.Fire();
+        persistSettle(sid, directory, deckID, previous, false);
+    }
+
+    // From the done view: take the answers off the composer and step back into the deck.
+    function reopenSettle(sid, directory, deckID) {
+        const settle = settleState(sid);
+        const id = settle.attached[deckID];
+        if (id && Composer) {
+            Composer.DetachAttachment(id);
+            delete settle.attached[deckID];
+        }
+        undoSettle(sid, directory, deckID);
+    }
+
+    function copySettle(sid, deckID) {
+        const settle = settleState(sid);
+        const entry = settle.entries[deckID];
+        const current = settle.states[deckID];
+        if (!entry || !current || !System) return;
+        const now = settleRun.current(entry.deck, current);
+        if (!now) return;
+        System.CopyText(settleFormat.decisionMarkdown(entry.deck, now.decision));
+        Toast.Info("Copied");
+    }
+
+    function openSettle(sid, directory, deckID) {
+        const settle = settleState(sid);
+        settle.active = deckID;
+        settle.viewing = deckID;
+        loadSettle(sid, directory, deckID, false);
+        changed.Fire();
+    }
+
+    function backSettle(sid) {
+        settleState(sid).viewing = null;
+        changed.Fire();
+    }
+
+    function retrySettle(sid, directory, deckID) {
+        const settle = settleState(sid);
+        if (deckID && settle.errors[deckID]) {
+            delete settle.errors[deckID];
+            loadSettle(sid, directory, deckID, true);
+        } else {
+            settle.error = null;
+            settle.loaded = false;
+            refreshSettle(sid, directory);
+        }
+    }
+
+    // HTML mockups in deck cards live in isolated embeds, made once per block and closed
+    // oldest first. Without an Embeds service the block falls back to its source.
+    const settleEmbeds = new Map();
+    const settleEmbedOrder = [];
+    const settleLive = new Map();
+
+    function embedDocument(html) {
+        const color = Theme ? Theme.Resolve("text-base") : "inherit";
+        const background = Theme ? Theme.Resolve("bg-base") : "transparent";
+        const css = "html,body{margin:0;padding:8px;background:" + background + ";color:" + color +
+            ";font:13px/18px system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}*{box-sizing:border-box}";
+        return "<!doctype html><html><head><meta charset=\"utf-8\"><style>" + css + "</style></head><body>" + html + "</body></html>";
+    }
+
+    // Mockups are static, so once the embed is ready its page is captured to an image and the
+    // live surface is closed: drawing the live surface showed an unpainted first frame.
+    function captureEmbed(item) {
+        if (!item.id || item.image || item.capturing) return;
+        const id = item.id;
+        const embedState = Embeds.State(id);
+        if (!embedState || embedState.status !== "ready") return;
+        item.capturing = true;
+        Embeds.CaptureAsync(id)
+            .then((image) => {
+                item.capturing = false;
+                if (image) {
+                    item.image = image;
+                    item.id = null;
+                    settleLive.delete(id);
+                    Embeds.Close(id);
+                } else if (item.captureTries < 2) {
+                    item.captureTries += 1;
+                    task.delay(1, () => captureEmbed(item));
+                } else {
+                    item.captureFailed = true;
+                }
+                changed.Fire();
+            })
+            .catch(() => {
+                item.capturing = false;
+                item.captureFailed = true;
+                changed.Fire();
+            });
+    }
+
+    // Creates the embed for one block, retrying a failed creation a couple of times: the
+    // first creation in a panel can fail while the browser host is still coming up.
+    function makeEmbed(html, item) {
+        if (!Embeds || !Embeds.Available()) return;
+        Embeds.CreateAsync({ html: embedDocument(html), backgroundColor: "bg-base", width: 560, height: 220 })
+            .then((id) => {
+                item.id = id;
+                item.error = undefined;
+                settleLive.set(id, item);
+                changed.Fire();
+            })
+            .catch((error) => {
+                item.error = errorText(error);
+                item.tries += 1;
+                if (item.tries < 3) {
+                    task.delay(1, () => {
+                        if (!item.id && settleEmbeds.get(html) === item) makeEmbed(html, item);
+                    });
+                } else {
+                    changed.Fire();
+                }
+            });
+    }
+
+    // The preview for one HTML block: the captured image once it exists, else the live embed
+    // and its state, and whether the host can show embeds at all.
+    function settleEmbed(html) {
+        if (!Embeds) return { available: false };
+        let item = settleEmbeds.get(html);
+        if (!item) {
+            while (settleEmbedOrder.length >= EMBED_LIMIT) {
+                const old = settleEmbedOrder.shift();
+                const stale = settleEmbeds.get(old);
+                if (stale && stale.id) {
+                    settleLive.delete(stale.id);
+                    Embeds.Close(stale.id);
+                    stale.id = null;
+                }
+                settleEmbeds.delete(old);
+            }
+            item = { id: null, image: undefined, error: undefined, tries: 0, capturing: false, captureTries: 0, captureFailed: false };
+            settleEmbeds.set(html, item);
+            settleEmbedOrder.push(html);
+            makeEmbed(html, item);
+        }
+        return {
+            id: item.id,
+            image: item.image,
+            error: item.error,
+            available: Embeds.Available(),
+            state: item.id ? Embeds.State(item.id) : undefined,
+            captureFailed: item.captureFailed,
+        };
+    }
+
+    if (Embeds) {
+        Embeds.Changed.Connect((id) => {
+            const item = settleLive.get(id);
+            if (item) captureEmbed(item);
+            changed.Fire();
+        });
+    }
+
+    Server.OnEvent("rpc.prompt.changed").Connect(() => {
+        const session = Sessions.Routed();
+        if (session) refresh(session.id, session.directory);
+    });
+    Server.Connected.Connect((connected) => {
+        const session = Sessions.Routed();
+        if (connected && session) refresh(session.id, session.directory);
+    });
+    // The agent opened a settle deck: refresh the session's list and load the deck, so a
+    // waiting deck is ready when the Settle tab is next shown.
+    Server.OnEvent("rpc.settle.opened", { server: "*" }).Connect((event) => {
+        const data = event && event.data && typeof event.data === "object" ? event.data : {};
+        const payload = data.properties && typeof data.properties === "object" ? Object.assign({}, data, data.properties) : data;
+        const deckID = payload.deckID;
+        const sid = payload.sessionID;
+        if (!deckID || !sid) return;
+        const routed = Sessions.Routed();
+        const directory = routed && routed.id === sid ? routed.directory : undefined;
+        settleState(sid).active = deckID;
+        refreshSettle(sid, directory);
+        loadSettle(sid, directory, deckID, false);
+    });
+
+    // The family's prompts as Markdown, for the detail pane.
+    function content(item) {
+        const parts = [];
+        const prompts = item.prompts || {};
+        for (const [i, procedure] of (prompts.procedures || []).entries()) {
+            parts.push("### P" + (i + 1) + ": " + (procedure.title || "Procedure"));
+            if (procedure.description) parts.push(procedure.description);
+            (procedure.steps || []).forEach((step, n) => parts.push(n + 1 + ". " + step));
+        }
+        for (const [i, question] of (prompts.questions || []).entries()) {
+            parts.push("### Q" + (i + 1) + ": " + (question.title || "Question"));
+            if (question.body) parts.push(question.body);
+            if (question.recommendation) parts.push("Recommendation: " + question.recommendation);
+            const answer = item.answers ? item.answers[String(i)] : undefined;
+            parts.push("Answer: " + (answer || "Not answered"));
+        }
+        if (item.outcome) {
+            const label = item.outcome.choice ? outcomeChoiceLabel(item.outcome.choice) : "";
+            parts.push("### Outcome" + (label ? ": " + label : ""));
+            if (item.outcome.comment) parts.push(item.outcome.comment);
+        }
+        if (item.reportingAt != null && item.pendingOutcome) {
+            const label = item.pendingOutcome.choice ? outcomeChoiceLabel(item.pendingOutcome.choice) : "";
+            parts.push("### Outcome (unconfirmed)" + (label ? ": " + label : ""));
+            if (item.pendingOutcome.comment) parts.push(item.pendingOutcome.comment);
+        }
+        return parts.join("\n\n");
+    }
+
+    ctx.AddPanel({
+        id: "main",
+        title: "Prompts",
+        icon: "checklist",
+        pane: "side",
+        mobile: { title: "Prompts", order: 52, kind: "menu", icon: "checklist" },
+        onFocus: (props) => {
+            refresh(props.sessionId, props.directory);
+            const s = state(props.sessionId);
+            if (s.tab === "settle" || s.settle.loaded) refreshSettle(props.sessionId, props.directory);
+        },
+        render: (view, props) => {
+            const sid = props.sessionId;
+            const directory = props.directory;
+            const s = state(sid);
+
+            const groups = () =>
+                groupBySession(s.prompts).sort((a, b) => {
+                    const pendingA = a.prompts.some((item) => tabOf(item) === "pending") ? 1 : 0;
+                    const pendingB = b.prompts.some((item) => tabOf(item) === "pending") ? 1 : 0;
+                    return pendingB - pendingA || ((b.prompts[b.prompts.length - 1] || {}).at || 0) - ((a.prompts[a.prompts.length - 1] || {}).at || 0);
+                });
+            const group = () => groups().find((item) => item.sessionID === s.active) || groups()[0];
+            const visible = () => ((group() && group().prompts) || []).filter((item) => matchesKindFilter(item, s.kind));
+            const familyPending = () => s.prompts.filter((item) => tabOf(item) === "pending").length;
+            const tabPrompts = () =>
+                visible()
+                    .filter((item) => tabOf(item) === s.tab)
+                    .sort((a, b) => (b.at || 0) - (a.at || 0));
+            const viewed = () => (s.viewing ? s.prompts.find((item) => item.id === s.viewing) : null);
+            const tabLabel = () => (TABS.find((item) => item.key === s.tab) || {}).label || "Prompts";
+
+            function statusBadge(item, always) {
+                const status = statusOf(item);
+                if (status === "pending" && !always) return null;
+                return ui.badge({ key: "status-badge:" + item.id, text: statusLabel(status) });
+            }
+
+            function kindIcon(kind) {
+                if (kind === "procedure") return "checklist";
+                if (kind === "mixed") return "unified";
+                return "speech-bubble";
+            }
+
+            function kindText(item) {
+                const kind = kindOf(item);
+                return ui.row({ gap: 4, align: "center" }, [
+                    ui.icon(kindIcon(kind), { size: 12, color: "text-base" }),
+                    ui.text(kindLabel(kind), { size: 12, color: "text-base" }),
+                ]);
+            }
+
+            function sessionLine(item) {
+                const children = [];
+                if (!isMain(item.sessionID)) {
+                    const info = sessionInfo(item.sessionID);
+                    if (info) {
+                        children.push(ui.button({ text: sessionLabel(item.sessionID), variant: "ghost-muted", size: "small", onPress: view.Handler(() => openSession(item.sessionID)) }));
+                    } else {
+                        children.push(ui.text("Session unavailable", { size: 12, color: "text-weak" }));
+                    }
+                    children.push(ui.text("\u00b7", { size: 12, color: "text-weak" }));
+                }
+                children.push(ui.text(ago(item.at), { size: 12, color: "text-weak" }));
+                return ui.row({ gap: 4, align: "center", wrap: true }, children);
+            }
+
+            function actionsNode(item) {
+                const buttons = [];
+                buttons.push(ui.button({ text: "View", variant: "ghost-muted", size: "small", onPress: view.Handler(() => { s.viewing = item.id; changed.Fire(); }) }));
+                if (needsAnswer(item)) {
+                    buttons.push(ui.button({ text: "Open card", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => action(sid, directory, "reopen", { sessionID: item.sessionID, promptID: item.id }))) }));
+                }
+                if (statusOf(item) === "unconfirmed") {
+                    buttons.push(ui.button({ text: "Mark sent", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => resolveOutcome(sid, directory, item, true))) }));
+                    buttons.push(ui.button({ key: "retry-outcome:" + item.id, text: "Retry", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => resolveOutcome(sid, directory, item, false))) }));
+                } else {
+                    if (kindOf(item) === "procedure" && tabOf(item) === "pending") {
+                        buttons.push(ui.button({ key: "report-launch:" + item.id, text: "Report outcome", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => openReport(sid, directory, item)) }));
+                    }
+                    if (tabOf(item) === "pending") {
+                        buttons.push(ui.button({ text: "Dismiss", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => dismissPrompt(sid, directory, item))) }));
+                    }
+                }
+                return ui.row({ gap: 0, align: "center", justify: "end", wrap: true }, buttons);
+            }
+
+            function rowNode(item) {
+                const copy = [];
+                const titleLine = [ui.text(titleOf(item), { weight: "semibold", size: 13, wrap: true, grow: 1 })];
+                const status = statusBadge(item);
+                if (status) titleLine.push(status);
+                copy.push(ui.row({ gap: 6, align: "center", w: "full", wrap: true }, titleLine));
+                copy.push(ui.row({ gap: 6, align: "center", wrap: true }, [
+                    kindText(item),
+                    ui.text("\u00b7", { size: 12, color: "text-weak" }),
+                    sessionLine(item),
+                ]));
+                copy.push(ui.text(previewOf(item), { size: 12, color: "text-weak", noWrap: true, fadeOut: true }));
+                if (tabOf(item) === "answered") {
+                    for (const line of responseLines(item)) copy.push(ui.text(line, { size: 12, color: "text-base", wrap: true }));
+                }
+                return ui.row({ key: "prompt-row:" + item.id, w: "full", gap: 12, align: "center", py: 12 }, [
+                    ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, copy),
+                    actionsNode(item),
+                ]);
+            }
+
+            function detailNode(item) {
+                const children = [];
+                children.push(ui.row({ w: "full" }, [
+                    ui.button({ text: "\u2190 Prompts", variant: "ghost-muted", size: "small", onPress: view.Handler(() => { s.viewing = null; changed.Fire(); }) }),
+                ]));
+                children.push(ui.col({ gap: 4, key: "detail-heading:" + item.id, focusable: true }, [
+                    ui.row({ gap: 6, align: "center", wrap: true }, [kindText(item), statusBadge(item, true)]),
+                    ui.text(titleOf(item), { size: 15, weight: "semibold", wrap: true }),
+                ]));
+                children.push(sessionLine(item));
+                children.push(ui.markdown({ source: content(item), w: "full" }));
+                if (tabOf(item) === "pending") children.push(actionsNode(item));
+                return ui.col({ w: "full", gap: 8 }, children);
+            }
+
+            // The settle view's environment: the ported settle-view.js reads the deck through
+            // these callbacks, and back returns to the card list like the prompt detail does.
+            function settleEnv(deckID) {
+                const settle = s.settle;
+                const entry = settle.entries[deckID];
+                const deckState = settle.states[deckID];
+                const history = settle.histories[deckID] || [];
+                const now = entry && deckState ? settleRun.current(entry.deck, deckState) : undefined;
+                const steps = entry && deckState ? settleRun.steps(entry.deck, deckState) : { done: 0, total: 0 };
+                return {
+                    entry: entry,
+                    error: settle.error || settle.errors[deckID],
+                    empty: settle.loaded && settle.decks.length === 0 && !entry,
+                    done: entry !== undefined && deckState !== undefined && deckState.queue.length === 0,
+                    now: now,
+                    narrow: props.width < 560,
+                    percent: steps.total === 0 ? 0 : Math.round((steps.done / steps.total) * 100),
+                    position: entry && deckState ? settleRun.handled(entry.deck, deckState) + 1 : 1,
+                    total: entry ? entry.deck.decisions.length : 0,
+                    count: entry && deckState ? settleRun.result(entry.deck, deckState).outcomes.length : 0,
+                    canSnooze: deckState ? deckState.queue.length >= 2 : false,
+                    canUndo: history.length > 0,
+                    attachedNow: !!settle.attached[deckID],
+                    // The waiting decks as pills, when there is more than one to switch between.
+                    decks: settle.decks.map((deck) => ({ id: deck.id, title: deck.title, active: deck.id === deckID })),
+                    selectDeck: (id) => {
+                        settle.active = id;
+                        settle.viewing = id;
+                        loadSettle(sid, directory, id, false);
+                        changed.Fire();
+                    },
+                    embed: settleEmbed,
+                    choose: (side) => chooseSettle(sid, directory, deckID, side),
+                    snooze: () => snoozeSettle(sid, directory, deckID),
+                    discard: () => discardSettle(sid, directory, deckID),
+                    undo: () => undoSettle(sid, directory, deckID),
+                    reopen: () => reopenSettle(sid, directory, deckID),
+                    copy: () => copySettle(sid, deckID),
+                    close: () => backSettle(sid),
+                    retry: () => retrySettle(sid, directory, deckID),
+                };
+            }
+
+            function settleRowNode(deck) {
+                const entry = s.settle.entries[deck.id];
+                const deckState = s.settle.states[deck.id];
+                const steps = entry && deckState ? settleRun.steps(entry.deck, deckState) : null;
+                const status = deck.status && deck.status !== "open" ? String(deck.status) : "waiting";
+                const summary = steps ? steps.done + "/" + steps.total + " picks" : status;
+                return ui.row({ key: "settle-row:" + deck.id, w: "full", gap: 12, align: "center", py: 12 }, [
+                    ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, [
+                        ui.row({ gap: 6, align: "center", w: "full", wrap: true }, [
+                            ui.icon("checklist", { size: 12, color: "text-base" }),
+                            ui.text(deck.title || "Untitled deck", { weight: "semibold", size: 13, wrap: true, grow: 1 }),
+                            ui.badge({ key: "settle-badge:" + deck.id, text: summary }),
+                        ]),
+                        ui.text(deck.id, { size: 12, color: "text-weak", noWrap: true, fadeOut: true }),
+                    ]),
+                    ui.row({ gap: 0, align: "center", justify: "end", wrap: true }, [
+                        ui.button({ text: "Open", variant: "ghost-muted", size: "small", onPress: view.Handler(() => openSettle(sid, directory, deck.id)) }),
+                    ]),
+                ]);
+            }
+
+            function settleListNode() {
+                const children = [];
+                if (s.settle.loading) children.push(ui.text("Loading settle decks\u2026", { size: 12, color: "text-weak" }));
+                if (s.settle.error) {
+                    children.push(ui.text(s.settle.error, { size: 12, color: "status-danger", wrap: true }));
+                    children.push(ui.button({ text: "Retry", variant: "ghost-muted", size: "small", onPress: view.Handler(() => retrySettle(sid, directory)) }));
+                }
+                if (s.settle.decks.length === 0 && !s.settle.loading && !s.settle.error) {
+                    children.push(ui.text("Nothing to settle in this session.", { size: 12, color: "text-weak" }));
+                    children.push(ui.text("An agent's settle tool opens a deck here.", { size: 12, color: "text-weak" }));
+                }
+                if (s.settle.decks.length > 0) children.push(ui.settingsList({ catalog: true, w: "full" }, s.settle.decks.map(settleRowNode)));
+                return children;
+            }
+
+            return view.Memo("prompts:" + sid, changed.Version() + ":" + Sessions.Changed.Version(), () => {
+                const children = [];
+                if (s.loading) children.push(ui.text("Loading prompts\u2026", { size: 12, color: "text-weak" }));
+                if (s.error) {
+                    children.push(ui.text(s.error, { size: 12, color: "status-danger", wrap: true }));
+                    children.push(ui.button({ text: "Retry", variant: "ghost-muted", size: "small", onPress: view.Handler(() => refresh(sid, directory)) }));
+                }
+
+                // The settle view replaces the tab body, like the prompt detail does; its back
+                // control clears s.settle.viewing and returns to the card list.
+                const deckID = s.tab === "settle" ? s.settle.viewing : null;
+                if (deckID) {
+                    return ui.col({ w: "full", h: "full", gap: 8, pad: 16 }, [
+                        ui.row({ w: "full" }, [
+                            ui.button({ text: "\u2190 Settle", variant: "ghost-muted", size: "small", onPress: view.Handler(() => backSettle(sid)) }),
+                        ]),
+                        settleView.render(view, settleEnv(deckID)),
+                    ]);
+                }
+
+                const current = viewed();
+                if (current) {
+                    children.push(detailNode(current));
+                } else {
+                    const groupNow = group();
+                    if (s.tab !== "settings" && s.tab !== "settle" && groups().length > 1) {
+                        children.push(ui.select({
+                            key: "session-select",
+                            maxW: "full",
+                            shrink: true,
+                            value: groupNow ? groupNow.sessionID : undefined,
+                            options: groups().map((item) => ({
+                                value: item.sessionID,
+                                label: shortTitle(isMain(item.sessionID) ? "Main session" : sessionLabel(item.sessionID)),
+                            })),
+                            onChange: view.Handler((event) => { s.active = event.value; changed.Fire(); }),
+                        }));
+                    }
+
+                    const tabs = TABS.map((tab) => ui.row({ gap: 4, align: "center" }, [
+                        ui.button({
+                            text: tab.label,
+                            variant: s.tab === tab.key ? "neutral" : "ghost-muted",
+                            size: "small",
+                            pressed: s.tab === tab.key,
+                            onPress: view.Handler(() => {
+                                s.tab = tab.key;
+                                if (tab.key === "settle") refreshSettle(sid, directory);
+                                changed.Fire();
+                            }),
+                        }),
+                        tab.key === "pending" && visible().some((item) => statusOf(item) === "pending")
+                            ? ui.box({ key: "pending-dot", w: 6, h: 6, radius: 3, fill: "accent", label: "Pending prompts" })
+                            : null,
+                    ]));
+                    children.push(ui.row({ w: "full", wrap: true, gap: 8, align: "center" }, tabs));
+
+                    if (s.tab !== "settings" && s.tab !== "settle") {
+                        const controls = [
+                            ui.select({
+                                key: "kind-filter",
+                                value: s.kind,
+                                options: KIND_FILTERS.map((filter) => ({ value: filter.key, label: filter.label })),
+                                onChange: view.Handler((event) => { s.kind = event.value; changed.Fire(); }),
+                            }),
+                        ];
+                        if (s.tab === "pending" && familyPending() > 0) {
+                            controls.push(ui.button({ text: "Dismiss all", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => dismissAllPrompts(sid, directory))) }));
+                        }
+                        children.push(ui.row({ w: "full", gap: 8, align: "center" }, controls));
+                    }
+
+                    if (s.tab === "settings") {
+                        const rows = [];
+                        for (const setting of [
+                            { key: "sidebar", title: "Sidebar", note: "Master visibility toggle" },
+                            { key: "showPrompts", title: "Prompts", note: "Prompts section" },
+                        ]) {
+                            const enabled = !s.settings || s.settings[setting.key] !== false;
+                            rows.push(
+                                ui.settingsRow({ id: "prompts-setting-" + setting.key, title: setting.title, description: setting.note },
+                                    ui.switch({
+                                        checked: enabled,
+                                        disabled: s.busy,
+                                        label: setting.title,
+                                        onChange: view.Handler((event) => {
+                                            task.spawn(() => action(sid, directory, "setSetting", { key: setting.key, value: event.checked }));
+                                        }),
+                                    })
+                                )
+                            );
+                        }
+                        children.push(ui.settingsList({ title: "General", w: "full" }, rows));
+                    }
+
+                    if (s.tab === "settle") {
+                        for (const node of settleListNode()) children.push(node);
+                    } else if (s.tab !== "settings") {
+                        const list = tabPrompts();
+                        if (list.length === 0 && !s.loading && !s.error) {
+                            children.push(ui.text(emptyTextOf(s.kind, tabLabel()), { size: 12, color: "text-weak" }));
+                            if (s.kind !== "all") {
+                                children.push(ui.button({ text: "Show all types", variant: "ghost-muted", size: "small", onPress: view.Handler(() => { s.kind = "all"; changed.Fire(); }) }));
+                            }
+                        }
+                        if (list.length > 0) {
+                            children.push(ui.settingsList({ catalog: true, w: "full" }, list.map(rowNode)));
+                        }
+                    }
+                }
+                return ui.col({ w: "full", h: "full", pad: 16, gap: 12, scrollY: true }, children);
+            });
+        },
+    });
+
+    ctx.AddDialog({
+        id: "report",
+        title: "Report outcome",
+        size: "normal",
+        onDismiss: () => {
+            // Escape or a click outside is Cancel: restore focus to the launch
+            // control unless a send is in flight (a failure reopens the dialog).
+            const launchKey = report.sending ? null : report.launchKey;
+            if (!report.sending) {
+                report.prompt = null;
+                report.launchKey = null;
+            }
+            report.open = false;
+            changed.Fire();
+            if (launchKey) Layout.Focus(launchKey);
+        },
+        render: (view) => {
+            return view.Memo("prompts-report", changed.Version(), () => {
+                const item = report.prompt;
+                if (!item) return ui.text("No prompt selected.", { size: 12, color: "text-weak" });
+                const choices = OUTCOME_CHOICES.map((choice) =>
+                    ui.button({
+                        text: choice.label,
+                        variant: report.choice === choice.value ? "neutral" : "ghost",
+                        size: "small",
+                        pressed: report.choice === choice.value,
+                        disabled: report.sending || report.locked,
+                        onPress: view.Handler(() => {
+                            report.choice = report.choice === choice.value ? null : choice.value;
+                            changed.Fire();
+                        }),
+                    })
+                );
+                const typed = reportComment.Text().trim();
+                const canSend = !report.sending && !report.locked && (report.choice != null || typed.length > 0);
+                const children = [
+                    ui.text(titleOf(item), { size: 12, color: "text-weak", wrap: true }),
+                    ui.text("Outcome", { size: 12, weight: "semibold" }),
+                    ui.row({ gap: 6, wrap: true }, choices),
+                    ui.field({
+                        label: "What happened?",
+                        editor: reportComment,
+                        multiline: true,
+                        minH: 96,
+                        placeholder: report.choice ? "Add notes (optional)\u2026" : "Describe what happened\u2026",
+                        disabled: report.sending || report.locked,
+                        onSubmit: view.Handler(() => task.spawn(() => sendReport(report.sid, report.directory))),
+                    }),
+                ];
+                if (report.error) children.push(ui.text(report.error, { size: 12, color: "status-danger", wrap: true }));
+                children.push(ui.row({ gap: 8, justify: "end", w: "full" }, [
+                    ui.button({ text: "Cancel", variant: "ghost", disabled: report.sending, onPress: view.Handler(() => closeReport()) }),
+                    ui.button({ text: "Send to agent", variant: "neutral", disabled: !canSend, loading: report.sending, onPress: view.Handler(() => task.spawn(() => sendReport(report.sid, report.directory))) }),
+                ]));
+                return ui.col({ w: "full", gap: 12, pad: 16 }, children);
+            });
+        },
+    });
+
+    ctx.AddCommand({ id: "open", title: "Open Prompts", group: "View", requiresSession: true, run: () => Layout.OpenPanel("main") });
+});

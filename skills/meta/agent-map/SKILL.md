@@ -9,15 +9,13 @@ description: >-
 
 # Agent Map
 
-Routing only. What is installed, what it is for, and how to search when the
-answer is "none of it". The roster below assumes a full install: `install.sh -b`
-plus every `configs/tags.conf` tag.
+Routing only: installed tools, their uses, and outward search. The roster
+assumes a full install: `install.sh -b` plus every `configs/tags.conf` tag.
 
 ## Pick for the task
 
-1. **Read the skill list.** Every installed skill's name and description is in
-   your loaded skill catalog. The narrowest matching skill wins; load it with
-   the `skill` tool.
+1. **Read the skill list.** The loaded catalog contains installed skill names
+   and descriptions. Load the narrowest match with the `skill` tool.
 2. **Check agent plugins first** — they need no skill load:
    - `prompt_user` records a prompt in the Prompts view.
    - `desktop_ask_arm` / `desktop_ask_disarm` pick the screenshot target.
@@ -63,17 +61,16 @@ drift).
 **Shared** — loaded only when referenced: `report-hygiene`,
 `prompt-user`, `following-procedures`, `gate`, `scratch`.
 
-The global rules are not a skill: they sit in `instructions/` and the global
-config loads them in every session.
+Global rules are not a skill: global config loads `instructions/` every session.
 
 **OpenCode v2**: `opencode-guideline` (the HTTP API, models, sessions, plugin
 authoring, plugin loading).
 
 ### External skills (`skills/external/` and `skills/bonus/`)
 
-Upstream-owned and vendored with a committed lock. Refresh with
-`@external-skills`. Never hand-edit a vendored copy. `sync.sh` deploys them flat
-under `~/.config/opencode/skills`. `install.sh` fetches nothing at install time.
+Upstream-owned, vendored with a committed lock; refresh with `@external-skills`.
+Never hand-edit a vendored copy. `sync.sh` deploys them flat under
+`~/.config/opencode/skills`; `install.sh` fetches nothing at install time.
 
 - **Default, Matt Pocock engineering (17)**: `ask-matt` (which skill fits),
   `code-review`, `codebase-design`, `diagnosing-bugs`, `domain-modeling`,
@@ -105,13 +102,13 @@ global copy can be removed with `uninstall.sh --external-skills`.
   `research-synthesis` (web brief).
 - **document**: `document` — ADRs, runbooks, README, changelog.
 
-Route with the `subagent` tool or `@orchestrate`; subagents report blockers
-instead of silently changing scope.
+Route with `subagent` or `@orchestrate`; subagents report blockers instead of
+silently changing scope.
 
 ### Plugins
 
-Agent-facing plugins only. User-only plugins and user-invoked commands are not
-agent tools and are not listed here.
+Agent-facing plugins only; user-only plugins and user-invoked commands are not
+agent tools and are omitted.
 
 - **prompt**: the `prompt_user` tool; a prompt renders in the TUI sidebar and
   the Desktop Prompts panel, not in the reply.

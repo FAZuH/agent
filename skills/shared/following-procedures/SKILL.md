@@ -8,41 +8,41 @@ description: >-
 
 # following-procedures
 
-How to run a numbered procedure. Only a procedure that says to load it gets this treatment.
+Only procedures invoking this skill get this treatment.
 
 ## Before starting
 
-1. Read the whole procedure, every step, top to bottom, before step 1.
-2. Note the dependency graph: which steps need which.
-3. Note the rules at the bottom; the header points at them. They bind from the start.
+1. Before step 1, read whole procedure, every step top to bottom.
+2. Note dependency graph.
+3. Note bottom rules; header references them; they bind from the start.
 
 ## If a step fails
 
-- Log it in the deviation log immediately (failed).
-- Skip every later step that depends on it; mark each `skipped (depends on step N)`.
-- Continue later steps with no failed dependency.
+- Immediately log failure as `failed`.
+- Skip dependent later steps; mark each `skipped (depends on step N)`.
+- Continue steps without failed dependencies.
 
 ## Deviation log
 
-Running list, entries written immediately, never reconstructed:
+Running list: write immediately, never reconstruct:
 
 - `[date] step N: what happened, why`
 
-Session record with a deviation log (e.g. `.scratch/` workspace): log there. Friction: Hindsight (`type:friction`, per the global instructions). Else: working notes.
-
-Hiccups (tool failures, dead ends, environment friction) are retained to Hindsight as friction entries wherever one exists.
+Session deviation log (e.g. `.scratch/`) → log there; else working notes. Tool
+failures, dead ends, environment friction → Hindsight friction entries
+(`type:friction`, per global instructions) wherever one exists.
 
 ## Interruption
 
 User interjects mid-procedure:
 
-1. Pause at the current step.
-2. Log the interruption as a deviation.
-3. Persist resume state: `## Interrupted procedures` in the session `spec.md` (the session skill defines the workspace), else working notes.
-4. Handle the message.
-5. Resume at the same step.
+1. Pause current step.
+2. Log interruption as deviation.
+3. Persist resume state: `## Interrupted procedures` in session `spec.md` (session skill defines workspace), else working notes.
+4. Handle message.
+5. Resume same step.
 
-One entry per interruption, updated in place, deleted only when resumed and finished:
+One entry/interruption, updated in place; delete only when resumed and finished:
 
 ```markdown
 ## Interrupted procedures
@@ -54,14 +54,14 @@ One entry per interruption, updated in place, deleted only when resumed and fini
 
 ## The EOT report
 
-At end of turn (EOT), answer with what the procedure produced. Anything they
-must decide or run goes in a separate `prompt_user` call (@prompt-user).
+End of turn (EOT): report procedure output. Decisions/actions → separate
+`prompt_user` call (@prompt-user).
 
 ## Authoring convention (for procedure authors)
 
 A procedural skill must:
 
-- Number steps `1.`, `2.`, … top to bottom, one action per step.
+- Number steps `1.`, `2.`, … top to bottom; one action/step.
 - Say at the top: "Always follow the rules in the *Rules* section at the bottom."
 - Put references, rules, exceptions at the bottom.
 - Include a `## Dependency graph` right after the steps:
@@ -76,11 +76,9 @@ A procedural skill must:
 
   Rules:
 
-  - No arrow: depends on nothing.
-  - `step4 -> step1, step2` needs BOTH.
-  - Arrows point only backwards (DAG).
-  - Required even when linear (`stepN -> stepN-1`).
-  - Independent steps may run in parallel; narrate and report each anyway.
-  - No "run after failure" operator. A step that must run after a failed dependency lists no dependency; the agent decides and reports it.
+  - No arrow → no dependency; `step4 -> step1, step2` needs BOTH.
+  - Arrows only backwards (DAG); required even when linear (`stepN -> stepN-1`).
+  - Independent steps may run parallel; narrate/report each.
+  - No "run after failure" operator. Step that must run after failed dependency lists no dependency; agent decides/reports.
 
-- State its deviation-log destination in one line, else the default above applies.
+- State deviation-log destination in one line, else default above.

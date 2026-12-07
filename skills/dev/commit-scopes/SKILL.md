@@ -8,50 +8,44 @@ description: >-
 
 # commit-scopes
 
-Create `docs/dev/commit-scopes.md`: a closed vocabulary of scopes for
-`type(scope): subject`. Every commit picks a scope from this table or takes no
-scope. Do not invent one on the fly.
+Create `docs/dev/commit-scopes.md`: closed vocabulary for `type(scope): subject`.
+Each commit uses a listed scope or none; never invent one.
 
 ## 1. Inspect the codebase
 
-Map the repo before proposing:
+Map repo before proposing:
 
 ```bash
 git ls-files | cut -d/ -f1 | sort -u   # top-level dirs and files, ignores generated dirs
 cat Cargo.toml 2>/dev/null | grep -E "members|name"
 ```
 
-Group by **top-level component**, not by file:
+Group by **top-level component**, not file:
 
-- One binary / crate / workspace member → one scope
-- One top-level domain module (`src/schedule/`, `src/slcm/`) → one scope
-- Cross-cutting concerns (CI, deploy, config) are types, not scopes: see rule 3
+- Binary/crate/workspace member or top-level domain module (`src/schedule/`, `src/slcm/`) → one scope.
+- Cross-cutting concerns (CI, deploy, config) are types, not scopes: rule 3.
 
 ## 2. Draft scopes
 
-Propose 3–8 scopes. Each row must name a **real directory or crate**, not a
-topic.
+Propose 3–8 scopes; each names a **real directory or crate**, not topic.
 
 ### Rules (non-negotiable)
 
-1. **Singular, never plural.** `plugin` not `plugins`, `skill` not `skills`,
-   `component` → `comp`. Check every scope ends without `s` unless the
-   singular itself ends in `s` (e.g. `status`).
+1. **Singular, never plural:** `plugin` not `plugins`, `skill` not `skills`,
+   `component` → `comp`. No trailing `s` unless singular ends in `s` (e.g. `status`).
 
-2. **Cover a real slice.** A scope owns a top-level directory, crate, or
-   domain module: roughly ≥10% of the codebase or a distinct deployable unit.
-   Reject single-file / single-concern scopes. Common offender: `changelog`
-   (one file → use `docs:` or no scope), `license`, `deps`, `readme`,
-   `contributing`.
+2. **Real slice:** top-level directory/crate/domain module, roughly ≥10% of
+   codebase or distinct deployable unit. Reject single-file/single-concern scopes:
+   `changelog` (use `docs:` or no scope), `license`, `deps`, `readme`, `contributing`.
 
 3. **Never collide with a type.** These are types, not scopes:
    `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`,
    `chore`, `revert`. A CI workflow change is `ci: update release workflow`,
    never `feat(ci):` or `fix(ci):`. Same for `docs:`, `build:`, `test:`,
-   `chore:`. If the change is *about* CI, the type already says it.
+   `chore:`.
 
-4. **Abbreviate long names, 7–8 chars max.** Prefer the abbreviation already
-   used in the codebase; otherwise shorten predictably:
+4. **Abbreviate long names, 7–8 chars max.** Prefer codebase abbreviation;
+   otherwise shorten predictably:
 
    | Long name        | Use    |
    |------------------|--------|
@@ -61,23 +55,21 @@ topic.
    | `configuration`  | `config` (6, ok as-is) |
    | `service`        | `svc` if needed |
 
-   Keep it lowercase, alphanumeric + hyphen only. No underscores, no caps.
+   Lowercase, alphanumeric + hyphen only; no underscores/caps.
 
 Additional conventions:
 
-- One scope per commit. A change spanning two scopes becomes two commits; only
-  fall back to no scope when splitting is impossible.
-- Pick the scope by WHAT changed, not why.
-- Omit the scope when no single scope owns the change (`feat: restructure repo`,
+- One scope per commit; two-scope change → two commits; no scope only if unsplittable.
+- Scope by WHAT changed, not why.
+- Omit scope when no single scope owns change (`feat: restructure repo`,
   `docs: add changelog guide`).
 
 ## 3. Write the file
 
-Location: `docs/dev/commit-scopes.md` (preferred). If `docs/dev/` does not
-exist and the repo uses `docs/commit-scopes.md` (e.g. `faz-lab`), use that
-path instead. Create `docs/dev/` if neither exists.
+`docs/dev/commit-scopes.md` preferred. No `docs/dev/` and repo uses
+`docs/commit-scopes.md` (e.g. `faz-lab`) → use that; neither exists → create `docs/dev/`.
 
-Use this template: adapt the table, keep the rules and examples.
+Adapt this table; keep rules/examples.
 
 ```md
 # Commit scopes
@@ -128,17 +120,10 @@ docs: add commit scopes reference
 \`\`\`
 ```
 
-Tailor the table to the inspected repo. Every `Covers` cell points to
-real paths. 3–8 rows; extras are probably too narrow.
+Tailor to repo: `Covers` cells → real paths; 3–8 rows; extras likely too narrow.
 
 ## 4. Verify
 
-Before finishing, check:
-
-- [ ] Every scope is singular (no trailing `s` unless the word itself ends in `s`).
-- [ ] Every scope maps to a real top-level dir/crate/module (not a single file).
-- [ ] No scope equals a conventional type (`ci`, `build`, `docs`, `feat`, `fix`, `chore`, `test`, `perf`, `style`, `refactor`, `revert`).
-- [ ] Every scope is ≤8 chars (abbreviated if needed).
-- [ ] Table has 3–8 rows; `changelog`/`license`/`deps` do not appear.
-- [ ] File lives at `docs/dev/commit-scopes.md` (or `docs/commit-scopes.md` if that is the repo's convention).
-- [ ] No scope is silently invented later: the file says new scopes need user approval.
+Before finishing, verify rules above: singular; real top-level dir/crate/module;
+no type collisions; ≤8 chars; 3–8 rows without `changelog`/`license`/`deps`;
+correct path; file requires user approval for new scopes.

@@ -43,7 +43,8 @@ async function setupHost() {
     if (waiter) waiter({ value: event, done: false })
   }
   const localTools: any[] = []
-  const localHandlers: Record<string, any> = {}
+  const localHandlers: Record<string, Record<string, any>> = {}
+  const localContracts: string[] = []
   await plugin.setup({
     tool: { transform: async (fn: any) => fn({ add: (tool: any) => localTools.push(tool) }) },
     command: { transform: async (fn: any) => fn({ add: (_command: any) => {} }) },
@@ -68,7 +69,8 @@ async function setupHost() {
     },
     rpc: {
       register: async (_contract: any, registered: Record<string, any>) => {
-        Object.assign(localHandlers, registered)
+        localContracts.push(String(_contract?.id ?? ""))
+        localHandlers[String(_contract?.id ?? "")] = registered
         return {
           events: {
             emit: async (topic: string, payload: any) => {
@@ -79,7 +81,7 @@ async function setupHost() {
       },
     },
   })
-  return { tools: localTools, handlers: localHandlers }
+  return { tools: localTools, handlers: localHandlers.prompt ?? {}, contracts: localContracts }
 }
 
 beforeAll(async () => {
@@ -112,6 +114,12 @@ beforeEach(() => {
   failNextPrompt = undefined
   failAfterEnqueue = undefined
   duringDelivery = undefined
+})
+
+test("the merged plugin registers both RPC contracts and each tool once", async () => {
+  const host = await setupHost()
+  expect(host.contracts).toEqual(["prompt", "settle"])
+  expect(host.tools.map((tool) => tool.name).sort()).toEqual(["prompt_list", "prompt_user", "settle"])
 })
 
 describe("tools", () => {

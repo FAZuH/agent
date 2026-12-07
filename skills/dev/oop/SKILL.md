@@ -8,13 +8,16 @@ description: >-
 
 # OOP vocabulary
 
-Loaded: every finding title, benefit, recommendation, and diagram label uses the terms below. Never metaphor vocabulary ("deep/shallow module", "seam", "leverage", "locality", "deletion test"). Restate metaphor-speaking sources silently in standard terms; never quote them back.
+When loaded, every finding title, benefit, recommendation, and diagram label uses
+the terms below. Never use metaphor vocabulary ("deep/shallow module", "seam",
+"leverage", "locality", "deletion test"). Silently restate metaphor-speaking
+sources in standard terms; never quote them back.
 
 ## Rules
 
 - Lead each finding with the most specific term below.
 - Never coin metaphors. The lists are closed: no exact fit means plain descriptive language ("this class mixes parsing and persistence"), never a new coinage.
-- Language only: wording changes, work does not.
+- Language only: change wording, not work.
 
 ## Principles
 
@@ -22,15 +25,15 @@ Loaded: every finding title, benefit, recommendation, and diagram label uses the
 - **Single Responsibility Principle (SRP)**: a module has exactly one reason to change.
 - **Open/Closed Principle**: behavior extends by adding code, not editing existing code.
 - **Liskov Substitution Principle**: subtypes are substitutable for their base types without surprises.
-- **Interface Segregation Principle**: clients depend on small, specific interfaces rather than one general one.
+- **Interface Segregation Principle**: clients depend on small, specific interfaces, not one general interface.
 - **Dependency Inversion Principle**: high-level policy depends on abstractions, not concretions.
-- **Dependency Injection**: collaborators are supplied from outside rather than constructed internally.
+- **Dependency Injection**: collaborators are supplied externally, not constructed internally.
 - **High cohesion, low coupling**: related logic lives together; unrelated logic minimally connected.
-- **Single source of truth**: each piece of knowledge is represented in exactly one place.
+- **Single source of truth**: each piece of knowledge has exactly one representation.
 - **DRY (Don't Repeat Yourself)**: duplicated knowledge amplifies change, so every copy must be edited in sync.
 - **Separation of concerns**: distinct responsibilities live in distinct modules.
 - **Law of Demeter**: an object talks only to its immediate collaborators, not to strangers reached through them.
-- **Composition over inheritance**: behavior is assembled from parts instead of inherited hierarchies.
+- **Composition over inheritance**: assemble behavior from parts, not inherited hierarchies.
 - **Tell, Don't Ask**: tell objects what to do instead of pulling their state out to decide for them.
 - **Command–Query Separation**: operations either return data or mutate state, not both.
 - **YAGNI**: no flexibility built before a concrete need exists.
@@ -42,14 +45,14 @@ Loaded: every finding title, benefit, recommendation, and diagram label uses the
 - **God object**: one class accumulates many unrelated responsibilities.
 - **Feature envy**: a method reaches into another object's data more than its own.
 - **Anemic domain model**: data holders with no behavior; logic lives in external services.
-- **Primitive obsession**: domain concepts modeled as bare strings/ints instead of types.
+- **Primitive obsession**: domain concepts modeled as bare strings/ints, not types.
 - **Data clump**: fields that always travel together but form no named abstraction.
 - **Shotgun surgery**: one conceptual change requires edits across many modules.
 - **Divergent change**: one module changes for many unrelated reasons.
 - **Speculative generality**: hooks and parameters with no current user.
 - **Leaky abstraction**: an abstraction exposes details it was supposed to hide.
 - **Inappropriate intimacy**: modules know each other's internals.
-- **Temporal coupling**: correctness depends on methods being called in a specific order.
+- **Temporal coupling**: correctness depends on a specific method-call order.
 - **Circular dependency**: modules depend on each other in a cycle; none can change or test alone.
 
 ## Boundaries & patterns
@@ -61,7 +64,7 @@ Loaded: every finding title, benefit, recommendation, and diagram label uses the
 - **Adapter**: translates between incompatible interfaces at a boundary.
 - **Facade**: a simplified front over a subsystem's complexity.
 - **Repository**: a collection-like interface over persistence.
-- **Strategy**: polymorphic dispatch replaces branching on type or mode.
+- **Strategy**: polymorphic dispatch replaces type or mode branches.
 - **Decorator**: behavior added by wrapping rather than subclassing.
 - **Pub/sub decoupling**: producers and consumers connected through events, not direct calls.
 

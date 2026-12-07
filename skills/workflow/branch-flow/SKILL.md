@@ -9,17 +9,14 @@ license: MIT
 
 # Branch flow
 
-Two long-lived branches, one direction, one gate.
-
 - **`main` is unstable.** Every change lands here first, whether or not it is
   finished. It is the integration line, not the shipping line.
 - **`release` is stable.** What users get. CI owns this branch; you never
   commit to it by hand.
 
-There is no `dev`, `develop`, or `development` branch. A staging branch looks
-like it separates "unfinished" from "main", but it does not: promoting it ships
-the whole batch anyway. Queueing on `main` with a commit marker does the same job with no extra
-branch to sync.
+There is no `dev`, `develop`, or `development` branch. Promoting a staging
+branch ships the whole batch; queueing on `main` with a commit marker needs no
+extra branch to sync.
 
 ## The `[no ci]` gate
 
@@ -36,8 +33,8 @@ only queues it. A docs-only commit carries the same marker for the same reason.
 
 ## Cutting a release
 
-When `main` holds what you want shipped, make one unmarked commit on `main`.
-That is the whole trigger.
+When `main` holds what you want shipped, trigger release with one unmarked
+commit on `main`:
 
 ```bash
 git commit --allow-empty -m "chore: run release"

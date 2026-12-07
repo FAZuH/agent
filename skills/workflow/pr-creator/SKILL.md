@@ -69,7 +69,7 @@ No template in the repo: fall back to the bundled `reference/pr-template.md`.
 
 ### 4. Read Template
 
-Read the chosen template. The description follows its structure.
+Read the chosen template; follow its structure.
 
 ### 5. Draft Description
 
@@ -117,7 +117,7 @@ Foreign commits in that list: stop and ask. Push, rebase, or re-target is the us
 
 ### 7. Push Branch
 
-Verify the name first. Pushing the default branch is the one irreversible mistake here.
+Verify the name first: pushing the default branch is irreversible.
 
 ```bash
 # Verify the current branch is NOT the default branch

@@ -8,15 +8,14 @@ description: >-
 
 # Archive a completed `.scratch/` workspace
 
-Single home for the completion checklist and the archive steps. `finish`,
-@session, and @scratch reference it instead of restating the steps.
+Completion checklist and archive steps: referenced by `finish`, @session, and
+@scratch instead of restating them.
 
 > **Load @following-procedures skill first.** It owns deviation logging and the post-run report. Always follow the gate in the
 > *Completion checklist* section below.
 >
-> **Load @scratch skill first** for the workspace mechanics: verifying the repo
-> uses `.scratch/`, the slug format, the directory layout. This skill covers
-> finishing and archiving.
+> **Load @scratch first** for repo verification, slug format and directory layout.
+> This skill covers finishing and archiving.
 
 ## Completion checklist
 
@@ -34,14 +33,12 @@ Otherwise archive only when every condition holds:
 - no task-owned writer remains active. Wait for it or stop it safely before
   archive. Leave unrelated children and reusable idle reviewer sessions alone.
 
-If any condition is false, do **not** archive. Report what remains and keep
-the workspace in place.
+If any condition fails, do **not** archive. Report what remains; keep the workspace.
 
 ## Archive steps
 
 1. Mark remaining checklist items done on the spec.
-2. Append an **Outcome** section to the spec: what shipped, test/lint results,
-   anything left for later.
+2. Append **Outcome** to the spec: what shipped, test/lint results, anything left for later.
 3. Move the spec to `.scratch/complete/<YYYY-MM-DD>_<feature-slug>.md` (keep
    the content).
 4. Mark open tickets `Status: resolved`.

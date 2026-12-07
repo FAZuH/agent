@@ -10,11 +10,10 @@ description: >-
 
 # prompt-user
 
-Anything the user must decide or run goes in a `prompt_user` tool call. The
-tool stores it and lists it in the Prompts view: the sidebar section in the
-TUI, the Prompts panel in Desktop. A question also opens as a native question
-card on every client (TUI, Desktop, mobile web). The reply carries the answer,
-not the prompts. `/prompt-latest` reopens the latest unanswered question card
+Anything the user must decide or run goes in `prompt_user`. It stores and opens
+a native question card on every client (TUI, Desktop, mobile web), and lists it
+in the Prompts view: TUI sidebar or Desktop Prompts panel. The reply carries
+the answer, not the prompts. `/prompt-latest` reopens the latest unanswered card
 on any client.
 
 One kind per call:
@@ -67,14 +66,14 @@ One kind per call:
 
 ## Recover a stored prompt
 
-Call `prompt_list` before asking again after an interruption or lost context.
-It reads only the caller's session and changes no records or cards.
+After interruption or lost context, call `prompt_list` before asking again. It
+reads only the caller's session; it changes no records or cards.
 
 ```json
 { "promptID": "stored-prompt-id", "status": "pending", "limit": 10, "offset": 0 }
 ```
 
-All fields are optional. Omit filters to include every status. `status` accepts
+All fields optional. Omit filters to include every status. `status` accepts
 `pending`, `answered`, `dismissed`, `deferred`, `reported`, or `unconfirmed`;
 `promptID` selects one record. Results are newest first. `limit` defaults to 10
 (maximum 50); pass the returned `nextOffset` as `offset` until it is `null`.
@@ -101,9 +100,9 @@ empty, omitted, or unconfirmed answers grant no approval; recommendations grant
 none. A `reported` outcome grants no approval either. Deferrals recorded before
 this tool was added appear pending because no deferral timestamp was stored.
 
-For a pending or deferred matching question, keep the existing prompt rather
-than posting a duplicate; `/prompt-latest` can reopen its card. Dismissal is
-not consent. An empty result means no matching retained record, not approval:
+For a pending or deferred matching question, keep the existing prompt;
+`/prompt-latest` can reopen it. Dismissal is not consent. An empty result means
+no matching retained record, not approval:
 the store retains at most 50 prompts per session.
 
 ## Rules

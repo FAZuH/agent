@@ -9,34 +9,29 @@ description: >-
 
 # PR to close
 
-Finished worktree branch end to end: open a pull request, watch CI, merge when
-green, close the worktree. Three skills in order. Never skip or reorder.
+Finish worktree: open PR → watch CI → merge green → close worktree.
 
-> **Load @following-procedures skill first.** It owns deviation logging and the post-run report. Always follow the rules in the
-> *Safety rules* section at the bottom.
+> **Load @following-procedures first** for deviation logging and post-run report.
+> Always follow *Safety rules* below.
 
 ## Workflow
 
-Run these three skills in order. Confirm each step before moving on.
+Confirm each step before the next.
 
 ### 1. Create the PR
 
-Follow the @pr-creator skill to open a pull request for the current worktree
-branch. It owns branch safety, committing, the repo's checks, pushing, and the
-`gh` CLI call, and returns the PR URL/number. No PR, no next step.
+@pr-creator: open current worktree branch PR; owns branch safety, commits,
+checks, push, `gh` call; returns PR URL/number. No PR → no next step.
 
 ### 2. Watch CI and merge when green
 
-Follow the @pr-watchmerge skill on the PR from step 1. Failing checks: do NOT
-merge, do NOT close the worktree. Surface the failure and wait. Proceed only
-once merged and its issue closeout step has run.
+@pr-watchmerge on step 1 PR. Failing checks → do NOT merge or close worktree;
+surface failure and wait. Proceed only after merge and issue closeout.
 
 ### 3. Close the worktree
 
-The branch is now merged, so it is already gone remotely. Follow the
-@worktree skill: it runs the finish workflow (skipping the steps this
-merge already satisfied), then removes the local worktree and branch and
-verifies the untracked main-tree items survived.
+Merged branch already gone remotely. @worktree: finish workflow (skip
+merge-satisfied steps), remove local worktree/branch, verify untracked main-tree items survived.
 
 ## Dependency graph
 
@@ -46,10 +41,8 @@ verifies the untracked main-tree items survived.
 
 ## Safety rules
 
-- Run the three skills strictly in order. Never merge before a PR is open,
-  never close before the PR is merged.
-- PR unmerged or checks failing: never close the worktree. Stop and report.
-- Never close the worktree while the merged PR's issues still need closeout.
-- Each sub-skill's own safety rules still bind; this skill adds none beyond
-  the ordering above.
-- Report the final state: PR number, merge commit, worktree cleaned up.
+- Three skills strictly in order; never merge before PR open, never close before merge.
+- Unmerged PR/failing checks → never close worktree; stop and report.
+- Never close while merged PR's issues need closeout.
+- Sub-skill safety rules bind; no additions beyond ordering.
+- Report PR number, merge commit, worktree cleanup.

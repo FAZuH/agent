@@ -8,11 +8,13 @@ tags: logging, testing, ci, snapshot-testing
 
 **Impact: MEDIUM**
 
-Unchecked contracts drift silently, surfacing only when an alert stops firing. A wide-event schema is a contract: dashboards, alerts, and correlation logic depend on exact names and types.
+Unchecked wide-event schemas drift silently until alerts stop: dashboards/alerts/
+correlation depend on exact names/types.
 
 ### Capture Logs in Memory During Tests
 
-Never assert against stdout. Log to an in-memory sink in tests; assert on captured structure. Node/pino helper: `references/typescript.md` Testing.
+Never assert stdout; test via in-memory sink, assert structure. Node/pino:
+`references/typescript.md` Testing.
 
 ```python
 # Python/structlog: structlog.testing.LogCapture
@@ -34,9 +36,9 @@ def test_checkout_logs_expected_fields():
 
 ### Two Things Worth Testing
 
-1. **Schema/snapshot tests**: compare captured shape against an approved snapshot. Silently dropped or renamed fields (e.g. `user.id` → `userId`) fail instead of quietly breaking dashboards. Treat like a breaking API shape change.
-2. **Redaction tests**: CI-scan captured output for patterns that must never appear unredacted (`Bearer `, `sk_live_`, secret prefixes, email regex). The actual backstop for `rules/security.md`: the rule holds only as far as this test catches violations.
+1. **Schema/snapshot:** compare captured shape to approved snapshot; dropped/renamed fields (e.g. `user.id` → `userId`) silently break dashboards. Treat as breaking API shape change.
+2. **Redaction:** CI-scan captured output for patterns never unredacted (`Bearer `, `sk_live_`, secret prefixes, email regex). `rules/security.md` backstop catches only tested violations.
 
 ### When This Is Overkill
 
-Field names churning with no downstream consumer (no dashboard, alert, or service depending on exact shape): snapshots generate noisy diffs, not real regression catches. Start with the redaction test: stable pass/fail regardless of schema churn. Add snapshots once the shape stabilizes enough that a break matters.
+Churning fields without downstream consumer (dashboard/alert/service needing exact shape): snapshots generate noise, not regression catches. Start with redaction test; add snapshots once stable enough that breaks matter.

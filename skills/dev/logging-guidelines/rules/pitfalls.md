@@ -8,15 +8,13 @@ tags: logging, anti-patterns, pitfalls
 
 **Impact: MEDIUM**
 
-Anti-patterns that undermine logging effectiveness.
-
 ### Pitfall 1: Too Many Log Lines Per Request
 
-Multiple lines per request are noise without value. Unqueryable.
+Multiple lines per request are noise and unqueryable.
 
 **Incorrect**: 6 `console.log` lines per request (Inline Pattern anti-pattern, `references/typescript.md`).
 
-**Correct**: a single wide event with everything:
+**Correct**: a single wide event:
 
 ```json
 {
@@ -32,18 +30,16 @@ Multiple lines per request are noise without value. Unqueryable.
 
 ### Pitfall 2: Not Designing for Unknown Unknowns
 
-Traditional logging captures "known unknowns" you anticipated. Production bugs are "unknown unknowns" you never predicted. Rich wide events cover the unpredicted.
+Traditional logging captures "known unknowns"; rich wide events cover
+unpredicted production bugs ("unknown unknowns").
 
 **Incorrect**: logging only anticipated issues (Inline Pattern anti-pattern, `references/typescript.md`):
 
 - Bug: "Users on free trial can't see their articles"
-- Your logs say: "Article created successfully" ✓
-- But you have NO visibility into:
-  - Which users are affected (free trial? all?)
-  - What subscription plans see this issue
-  - When it started
+- Logs say: "Article created successfully" ✓
+- No visibility into affected users (free trial? all?), plans, or start time.
 
-**Correct**: a wide event captures everything, including fields you didn't anticipate needing:
+**Correct**: a wide event captures unanticipated fields:
 
 ```json
 {
@@ -52,11 +48,11 @@ Traditional logging captures "known unknowns" you anticipated. Production bugs a
 }
 ```
 
-Now you can query: `WHERE article.published = false GROUP BY user.subscription` → Result: 95% of unpublished articles are from trial users!
+Query: `WHERE article.published = false GROUP BY user.subscription` → 95% of unpublished articles are from trial users.
 
 ### Pitfall 3: Missing Request Correlation
 
-Without request IDs propagated across services, you cannot trace a request's journey.
+Propagate request IDs across services to trace a request's journey.
 
 **Incorrect:**
 
@@ -65,7 +61,7 @@ Without request IDs propagated across services, you cannot trace a request's jou
 { "message": "Inventory reserved", "items": 3 }
 ```
 
-No way to connect these two events.
+Events cannot be connected.
 
 **Correct:**
 
@@ -74,4 +70,4 @@ No way to connect these two events.
 { "request_id": "req_abc", "message": "Inventory reserved", "items": 3 }
 ```
 
-`WHERE request_id = 'req_abc'` now shows the full flow.
+`WHERE request_id = 'req_abc'` shows the full flow.

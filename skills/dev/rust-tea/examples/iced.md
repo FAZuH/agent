@@ -1,10 +1,9 @@
 # example: iced
 
-How TEA lands on **iced** (checked against iced 0.14;
-verify your `Cargo.toml`). From a real iced + layershell
-settings app; the source map at the end points
-into `~/Projects/hyprlay`. Idioms, not contract:
-`SKILL.md` invariants are the contract.
+TEA on **iced** (checked against iced 0.14; verify your `Cargo.toml`). From an
+iced + layershell settings app; the source map points into
+`~/Projects/hyprlay`. These are idioms, not contract: `SKILL.md` invariants
+are the contract.
 
 Contents:
 
@@ -38,11 +37,9 @@ fn boot() -> (Model, Task<Message>) {
 }
 ```
 
-- Four free functions are iced's contract; `Model` still owns all
-  state; all six invariants hold.
-- `boot` batches async hydration; results arrive as messages. Model
-  starts default/`Loading` and reacts; no "hydrate first" ordering
-  rule (Temporal coupling removed).
+- Four free functions are iced's contract; `Model` owns all state; all six invariants hold.
+- `boot` batches async hydration; results arrive as messages. Model starts
+  default/`Loading` and reacts; no "hydrate first" ordering (Temporal coupling removed).
 
 ## 2. Update: free function + Task
 
@@ -75,10 +72,9 @@ Task::perform(
 )
 ```
 
-iced's executor is async: blocking calls in `update` stall
-the UI. Route sync APIs through `spawn_blocking` in
-`Task::perform`. Injected `Arc<dyn DaemonControl>` port (passed to
-`Model::new`) keeps the socket out of GUI code (Dependency
+iced's executor is async; blocking `update` calls stall the UI. Route sync APIs
+through `spawn_blocking` in `Task::perform`. An injected `Arc<dyn DaemonControl>`
+port (passed to `Model::new`) keeps the socket out of GUI code (Dependency
 Inversion Principle).
 
 ## 4. Subscriptions
@@ -93,9 +89,8 @@ fn subscribe(_model: &Model) -> Subscription<Message> {
 }
 ```
 
-Subscriptions are pub/sub message sources (time, keyboard, window
-events), batched into one. They live in the shell; core sees only
-the resulting messages.
+Subscriptions are pub/sub message sources (time, keyboard, window events),
+batched in the shell; core sees only their messages.
 
 ## 5. View: data-driven field registry
 
@@ -110,9 +105,8 @@ pub struct Field {
 pub const FIELDS: &[Field] = &[ /* one row per setting */ ];
 ```
 
-- `view` iterates `FIELDS`; search filters the same table.
-  New setting = one row + one message
-  variant + one update arm (Open/Closed, DRY).
+- `view` iterates `FIELDS`; search filters the same table. New setting = one
+  row + one message variant + one update arm (Open/Closed, DRY).
 - Interactive widgets close over message constructors:
   `slider(0..=100, v, move |x| Message::NumDrag(key, x))`.
 - A 20-block hand-written settings view with near-identical sections is
@@ -130,10 +124,9 @@ pub const FIELDS: &[Field] = &[ /* one row per setting */ ];
 
 ## 7. Single source of truth in a domain crate
 
-`Bounds`, `Key`, `Mode` live in the domain crate
-(`crates/<app>-core`); GUI, daemon, and tray derive from it. Two
-frontends computing one fact differently is Divergent change:
-move the fact into core.
+`Bounds`, `Key`, `Mode` live in the domain crate (`crates/<app>-core`); GUI,
+daemon, and tray derive from it. Two frontends computing one fact differently
+is Divergent change: move the fact into core.
 
 ## 8. Multi-window / multi-surface apps
 

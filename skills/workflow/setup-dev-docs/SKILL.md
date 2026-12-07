@@ -9,9 +9,8 @@ description: >-
 
 # setup-dev-docs
 
-`docs/dev/` is the durable developer docs: how humans and agents build, test,
-and operate the repo. This skill establishes, maintains, and repairs it. Task
-facts stay in `.scratch/`, decisions in `docs/adr/`, vocabulary in `CONTEXT.md`.
+`docs/dev/` holds durable build, test and operations docs. Task facts stay in
+`.scratch/`, decisions in `docs/adr/`, vocabulary in `CONTEXT.md`.
 
 > **Load the @following-procedures skill first.** It defines how you run this
 > numbered procedure: live deviation logging and a fixed post-run report.
@@ -32,8 +31,8 @@ Skills cannot parse arguments: read the mode from the user's words. Exactly one 
 | audit | "audit/check the dev docs" | `docs/dev/` has content |
 | update `<topic>` | "update docs/dev testing" | never inferred |
 
-No mode in the prompt: state the default you picked and continue. An update
-topic the repo cannot support is reported, not written.
+No mode in the prompt: state the default and continue. Report unsupported
+update topics; do not write them.
 
 ## 1. Inspect before writing
 

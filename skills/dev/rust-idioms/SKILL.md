@@ -9,15 +9,17 @@ description: >-
 
 # Rust idioms: encode the domain in types
 
-One invariant drives every pattern here:
+Invariant:
 
 > **Invalid values cannot be constructed; valid values cannot be misused.**
 
 Push constraints into the type system. `&str` promises nothing; `&Email` promises boundary validation.
 
-Cost: authoring time and API surface. Every pattern has "When not to apply". The failure is applying where the domain has no real constraint (Speculative generality, YAGNI), not missing the pattern.
+Cost: authoring time and API surface. Every pattern has "When not to apply".
+Applying without a domain constraint is the failure (Speculative generality,
+YAGNI), not missing the pattern.
 
-When reviewing, lead with the most specific `oop` term (Primitive obsession, Leaky abstraction, Temporal coupling, Anemic domain model, Shotgun surgery), then the fixing idiom.
+Reviews: lead with the most specific `oop` term (Primitive obsession, Leaky abstraction, Temporal coupling, Anemic domain model, Shotgun surgery), then the fixing idiom.
 
 `rust-tea` (UI architecture, Model/Msg/Update/View/Effect/Host) uses these
 idioms internally: message enums are closed vocabularies, ports are
@@ -52,10 +54,9 @@ capabilities, effect payloads are error-as-data.
 | Custom error taxonomy | Small app with one failure story: `anyhow` everywhere is fine |
 | Generics/`dyn` | One implementation exists and a second is hypothetical: write the concrete type |
 
-Read only what the task needs. `SKILL.md` plus the decision table cover most
-reviews; load the named reference for the pattern at hand.
+Read only what the task needs. `SKILL.md` and its decision table cover most
+reviews; load the named reference for the pattern.
 
 Crates (`thiserror`, `anyhow`, `nutype`,
-`secrecy`, `scopeguard`, `enum_dispatch`) are accelerators. Verify against
-docs before recommending; the *patterns* are std-level and do not
-age.
+`secrecy`, `scopeguard`, `enum_dispatch`) are accelerators. Verify docs before
+recommending; the *patterns* are std-level and do not age.

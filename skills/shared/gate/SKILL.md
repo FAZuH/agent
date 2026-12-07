@@ -8,7 +8,8 @@ description: >-
 
 # gate
 
-An **approval gate** is a step where an action proceeds only with user approval. Shared vocabulary and one skip rule, so skills stop re-explaining their own. A gate applies only where declared (a `GATE` tag), only to the action that tag guards.
+An **approval gate** permits an action only with user approval. It applies only
+where declared (a `GATE` tag), only to the guarded action.
 
 ## Run mode
 
@@ -37,7 +38,7 @@ In doubt: interactive. Agents never self-grant auto.
 
 ### Why `subagent` is its own class
 
-Each class answers one author question with one skip trigger:
+Each class answers an author question with one skip trigger:
 
 - `always`: *can this action be undone cheaply?* No → always.
 - `normal`: *did the user pre-approve this kind of action by choosing
@@ -49,7 +50,7 @@ Folding `subagent` into `normal` fails three ways: a `normal` gate auto-resolvin
 
 ## Declaring a gate
 
-One-line tag; mechanics live here.
+One-line tag:
 
 ```
 **GATE <id> (<class> → <auto-resolution>):** <what the gate guards>
@@ -105,7 +106,7 @@ Entry format (append `- (none yet)` → entries):
 - [2026-09-02] new-scope (always); scope: add "viz"; prompt: <promptID>; fired: answered, approved
 ```
 
-Fields: date, gate ID, class, guarded scope, prompt ID when fired, and outcome:
+Fields: date, gate ID, class, scope, prompt ID when fired, and outcome:
 `fired: <status>` / `skipped (auto | delegated): <auto-resolution taken>` /
 `failed: <reason>`. For conversational approval, record its scope and reference
 instead of inventing a prompt ID. Log mode switches too so a compacted session
@@ -115,7 +116,9 @@ No `.scratch/` workspace: keep the log in working notes. Auto runs always end wi
 
 ## Scope and boundaries
 
-Approval gates only, in skills and agents that reference this skill. Verification steps (tests, CI, checklists) and interaction gates (quizzes) are not approval gates and do not reference it.
+Approval gates only, in skills and agents referencing this skill. Verification
+steps (tests, CI, checklists) and interaction gates (quizzes) are not approval
+gates and do not reference it.
 
 Harness permission rules (`ask` / `allow` / `deny`) are a separate layer.
 @prompt-user owns the gate's presentation and lookup, not permission prompts.

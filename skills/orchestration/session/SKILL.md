@@ -8,8 +8,8 @@ description: >-
 
 # session
 
-Every non-trivial feature gets a `.scratch/` workspace. The spec doc inside it
-is the single source of truth.
+Every non-trivial feature gets a `.scratch/` workspace; its spec is the single
+source of truth.
 
 > **Load @following-procedures skill first.** It owns deviation logging and the post-run report. The `## Interrupted procedures` section
 > it defines lives in this workspace's `spec.md`.
@@ -29,9 +29,8 @@ is the single source of truth.
 
 ## Writing a plan / spec
 
-Study the codebase first (pages, modules, routes, conventions) so the plan
-matches the repo. Keep the doc self-contained: a fresh or compacted session
-must resume from the doc plus the code.
+Study the codebase first (pages, modules, routes, conventions). Keep the plan
+self-contained: a fresh or compacted session must resume from doc plus code.
 
 Template (`.scratch/<YYYY-MM-DD>_<feature-slug>/spec.md`):
 
@@ -68,9 +67,8 @@ silently overwrite an existing entry.
 
 ## Log sections
 
-Three more sections sit alongside the deviation log in the same `spec.md`. This
-skill owns where they go and the empty placeholder; each owning skill states
-its entry format.
+Three sections sit alongside the deviation log in `spec.md`. This skill owns
+placement and empty placeholders; each owning skill states its entry format.
 
 - `## Gate log`, approval-gate decisions and run-mode switches. The @gate
   skill owns the entry format; never fold these into the deviation log.
@@ -135,8 +133,8 @@ to build, where, what must stay true, how to verify, and what each worker
 needs. Workers get a role-specific projection; raw research transcripts never
 enter delegation prompts.
 
-The packet lives in the active workspace; when none exists for the task,
-create it per @scratch before writing the packet.
+The packet lives in the active workspace; if none exists for the task, create
+one per @scratch before writing the packet.
 
 ### Boundaries
 
@@ -262,8 +260,8 @@ materially revised assignment.
 
 ## Persisting before compaction
 
-Compaction is imminent: the last chance to persist what a fresh session needs
-to resume. Assume the conversation history is about to be deleted.
+Before compaction, persist what a fresh session needs. Assume conversation
+history is about to be deleted.
 
 > **Load @scratch skill if the repo uses `.scratch/`.** It owns the `.scratch/`
 > workspace mechanics: layout, slug format, `.scratch/complete/` archive
@@ -398,7 +396,7 @@ is lost by clearing it.
 
 #### 8. Report
 
-Give the user a concise report:
+Report concisely:
 
 - Where each piece of state was persisted (session doc path, checkpoint, todo
   list, memory; friction is already in Hindsight).

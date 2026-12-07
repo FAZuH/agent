@@ -1,9 +1,8 @@
 # example: ratatui + crossterm (hand-rolled host)
 
-How TEA lands on a **hand-rolled ratatui loop** (checked
-against ratatui 0.30 + crossterm 0.29; verify your `Cargo.toml`).
-From a real pomodoro TUI; the source map at the end points
-into `~/Projects/tomo`. Idioms, not contract: `SKILL.md` invariants are
+TEA on a **hand-rolled ratatui loop** (checked against ratatui 0.30 +
+crossterm 0.29; verify your `Cargo.toml`). From a pomodoro TUI; the source map
+points into `~/Projects/tomo`. Idioms, not contract: `SKILL.md` invariants are
 the contract.
 
 Contents:
@@ -58,10 +57,9 @@ fn translate(&self, key: KeyEvent) -> Option<Msg> {
 }
 ```
 
-- A pure mapping `KeyEvent -> Option<Msg>`: table-test it without a
-  terminal. The core never sees a `KeyEvent` (layer rule).
-- Modal/overlay short-circuits *before* page routing, so modal keys
-  cannot leak underneath.
+- Pure `KeyEvent -> Option<Msg>` mapping: table-test without a terminal. Core
+  never sees a `KeyEvent` (layer rule).
+- Modal/overlay short-circuits *before* page routing; modal keys cannot leak underneath.
 - Mode-aware keys (per-page tables) beat one giant match with magic
   booleans (Primitive obsession).
 
@@ -76,7 +74,7 @@ macro_rules! dsp {
 dsp!(self, Msg::Timer(PomodoroMsg::Start(now)), Msg::Router(RouterMsg::GoTo(Page::Focus)));
 ```
 
-Sugar only. Real mechanism is the dispatch loop on `AppCore`
+Sugar only: the mechanism is the `AppCore` dispatch loop
 (`references/patterns.md` §4). Keep the macro trivial or skip it.
 
 ## 4. The EffectHandler adapter
@@ -97,8 +95,8 @@ impl EffectHandler for TuiEffects {
 }
 ```
 
-- Fast effects run inline on the UI thread. Slow work spawns and reports
-  back through a channel the loop polls: the core stays synchronous.
+- Fast effects run inline on the UI thread. Slow work spawns and reports via
+  a channel the loop polls; core stays synchronous.
 - The adapter holds process-wide resources (audio handle, notifier,
   config path) that the core must not know about.
 
@@ -120,9 +118,8 @@ impl EffectHandler for TuiEffects {
 - Sub-model commands promote via `translate_*` on `AppCore`
   (`references/patterns.md` §3). Flat model + free-function
   update is equally valid (choice table in `SKILL.md`).
-- A `Router` sub-model owning "which page is active" keeps routing,
-  rendering, and transitions cohesive
-  (Single Responsibility Principle).
+- A `Router` sub-model owns "which page is active", keeping routing, rendering,
+  and transitions cohesive (Single Responsibility Principle).
 
 ## 7. Source map (`~/Projects/tomo`)
 

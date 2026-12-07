@@ -29,6 +29,7 @@ import {
   type Prompts,
 } from "./shared.ts"
 import { acquireSendLease, PromptLockError, sendInFlight, withSessionLock, withSessionLockSync } from "./lock.ts"
+import { setupSettle } from "../settle/plugin/src/server.ts"
 import { appendPrompt, claimPrompt, promptsDir, readMany, readPrompts, updatePrompt } from "./store.ts"
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -949,5 +950,6 @@ export default {
         },
       })
     })
+    await setupSettle(ctx)
   },
 }
