@@ -1016,7 +1016,9 @@ module.exports = plugin.defineWindow((ctx) => {
 
             function detailNode(item) {
                 const children = [];
-                children.push(ui.button({ text: "\u2190 Prompts", variant: "ghost-muted", size: "small", onPress: view.Handler(() => { s.viewing = null; changed.Fire(); }) }));
+                children.push(ui.row({ w: "full" }, [
+                    ui.button({ text: "\u2190 Prompts", variant: "ghost-muted", size: "small", onPress: view.Handler(() => { s.viewing = null; changed.Fire(); }) }),
+                ]));
                 children.push(ui.col({ gap: 4, key: "detail-heading:" + item.id, focusable: true }, [
                     ui.row({ gap: 6, align: "center", wrap: true }, [kindText(item), statusBadge(item, true)]),
                     ui.text(titleOf(item), { size: 15, weight: "semibold", wrap: true }),
