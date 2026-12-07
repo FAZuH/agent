@@ -1,14 +1,22 @@
 // Prompts: a side panel for the prompt records the app's prompt RPC keeps for a session family.
+// The Settle tab folds in the settle deck: the open decisions an agent hands over, listed as
+// cards and settled in place (see settle-run.js, settle-format.js, settle-view.js).
 // The entry the host loads is init.js (plugin.toml sets no entry, and the manifest default is init.js).
 
 const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
+const settleRun = require("./settle-run");
+const settleFormat = require("./settle-format");
+const settleView = require("./settle-view");
 
 const MAX_SESSION_IDS = 200;
+// The most HTML mockup embeds kept alive; the oldest closes past it (the host caps 16 per plugin).
+const EMBED_LIMIT = 12;
 const TABS = [
     { key: "pending", label: "Pending" },
     { key: "answered", label: "Responses" },
     { key: "dismissed", label: "Dismissed" },
+    { key: "settle", label: "Settle" },
     { key: "settings", label: "Settings" },
 ];
 const KIND_FILTERS = [
@@ -161,6 +169,10 @@ module.exports = plugin.defineWindow((ctx) => {
     const Dialog = ctx.GetService("Dialog");
     const Tabs = ctx.GetService("Tabs");
     const Toast = ctx.GetService("Toast");
+    const Composer = ctx.GetService("Composer");
+    const System = ctx.GetService("System");
+    const Embeds = ctx.GetService("Embeds");
+    const Theme = ctx.GetService("Theme");
     const changed = ctx.CreateSignal();
     const states = {};
     // The report dialog's multiline field and its state. The editor is made once
@@ -181,6 +193,21 @@ module.exports = plugin.defineWindow((ctx) => {
                 busy: false,
                 error: null,
                 generation: 0,
+                // The settle deck list and the deck on show, per session.
+                settle: {
+                    decks: [],
+                    active: null,
+                    viewing: null,
+                    entries: {},
+                    states: {},
+                    histories: {},
+                    errors: {},
+                    attached: {},
+                    loadingDecks: {},
+                    loaded: false,
+                    loading: false,
+                    error: null,
+                },
             };
         }
         return states[sid];
@@ -474,6 +501,359 @@ module.exports = plugin.defineWindow((ctx) => {
         }
     }
 
+    // --- Settle: the deck of open decisions, folded in from the settle plugin. ---
+    // settle-run.js holds the pairwise state machine, settle-format.js the answer text, and
+    // settle-view.js the deck UI; this section wires them to the panel and the settle RPC.
+
+    function settleState(sid) {
+        return state(sid).settle;
+    }
+
+    function settlePlace(sid, directory) {
+        const session = sessionInfo(sid);
+        return {
+            directory: directory || (session ? session.directory : ""),
+            server: session ? session.serverId : undefined,
+        };
+    }
+
+    // The RPC's output, whether the server wraps it as `output` or under `data`.
+    function settleOutput(res) {
+        const json = res && res.json;
+        if (!json || typeof json !== "object") return null;
+        if (json.output !== undefined) return json.output;
+        if (json.data && typeof json.data === "object" && json.data.output !== undefined) return json.data.output;
+        return json;
+    }
+
+    async function settleRpc(method, input, place) {
+        const options = {};
+        if (place && place.directory) options.directory = place.directory;
+        if (place && place.server) options.server = place.server;
+        const res = await Server.RpcAsync("settle", method, input, options);
+        if (!res || !res.ok) throw new Error(res ? res.error || res.text || "HTTP " + res.status : "No answer");
+        return settleOutput(res);
+    }
+
+    // Reads the session's waiting decks, keeps the one on show, then loads its entry.
+    function refreshSettle(sid, directory) {
+        const settle = settleState(sid);
+        if (!sid || settle.loading) return;
+        settle.loading = true;
+        settle.error = null;
+        changed.Fire();
+        const place = settlePlace(sid, directory);
+        // A server that never answers leaves the tab spinning: give up after a while.
+        task.delay(8, () => {
+            if (settle.loading) {
+                settle.loading = false;
+                settle.loaded = true;
+                settle.error = settle.error || "The server did not answer.";
+                changed.Fire();
+            }
+        });
+        task.spawn(async () => {
+            try {
+                const listed = await settleRpc("list", { sessionID: sid }, place);
+                const decks = listed && Array.isArray(listed.decks) ? listed.decks : [];
+                settle.decks = decks.filter((deck) => deck.status !== "sent");
+                if (!settle.active || !settle.decks.some((deck) => deck.id === settle.active)) {
+                    settle.active = settle.decks.length > 0 ? settle.decks[0].id : null;
+                }
+                settle.loaded = true;
+                settle.error = null;
+                if (settle.active) loadSettle(sid, directory, settle.active, false);
+            } catch (error) {
+                settle.error = errorText(error);
+            } finally {
+                settle.loading = false;
+                changed.Fire();
+            }
+        });
+    }
+
+    function loadSettle(sid, directory, deckID, force) {
+        const settle = settleState(sid);
+        if (!deckID || (!force && (settle.entries[deckID] || settle.loadingDecks[deckID] || settle.errors[deckID]))) return;
+        settle.loadingDecks[deckID] = true;
+        const place = settlePlace(sid, directory);
+        task.delay(8, () => {
+            if (settle.loadingDecks[deckID] && !settle.entries[deckID]) {
+                delete settle.loadingDecks[deckID];
+                settle.errors[deckID] = settle.errors[deckID] || "The server did not answer.";
+                changed.Fire();
+            }
+        });
+        task.spawn(async () => {
+            try {
+                const entry = await settleRpc("get", { deckID }, place);
+                if (!entry || !entry.deck) throw new Error("No deck with that ID.");
+                settle.entries[deckID] = entry;
+                if (!settle.states[deckID]) settle.states[deckID] = entry.state || settleRun.start(entry.deck);
+                delete settle.errors[deckID];
+            } catch (error) {
+                settle.errors[deckID] = errorText(error);
+            } finally {
+                delete settle.loadingDecks[deckID];
+                changed.Fire();
+            }
+        });
+    }
+
+    function persistSettle(sid, directory, deckID, next, finish) {
+        const settle = settleState(sid);
+        if (!settle.entries[deckID]) return;
+        const place = settlePlace(sid, directory);
+        task.spawn(async () => {
+            try {
+                await settleRpc(finish ? "finish" : "save", { deckID, state: next }, place);
+                if (finish) {
+                    settle.entries[deckID] = Object.assign({}, settle.entries[deckID], { status: "sent", state: next });
+                    changed.Fire();
+                }
+            } catch (error) {
+                Toast.Error("Couldn't save the deck", errorText(error));
+            }
+        });
+    }
+
+    // Every decision answered: attach the answers as a note on the composer, or copy them
+    // when no composer is open.
+    function completeSettle(sid, deckID, next) {
+        const settle = settleState(sid);
+        const entry = settle.entries[deckID];
+        if (!entry) return;
+        const result = settleRun.result(entry.deck, next);
+        const text = settleFormat.answerText(entry.deck, deckID, result);
+        if (Composer && Composer.Active()) {
+            const old = settle.attached[deckID];
+            if (old) Composer.DetachAttachment(old);
+            const id = Composer.AttachNote({ text: text, title: entry.deck.title, origin: "settle" });
+            if (id) settle.attached[deckID] = id;
+            Composer.Focus();
+            Toast.Success("Answers attached", "Add anything else in the composer, then send it.");
+        } else if (System) {
+            System.CopyText(text);
+            Toast.Info("Answers copied", "No composer is open, so the answers are on the clipboard.");
+        } else {
+            Toast.Info("Answers ready", "Copy them from the deck before leaving it.");
+        }
+        settle.entries[deckID] = Object.assign({}, settle.entries[deckID], { status: "sent", state: next });
+        changed.Fire();
+    }
+
+    function rememberSettle(sid, deckID, previous) {
+        const settle = settleState(sid);
+        const history = settle.histories[deckID] || [];
+        history.push(previous);
+        settle.histories[deckID] = history.slice(-100);
+    }
+
+    function chooseSettle(sid, directory, deckID, side) {
+        const settle = settleState(sid);
+        const entry = settle.entries[deckID];
+        const current = settle.states[deckID];
+        if (!entry || !current || !settleRun.current(entry.deck, current)) return;
+        const next = settleRun.pick(entry.deck, current, side);
+        if (next === current) return;
+        rememberSettle(sid, deckID, current);
+        settle.states[deckID] = next;
+        changed.Fire();
+        const finished = next.queue.length === 0;
+        persistSettle(sid, directory, deckID, next, finished);
+        if (finished) completeSettle(sid, deckID, next);
+    }
+
+    function snoozeSettle(sid, directory, deckID) {
+        const settle = settleState(sid);
+        const current = settle.states[deckID];
+        if (!current || current.queue.length < 2) return;
+        const next = settleRun.snooze(current);
+        rememberSettle(sid, deckID, current);
+        settle.states[deckID] = next;
+        changed.Fire();
+        persistSettle(sid, directory, deckID, next, false);
+    }
+
+    function discardSettle(sid, directory, deckID) {
+        const settle = settleState(sid);
+        const current = settle.states[deckID];
+        if (!current || current.queue.length === 0) return;
+        const next = settleRun.discard(current);
+        rememberSettle(sid, deckID, current);
+        settle.states[deckID] = next;
+        changed.Fire();
+        const finished = next.queue.length === 0;
+        persistSettle(sid, directory, deckID, next, finished);
+        if (finished) completeSettle(sid, deckID, next);
+    }
+
+    function undoSettle(sid, directory, deckID) {
+        const settle = settleState(sid);
+        const history = settle.histories[deckID] || [];
+        const previous = history[history.length - 1];
+        if (!previous) return;
+        settle.histories[deckID] = history.slice(0, -1);
+        settle.states[deckID] = previous;
+        changed.Fire();
+        persistSettle(sid, directory, deckID, previous, false);
+    }
+
+    // From the done view: take the answers off the composer and step back into the deck.
+    function reopenSettle(sid, directory, deckID) {
+        const settle = settleState(sid);
+        const id = settle.attached[deckID];
+        if (id && Composer) {
+            Composer.DetachAttachment(id);
+            delete settle.attached[deckID];
+        }
+        undoSettle(sid, directory, deckID);
+    }
+
+    function copySettle(sid, deckID) {
+        const settle = settleState(sid);
+        const entry = settle.entries[deckID];
+        const current = settle.states[deckID];
+        if (!entry || !current || !System) return;
+        const now = settleRun.current(entry.deck, current);
+        if (!now) return;
+        System.CopyText(settleFormat.decisionMarkdown(entry.deck, now.decision));
+        Toast.Info("Copied");
+    }
+
+    function openSettle(sid, directory, deckID) {
+        const settle = settleState(sid);
+        settle.active = deckID;
+        settle.viewing = deckID;
+        loadSettle(sid, directory, deckID, false);
+        changed.Fire();
+    }
+
+    function backSettle(sid) {
+        settleState(sid).viewing = null;
+        changed.Fire();
+    }
+
+    function retrySettle(sid, directory, deckID) {
+        const settle = settleState(sid);
+        if (deckID && settle.errors[deckID]) {
+            delete settle.errors[deckID];
+            loadSettle(sid, directory, deckID, true);
+        } else {
+            settle.error = null;
+            settle.loaded = false;
+            refreshSettle(sid, directory);
+        }
+    }
+
+    // HTML mockups in deck cards live in isolated embeds, made once per block and closed
+    // oldest first. Without an Embeds service the block falls back to its source.
+    const settleEmbeds = new Map();
+    const settleEmbedOrder = [];
+    const settleLive = new Map();
+
+    function embedDocument(html) {
+        const color = Theme ? Theme.Resolve("text-base") : "inherit";
+        const background = Theme ? Theme.Resolve("bg-base") : "transparent";
+        const css = "html,body{margin:0;padding:8px;background:" + background + ";color:" + color +
+            ";font:13px/18px system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}*{box-sizing:border-box}";
+        return "<!doctype html><html><head><meta charset=\"utf-8\"><style>" + css + "</style></head><body>" + html + "</body></html>";
+    }
+
+    // Mockups are static, so once the embed is ready its page is captured to an image and the
+    // live surface is closed: drawing the live surface showed an unpainted first frame.
+    function captureEmbed(item) {
+        if (!item.id || item.image || item.capturing) return;
+        const id = item.id;
+        const embedState = Embeds.State(id);
+        if (!embedState || embedState.status !== "ready") return;
+        item.capturing = true;
+        Embeds.CaptureAsync(id)
+            .then((image) => {
+                item.capturing = false;
+                if (image) {
+                    item.image = image;
+                    item.id = null;
+                    settleLive.delete(id);
+                    Embeds.Close(id);
+                } else if (item.captureTries < 2) {
+                    item.captureTries += 1;
+                    task.delay(1, () => captureEmbed(item));
+                } else {
+                    item.captureFailed = true;
+                }
+                changed.Fire();
+            })
+            .catch(() => {
+                item.capturing = false;
+                item.captureFailed = true;
+                changed.Fire();
+            });
+    }
+
+    // Creates the embed for one block, retrying a failed creation a couple of times: the
+    // first creation in a panel can fail while the browser host is still coming up.
+    function makeEmbed(html, item) {
+        if (!Embeds || !Embeds.Available()) return;
+        Embeds.CreateAsync({ html: embedDocument(html), backgroundColor: "bg-base", width: 560, height: 220 })
+            .then((id) => {
+                item.id = id;
+                item.error = undefined;
+                settleLive.set(id, item);
+                changed.Fire();
+            })
+            .catch((error) => {
+                item.error = errorText(error);
+                item.tries += 1;
+                if (item.tries < 3) {
+                    task.delay(1, () => {
+                        if (!item.id && settleEmbeds.get(html) === item) makeEmbed(html, item);
+                    });
+                } else {
+                    changed.Fire();
+                }
+            });
+    }
+
+    // The preview for one HTML block: the captured image once it exists, else the live embed
+    // and its state, and whether the host can show embeds at all.
+    function settleEmbed(html) {
+        if (!Embeds) return { available: false };
+        let item = settleEmbeds.get(html);
+        if (!item) {
+            while (settleEmbedOrder.length >= EMBED_LIMIT) {
+                const old = settleEmbedOrder.shift();
+                const stale = settleEmbeds.get(old);
+                if (stale && stale.id) {
+                    settleLive.delete(stale.id);
+                    Embeds.Close(stale.id);
+                    stale.id = null;
+                }
+                settleEmbeds.delete(old);
+            }
+            item = { id: null, image: undefined, error: undefined, tries: 0, capturing: false, captureTries: 0, captureFailed: false };
+            settleEmbeds.set(html, item);
+            settleEmbedOrder.push(html);
+            makeEmbed(html, item);
+        }
+        return {
+            id: item.id,
+            image: item.image,
+            error: item.error,
+            available: Embeds.Available(),
+            state: item.id ? Embeds.State(item.id) : undefined,
+            captureFailed: item.captureFailed,
+        };
+    }
+
+    if (Embeds) {
+        Embeds.Changed.Connect((id) => {
+            const item = settleLive.get(id);
+            if (item) captureEmbed(item);
+            changed.Fire();
+        });
+    }
+
     Server.OnEvent("rpc.prompt.changed").Connect(() => {
         const session = Sessions.Routed();
         if (session) refresh(session.id, session.directory);
@@ -481,6 +861,20 @@ module.exports = plugin.defineWindow((ctx) => {
     Server.Connected.Connect((connected) => {
         const session = Sessions.Routed();
         if (connected && session) refresh(session.id, session.directory);
+    });
+    // The agent opened a settle deck: refresh the session's list and load the deck, so a
+    // waiting deck is ready when the Settle tab is next shown.
+    Server.OnEvent("rpc.settle.opened", { server: "*" }).Connect((event) => {
+        const data = event && event.data && typeof event.data === "object" ? event.data : {};
+        const payload = data.properties && typeof data.properties === "object" ? Object.assign({}, data, data.properties) : data;
+        const deckID = payload.deckID;
+        const sid = payload.sessionID;
+        if (!deckID || !sid) return;
+        const routed = Sessions.Routed();
+        const directory = routed && routed.id === sid ? routed.directory : undefined;
+        settleState(sid).active = deckID;
+        refreshSettle(sid, directory);
+        loadSettle(sid, directory, deckID, false);
     });
 
     // The family's prompts as Markdown, for the detail pane.
@@ -518,7 +912,11 @@ module.exports = plugin.defineWindow((ctx) => {
         icon: "checklist",
         pane: "side",
         mobile: { title: "Prompts", order: 52, kind: "menu", icon: "checklist" },
-        onFocus: (props) => refresh(props.sessionId, props.directory),
+        onFocus: (props) => {
+            refresh(props.sessionId, props.directory);
+            const s = state(props.sessionId);
+            if (s.tab === "settle" || s.settle.loaded) refreshSettle(props.sessionId, props.directory);
+        },
         render: (view, props) => {
             const sid = props.sessionId;
             const directory = props.directory;
@@ -618,7 +1016,9 @@ module.exports = plugin.defineWindow((ctx) => {
 
             function detailNode(item) {
                 const children = [];
-                children.push(ui.button({ text: "\u2190 Prompts", variant: "ghost-muted", size: "small", onPress: view.Handler(() => { s.viewing = null; changed.Fire(); }) }));
+                children.push(ui.row({ w: "full" }, [
+                    ui.button({ text: "\u2190 Prompts", variant: "ghost-muted", size: "small", onPress: view.Handler(() => { s.viewing = null; changed.Fire(); }) }),
+                ]));
                 children.push(ui.col({ gap: 4, key: "detail-heading:" + item.id, focusable: true }, [
                     ui.row({ gap: 6, align: "center", wrap: true }, [kindText(item), statusBadge(item, true)]),
                     ui.text(titleOf(item), { size: 15, weight: "semibold", wrap: true }),
@@ -629,6 +1029,85 @@ module.exports = plugin.defineWindow((ctx) => {
                 return ui.col({ w: "full", gap: 8 }, children);
             }
 
+            // The settle view's environment: the ported settle-view.js reads the deck through
+            // these callbacks, and back returns to the card list like the prompt detail does.
+            function settleEnv(deckID) {
+                const settle = s.settle;
+                const entry = settle.entries[deckID];
+                const deckState = settle.states[deckID];
+                const history = settle.histories[deckID] || [];
+                const now = entry && deckState ? settleRun.current(entry.deck, deckState) : undefined;
+                const steps = entry && deckState ? settleRun.steps(entry.deck, deckState) : { done: 0, total: 0 };
+                return {
+                    entry: entry,
+                    error: settle.error || settle.errors[deckID],
+                    empty: settle.loaded && settle.decks.length === 0 && !entry,
+                    done: entry !== undefined && deckState !== undefined && deckState.queue.length === 0,
+                    now: now,
+                    narrow: props.width < 560,
+                    percent: steps.total === 0 ? 0 : Math.round((steps.done / steps.total) * 100),
+                    position: entry && deckState ? settleRun.handled(entry.deck, deckState) + 1 : 1,
+                    total: entry ? entry.deck.decisions.length : 0,
+                    count: entry && deckState ? settleRun.result(entry.deck, deckState).outcomes.length : 0,
+                    canSnooze: deckState ? deckState.queue.length >= 2 : false,
+                    canUndo: history.length > 0,
+                    attachedNow: !!settle.attached[deckID],
+                    // The waiting decks as pills, when there is more than one to switch between.
+                    decks: settle.decks.map((deck) => ({ id: deck.id, title: deck.title, active: deck.id === deckID })),
+                    selectDeck: (id) => {
+                        settle.active = id;
+                        settle.viewing = id;
+                        loadSettle(sid, directory, id, false);
+                        changed.Fire();
+                    },
+                    embed: settleEmbed,
+                    choose: (side) => chooseSettle(sid, directory, deckID, side),
+                    snooze: () => snoozeSettle(sid, directory, deckID),
+                    discard: () => discardSettle(sid, directory, deckID),
+                    undo: () => undoSettle(sid, directory, deckID),
+                    reopen: () => reopenSettle(sid, directory, deckID),
+                    copy: () => copySettle(sid, deckID),
+                    close: () => backSettle(sid),
+                    retry: () => retrySettle(sid, directory, deckID),
+                };
+            }
+
+            function settleRowNode(deck) {
+                const entry = s.settle.entries[deck.id];
+                const deckState = s.settle.states[deck.id];
+                const steps = entry && deckState ? settleRun.steps(entry.deck, deckState) : null;
+                const status = deck.status && deck.status !== "open" ? String(deck.status) : "waiting";
+                const summary = steps ? steps.done + "/" + steps.total + " picks" : status;
+                return ui.row({ key: "settle-row:" + deck.id, w: "full", gap: 12, align: "center", py: 12 }, [
+                    ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, [
+                        ui.row({ gap: 6, align: "center", w: "full", wrap: true }, [
+                            ui.icon("checklist", { size: 12, color: "text-base" }),
+                            ui.text(deck.title || "Untitled deck", { weight: "semibold", size: 13, wrap: true, grow: 1 }),
+                            ui.badge({ key: "settle-badge:" + deck.id, text: summary }),
+                        ]),
+                        ui.text(deck.id, { size: 12, color: "text-weak", noWrap: true, fadeOut: true }),
+                    ]),
+                    ui.row({ gap: 0, align: "center", justify: "end", wrap: true }, [
+                        ui.button({ text: "Open", variant: "ghost-muted", size: "small", onPress: view.Handler(() => openSettle(sid, directory, deck.id)) }),
+                    ]),
+                ]);
+            }
+
+            function settleListNode() {
+                const children = [];
+                if (s.settle.loading) children.push(ui.text("Loading settle decks\u2026", { size: 12, color: "text-weak" }));
+                if (s.settle.error) {
+                    children.push(ui.text(s.settle.error, { size: 12, color: "status-danger", wrap: true }));
+                    children.push(ui.button({ text: "Retry", variant: "ghost-muted", size: "small", onPress: view.Handler(() => retrySettle(sid, directory)) }));
+                }
+                if (s.settle.decks.length === 0 && !s.settle.loading && !s.settle.error) {
+                    children.push(ui.text("Nothing to settle in this session.", { size: 12, color: "text-weak" }));
+                    children.push(ui.text("An agent's settle tool opens a deck here.", { size: 12, color: "text-weak" }));
+                }
+                if (s.settle.decks.length > 0) children.push(ui.settingsList({ catalog: true, w: "full" }, s.settle.decks.map(settleRowNode)));
+                return children;
+            }
+
             return view.Memo("prompts:" + sid, changed.Version() + ":" + Sessions.Changed.Version(), () => {
                 const children = [];
                 if (s.loading) children.push(ui.text("Loading prompts\u2026", { size: 12, color: "text-weak" }));
@@ -637,25 +1116,35 @@ module.exports = plugin.defineWindow((ctx) => {
                     children.push(ui.button({ text: "Retry", variant: "ghost-muted", size: "small", onPress: view.Handler(() => refresh(sid, directory)) }));
                 }
 
+                // The settle view replaces the tab body, like the prompt detail does; its back
+                // control clears s.settle.viewing and returns to the card list.
+                const deckID = s.tab === "settle" ? s.settle.viewing : null;
+                if (deckID) {
+                    return ui.col({ w: "full", h: "full", gap: 8, pad: 16 }, [
+                        ui.row({ w: "full" }, [
+                            ui.button({ text: "\u2190 Settle", variant: "ghost-muted", size: "small", onPress: view.Handler(() => backSettle(sid)) }),
+                        ]),
+                        settleView.render(view, settleEnv(deckID)),
+                    ]);
+                }
+
                 const current = viewed();
                 if (current) {
                     children.push(detailNode(current));
                 } else {
                     const groupNow = group();
-                    if (s.tab !== "settings" && groups().length > 1) {
-                        const chips = groups().map((item) => {
-                            const label = isMain(item.sessionID) ? "Main session" : sessionLabel(item.sessionID);
-                            const selected = !!groupNow && groupNow.sessionID === item.sessionID;
-                            return ui.button({
-                                key: "session-chip:" + item.sessionID,
-                                text: shortTitle(label),
-                                variant: selected ? "neutral" : "ghost-muted",
-                                size: "small",
-                                pressed: selected,
-                                onPress: view.Handler(() => { s.active = item.sessionID; changed.Fire(); }),
-                            });
-                        });
-                        children.push(ui.row({ gap: 8, wrap: true, align: "center" }, chips));
+                    if (s.tab !== "settings" && s.tab !== "settle" && groups().length > 1) {
+                        children.push(ui.select({
+                            key: "session-select",
+                            maxW: "full",
+                            shrink: true,
+                            value: groupNow ? groupNow.sessionID : undefined,
+                            options: groups().map((item) => ({
+                                value: item.sessionID,
+                                label: shortTitle(isMain(item.sessionID) ? "Main session" : sessionLabel(item.sessionID)),
+                            })),
+                            onChange: view.Handler((event) => { s.active = event.value; changed.Fire(); }),
+                        }));
                     }
 
                     const tabs = TABS.map((tab) => ui.row({ gap: 4, align: "center" }, [
@@ -664,7 +1153,11 @@ module.exports = plugin.defineWindow((ctx) => {
                             variant: s.tab === tab.key ? "neutral" : "ghost-muted",
                             size: "small",
                             pressed: s.tab === tab.key,
-                            onPress: view.Handler(() => { s.tab = tab.key; changed.Fire(); }),
+                            onPress: view.Handler(() => {
+                                s.tab = tab.key;
+                                if (tab.key === "settle") refreshSettle(sid, directory);
+                                changed.Fire();
+                            }),
                         }),
                         tab.key === "pending" && visible().some((item) => statusOf(item) === "pending")
                             ? ui.box({ key: "pending-dot", w: 6, h: 6, radius: 3, fill: "accent", label: "Pending prompts" })
@@ -672,13 +1165,12 @@ module.exports = plugin.defineWindow((ctx) => {
                     ]));
                     children.push(ui.row({ w: "full", wrap: true, gap: 8, align: "center" }, tabs));
 
-                    if (s.tab !== "settings") {
+                    if (s.tab !== "settings" && s.tab !== "settle") {
                         const controls = [
                             ui.select({
                                 key: "kind-filter",
                                 value: s.kind,
                                 options: KIND_FILTERS.map((filter) => ({ value: filter.key, label: filter.label })),
-                                grow: 1,
                                 onChange: view.Handler((event) => { s.kind = event.value; changed.Fire(); }),
                             }),
                         ];
@@ -711,7 +1203,9 @@ module.exports = plugin.defineWindow((ctx) => {
                         children.push(ui.settingsList({ title: "General", w: "full" }, rows));
                     }
 
-                    if (s.tab !== "settings") {
+                    if (s.tab === "settle") {
+                        for (const node of settleListNode()) children.push(node);
+                    } else if (s.tab !== "settings") {
                         const list = tabPrompts();
                         if (list.length === 0 && !s.loading && !s.error) {
                             children.push(ui.text(emptyTextOf(s.kind, tabLabel()), { size: 12, color: "text-weak" }));

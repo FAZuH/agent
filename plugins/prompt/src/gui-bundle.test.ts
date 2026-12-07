@@ -6,10 +6,12 @@ import { join } from "node:path"
 const realRequire = createRequire(import.meta.url)
 const Panel = { registry: "panel" }
 const MenuItem = { registry: "menu-item" }
+const Command = { registry: "command" }
 
-test("the shipped GUI registers prompt-view-v2 and its session panel launcher", () => {
+test("the shipped GUI registers both panels, the session panel launcher and the settle command", () => {
   const panels: any[] = []
   const menus: any[] = []
+  const commands: any[] = []
   const opened: unknown[] = []
   const session = { id: "ses_desktop", server: { id: "sidecar" } }
   const code = readFileSync(join(import.meta.dir, "../dist/gui-experimental.cjs"), "utf8")
@@ -18,10 +20,13 @@ test("the shipped GUI registers prompt-view-v2 and its session panel launcher", 
     Plugin: { define: (plugin: unknown) => plugin },
     Panel,
     MenuItem,
+    Command,
+    createKeyed: () => {},
     Style: {},
   }
   const require = (name: string) => {
     if (name === "@opencode/plugin/gui") return host
+    if (name === "@opencode/plugin/rpc") return { Rpc: { define: (definition: unknown) => definition } }
     // Registration never renders; the host supplies the DOM when a panel mounts.
     if (name === "solid-js/web") return { template: () => () => {}, delegateEvents: () => {} }
     return realRequire(name)
@@ -32,7 +37,9 @@ test("the shipped GUI registers prompt-view-v2 and its session panel launcher", 
     add: (registry: unknown, item: any) => {
       if (registry === Panel) panels.push(item)
       if (registry === MenuItem) menus.push(item)
+      if (registry === Command) commands.push(item)
     },
+    t: (key: string) => key,
     sessions: { current: () => session },
     layout: { state: () => "closed", open: (...args: unknown[]) => opened.push(args) },
   })
@@ -47,6 +54,15 @@ test("the shipped GUI registers prompt-view-v2 and its session panel launcher", 
   expect(menu.menu).toBe("session.panel")
   menu.run()
   expect(opened).toEqual([["fazuh.prompt:prompt-view-v2", session]])
+
+  const deck = panels.find((item) => item.id === "deck")
+  expect(deck?.region).toBe("side")
+  expect(deck.list({ open: ["deck-dk_abc"] }).map((tab: any) => tab.id)).toEqual(["deck-dk_abc"])
+  expect(deck.list({ open: [] })).toEqual([])
+  expect(panels.map((item) => item.id)).toEqual(["prompt-view-v2", "deck"])
+  expect(menus).toHaveLength(1)
+  expect(commands).toHaveLength(1)
+  expect(commands[0]().slash).toEqual({ name: "settle" })
 })
 
 test("the shipped GUI renders OpenCode-style settings rows", () => {
@@ -55,6 +71,12 @@ test("the shipped GUI renders OpenCode-style settings rows", () => {
   expect(code).toContain("Control which prompt sections appear.")
   expect(code).toContain("data-component=settings-list")
   expect(code).toContain("data-slot=settings-row-description")
+})
+
+test("the shipped GUI carries the settle deck styles", () => {
+  const code = readFileSync(join(import.meta.dir, "../dist/gui-experimental.cjs"), "utf8")
+  expect(code).toContain(".settle-card")
+  expect(code).toContain(".settle-actions")
 })
 
 test("the shipped GUI wraps tabs and action labels instead of breaking words", () => {

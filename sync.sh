@@ -673,8 +673,8 @@ action_deploy() { # <ref>
   plan_prune_cfg
   plan_bins "$base"
   plan_prune_bin
-  plan_rune
   plan_prune_rune
+  plan_rune
   print_plan
 
   if [[ ${#COLLISIONS[@]} -gt 0 ]]; then
