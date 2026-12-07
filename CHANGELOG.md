@@ -1,3 +1,29 @@
+## [0.16.7](https://github.com/FAZuH/agent/compare/v0.16.6...v0.16.7) (2026-12-07)
+
+
+### Features
+
+* **command:** add compact-n-go ([9547916](https://github.com/FAZuH/agent/commit/954791626e342bb6b6634cff565cd10e3de7199e))
+* **command:** rename compact-n-go to before-execution ([1885af5](https://github.com/FAZuH/agent/commit/1885af590906dbe5fec3f5d049d0c6e4dab3ab64))
+* **plugin:** add settle deck panel for Rune ([a99a7d4](https://github.com/FAZuH/agent/commit/a99a7d403e81ab65b8228746b9ef1437217cc1ec))
+* **plugin:** fade prompt previews and label kinds with icons ([80e9964](https://github.com/FAZuH/agent/commit/80e996440e6c8921240eb8260a43c25735d552ea))
+* **plugin:** fold the settle deck into the Rune prompt panel ([7e1b6d9](https://github.com/FAZuH/agent/commit/7e1b6d92208414b1b5d4ad3c4f295d099120d8a6))
+* **plugin:** merge the settle deck into the prompt plugin ([c1cefe0](https://github.com/FAZuH/agent/commit/c1cefe01b9e538e043d67335ea5a9141ca4e1894))
+* **plugin:** port prompt kinds, filters and outcomes to the Rune panel ([e0eebe8](https://github.com/FAZuH/agent/commit/e0eebe8d0dfe5e6d3d11d88d12a7fe2d118f3b51))
+* **plugin:** run JS plugins and manage the inbox as a submodule ([54e9d85](https://github.com/FAZuH/agent/commit/54e9d85bdf387d33069393bcd72eb16b5691ea69))
+* **plugin:** separate question and procedure prompts ([dcaa572](https://github.com/FAZuH/agent/commit/dcaa57239a5d09aa5689ac504882a15b7bf00f55))
+* **plugin:** simplify prompt tabs and rename awaiting to pending ([0ee86bf](https://github.com/FAZuH/agent/commit/0ee86bf92f6ca993d6f6449bb4df3d2763e7e24f))
+* **skill:** add gh-fork-setup ([8bf9f1d](https://github.com/FAZuH/agent/commit/8bf9f1dca3608cbb41528edcd88d036a2c9c7ff8))
+* **skill:** reduce orchestrate size ([db87b52](https://github.com/FAZuH/agent/commit/db87b529bf437465787a3999dcff475bd1734c1d))
+
+
+### Bug Fixes
+
+* **plugin:** capture settle previews instead of drawing live embeds ([570d847](https://github.com/FAZuH/agent/commit/570d847c2ac304e9882fe10c86e297623e9fa34d))
+* **plugin:** constrain the prompt detail back button to its label ([a69951d](https://github.com/FAZuH/agent/commit/a69951da3e95066871f91dd2e76acec9c2f2dd01))
+* **plugin:** restyle the Rune prompts panel to match OpenCode's UI ([a226aa5](https://github.com/FAZuH/agent/commit/a226aa553d2fa0c316242bf60c3f85bc83d4c64f))
+* **script:** prune stale Rune links before planning new ones ([05bc9a1](https://github.com/FAZuH/agent/commit/05bc9a1bfef61ef30fe4aff73adb7ae3f2245178))
+
 ## [0.16.6](https://github.com/FAZuH/agent/compare/v0.16.5...v0.16.6) (2026-12-03)
 
 
@@ -41,27 +67,4 @@
 
 * judge calls on 2.4.0 and route the host's ask to the human card ([5990de6](https://github.com/FAZuH/agent/commit/5990de647512facc37665045240f577b17fff613))
 * **plugin:** keep Save inside the Watchdog settings rows ([d43ac3b](https://github.com/FAZuH/agent/commit/d43ac3b23491f139edfbf48838d438dad45a4a0c))
-
-## [0.16.2](https://github.com/FAZuH/agent/compare/v0.16.1...v0.16.2) (2026-11-22)
-
-
-### Features
-
-* **plugin:** abort receipts and parent notices ([a805d41](https://github.com/FAZuH/agent/commit/a805d417a33d43fdfd103310d82b37a65975e4b6)), closes [#17](https://github.com/FAZuH/agent/issues/17)
-* **plugin:** capability gate, composed race evidence, delivery panel state ([4c2a441](https://github.com/FAZuH/agent/commit/4c2a4412fbd60a81541555f8b7309745b5c67eee)), closes [#19](https://github.com/FAZuH/agent/issues/19)
-* **plugin:** dedicated watchdog page and migration ([579df92](https://github.com/FAZuH/agent/commit/579df92c027f7643a5ba72d54e99971c2b68c064)), closes [#18](https://github.com/FAZuH/agent/issues/18)
-* **plugin:** expose durable prompt history lookup ([517bff6](https://github.com/FAZuH/agent/commit/517bff61a39b591c4e4f708939812284f1ab73a9))
-* **plugin:** harden judge result protocol ([a00588d](https://github.com/FAZuH/agent/commit/a00588d6a63f9359e5d3aaea21c37ac2d6577cee)), closes [#14](https://github.com/FAZuH/agent/issues/14)
-* **plugin:** operation-scoped release and overlapping recovery ([3025b02](https://github.com/FAZuH/agent/commit/3025b02e7b7877639e91c0071a33871e2e592ed0)), closes [#16](https://github.com/FAZuH/agent/issues/16)
-* **plugin:** parent stage reviews subagent calls with inherited context ([0d752a5](https://github.com/FAZuH/agent/commit/0d752a5f00d9175b5ff8ec5c660ae05072b9ab9d))
-* **plugin:** per-session review budget, batching, and admission backpressure ([143b95c](https://github.com/FAZuH/agent/commit/143b95cb386c36f39bc38ed412657634476918c7))
-* **plugin:** root-session review chain with capability-gated activation ([aed2412](https://github.com/FAZuH/agent/commit/aed2412baf5fbc11e73fb04e058a2194b89ae4db))
-* **plugin:** unified abort operations with honest receipts ([0996bc6](https://github.com/FAZuH/agent/commit/0996bc69ff8edcfa6a900e545b383603732e1901)), closes [#15](https://github.com/FAZuH/agent/issues/15)
-
-
-### Bug Fixes
-
-* Jev rejection logs carry ids and reason codes only ([483949c](https://github.com/FAZuH/agent/commit/483949c009289ea62657f94eab2b65f31655715f))
-* **skill:** heartbeat watches revived children instead of re-firing settled reports ([843bc39](https://github.com/FAZuH/agent/commit/843bc39b9dac5b3a1f01b98b38a681f55a159ac7))
-* **skill:** review handoff names the branch_report misdelivery fallback ([067e1bf](https://github.com/FAZuH/agent/commit/067e1bf9410648df6cf675f6dd76b4198c08b3de))
 
