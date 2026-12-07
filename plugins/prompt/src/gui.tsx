@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createSignal, onCleanup } from "solid-js"
 import { MenuItem, Panel, Plugin, Style } from "@opencode/plugin/gui"
+import { setupSettleGui, settleDefinition } from "../settle/plugin/src/gui.tsx"
 import { createPromptView, emptyTextOf, tabOf, type PromptTab, type PromptViewState } from "./gui-controller.ts"
 import { Contract, DEFAULT_SETTINGS, type SettingKey } from "./rpc.ts"
 import {
@@ -819,6 +820,7 @@ function PromptsView(props: { ctx: any; session: any; server: any }) {
 }
 
 export default Plugin.define({
+  ...settleDefinition,
   setup(ctx) {
     ctx.add(Style, CSS)
     ctx.add(Panel, {
@@ -848,5 +850,6 @@ export default Plugin.define({
         run: () => ctx.layout.open(`${ctx.id}:${TAB.id}`, session),
       }
     })
+    setupSettleGui(ctx)
   },
 })
