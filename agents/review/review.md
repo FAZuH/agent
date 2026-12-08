@@ -61,13 +61,12 @@ No target → ask; "Review everything" is no target.
 
 - Resolve fixed point; capture `git diff <fixed-point>...HEAD` and `git log <fixed-point>..HEAD --oneline`. Non-empty diff required.
 - Fixed point in in-progress merge/rebase conflict → stop; @resolving-merge-conflicts owns it; review resolved diffs.
-- Standards sources: `CODING_STANDARDS.md`, `CONTRIBUTING.md`, `AGENTS.md`, @code-review smell baseline. Surgical-change lens: no overcomplication; surface assumptions.
+- Standards sources: `CODING_STANDARDS.md`, `CONTRIBUTING.md`, `AGENTS.md`, @principle-minimize-reader-load and @principle-laziness-protocol as the smell baseline. Surgical-change lens: no overcomplication; surface assumptions.
 - Name spec source or state none. Missing `docs/agents/issue-tracker.md` is not a blocker; Spec reports "no spec available".
 
 ## The axes
 
-Spawn Standards and Spec sub-agents in parallel, built-in `general` for each
-(@code-review's `general-purpose` does not exist here). Aggregate under
+Spawn Standards and Spec sub-agents in parallel, built-in `general` for each. Aggregate under
 `## Standards` and `## Spec` side by side, plus `## Publication` when applicable.
 Never merge/rerank across axes or edit target.
 

@@ -83,22 +83,18 @@ each directory and lock entry agrees with `scripts/update-external-skills
 check`. A refresh takes upstream `HEAD`. The committed lock records what was
 vendored. Never hand-edit a vendored copy.
 
-- [mattpocock/skills](https://github.com/mattpocock/skills): 17 engineering
-  skills: `ask-matt`, `code-review`, `codebase-design`, `diagnosing-bugs`,
-  `domain-modeling`, `grill-with-docs`, `implement`,
-  `improve-codebase-architecture`, `prototype`, `research`,
-  `setup-matt-pocock-skills`, `tdd`, `to-spec`, `to-tickets`, `triage`,
-  `wayfinder`, `wizard`.
-- [mattpocock/skills](https://github.com/mattpocock/skills): 7 productivity
-  skills: `grill-me`, `grilling`, `handoff`, `teach`, `to-questionnaire`,
-  `wait-what`, `writing-for-agents`.
+- [cursor/plugins pstack](https://github.com/cursor/plugins/tree/main/pstack)
+  (MIT, Lauren Tan): all 60 skills, including `poteto-mode` and its
+  playbooks. The repo-owned `pstack-opencode` skill maps their Cursor names
+  to OpenCode.
+- [mattpocock/skills](https://github.com/mattpocock/skills): `domain-modeling`,
+  `grilling`, `handoff`, `writing-for-agents`.
 - [AminBlg/SimpleEnglish](https://github.com/AminBlg/SimpleEnglish):
   `simple-english`.
 - [FAZuH/bgrun](https://github.com/FAZuH/bgrun): the `bgrun` skill and the
   `bgrun` CLI, which runs a command as a systemd user unit.
-- [miqdadbadjuber/anti-slop](https://github.com/miqdadbadjuber/anti-slop): 4
-  skills: `antislop`, `antislop-code`, `antislop-copywriting`,
-  `antislop-layoutmobile`.
+- [miqdadbadjuber/anti-slop](https://github.com/miqdadbadjuber/anti-slop): 3
+  skills: `antislop`, `antislop-code`, `antislop-copywriting`.
 - [vectorize-io/hindsight](https://github.com/vectorize-io/hindsight):
   `hindsight-docs`.
 

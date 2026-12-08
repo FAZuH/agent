@@ -30,7 +30,8 @@ assumes a full install: `install.sh -b` plus every `configs/tags.conf` tag.
 
 **Orchestration** — control, delegate, track, finish agent work:
 `orchestrate`, `routing` (project/session router and dispatch),
-`workflows` (routing table and procedures), `session`
+`workflows` (routing table and procedures), `pstack-opencode` (run pstack
+skills here), `session`
 (spec, context packet, checkpoints in `.scratch/`), `finish`, `scratch-finish`,
 `self-improve` (retro and sweep), `long-horizon` (overnight runs), `offload`
 (remote machines), `worktree` (branch work), `pr-to-close`.
@@ -72,16 +73,20 @@ Upstream-owned, vendored with a committed lock; refresh with `@external-skills`.
 Never hand-edit a vendored copy. `sync.sh` deploys them flat under
 `~/.config/opencode/skills`; `install.sh` fetches nothing at install time.
 
-- **Default, Matt Pocock engineering (17)**: `ask-matt` (which skill fits),
-  `code-review`, `codebase-design`, `diagnosing-bugs`, `domain-modeling`,
-  `grill-with-docs` (stress-test a plan), `implement`,
-  `improve-codebase-architecture`, `prototype`, `research`,
-  `setup-matt-pocock-skills`, `tdd`, `to-spec`, `to-tickets`, `triage`,
-  `wayfinder` (huge-work maps), `wizard` (human-in-loop setup).
-- **Default, Matt Pocock productivity (7)**: `grill-me`, `grilling`, `handoff`,
-  `teach`, `to-questionnaire`, `wait-what` (re-pitch), `writing-for-agents`.
-- **Default, anti-slop (4)**: `antislop`, `antislop-code`,
-  `antislop-copywriting`, `antislop-layoutmobile`.
+- **Default, pstack (60)**: method skills, hidden from the skill list but
+  loadable by ID; load `pstack-opencode` first. `poteto-mode` (22 playbooks:
+  feature, bug-fix, refactoring, investigation, prototype, multi-phase-plan,
+  shipping, ...), `architect` (types and signatures before code),
+  `interrogate` (adversarial review), `blast-radius` (what a change breaks
+  elsewhere), `swarm` / `arena` (parallel workers, bakeoffs), `tdd`, `teach`,
+  `how` / `why` (code walkthrough, design rationale), `figure-it-out`,
+  `show-me-your-work`, `benchmark-checklist`, `statechart` (TLA+/Lean),
+  `create-verification-skill`, `create-formal-verification-skill`, `unslop`,
+  `technical-writing`, and 24 `principle-*` leaves.
+- **Default, Matt Pocock (4)**: `grilling` (stress-test a plan), `handoff`,
+  `domain-modeling` (glossary and ADRs), `writing-for-agents`.
+- **Default, anti-slop (3)**: `antislop`, `antislop-code`,
+  `antislop-copywriting`.
 - **Default, other**: `simple-english`, `bgrun` (background systemd jobs),
   `hindsight-docs` (memory-bank docs).
 - **Bonus (`install.sh -b`)**: `security-audit` (vendored under `skills/bonus/`).

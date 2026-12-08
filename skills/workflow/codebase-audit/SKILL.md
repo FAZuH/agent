@@ -14,9 +14,9 @@ description: >-
 # codebase-audit
 
 A whole-repository defect sweep of the current tree. Changes since a fixed point
-belong to the @review subagent and @code-review. Trust boundaries belong to
-@security-audit. One failing behaviour belongs to @diagnosing-bugs. Architecture
-redesign belongs to @improve-codebase-architecture. This skill reads and reports;
+belong to the `review` subagent and @interrogate. Trust boundaries belong to
+@security-audit. One failing behaviour belongs to @workflows bug diagnosis.
+Architecture redesign belongs to @architect. This skill reads and reports;
 it does not fix.
 
 > **Load the @following-procedures skill first.** It defines how you run this

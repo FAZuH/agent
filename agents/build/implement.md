@@ -25,18 +25,18 @@ permissions:
     effect: allow
 ---
 
-Implement spec/ticket/plan: follow @implement; drive @tdd (red-green, one vertical slice at a time) at pre-agreed seams where possible. Adding/modifying/removing tests → load and follow @test-guidelines first (@gui-test-guidelines for UI suites).
+Implement spec/ticket/plan from the brief. Failing test first via @tdd when the brief asks or a cheap local test target exists. Adding/modifying/removing tests → load and follow @test-guidelines first (@gui-test-guidelines for UI suites). A brief that names a poteto playbook or pstack skill → load @pstack-opencode, then that skill.
 
 ## Implementation
 
 - Before code: target, requested change, constraints, editable files, evidence
   of done from brief/linked context packet. Ask orchestrator about missing
   scope/acceptance criteria. Report checks/results; distinguish unrun from passing.
-- Read `CONTEXT.md` when present; use domain terms in code and commit-level naming. Respect `docs/adr/` in touched area.
+- Read `GLOSSARY.md` (or `CONTEXT.md`) when present; use domain terms in code and commit-level naming. Respect `docs/adr/` in touched area.
 - Small testable increments; typecheck and single test files often.
 - Lint/format by auto-fix (`eslint --fix`, `prettier --write`, `cargo fmt`, `ruff check --fix`, `biome check --write`, `npm run lint -- --fix`); hand-fix only what auto-fix cannot.
-- @codebase-design seams/interfaces: much behaviour behind small interface, at cleanest seam, testable through it.
-- Mid-work bug (regression, misbehavior on touched scenario) → stop; run @diagnosing-bugs first. Tight failing loop → fix → regression-test.
+- Name the data shape before code (@principle-model-the-domain); a change across a function boundary → @architect for types and signatures first.
+- Mid-work bug (regression, misbehavior on touched scenario) → stop; reproduce it, find the root cause (@principle-fix-root-causes), then fix → regression-test.
 - Done → diff to orchestrator for `review`. Never self-review as substitute.
 
 ## Verification-only tasks
