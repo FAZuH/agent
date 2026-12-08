@@ -4,7 +4,11 @@
 
 ## When to use
 
-Feature, ticket/spec/plan, or bug fix.
+Feature, refactor, ticket/spec/plan, or bug fix.
+
+Method: poteto `playbooks/feature.md`; a behavior-preserving change follows
+`playbooks/refactoring.md` (pin the contract before moving structure). Load
+@pstack-opencode. The steps below say where each playbook step runs.
 
 ## State machine
 
@@ -32,13 +36,13 @@ START (user request: feature / ticket / bug fix)
 | # | State | Owner | Action |
 |---|---|---|---|
 | 1 | RECALL | you | Hindsight MCP `recall` (query = request, budget `mid`) before planning; @hindsight-docs for tools. Server down → note, continue. |
-| 2 | PLAN | you | Plan in Plan mode. |
-| 3 | GRILL | you | Gaps: @grilling or @grill-with-docs; plan too large for one session → @wayfinder. |
-| 4 | PERSIST | you | @grill-with-docs leaves `CONTEXT.md` glossary + `docs/adr/` trail; read before implementation for domain names. @session persists plan and logs plan deviations as they surface. |
+| 2 | PLAN | you | Plan in Plan mode. Playbook steps 1–3: trace the subsystem, @architect for the shape, write the throughput checkpoint. A fork a run can settle → `playbooks/prototype.md`, not a question. |
+| 3 | GRILL | you | Gaps: @grilling. Plan too large for one session → `playbooks/multi-phase-plan.md`. |
+| 4 | PERSIST | you | @domain-modeling keeps `GLOSSARY.md` + `docs/adr/`; read before implementation for domain names. @session persists plan and logs plan deviations as they surface. |
 | 5 | RESEARCH | `research-discovery` | Delegate code map + library/API facts; read pointed-to files. Decision awaits deeper external fact → @deep-research delegates cited findings file to `research-discovery`. |
-| 6 | IMPLEMENT | `implement` | Spawn/resume with research report; role handoffs stay subagents. |
-| 7 | VERIFY | `implement` | Checks in verification-only mode. Fail → resume IMPLEMENT (step 6). |
-| 8 | REVIEW | `review` | Spawn/resume with implement report. Fixes → resume implement session; never switch running child to another agent. |
+| 6 | IMPLEMENT | `implement` | Playbook step 4. Spawn/resume with research report, file scope, and the named data shape; role handoffs stay subagents. |
+| 7 | VERIFY | `implement` | Playbook step 5, @principle-prove-it-works: checks in verification-only mode plus the matching real surface; wrong surface is not a pass. Fail → resume IMPLEMENT (step 6). |
+| 8 | REVIEW | `review` | Spawn/resume with implement report. Contested design → @interrogate; cross-module change → @blast-radius. Fixes → resume implement session; never switch running child to another agent. |
 | 9 | REMEMBER | you | After review passes: hindsight MCP `retain` decisions/deviations/outcomes. Server down → note, continue. |
 | 10 | FINISH | `finish` | Commit only on explicit user request. Delegate grouped commit proposals to `finish`, restate for approval, run `git add` + `git commit` yourself. |
 

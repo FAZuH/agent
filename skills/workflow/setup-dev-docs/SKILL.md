@@ -123,8 +123,7 @@ moved.
 - Preserve existing docs: append, correct, and restructure locally. A
   whole-file replacement goes through the approval in step 5.
 - Human-only steps: document the step and where the credential lives (env var,
-  secret store, owner); values never enter a doc. @wizard generates the
-  interactive steps on request.
+  secret store, owner); values never enter a doc.
 - No invented conventions: if the repo does not do it, the doc does not say
   it.
 
