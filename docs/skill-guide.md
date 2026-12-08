@@ -37,20 +37,16 @@ Understand the task before touching anything.
 
 ```mermaid
 flowchart LR
-  T[Task lands] --> A[ask-matt picks the skill]
-  A --> O[agent-map, pdf-read, triage orient you]
-  O --> R[deep-research, research gather facts]
+  T[Task lands] --> O[agent-map, pdf-read orient you]
+  O --> R[deep-research, how, why gather facts]
   R --> D[Decide]
 ```
 
 - **codebase-audit**: a whole-repo sweep for broken, inconsistent, inefficient, or dead material, before deciding what to change.
-- **ask-matt**: which existing skill or flow fits this situation.
 - **agent-map**: what is installed — skills, agents, plugins, commands, CLIs — and how to search outward when nothing fits.
 - **pdf-read**: pull text, tables, or figures out of a spec or a paper.
-- **triage**: move an issue or an external pull request to a state where an agent can pick it up.
-- **setup-matt-pocock-skills**: one-time tracker and doc layout setup.
 - **deep-research**: one narrow external question, one cited findings file.
-- **research**: the same method, delegated to a background agent.
+- **how**, **why**: walk through how code works, or why it was built that way (pstack).
 
 `orchestrate` and `workflows` do the routing itself, and are listed under
 [Any time](#any-time).
@@ -61,23 +57,20 @@ Settle the design before code exists.
 
 ```mermaid
 flowchart LR
-  Q[Question] --> G[grill-me, grilling, grill-with-docs]
-  G --> O[design-tradeoffs, codebase-design, oop]
-  O --> P[prototype]
-  P --> S[to-spec, to-tickets, plan-confirm]
+  Q[Question] --> G[grilling]
+  G --> O[design-tradeoffs, architect, oop]
+  O --> P[poteto-mode prototype]
+  P --> S[session spec and tickets, plan-confirm]
   S --> I[Isolate]
 ```
 
-- **grill-me**, **grilling**, **grill-with-docs**: be grilled until the plan survives; the last one writes ADRs and a glossary as it goes.
+- **grilling**: be grilled until the plan survives.
 - **design-tradeoffs**: compare options on a fixed set of axes.
-- **codebase-design**: module interfaces, seams, and deepening opportunities.
+- **architect**: types, signatures, and module structure before code (pstack).
 - **oop**, **improve-architecture-oop**: the shared vocabulary for talking about structure.
-- **improve-codebase-architecture**: scan for deepening candidates, then grill the one you pick.
-- **domain-modeling**: sharpen the terms, and record the decisions.
-- **prototype**: a throwaway build to answer a design question.
-- **to-spec**, **to-tickets**: write the plan up, then split it into tracer-bullet tickets.
-- **wayfinder**: a decision map for work larger than one session.
-- **to-questionnaire**: hand a decision you cannot make to someone else.
+- **domain-modeling**: sharpen the terms, and record the decisions in `GLOSSARY.md` and ADRs.
+- **poteto-mode** `prototype` playbook: a throwaway build to answer a design question.
+- **poteto-mode** `multi-phase-plan` playbook: a PR-by-PR plan for work larger than one session, kept in the `session` spec.
 - **plan-confirm**: present a long plan for grouped accept, reject, or defer.
 
 ### Isolate
@@ -102,20 +95,19 @@ Write the thing.
 
 ```mermaid
 flowchart LR
-  C[Context packet] --> T[tdd]
-  T --> I[implement]
+  C[Context packet] --> T[poteto-mode feature or bug-fix playbook]
+  T --> I[implement agent, tdd]
   I --> H[house rules]
   H --> V[Verify]
 ```
 
-- **tdd**: the test first, then the smallest code that passes.
-- **implement**: the implementation procedure, delegated to the build agent.
+- **poteto-mode**: the feature, bug-fix, and refactoring playbooks the build steps follow; load **pstack-opencode** first.
+- **tdd**: the failing test first, when a cheap local test exists (pstack).
 - **test-guidelines**: what a focused, deterministic, meaningful test looks like.
 - **rust-idioms**, **rust-tea**: type-driven Rust design, and TEA/MVU for Rust UIs.
 - **logging-guidelines**: canonical log lines, redaction, correlation, sampling.
 - **secrets-argv**: keep credentials out of argv, history, logs, and transcripts.
 - **terse**: terse docs and comments that earn their place.
-- **wizard**: a script that walks a human through the steps only they can do.
 - **ffmpeg-skill**: cut, caption, convert, and normalise local media.
 - **pdf-write**: build a PDF from Markdown, or assemble scans and existing PDFs to a matching page width, then read the render back.
 
@@ -132,7 +124,9 @@ flowchart LR
 ```
 
 - **gui-test-guidelines**: selectors, synchronization, visual and accessibility checks.
-- **diagnosing-bugs**: the loop for a hard bug or a performance regression.
+- **poteto-mode** `bug-fix` and `perf-issue` playbooks: reproduce, binary-search the cause, verify on the same surface.
+- **principle-prove-it-works**: verify against the real artifact, not a proxy.
+- **create-verification-skill**: generate a project skill that drives the app the way a user does.
 
 ### Review
 
@@ -140,13 +134,14 @@ Standards and spec, read side by side.
 
 ```mermaid
 flowchart LR
-  D[Diff since a fixed point] --> S[code-review]
+  D[Diff since a fixed point] --> S[review agent, interrogate]
   S --> A{Approved?}
   A -->|no| B[Build]
   A -->|yes| S2[Ship]
 ```
 
-- **code-review**: the Standards axis and the Spec axis, side by side.
+- **review** agent: the Standards axis and the Spec axis, side by side.
+- **interrogate**, **blast-radius**: adversarial review, and what a change breaks outside the diff (pstack).
 - **report-hygiene**: the Publication axis: comprehension gaps and provenance leaks.
 
 ### Ship
@@ -209,6 +204,7 @@ flowchart LR
 
 - **orchestrate**: the orchestrator role: delegation, permissions, run mode, subagent reuse.
 - **workflows**: the routing table that turns a task into a workflow and a subagent.
+- **pstack-opencode**: run pstack skills here; maps Cursor names and says which rules win.
 - **gate**: approval gate classes and the `GATE` tag.
 - **following-procedures**: run a numbered procedure without skipping a step.
 - **session**: persists state before the context window runs out (the compaction checkpoint).
@@ -221,9 +217,9 @@ flowchart LR
 - **omarchy-plugin-install**: install an Omarchy shell plugin end to end.
 - **simple-english**: plain, layman-readable prose for readers outside the field.
 - **writing-for-agents**: structure for skills, agent definitions, and `AGENTS.md`.
-- **antislop** and **antislop-code**, **-copywriting**, **-layoutmobile**: the anti-slop filter for generic AI output.
+- **antislop** and **antislop-code**, **-copywriting**: the anti-slop filter for generic AI output.
 - **show-me**: one correct visual when a picture carries the idea.
-- **handoff**, **wait-what**: compact the session for another agent, or re-pitch the last answer.
+- **handoff**: compact the session for another agent.
 - **opencode-guideline**: the OpenCode v2 operations: API, models, sessions, plugin authoring, plugin loading.
 
 ## Common workflows
@@ -241,7 +237,7 @@ flowchart TD
   S[session] --> W[worktree]
   W --> X[session context packet]
   X --> B[tdd, implement]
-  B --> R[code-review]
+  B --> R[review, interrogate]
   R --> P[pr-creator, pr-watchmerge]
   P --> F[finish]
 ```

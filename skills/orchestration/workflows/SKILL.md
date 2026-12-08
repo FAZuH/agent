@@ -11,6 +11,11 @@ description: >-
 
 Skill selection: @agent-map inventories installed skills; load as needed.
 
+Method comes from @poteto-mode playbooks (`playbooks/<title>.md` in its base
+directory); load @pstack-opencode first. Each `reference/` file below names
+the playbook steps it runs and adds this harness's states (memory, subagents,
+gates, finish). A reference file wins over its playbook on order and gates.
+
 ## Subagent routing
 
 | Task | Subagent |
@@ -28,9 +33,12 @@ Skill selection: @agent-map inventories installed skills; load as needed.
 
 | Workflow | What it does | When to use | Load |
 |---|---|---|---|
-| Feature implementation / bug fixes | Plan → grill → research → implement → verify → review → finish | Feature, ticket/spec/plan, bug fix | `reference/feature-development.md` |
+| Feature implementation / bug fixes | Plan → grill → research → implement → verify → review → finish | Feature, refactor, ticket/spec/plan, bug fix | `reference/feature-development.md` |
 | Unit & integration tests | Plan with guidelines → trim tautologies → test-first → iterate | Write/run suite | `reference/testing.md` |
-| Hard-bug diagnosis | Tight feedback loop → fix + regression test | Resists quick fix | `reference/bug-diagnosis.md` |
+| Hard-bug diagnosis | Reproduce → binary-search cause → fix + regression test | Resists quick fix | `reference/bug-diagnosis.md` |
+| Read-only question | Trace → cited answer, no code change | How/why does X work, are we sure | poteto `playbooks/investigation.md`; motivation → @why |
+| Throwaway prototype | Scope the decision → build variants in scratch → recommend | A fork a run can settle | poteto `playbooks/prototype.md` |
+| Multi-session or multi-PR plan | Plan file with PR order, dependencies, live checks | Work larger than one session | poteto `playbooks/multi-phase-plan.md`, written to the @session `spec.md` |
 | Documentation / decisions | ADRs/glossary/runbooks via `document`; ADR trail | Docs/architectural decisions | `reference/documentation.md` |
 | Parallel lanes | Scope → dispatch every lane (subagent) → gate shared files → collect → verify once | Units touching different files | `reference/parallel-lanes.md` |
 | Interrupted subagent spawn | yourself | Spawn aborted/server restarted mid-task | `reference/interrupted-delegation.md` |

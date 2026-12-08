@@ -3,8 +3,7 @@ name: deep-research
 description: >-
   Investigate one external fact against primary sources and write one cited
   Markdown file under `docs/research/`. Triggers: a decision awaits a library,
-  API, or version fact, or reading legwork should be delegated. Replaces
-  @research.
+  API, or version fact, or reading legwork should be delegated.
 ---
 
 Deep research delegated to the `research-discovery` **subagent**. Keep working while it reads; it reports back only the file path.
@@ -24,7 +23,7 @@ Tell the subagent:
 
 ## After it returns
 
-The file records facts as of its writing, not a decision. Quote it into @grilling or @grill-with-docs, or point @to-spec at it. Archive or delete it once its decision is made; stale findings mislead. Never treat it as durable architecture context.
+The file records facts as of its writing, not a decision. Quote it into @grilling or cite it from the @session `spec.md`. Archive or delete it once its decision is made; stale findings mislead. Never treat it as durable architecture context.
 
 ## Pitfalls to watch for
 
