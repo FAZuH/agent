@@ -1,3 +1,13 @@
+## [0.16.8](https://github.com/FAZuH/agent/compare/v0.16.7...v0.16.8) (2026-12-09)
+
+
+### Features
+
+* **agent:** point implement and review at pstack skills ([7f503b5](https://github.com/FAZuH/agent/commit/7f503b591c67e5c03f6f0da533f6dcf595d01d1c))
+* **skill:** add pstack-opencode wrapper skill ([ab1bf82](https://github.com/FAZuH/agent/commit/ab1bf82cef2c8b7c732d90a0f16f92d9da88c833))
+* **skill:** route workflows through poteto-mode playbooks ([7066261](https://github.com/FAZuH/agent/commit/70662615a9ec1382cc6951e82aea97f4e0387bee))
+* **skill:** vendor pstack and prune unused external skills ([7052052](https://github.com/FAZuH/agent/commit/70520528e907f0de2709e361010c970dbef09c72))
+
 ## [0.16.7](https://github.com/FAZuH/agent/compare/v0.16.6...v0.16.7) (2026-12-07)
 
 
@@ -47,24 +57,4 @@
 * retarget stale agent-board references to board ([4c6d1eb](https://github.com/FAZuH/agent/commit/4c6d1eb7928b996cd278c64e1f1c558bf58c5644))
 
 ## [0.16.4](https://github.com/FAZuH/agent/compare/v0.16.3...v0.16.4) (2026-11-29)
-
-## [0.16.3](https://github.com/FAZuH/agent/compare/v0.16.2...v0.16.3) (2026-11-28)
-
-
-### Features
-
-* give the review chain an operator surface and its own log family ([dbe4c60](https://github.com/FAZuH/agent/commit/dbe4c60a715d48818b974fba75e761477ca0f33c)), closes [#21](https://github.com/FAZuH/agent/issues/21) [#22](https://github.com/FAZuH/agent/issues/22) [#23](https://github.com/FAZuH/agent/issues/23)
-* implement nonblocking watchdog verdicts and host-ask routing ([a7df522](https://github.com/FAZuH/agent/commit/a7df52237bbcf2b338f19f279472a190cd6e3df6))
-* make config ownership visible with symlink deploy ([4c8ad14](https://github.com/FAZuH/agent/commit/4c8ad1418272eaec4b6ac0f5f36088453524d347))
-* **plugin:** show supervisor config on the Watchdog page ([1afbe58](https://github.com/FAZuH/agent/commit/1afbe58ffde4baf9de10b62301d4a5a11a677a3a))
-* **script:** add isolated-service for verification servers ([bca7b03](https://github.com/FAZuH/agent/commit/bca7b036220afdf90d701970bf81ce5a51644c02))
-* **script:** deploy vendored skills and gate bonus with -x ([642a0dc](https://github.com/FAZuH/agent/commit/642a0dc980dc3b9269d11431859cd0c98173d558))
-* **skill:** vendor upstream skills with npx-generated locks ([e8f467d](https://github.com/FAZuH/agent/commit/e8f467dca4e312a9dc282297a2dd316cff01b75c))
-* unify watchdog judge mode and independent judge flags ([5ee2c65](https://github.com/FAZuH/agent/commit/5ee2c650e43ea13c29f10dc179fb1b3cdac64a8d))
-
-
-### Bug Fixes
-
-* judge calls on 2.4.0 and route the host's ask to the human card ([5990de6](https://github.com/FAZuH/agent/commit/5990de647512facc37665045240f577b17fff613))
-* **plugin:** keep Save inside the Watchdog settings rows ([d43ac3b](https://github.com/FAZuH/agent/commit/d43ac3b23491f139edfbf48838d438dad45a4a0c))
 
