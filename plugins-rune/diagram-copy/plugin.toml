@@ -1,0 +1,4 @@
+id = "diagram-copy"
+name = "Diagram Copy"
+version = "0.1.0"
+contract = "1.15"
