@@ -6,11 +6,14 @@
 
 Broken, failing, or resisting a quick fix.
 
+Method: poteto `playbooks/bug-fix.md` and @principle-fix-root-causes. Load
+@pstack-opencode. Every shipped line traces to runtime evidence.
+
 ## State machine
 
 ```
 START (bug report)
-  → DIAGNOSE  run @diagnosing-bugs: tight feedback loop first
+  → DIAGNOSE  playbook steps 1–2: reproduce, then binary-search the cause
   → MAP?      delegate first pass to research-discovery if the codebase is unfamiliar
   → FIX       delegate fix + regression test
   → TEST      delegate running the regression test
@@ -23,10 +26,10 @@ START (bug report)
 
 | # | State | Owner | Action |
 |---|---|---|---|
-| 1 | DIAGNOSE | you | Do not guess. @diagnosing-bugs: tight loop (one command already red on bug), then fix + regression test. |
+| 1 | DIAGNOSE | you | Do not guess. Reproduce on the matching surface (one command already red on the bug), then rule out hypotheses until one survives; @why for regression history. Two fixes on one premise failed → @principle-attack-the-premise. |
 | 2 | MAP | `research-discovery` | Delegate first pass mapping failing code before diagnosis. |
-| 3 | FIX | `implement` | Delegate fix. |
-| 4 | TEST | `implement` | Delegate regression run in verification-only mode. |
+| 3 | FIX | `implement` | Playbook step 3: smallest change the evidence justifies; crosses a function boundary → @architect first. Failing repro commits before the fix (@tdd when a cheap local test exists). |
+| 4 | TEST | `implement` | Playbook step 4: the original repro passes on the same surface, in verification-only mode. |
 | 5 | REVIEW / FINISH | `review` / `finish` | As in `feature-development.md`. |
 
 ## Dependency graph

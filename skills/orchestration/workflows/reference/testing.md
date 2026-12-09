@@ -24,7 +24,7 @@ START (test work requested)
 
 | # | State | Owner | Action |
 |---|---|---|---|
-| 1 | PLAN | you | Plan mode + @test-guidelines; add @gui-test-guidelines for UI. |
+| 1 | PLAN | you | Plan mode + @test-guidelines and @principle-test-behavior-not-implementation; add @gui-test-guidelines for UI. |
 | 2 | TRIM | you | Remove tautological/redundant cases ("tests apples is apples"). |
 | 3 | BUILD | you | Build mode with `/goal`. |
 | 4 | IMPLEMENT | `implement` | Delegate test-first writing and suite execution. |

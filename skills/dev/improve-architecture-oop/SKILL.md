@@ -2,9 +2,9 @@
 name: improve-architecture-oop
 description: >-
   Rules for citing code and picking diagrams in architecture findings, in
-  standard OOP terms; load @oop first. Triggers:
-  improve-codebase-architecture, its HTML report, grilling candidates,
-  refactor proposals.
+  standard OOP terms; load @oop first. Triggers: architecture findings,
+  @architect or @codebase-audit output, grilling candidates, refactor
+  proposals.
 ---
 
 # Improve architecture in OOP terms
@@ -13,7 +13,7 @@ Load @oop first. This skill adds code citations and diagram selection; do not
 restate @oop. For vocabulary only, load @oop instead.
 
 This skill overrides hosting workflow style: use OOP terms and standard-fit
-diagrams instead of @improve-codebase-architecture's `HTML-REPORT.md` metaphors.
+diagrams instead of metaphors.
 
 ## Referencing code (mandatory)
 

@@ -81,29 +81,20 @@ attempt ID, session ID, editable files, and status.
 @orchestrate owns attempt changes and report correlation. Keep gate prompt IDs
 and guarded scopes in the Gate log, not a separate answer store.
 
-## Tickets & specs (mattpocock)
+## Tickets & specs
 
-> [!NOTE]
-> These skills come from the external
-> [mattpocock/skills](https://github.com/mattpocock/skills) repo, not this one.
-> If they are not installed, follow the installation instructions at
-> https://github.com/mattpocock/skills
+`.scratch/` doubles as the local issue tracker:
 
-`.scratch/` doubles as the local issue tracker. Follow the conventions from
-[`setup-matt-pocock-skills/issue-tracker-local.md`](https://github.com/mattpocock/skills/blob/main/skills/engineering/setup-matt-pocock-skills/SKILL.md).
-The mattpocock skills use `<feature-slug>` as the directory name; on this
-machine the slug is always date-prefixed, so hand them
-`<YYYY-MM-DD>_<feature-slug>`:
-
-- **Spec**: [@to-spec](https://github.com/mattpocock/skills/blob/main/skills/engineering/to-spec/SKILL.md) publishes `.scratch/<YYYY-MM-DD>_<feature-slug>/spec.md`.
-- **Tickets**: [@to-tickets](https://github.com/mattpocock/skills/blob/main/skills/engineering/to-tickets/SKILL.md) splits the spec into one file per ticket at
+- **Spec**: `.scratch/<YYYY-MM-DD>_<feature-slug>/spec.md`, template above.
+- **Tickets**: split the spec into one file per ticket at
   `.scratch/<YYYY-MM-DD>_<feature-slug>/issues/<NN>-<slug>.md`, numbered from
   `01` in dependency order (blockers first). Each ticket has a `Blocked by:`
   line and a `Status:` line (`ready-for-agent` / `claimed` / `resolved`).
-- **Map**: [@wayfinder](https://github.com/mattpocock/skills/blob/main/skills/engineering/wayfinder/SKILL.md) writes `.scratch/<YYYY-MM-DD>_<effort>/map.md` and one
-  child ticket per decision. The **frontier** is the scan of
-  `.scratch/<YYYY-MM-DD>_<effort>/issues/` for files that are open, unblocked,
-  and unclaimed; first by number wins.
+  The **frontier** is the open, unblocked, unclaimed tickets; first by number
+  wins.
+- **Multi-session or multi-PR effort**: write the plan per poteto
+  `playbooks/multi-phase-plan.md` (@pstack-opencode) into `spec.md`; one
+  ticket per PR.
 
 When marking a ticket resolved, replace `Status:` with `resolved (<date>)` and
 append an **Outcome** paragraph: what landed, key judgment calls, pointer to
