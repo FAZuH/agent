@@ -529,9 +529,11 @@ export function setupSettleGui(ctx: SetupContext<typeof settleDefinition>): void
     return tab
   }
 
+  // width is a Panel property in the 2.3 host types; the installed 2.2.5 types lack it, so the literal is cast to Panel and the host reads width at runtime.
   ctx.add(Panel, {
     id: "deck",
     region: "side",
+    width: 624,
     list: (input) => input.open.filter((id) => id.startsWith(TAB)).map(tabFor),
     render: (props) => (
       <Show when={props.tab.id.slice(TAB.length)} keyed>
@@ -546,7 +548,7 @@ export function setupSettleGui(ctx: SetupContext<typeof settleDefinition>): void
       </Show>
     ),
     enter: () => document.querySelector<HTMLElement>(".settle")?.focus(),
-  })
+  } as Panel)
 
   const open = (session: SessionRef, deckID: string, title?: string) => {
     if (title) titles.set(deckID, title)

@@ -57,6 +57,7 @@ test("the shipped GUI registers both panels, the session panel launcher and the 
 
   const deck = panels.find((item) => item.id === "deck")
   expect(deck?.region).toBe("side")
+  expect(deck?.width).toBe(624)
   expect(deck.list({ open: ["deck-dk_abc"] }).map((tab: any) => tab.id)).toEqual(["deck-dk_abc"])
   expect(deck.list({ open: [] })).toEqual([])
   expect(panels.map((item) => item.id)).toEqual(["prompt-view-v2", "deck"])
