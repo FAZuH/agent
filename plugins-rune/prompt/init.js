@@ -1350,7 +1350,9 @@ module.exports = plugin.defineWindow((ctx) => {
             if (launchKey) Layout.Focus(launchKey);
         },
         render: (view) => {
-            return view.Memo("prompts-report", changed.Version(), () => {
+            // The editor's version changes on every keystroke: without it the field and
+            // the Send button keep the text from the last render until something else fires.
+            return view.Memo("prompts-report", changed.Version() + ":" + reportComment.Version(), () => {
                 const item = report.prompt;
                 if (!item) return ui.text("No prompt selected.", { size: 12, color: "text-weak" });
                 const choices = OUTCOME_CHOICES.map((choice) =>
