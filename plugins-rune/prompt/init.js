@@ -8,6 +8,7 @@ const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
 const settleRun = require("./settle-run");
 const settleFormat = require("./settle-format");
+const settleLoad = require("./settle-load");
 const settleView = require("./settle-view");
 const { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, tabOfEntry, matchesKindFilter, emptyTextOf, mergeRows, sortSessionGroups, dismissAllDeckTargets, showDismissAll } = require("./prompt-rows");
 
@@ -509,12 +510,8 @@ module.exports = plugin.defineWindow((ctx) => {
         return state(sid).settle;
     }
 
-    function settlePlace(sid, directory) {
-        const session = sessionInfo(sid);
-        return {
-            directory: directory || (session ? session.directory : ""),
-            server: session ? session.serverId : undefined,
-        };
+    function settlePlace(sid, directory, server) {
+        return settleLoad.placeFor(sessionInfo(sid), directory, server);
     }
 
     // The RPC's output, whether the server wraps it as `output` or under `data`.
@@ -537,13 +534,13 @@ module.exports = plugin.defineWindow((ctx) => {
 
     // Reads the session's decks in every status (the lists partition them by tab), keeps
     // the one on show, then loads its entry.
-    function refreshSettle(sid, directory) {
+    function refreshSettle(sid, directory, server) {
         const settle = settleState(sid);
         if (!sid || settle.loading) return;
         settle.loading = true;
         settle.error = null;
         changed.Fire();
-        const place = settlePlace(sid, directory);
+        const place = settlePlace(sid, directory, server);
         // A server that never answers leaves the tab spinning: give up after a while.
         task.delay(8, () => {
             if (settle.loading) {
@@ -558,13 +555,14 @@ module.exports = plugin.defineWindow((ctx) => {
                 const listed = await settleRpc("list", { sessionID: sid }, place);
                 const decks = listed && Array.isArray(listed.decks) ? listed.decks : [];
                 settle.decks = decks;
+                settleLoad.onListed(settle, decks);
                 if (!settle.active || !settle.decks.some((deck) => deck.id === settle.active)) {
                     const waiting = settle.decks.find((deck) => tabOfDeck(deck) === "pending");
                     settle.active = waiting ? waiting.id : settle.decks.length > 0 ? settle.decks[0].id : null;
                 }
                 settle.loaded = true;
                 settle.error = null;
-                if (settle.active) loadSettle(sid, directory, settle.active, false);
+                if (settle.active) loadSettle(sid, directory, settle.active, false, server);
             } catch (error) {
                 settle.error = errorText(error);
             } finally {
@@ -574,11 +572,11 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
-    function loadSettle(sid, directory, deckID, force) {
+    function loadSettle(sid, directory, deckID, force, server) {
         const settle = settleState(sid);
-        if (!deckID || (!force && (settle.entries[deckID] || settle.loadingDecks[deckID] || settle.errors[deckID]))) return;
+        if (!settleLoad.shouldLoad(settle, deckID, force)) return;
         settle.loadingDecks[deckID] = true;
-        const place = settlePlace(sid, directory);
+        const place = settlePlace(sid, directory, server);
         task.delay(8, () => {
             if (settle.loadingDecks[deckID] && !settle.entries[deckID]) {
                 delete settle.loadingDecks[deckID];
@@ -750,6 +748,7 @@ module.exports = plugin.defineWindow((ctx) => {
         settle.active = deckID;
         settle.viewing = deckID;
         if (tab) settle.viewingTab = tab;
+        settleLoad.onOpen(settle, deckID);
         loadSettle(sid, directory, deckID, false);
         changed.Fire();
     }
@@ -808,14 +807,15 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function retrySettle(sid, directory, deckID) {
         const settle = settleState(sid);
-        if (deckID && settle.errors[deckID]) {
+        settle.error = null;
+        if (deckID && !settle.entries[deckID]) {
+            if (settle.loadingDecks[deckID]) return;
             delete settle.errors[deckID];
             loadSettle(sid, directory, deckID, true);
-        } else {
-            settle.error = null;
-            settle.loaded = false;
-            refreshSettle(sid, directory);
+            return;
         }
+        settle.loaded = false;
+        refreshSettle(sid, directory);
     }
 
     // HTML mockups in deck cards live in isolated embeds, made once per block and closed
@@ -943,10 +943,12 @@ module.exports = plugin.defineWindow((ctx) => {
         const sid = payload.sessionID;
         if (!deckID || !sid) return;
         const routed = Sessions.Routed();
-        const directory = routed && routed.id === sid ? routed.directory : undefined;
+        // The event names where the deck lives: route there even when the panel is
+        // showing another session or the session list has not loaded yet.
+        const directory = payload.directory || event.directory || (routed && routed.id === sid ? routed.directory : undefined);
         settleState(sid).active = deckID;
-        refreshSettle(sid, directory);
-        loadSettle(sid, directory, deckID, false);
+        refreshSettle(sid, directory, event.serverId);
+        loadSettle(sid, directory, deckID, false, event.serverId);
     });
 
     // The family's prompts as Markdown, for the detail pane.
@@ -1118,7 +1120,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 const steps = entry && deckState ? settleRun.steps(entry.deck, deckState) : { done: 0, total: 0 };
                 return {
                     entry: entry,
-                    error: settle.error || settle.errors[deckID],
+                    error: settleLoad.visibleError(settle, deckID),
                     empty: settle.loaded && settle.decks.length === 0 && !entry,
                     done: entry !== undefined && deckState !== undefined && deckState.queue.length === 0,
                     now: now,
@@ -1135,6 +1137,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     selectDeck: (id) => {
                         settle.active = id;
                         settle.viewing = id;
+                        settleLoad.onOpen(settle, id);
                         loadSettle(sid, directory, id, false);
                         changed.Fire();
                     },
