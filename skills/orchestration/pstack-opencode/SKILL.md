@@ -53,7 +53,7 @@ A missing catalog entry does not mean pstack is absent.
 | `Grep`, `Glob` | `grep`, `glob` |
 | Built-in PR tool | `gh` via @pr-creator |
 | `/deslop` (cursor-team-kit) | @antislop-code on the diff |
-| `control-ui`, `control-cli` (cursor-team-kit), "the control skill" | The repo's verification skill if one exists; else the @browser skill for web UI, @opencode-plugin-gui-verify for OpenCode plugin panels, the real CLI for CLIs |
+| `control-ui`, `control-cli` (cursor-team-kit), "the control skill" | The repo's verification skill if one exists; else the @browser skill for web UI, @opencode-plugin-gui-verify for OpenCode plugin panels, @rune-ui-verify for Rune plugin UI, the real CLI for CLIs |
 
 ## Subagents
 

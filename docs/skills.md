@@ -92,6 +92,7 @@ These skills are loaded only when another skill or agent references them.
 - **[opencode-guideline](../skills/ocv2/opencode-guideline/SKILL.md)**: OpenCode v2 operations: the HTTP API, plugin authoring, plugin loading health, and session forking. Model choice follows the host `AGENTS.md`.
 - **[opencode-plugin-gui](../skills/ocv2/opencode-plugin-gui/SKILL.md)**: Build plugin Desktop panels that match OpenCode's Preferences UI: settings layout, tokens, row structure, and build/deploy.
 - **[opencode-plugin-gui-verify](../skills/ocv2/opencode-plugin-gui-verify/SKILL.md)**: Verify plugin GUI changes visually: browser check, static renders, headless screenshots, and evidence hand-off.
+- **[rune-ui-verify](../skills/ocv2/rune-ui-verify/SKILL.md)**: Verify Rune plugin UI without the desktop: a headless host harness that renders panels and dialogs into a testable tree, simulated typing, read-only live checks, and evidence hand-off.
 
 ## External
 
