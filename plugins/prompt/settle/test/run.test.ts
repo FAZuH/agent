@@ -141,3 +141,67 @@ describe("parseDeck", () => {
     ).toThrow("isn't in axes")
   })
 })
+
+describe("id normalization", () => {
+  const deckWith = (axisID: string, decisionAxis: string, decisionID = "main", optionIDs = ["a", "b"]) => ({
+    id: "t",
+    title: "T",
+    axes: [{ id: axisID, title: "Look" }],
+    decisions: [
+      {
+        id: decisionID,
+        axis: decisionAxis,
+        question: "?",
+        options: optionIDs.map((id) => ({ id, title: id })),
+      },
+    ],
+  })
+
+  test("normalizes uppercase ids and spaces in axes, decisions and options", () => {
+    const parsed = parseDeck(deckWith("Look And Feel", "Look And Feel", "Main Decision", ["Opt A", "Opt B"]))
+    expect(parsed.axes[0]!.id).toBe("look-and-feel")
+    expect(parsed.decisions[0]!.id).toBe("main-decision")
+    expect(parsed.decisions[0]!.axis).toBe("look-and-feel")
+    expect(parsed.decisions[0]!.options.map((option) => option.id)).toEqual(["opt-a", "opt-b"])
+  })
+
+  test("collapses underscores and punctuation to single dashes and strips edge dashes", () => {
+    const parsed = parseDeck(deckWith("_look_and_feel!", "look_and_feel", "main layout", ["opt_a", "opt:b"]))
+    expect(parsed.axes[0]!.id).toBe("look-and-feel")
+    expect(parsed.decisions[0]!.id).toBe("main-layout")
+    expect(parsed.decisions[0]!.options.map((option) => option.id)).toEqual(["opt-a", "opt-b"])
+  })
+
+  test("normalizes a decision axis reference before checking it against the axes", () => {
+    const parsed = parseDeck(deckWith("look", "Look "))
+    expect(parsed.decisions[0]!.axis).toBe("look")
+  })
+
+  test("a collision after normalization names both raw ids", () => {
+    expect(() =>
+      parseDeck({
+        id: "t",
+        title: "T",
+        axes: [
+          { id: "Look", title: "A" },
+          { id: "look", title: "B" },
+        ],
+        decisions: [
+          {
+            id: "d",
+            axis: "look",
+            question: "?",
+            options: [
+              { id: "o", title: "O" },
+              { id: "p", title: "P" },
+            ],
+          },
+        ],
+      }),
+    ).toThrow("“Look” and “look” both normalize to “look”")
+  })
+
+  test("an id with nothing left after normalization fails at its field", () => {
+    expect(() => parseDeck(deckWith("!!!", "a"))).toThrow("axes[0].id: must contain at least one letter or digit")
+  })
+})

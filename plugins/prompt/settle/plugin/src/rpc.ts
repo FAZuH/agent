@@ -11,6 +11,7 @@ export const Settle = Rpc.define({
     get: { input: object, output: object, errors: { not_found: object } },
     save: { input: object, output: object, errors: { not_found: object } },
     finish: { input: object, output: object, errors: { not_found: object } },
+    dismiss: { input: object, output: object, errors: { not_found: object } },
   },
   events: {
     opened: { schema: object },
@@ -23,9 +24,10 @@ export type Entry = {
   directory: string
   deck: Deck
   state?: State
-  status: "open" | "sent"
+  status: "open" | "sent" | "dismissed"
   created: number
   sent?: number
+  dismissed?: number
 }
 
 export type Opened = { deckID: string; sessionID: string; directory: string; title: string }

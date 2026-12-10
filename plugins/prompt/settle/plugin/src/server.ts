@@ -3,7 +3,11 @@ import { DeckError, parseDeck } from "./deck.js"
 import type { State } from "./run.js"
 import { Settle, type Entry, type Opened } from "./rpc.js"
 
-const id = { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$", description: "Lowercase letters, digits and dashes." }
+const id = {
+  type: "string",
+  description:
+    "Ids are normalized to lowercase letters, digits and dashes: trimmed, lowercased, runs of other characters collapsed to one dash, edge dashes stripped.",
+}
 
 const block = {
   type: "object",
@@ -46,7 +50,7 @@ const INPUT = {
         type: "object",
         properties: {
           id,
-          axis: { ...id, description: "The id of one of the axes." },
+          axis: { ...id, description: "The id of one of the axes (normalized the same way)." },
           question: { type: "string", description: "A plain question, such as “Where does the desktop app show the speed?”" },
           context: { type: "string", description: "Optional background for this decision only." },
           options: {
@@ -64,7 +68,7 @@ const INPUT = {
                 },
                 blocks: { type: "array", items: block },
               },
-              required: ["id", "title", "blocks"],
+              required: ["id", "title"],
               additionalProperties: false,
             },
           },
@@ -87,8 +91,10 @@ It does not wait. The deck opens in the panel and this tool returns at once. Whe
 Writing a good deck:
 - Group decisions by axis, such as how it looks, how it behaves, how it's built, how it ships.
 - 2–4 options per decision. Each option stands on its own: a short title, then the blocks that show it.
+- Ids (axes, decisions and options) are normalized before use: trimmed, lowercased, and runs of characters other than letters, digits and dashes collapse to a single dash, so "Look & Feel" becomes "look-feel" and "opt_a" becomes "opt-a". A decision's axis is normalized the same way before it is matched to an axis. Two ids that normalize to the same value are an error.
 - Show, don't describe: an html mockup for anything visual, a code block for an API or config shape.
-- Present the options evenly. Tag an option only when it matters: Recommended for a strong recommendation, Current for what exists today. Most options have no tag.`
+- Each option's blocks may be omitted (they default to []), an html block requires html content, and an image block requires src and alt.
+- Present the options evenly. Tag an option only when it matters: Recommended for a strong recommendation, Current for what exists today. Most options have no tag. A tag is one word of at most 16 characters.`
 
 export async function setupSettle(ctx: Plugin.Context) {
   const key = (deckID: string) => `deck/${deckID}`
@@ -116,7 +122,12 @@ export async function setupSettle(ctx: Plugin.Context) {
           .map((entry) => ({
             id: entry.id,
             title: entry.deck.title,
-            status: entry.status === "sent" || entry.state?.queue.length === 0 ? "sent" : "open",
+            status:
+              entry.status === "dismissed"
+                ? "dismissed"
+                : entry.status === "sent" || entry.state?.queue.length === 0
+                  ? "sent"
+                  : "open",
             sessionID: entry.sessionID,
           })),
       }
@@ -130,7 +141,7 @@ export async function setupSettle(ctx: Plugin.Context) {
     save: async (input, context) => {
       const { deckID, state } = input as { deckID: string; state: State }
       const entry = await load(deckID)
-      if (!entry) return context.error("not_found", "No deck with that ID.", {})
+      if (!entry || entry.status === "dismissed") return context.error("not_found", "No deck with that ID.", {})
       // Done follows the picks, so a save that lands after finish can't reopen the deck.
       await store({ ...entry, state, status: state.queue.length === 0 ? "sent" : "open" })
       return {}
@@ -138,8 +149,15 @@ export async function setupSettle(ctx: Plugin.Context) {
     finish: async (input, context) => {
       const { deckID, state } = input as { deckID: string; state: State }
       const entry = await load(deckID)
-      if (!entry) return context.error("not_found", "No deck with that ID.", {})
+      if (!entry || entry.status === "dismissed") return context.error("not_found", "No deck with that ID.", {})
       await store({ ...entry, state, status: "sent", sent: Date.now() })
+      return {}
+    },
+    dismiss: async (input, context) => {
+      const { deckID } = input as { deckID: string }
+      const entry = await load(deckID)
+      if (!entry) return context.error("not_found", "No deck with that ID.", {})
+      if (entry.status !== "dismissed") await store({ ...entry, status: "dismissed", dismissed: Date.now() })
       return {}
     },
   })
