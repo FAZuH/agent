@@ -1229,7 +1229,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 // control clears s.settle.viewing and returns to the list it was opened from.
                 const deckID = s.settle.viewing;
                 if (deckID) {
-                    return ui.col({ w: "full", h: "full", gap: 8, pad: 16 }, [
+                    return ui.col({ w: "full", h: "full", gap: 8, pt: 16, px: 16, pb: 6 }, [
                         ui.row({ w: "full" }, [
                             ui.button({ text: "\u2190 " + ((TABS.find((item) => item.key === s.settle.viewingTab) || {}).label || "Pending"), variant: "ghost-muted", size: "small", onPress: view.Handler(() => backSettle(sid)) }),
                         ]),

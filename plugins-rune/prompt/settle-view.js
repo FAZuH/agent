@@ -47,7 +47,7 @@ const CARD_ON = Object.freeze({
 });
 const CARD_HEAD = Object.freeze({ w: "full", gap: 8, align: "center" });
 const TITLE = Object.freeze({ size: 13, weight: "semibold", lineHeight: 18, color: "text-chrome", wrap: true, grow: 1, shrink: true, minW: 0, dir: "auto" });
-const FOOT = Object.freeze({ w: "full", px: 10, py: 12, gap: 4, align: "center", wrap: true });
+const FOOT = Object.freeze({ w: "full", px: 10, pt: 12, pb: 2, gap: 4, align: "center", wrap: true });
 const EMPTY = Object.freeze({ w: "full", h: "full", center: true, gap: 8, pad: 20 });
 const EMPTY_TITLE = Object.freeze({ size: 14, weight: "semibold", color: "text-strong" });
 const EMPTY_TEXT = Object.freeze({ size: 12, color: "text-weak", wrap: true });
