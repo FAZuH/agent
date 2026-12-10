@@ -15,12 +15,22 @@ send desktop input or capture while it is in use. Choose the path by surface.
 
 ## Decision gate
 
-1. Is the panel reachable in the OpenCode web UI? Use the browser path.
-2. Is it a side-region plugin panel with no web-UI route? Use the static-render
+1. Is it a native/declarative OpenCode surface (Rune's `@opencode/ui` tree, no
+   markup or CSS)? Use @rune-ui-verify: the static-render path needs markup and
+   CSS and cannot reproduce it.
+2. Is the panel reachable in the OpenCode web UI? Use the browser path.
+3. Is it a side-region plugin panel with no web-UI route? Use the static-render
    path.
 
 Panels registered through `@opencode/plugin/gui` render in the Desktop side
 region, outside the web UI. Default to the static-render path for them.
+
+## Logic-only changes
+
+When the change is load/state/handler logic with no visual delta, the visual
+check is N/A: verify it with tests (a host harness for Rune per @rune-ui-verify,
+or the plugin's own unit tests), say so in the evidence, and do not build a
+static render that proves nothing.
 
 ## Browser path
 
@@ -54,6 +64,10 @@ Find an installed headless browser first:
 ```sh
 command -v chromium
 ```
+
+If none is installed, do not install one silently: use the in-app browser tools
+when the panel is reachable there, otherwise fall back to the static-render path
+or ask the user for a capture, and say which one was used.
 
 Capture with a fixed viewport:
 
@@ -98,5 +112,6 @@ paths, tabs, or notifications show. Describe credentials by role only.
 
 ## See also
 
-Build the panel with `opencode-plugin-gui`. Keep labels and descriptions
-factual, with no raw config keys shown to the reader.
+Build the panel with `opencode-plugin-gui`. Rune surfaces (`@opencode/ui`,
+no DOM) go through @rune-ui-verify. Keep labels and descriptions factual, with
+no raw config keys shown to the reader.
