@@ -1,6 +1,6 @@
 # Diagram Copy
 
-Two rows in a message's context menu (shown only when the message holds a
+Three rows in a message's context menu (shown only when the message holds a
 ```` ```mermaid ```` fence):
 
 - **Copy diagram as PNG** renders through OpenCode's own renderer — the
@@ -9,6 +9,8 @@ Two rows in a message's context menu (shown only when the message holds a
   PNG lands on the Wayland clipboard via `wl-copy`.
 - **Copy diagram code** puts the raw mermaid source on the clipboard through
   the host's `System.CopyText`.
+- **Save diagram as PNG** renders the same PNG and hands it to the native
+  Save-As dialog (`Workspace.SaveFileAsAsync`), so you pick where it lands.
 
 ## The renderer binary
 
