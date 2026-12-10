@@ -15,9 +15,14 @@ function snapPathFor(savedPath) {
     const match = String(savedPath || "").match(/^(.*)\/Downloads\/[^/]+$/);
     return match ? match[1] + "/.local/bin/mermaid-snap" : null;
 }
-// 712pt wide leaves the app's 680pt Markdown column after the example's 16pt padding;
-// 1800pt tall keeps tall diagrams inside the window, and the crop trims the empty rest.
-const SNAP_SIZE = "712x1800";
+// 712pt wide leaves the app's 680pt Markdown column after the example's 16pt
+// padding. The mermaid_snap app draws the diagram at its natural size with no
+// fit option, so the height starts at 1800pt and doubles when the diagram fills
+// the canvas; --crop diagram trims the empty rest.
+const SNAP_WIDTH = 712;
+const SNAP_HEIGHT = 1800;
+const SNAP_MAX_HEIGHT = 8192;
+const SNAP_SCALE = 2;
 // wl-copy runs through sh so its PATH is the host's plus the user's npm-global bin.
 const TOOL_PATH_PREFIX = 'export PATH="$HOME/.npm-global/bin:$PATH"; ';
 
@@ -87,6 +92,39 @@ module.exports = plugin.defineWindow((ctx) => {
         }
     }
 
+    // Height of a PNG in device pixels, from its IHDR chunk (bytes 20-23, big
+    // endian), read with od so it needs no workspace access.
+    async function pngHeight(pngPath) {
+        const read = await Process.RunAsync({
+            program: "sh",
+            args: ["-c", "od -An -tu1 -j16 -N8 " + shellQuote(pngPath)],
+            timeout: 10,
+        });
+        if (!read || !read.ok) return null;
+        const bytes = String(read.stdout || "").trim().split(/\s+/).map(Number);
+        if (bytes.length < 8 || bytes.some((n) => !Number.isInteger(n))) return null;
+        return ((bytes[4] * 256 + bytes[5]) * 256 + bytes[6]) * 256 + bytes[7];
+    }
+
+    // Renders the snap PNG, growing the canvas while the cropped picture still
+    // reaches the canvas bottom: the crop trims empty space, so a complete
+    // diagram ends well short of the canvas height.
+    async function renderSnap(snap, pngPath, env) {
+        let height = SNAP_HEIGHT;
+        for (;;) {
+            const rendered = await Process.RunAsync({
+                program: snap,
+                args: ["--snap", pngPath, "--crop", "diagram", "--size", SNAP_WIDTH + "x" + height, "--scale", String(SNAP_SCALE)],
+                env: env,
+                timeout: 60,
+            });
+            if (!rendered || !rendered.ok || height >= SNAP_MAX_HEIGHT) return rendered;
+            const drawn = await pngHeight(pngPath);
+            if (drawn == null || drawn < (height - 64) * SNAP_SCALE) return rendered;
+            height = Math.min(height * 2, SNAP_MAX_HEIGHT);
+        }
+    }
+
     // Renders one mermaid source verbatim (the engine adapts authored fills itself)
     // to a PNG in the downloads folder and puts that PNG on the Wayland clipboard.
     // wl-copy runs detached so the process serving the selection (its forked child)
@@ -108,12 +146,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const pngPath = /\.mmd$/i.test(savedSource.path) ? savedSource.path.replace(/\.mmd$/i, ".png") : savedSource.path + ".png";
         const env = { MERMAID: savedSource.path };
         if (!isDark()) env.MERMAID_LIGHT = "1";
-        const rendered = await Process.RunAsync({
-            program: snap,
-            args: ["--snap", pngPath, "--crop", "diagram", "--size", SNAP_SIZE, "--scale", "2"],
-            env: env,
-            timeout: 60,
-        });
+        const rendered = await renderSnap(snap, pngPath, env);
         if (!rendered || !rendered.ok) {
             let detail = processFailure(rendered);
             if (rendered && rendered.error) detail += " Renderer: " + snap + " (rebuild it per README.md in this plugin folder).";
