@@ -9,7 +9,7 @@ const ui = require("@opencode/ui");
 const settleRun = require("./settle-run");
 const settleFormat = require("./settle-format");
 const settleView = require("./settle-view");
-const { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, tabOfEntry, matchesKindFilter, emptyTextOf, mergeRows, sortSessionGroups } = require("./prompt-rows");
+const { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, tabOfEntry, matchesKindFilter, emptyTextOf, mergeRows, sortSessionGroups, dismissAllDeckTargets, showDismissAll } = require("./prompt-rows");
 
 const MAX_SESSION_IDS = 200;
 // The most HTML mockup embeds kept alive; the oldest closes past it (the host caps 16 per plugin).
@@ -310,19 +310,66 @@ module.exports = plugin.defineWindow((ctx) => {
         if (confirmed) await action(sid, directory, "dismiss", { sessionID: item.sessionID, promptID: item.id });
     }
 
-    async function dismissAllPrompts(sid, directory) {
-        const confirmed = await Dialog.ConfirmAsync({
-            title: "Dismiss all pending prompts?",
-            body: "This is family-wide: every unresolved prompt in every session of this family is marked dismissed, including prompts the session or type filters hide. The records stay.",
-            confirmLabel: "Dismiss all",
-            destructive: true,
-        });
+    // Bulk-dismiss the Pending tab: prompts keep their family-wide path, and the waiting
+    // decks the kind filter targets (see dismissAllDeckTargets) follow through the settle
+    // dismiss RPC one by one. Decks only ever load for this session, so their scope is this
+    // session where the prompts scope is the family.
+    async function dismissAllPending(sid, directory) {
+        const s = state(sid);
+        if (s.busy) return;
+        const promptCount = s.prompts.filter((item) => tabOf(item) === "pending").length;
+        const deckTargets = dismissAllDeckTargets(s.settle.decks, s.kind);
+        if (promptCount === 0 && deckTargets.length === 0) return;
+        const confirmed = await Dialog.ConfirmAsync(
+            promptCount > 0 && deckTargets.length > 0
+                ? {
+                      title: "Dismiss all pending items?",
+                      body: "This is family-wide: every unresolved prompt in every session of this family is marked dismissed, including prompts the session or type filters hide. Waiting settle decks in this session are marked dismissed too, and their answers won't be attached. The records stay.",
+                      confirmLabel: "Dismiss all",
+                      destructive: true,
+                  }
+                : deckTargets.length > 0
+                  ? {
+                        title: "Dismiss all pending decks?",
+                        body: "Waiting settle decks in this session are marked dismissed and their answers won't be attached. The records stay.",
+                        confirmLabel: "Dismiss all",
+                        destructive: true,
+                    }
+                  : {
+                        title: "Dismiss all pending prompts?",
+                        body: "This is family-wide: every unresolved prompt in every session of this family is marked dismissed, including prompts the session or type filters hide. The records stay.",
+                        confirmLabel: "Dismiss all",
+                        destructive: true,
+                    }
+        );
         if (!confirmed) return;
-        const ids = family(sid);
-        for (let first = 0; first < ids.length; first += MAX_SESSION_IDS) {
-            const batch = ids.slice(first, first + MAX_SESSION_IDS);
-            await action(sid, directory, "dismissAll", { sessionIDs: batch });
-            if (state(sid).error) break;
+        if (promptCount > 0) {
+            const ids = family(sid);
+            for (let first = 0; first < ids.length; first += MAX_SESSION_IDS) {
+                const batch = ids.slice(first, first + MAX_SESSION_IDS);
+                await action(sid, directory, "dismissAll", { sessionIDs: batch });
+                if (state(sid).error) break;
+            }
+            if (state(sid).error) return;
+        }
+        if (deckTargets.length === 0) return;
+        s.busy = true;
+        changed.Fire();
+        const dismissed = [];
+        try {
+            for (const deck of deckTargets) {
+                try {
+                    await settleRpc("dismiss", { deckID: deck.id }, settlePlace(sid, directory));
+                    dismissed.push(deck.id);
+                } catch (error) {
+                    if (Toast) Toast.Error("Couldn't dismiss all decks", errorText(error));
+                    break;
+                }
+            }
+            if (dismissed.length > 0) markDecksDismissed(sid, directory, dismissed);
+        } finally {
+            s.busy = false;
+            changed.Fire();
         }
     }
 
@@ -712,6 +759,24 @@ module.exports = plugin.defineWindow((ctx) => {
         changed.Fire();
     }
 
+    // Move decks dismissed on the server into the Dismissed tab locally: the deck list,
+    // any loaded entry, and the deck on show (the next waiting deck takes its place).
+    function markDecksDismissed(sid, directory, ids) {
+        const settle = settleState(sid);
+        const gone = {};
+        for (const id of ids) gone[id] = true;
+        settle.decks = settle.decks.map((item) => (gone[item.id] ? Object.assign({}, item, { status: "dismissed" }) : item));
+        for (const id of ids) {
+            if (settle.entries[id]) settle.entries[id] = Object.assign({}, settle.entries[id], { status: "dismissed" });
+        }
+        if (settle.viewing && gone[settle.viewing]) settle.viewing = null;
+        if (settle.active && gone[settle.active]) {
+            const waiting = settle.decks.find((item) => tabOfDeck(item) === "pending");
+            settle.active = waiting ? waiting.id : null;
+            if (waiting) loadSettle(sid, directory, waiting.id, false);
+        }
+    }
+
     // Dismiss a whole deck from its card, like a prompt card's Dismiss: confirm, mark it
     // dismissed on the server, and move it to the Dismissed tab. The deck record stays.
     async function dismissSettleDeck(sid, directory, deck) {
@@ -727,21 +792,13 @@ module.exports = plugin.defineWindow((ctx) => {
                 destructive: true,
             });
             if (!confirmed) return;
-            const settle = settleState(sid);
             try {
                 await settleRpc("dismiss", { deckID: deck.id }, settlePlace(sid, directory));
             } catch (error) {
                 if (Toast) Toast.Error("Couldn't dismiss the deck", errorText(error));
                 return;
             }
-            settle.decks = settle.decks.map((item) => (item.id === deck.id ? Object.assign({}, item, { status: "dismissed" }) : item));
-            if (settle.entries[deck.id]) settle.entries[deck.id] = Object.assign({}, settle.entries[deck.id], { status: "dismissed" });
-            if (settle.viewing === deck.id) settle.viewing = null;
-            if (settle.active === deck.id) {
-                const waiting = settle.decks.find((item) => tabOfDeck(item) === "pending");
-                settle.active = waiting ? waiting.id : null;
-                if (waiting) loadSettle(sid, directory, waiting.id, false);
-            }
+            markDecksDismissed(sid, directory, [deck.id]);
             changed.Fire();
         } finally {
             s.busy = false;
@@ -1225,8 +1282,8 @@ module.exports = plugin.defineWindow((ctx) => {
                                 onChange: view.Handler((event) => { s.kind = event.value; changed.Fire(); }),
                             }),
                         ];
-                        if (s.tab === "pending" && promptPending() > 0) {
-                            controls.push(ui.button({ text: "Dismiss all", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => dismissAllPrompts(sid, directory))) }));
+                        if (s.tab === "pending" && showDismissAll(promptPending(), s.settle.decks, s.kind)) {
+                            controls.push(ui.button({ text: "Dismiss all", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => dismissAllPending(sid, directory))) }));
                         }
                         children.push(ui.row({ w: "full", gap: 8, align: "center" }, controls));
                     }
