@@ -1,3 +1,15 @@
+## [0.16.11](https://github.com/FAZuH/agent/compare/v0.16.10...v0.16.11) (2026-12-10)
+
+
+### Features
+
+* **skill:** add rune-ui-verify for Rune plugin UI ([0cf3e7c](https://github.com/FAZuH/agent/commit/0cf3e7c9f593e5aca7eb70b03d2b0cdc4c21cdb6))
+
+
+### Bug Fixes
+
+* **plugin:** re-render the report dialog as the editor changes ([5faaa46](https://github.com/FAZuH/agent/commit/5faaa461e5591bdd6c183883921ad30a15b30d33))
+
 ## [0.16.10](https://github.com/FAZuH/agent/compare/v0.16.9...v0.16.10) (2026-12-10)
 
 
@@ -65,19 +77,4 @@
 * **plugin:** constrain the prompt detail back button to its label ([a69951d](https://github.com/FAZuH/agent/commit/a69951da3e95066871f91dd2e76acec9c2f2dd01))
 * **plugin:** restyle the Rune prompts panel to match OpenCode's UI ([a226aa5](https://github.com/FAZuH/agent/commit/a226aa553d2fa0c316242bf60c3f85bc83d4c64f))
 * **script:** prune stale Rune links before planning new ones ([05bc9a1](https://github.com/FAZuH/agent/commit/05bc9a1bfef61ef30fe4aff73adb7ae3f2245178))
-
-## [0.16.6](https://github.com/FAZuH/agent/compare/v0.16.5...v0.16.6) (2026-12-03)
-
-
-### Features
-
-* add Rune Luau panels for Prompts, Jev, and Watchdog ([ea7fcb8](https://github.com/FAZuH/agent/commit/ea7fcb8b466fe156881cda8342f586ca6837d813))
-* group configs and make extra instructions opt-in ([7fbb64e](https://github.com/FAZuH/agent/commit/7fbb64e5933b33ff66d792a14a1a50810fb0a1c3))
-* **script:** deploy Rune plugins with the normal sync.sh flow ([835011f](https://github.com/FAZuH/agent/commit/835011f6b95948c52ce706ffa89223ee7e9fda7d))
-
-
-### Bug Fixes
-
-* **plugin:** arm from bare /desktop-ask and show confirmation ([8e479cf](https://github.com/FAZuH/agent/commit/8e479cf2fec6af0b509abc5a6cde4dd613ae16a1))
-* **plugin:** keep a late trigger from restoring an old desktop-ask target ([042aa4c](https://github.com/FAZuH/agent/commit/042aa4cc2db2a472ef7ce723d417c08e09918027))
 
