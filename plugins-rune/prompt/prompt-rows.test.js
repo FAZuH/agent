@@ -62,3 +62,30 @@ test("kindLabel and deckStatusLabel name the settle kind", () => {
     assert.equal(rows.deckStatusLabel(deck("dk_1", "sent")), "Answered");
     assert.equal(rows.deckStatusLabel(deck("dk_1", "dismissed")), "Dismissed");
 });
+
+function group(sessionID, prompts) {
+    return { sessionID: sessionID, prompts: prompts || [] };
+}
+
+test("sortSessionGroups keeps this session's deck group first over a newer sub-session pending prompt", () => {
+    const decks = [{ id: "dk_1", status: "open", sessionID: "ses_1" }];
+    const own = group("ses_1", []);
+    const sub = group("ses_2", [prompt("p_sub", 999)]);
+    const sorted = rows.sortSessionGroups([sub, own], "ses_1", decks);
+    assert.equal(sorted[0].sessionID, "ses_1");
+});
+
+test("sortSessionGroups keeps this session first with only sent decks, so they stay in Responses", () => {
+    const decks = [{ id: "dk_1", status: "sent", sessionID: "ses_1" }];
+    const sorted = rows.sortSessionGroups([group("ses_2", [prompt("p_sub", 999)]), group("ses_1", [])], "ses_1", decks);
+    assert.equal(sorted[0].sessionID, "ses_1");
+});
+
+test("sortSessionGroups without decks keeps pending groups first, newest last prompt first", () => {
+    const sorted = rows.sortSessionGroups(
+        [group("ses_1", [prompt("p_old", 100)]), group("ses_2", [prompt("p_new", 200)]), group("ses_3", [prompt("p_done", 300, { answeredAt: 5 })])],
+        "ses_1",
+        []
+    );
+    assert.deepEqual(sorted.map((item) => item.sessionID), ["ses_2", "ses_1", "ses_3"]);
+});

@@ -9,7 +9,7 @@ const ui = require("@opencode/ui");
 const settleRun = require("./settle-run");
 const settleFormat = require("./settle-format");
 const settleView = require("./settle-view");
-const { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, tabOfEntry, matchesKindFilter, emptyTextOf, mergeRows } = require("./prompt-rows");
+const { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, tabOfEntry, matchesKindFilter, emptyTextOf, mergeRows, sortSessionGroups } = require("./prompt-rows");
 
 const MAX_SESSION_IDS = 200;
 // The most HTML mockup embeds kept alive; the oldest closes past it (the host caps 16 per plugin).
@@ -150,6 +150,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     decks: [],
                     active: null,
                     viewing: null,
+                    viewingTab: null,
                     entries: {},
                     states: {},
                     histories: {},
@@ -664,6 +665,13 @@ module.exports = plugin.defineWindow((ctx) => {
         if (!previous) return;
         settle.histories[deckID] = history.slice(0, -1);
         settle.states[deckID] = previous;
+        // The save reopens a sent deck on the server; mirror it here so the card leaves
+        // Responses now instead of at the next refresh.
+        const status = previous.queue.length === 0 ? "sent" : "open";
+        if (settle.entries[deckID] && settle.entries[deckID].status !== status) {
+            settle.entries[deckID] = Object.assign({}, settle.entries[deckID], { status: status });
+        }
+        settle.decks = settle.decks.map((deck) => (deck.id === deckID && deck.status !== status ? Object.assign({}, deck, { status: status }) : deck));
         changed.Fire();
         persistSettle(sid, directory, deckID, previous, false);
     }
@@ -690,10 +698,11 @@ module.exports = plugin.defineWindow((ctx) => {
         Toast.Info("Copied");
     }
 
-    function openSettle(sid, directory, deckID) {
+    function openSettle(sid, directory, deckID, tab) {
         const settle = settleState(sid);
         settle.active = deckID;
         settle.viewing = deckID;
+        if (tab) settle.viewingTab = tab;
         loadSettle(sid, directory, deckID, false);
         changed.Fire();
     }
@@ -706,28 +715,38 @@ module.exports = plugin.defineWindow((ctx) => {
     // Dismiss a whole deck from its card, like a prompt card's Dismiss: confirm, mark it
     // dismissed on the server, and move it to the Dismissed tab. The deck record stays.
     async function dismissSettleDeck(sid, directory, deck) {
-        const confirmed = await Dialog.ConfirmAsync({
-            title: "Dismiss this deck?",
-            body: "The deck is marked dismissed and its answers won't be attached. The record stays.",
-            confirmLabel: "Dismiss",
-            destructive: true,
-        });
-        if (!confirmed) return;
-        const settle = settleState(sid);
-        try {
-            await settleRpc("dismiss", { deckID: deck.id }, settlePlace(sid, directory));
-        } catch (error) {
-            if (Toast) Toast.Error("Couldn't dismiss the deck", errorText(error));
-            return;
-        }
-        settle.decks = settle.decks.map((item) => (item.id === deck.id ? Object.assign({}, item, { status: "dismissed" }) : item));
-        if (settle.entries[deck.id]) settle.entries[deck.id] = Object.assign({}, settle.entries[deck.id], { status: "dismissed" });
-        if (settle.viewing === deck.id) settle.viewing = null;
-        if (settle.active === deck.id) {
-            const waiting = settle.decks.find((item) => tabOfDeck(item) === "pending");
-            settle.active = waiting ? waiting.id : null;
-        }
+        const s = state(sid);
+        if (s.busy) return;
+        s.busy = true;
         changed.Fire();
+        try {
+            const confirmed = await Dialog.ConfirmAsync({
+                title: "Dismiss this deck?",
+                body: "The deck is marked dismissed and its answers won't be attached. The record stays.",
+                confirmLabel: "Dismiss",
+                destructive: true,
+            });
+            if (!confirmed) return;
+            const settle = settleState(sid);
+            try {
+                await settleRpc("dismiss", { deckID: deck.id }, settlePlace(sid, directory));
+            } catch (error) {
+                if (Toast) Toast.Error("Couldn't dismiss the deck", errorText(error));
+                return;
+            }
+            settle.decks = settle.decks.map((item) => (item.id === deck.id ? Object.assign({}, item, { status: "dismissed" }) : item));
+            if (settle.entries[deck.id]) settle.entries[deck.id] = Object.assign({}, settle.entries[deck.id], { status: "dismissed" });
+            if (settle.viewing === deck.id) settle.viewing = null;
+            if (settle.active === deck.id) {
+                const waiting = settle.decks.find((item) => tabOfDeck(item) === "pending");
+                settle.active = waiting ? waiting.id : null;
+                if (waiting) loadSettle(sid, directory, waiting.id, false);
+            }
+            changed.Fire();
+        } finally {
+            s.busy = false;
+            changed.Fire();
+        }
     }
 
     function retrySettle(sid, directory, deckID) {
@@ -925,9 +944,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 if (s.settle.decks.length > 0 && !list.some((item) => item.sessionID === sid)) {
                     list.push({ sessionID: sid, prompts: [] });
                 }
-                const pendingOf = (item) =>
-                    item.prompts.some((prompt) => tabOf(prompt) === "pending") || s.settle.decks.some((deck) => deck.sessionID === item.sessionID && tabOfDeck(deck) === "pending") ? 1 : 0;
-                return list.sort((a, b) => pendingOf(b) - pendingOf(a) || ((b.prompts[b.prompts.length - 1] || {}).at || 0) - ((a.prompts[a.prompts.length - 1] || {}).at || 0));
+                return sortSessionGroups(list, sid, s.settle.decks);
             };
             const group = () => groups().find((item) => item.sessionID === s.active) || groups()[0];
             const groupSID = () => {
@@ -1081,7 +1098,7 @@ module.exports = plugin.defineWindow((ctx) => {
             // show), Dismiss while the deck is still waiting.
             function settleActionsNode(deck) {
                 const buttons = [];
-                buttons.push(ui.button({ text: "View", variant: "ghost-muted", size: "small", onPress: view.Handler(() => openSettle(sid, directory, deck.id)) }));
+                buttons.push(ui.button({ text: "View", variant: "ghost-muted", size: "small", onPress: view.Handler(() => openSettle(sid, directory, deck.id, s.tab)) }));
                 const entry = s.settle.entries[deck.id];
                 const deckState = s.settle.states[deck.id];
                 if (entry && deckState && entry.status !== "dismissed" && settleRun.current(entry.deck, deckState)) {
@@ -1157,7 +1174,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 if (deckID) {
                     return ui.col({ w: "full", h: "full", gap: 8, pad: 16 }, [
                         ui.row({ w: "full" }, [
-                            ui.button({ text: "\u2190 Pending", variant: "ghost-muted", size: "small", onPress: view.Handler(() => backSettle(sid)) }),
+                            ui.button({ text: "\u2190 " + ((TABS.find((item) => item.key === s.settle.viewingTab) || {}).label || "Pending"), variant: "ghost-muted", size: "small", onPress: view.Handler(() => backSettle(sid)) }),
                         ]),
                         settleView.render(view, settleEnv(deckID)),
                     ]);
@@ -1193,7 +1210,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                 changed.Fire();
                             }),
                         }),
-                        tab.key === "pending" && (((group() && group().prompts) || []).some((item) => statusOf(item) === "pending") || groupDecks().some((deck) => tabOfDeck(deck) === "pending"))
+                        tab.key === "pending" && (((group() && group().prompts) || []).some((item) => statusOf(item) === "pending") || groupDecks().some((deck) => tabOfDeck(deck) === "pending") || s.settle.decks.some((deck) => deck.sessionID === sid && tabOfDeck(deck) === "pending"))
                             ? ui.box({ key: "pending-dot", w: 6, h: 6, radius: 3, fill: "accent", label: "Pending prompts" })
                             : null,
                     ]));

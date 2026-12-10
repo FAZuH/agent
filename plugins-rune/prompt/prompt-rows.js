@@ -97,4 +97,20 @@ function mergeRows(prompts, decks, entries) {
     return rows;
 }
 
-module.exports = { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, kindOfEntry, tabOfEntry, matchesKindFilter, emptyTextOf, rowAt, mergeRows };
+// Session-switcher order. This session's own group comes first whenever decks exist:
+// decks only ever load for this session, so letting another group win the default
+// selection would hide every deck (groupDecks follows the selected group). Otherwise
+// groups with anything pending first, then the newest last prompt first.
+function sortSessionGroups(list, sid, decks) {
+    const allDecks = decks || [];
+    const pendingOf = (item) =>
+        item.prompts.some((prompt) => tabOf(prompt) === "pending") ||
+        allDecks.some((deck) => deck.sessionID === item.sessionID && tabOfDeck(deck) === "pending")
+            ? 1
+            : 0;
+    const ownFirst = (item) => (item.sessionID === sid && allDecks.length > 0 ? 1 : 0);
+    const lastAt = (item) => ((item.prompts[item.prompts.length - 1] || {}).at || 0);
+    return (list || []).slice().sort((a, b) => ownFirst(b) - ownFirst(a) || pendingOf(b) - pendingOf(a) || lastAt(b) - lastAt(a));
+}
+
+module.exports = { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, kindOfEntry, tabOfEntry, matchesKindFilter, emptyTextOf, rowAt, mergeRows, sortSessionGroups };
