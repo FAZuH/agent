@@ -47,7 +47,7 @@ const CARD_ON = Object.freeze({
 });
 const CARD_HEAD = Object.freeze({ w: "full", gap: 8, align: "center" });
 const TITLE = Object.freeze({ size: 13, weight: "semibold", lineHeight: 18, color: "text-chrome", wrap: true, grow: 1, shrink: true, minW: 0, dir: "auto" });
-const FOOT = Object.freeze({ w: "full", px: 10, py: 8, gap: 4, align: "center", wrap: true });
+const FOOT = Object.freeze({ w: "full", px: 10, py: 12, gap: 4, align: "center", wrap: true });
 const EMPTY = Object.freeze({ w: "full", h: "full", center: true, gap: 8, pad: 20 });
 const EMPTY_TITLE = Object.freeze({ size: 14, weight: "semibold", color: "text-strong" });
 const EMPTY_TEXT = Object.freeze({ size: 12, color: "text-weak", wrap: true });
@@ -143,7 +143,9 @@ function decide(env) {
     // arrows pick and the buttons carry the rest.
     return ui.frame({
         w: "full",
-        h: "full",
+        grow: 1,
+        shrink: true,
+        minH: 0,
         direction: "col",
         keys: ["ArrowLeft", "ArrowRight", "Escape"],
         onKey: env.view.Handler((event) => {

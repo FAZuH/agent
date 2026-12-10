@@ -89,3 +89,33 @@ test("sortSessionGroups without decks keeps pending groups first, newest last pr
     );
     assert.deepEqual(sorted.map((item) => item.sessionID), ["ses_2", "ses_1", "ses_3"]);
 });
+
+test("dismissAllDeckTargets returns waiting decks under the all and settle filters", () => {
+    const decks = [deck("dk_wait", "open"), deck("dk_sent", "sent"), deck("dk_gone", "dismissed")];
+    assert.deepEqual(rows.dismissAllDeckTargets(decks, "all").map((item) => item.id), ["dk_wait"]);
+    assert.deepEqual(rows.dismissAllDeckTargets(decks, "settle").map((item) => item.id), ["dk_wait"]);
+});
+
+test("dismissAllDeckTargets returns nothing under the question and procedure filters", () => {
+    const decks = [deck("dk_wait", "open")];
+    assert.deepEqual(rows.dismissAllDeckTargets(decks, "question"), []);
+    assert.deepEqual(rows.dismissAllDeckTargets(decks, "procedure"), []);
+});
+
+test("showDismissAll is true for decks-only pending under all and settle", () => {
+    const decks = [deck("dk_wait", "open")];
+    assert.equal(rows.showDismissAll(0, decks, "all"), true);
+    assert.equal(rows.showDismissAll(0, decks, "settle"), true);
+});
+
+test("showDismissAll keeps prompts-only pending visible under any filter", () => {
+    assert.equal(rows.showDismissAll(2, [], "all"), true);
+    assert.equal(rows.showDismissAll(2, [], "question"), true);
+    assert.equal(rows.showDismissAll(2, [], "settle"), true);
+});
+
+test("showDismissAll is false when nothing it would dismiss is pending", () => {
+    assert.equal(rows.showDismissAll(0, [], "all"), false);
+    assert.equal(rows.showDismissAll(0, [deck("dk_sent", "sent")], "all"), false);
+    assert.equal(rows.showDismissAll(0, [deck("dk_wait", "open")], "question"), false);
+});

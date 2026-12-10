@@ -113,4 +113,19 @@ function sortSessionGroups(list, sid, decks) {
     return (list || []).slice().sort((a, b) => ownFirst(b) - ownFirst(a) || pendingOf(b) - pendingOf(a) || lastAt(b) - lastAt(a));
 }
 
-module.exports = { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, kindOfEntry, tabOfEntry, matchesKindFilter, emptyTextOf, rowAt, mergeRows, sortSessionGroups };
+// The waiting decks a bulk dismiss targets: decks are a settle kind, so only the all and
+// settle filters include them; a question or procedure filter never dismisses a deck.
+function dismissAllDeckTargets(decks, filter) {
+    if (filter !== "all" && filter !== "settle") return [];
+    return (decks || []).filter((deck) => tabOfDeck(deck) === "pending");
+}
+
+// Whether the panel shows Dismiss all on the Pending tab: pending prompts always show it
+// (their bulk dismiss is family-wide, whatever the kind filter hides), and waiting decks
+// show it on their own when the filter would target them, so a decks-only Pending is not
+// left without the button.
+function showDismissAll(pendingPrompts, decks, filter) {
+    return pendingPrompts > 0 || dismissAllDeckTargets(decks, filter).length > 0;
+}
+
+module.exports = { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, kindOfEntry, tabOfEntry, matchesKindFilter, emptyTextOf, rowAt, mergeRows, sortSessionGroups, dismissAllDeckTargets, showDismissAll };
