@@ -1,3 +1,15 @@
+## [0.16.9](https://github.com/FAZuH/agent/compare/v0.16.8...v0.16.9) (2026-12-10)
+
+
+### Features
+
+* **plugin:** add diagram-copy plugin rendering PNGs with mermaid-snap ([61c6e2b](https://github.com/FAZuH/agent/commit/61c6e2b38bb8e9468028110a79d8ce8a50930aae))
+
+
+### Bug Fixes
+
+* **skill:** verify session lane before resuming a subagent ([216f03b](https://github.com/FAZuH/agent/commit/216f03b7f9a961a18297c07082219731f90a2819))
+
 ## [0.16.8](https://github.com/FAZuH/agent/compare/v0.16.7...v0.16.8) (2026-12-09)
 
 
@@ -55,6 +67,4 @@
 ### Bug Fixes
 
 * retarget stale agent-board references to board ([4c6d1eb](https://github.com/FAZuH/agent/commit/4c6d1eb7928b996cd278c64e1f1c558bf58c5644))
-
-## [0.16.4](https://github.com/FAZuH/agent/compare/v0.16.3...v0.16.4) (2026-11-29)
 
