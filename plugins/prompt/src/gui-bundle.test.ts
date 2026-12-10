@@ -13,7 +13,7 @@ test("the shipped GUI registers both panels, the session panel launcher and the 
   const menus: any[] = []
   const commands: any[] = []
   const opened: unknown[] = []
-  const session = { id: "ses_desktop", server: { id: "sidecar" } }
+  const session = { id: "ses_desktop", server: { id: "remote-server" } }
   const code = readFileSync(join(import.meta.dir, "../dist/gui-experimental.cjs"), "utf8")
   const module = { exports: {} as any }
   const host = {
@@ -64,6 +64,14 @@ test("the shipped GUI registers both panels, the session panel launcher and the 
   expect(menus).toHaveLength(1)
   expect(commands).toHaveLength(1)
   expect(commands[0]().slash).toEqual({ name: "settle" })
+})
+
+test("the settle GUI subscribes through the listed servers, with no hardcoded sidecar", () => {
+  const source = readFileSync(join(import.meta.dir, "../settle/plugin/src/gui.tsx"), "utf8")
+  expect(source).not.toContain('"sidecar"')
+  expect(source).not.toContain("'sidecar'")
+  expect(source).toContain("ctx.servers.list()")
+  expect(source).toContain("props.session.server")
 })
 
 test("the shipped GUI renders OpenCode-style settings rows", () => {

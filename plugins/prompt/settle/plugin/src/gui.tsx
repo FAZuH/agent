@@ -213,11 +213,12 @@ function DeckView(props: { deckID: string; session: MountedSession; screen: Sess
   const ctx = usePlugin<typeof settleDefinition>()
   const ui = ctx.ui
   const location = () => ({ location: { directory: props.session.directory } })
-  const api = () => ctx.client.rpc(Settle)
+  // The session's own server client, read on every call so a session on an added or remote server reaches its server; ctx.client is the local server, only a fallback when the session server has no client.
+  const api = () => (props.session.server?.client ?? ctx.client).rpc(Settle)
 
   const [entry, { mutate }] = createResource(
-    () => props.deckID,
-    async (deckID) => (await api().get({ deckID }, location())) as Entry,
+    () => [props.session.server.id, props.deckID] as const,
+    async ([, deckID]) => (await api().get({ deckID }, location())) as Entry,
   )
   const [state, setState] = createSignal<State>()
   const [history, setHistory] = createSignal<State[]>([])
@@ -555,17 +556,29 @@ export function setupSettleGui(ctx: SetupContext<typeof settleDefinition>): void
     ctx.layout.open(`${ctx.id}:${TAB}${deckID}`, session, { tab: "select", background: true })
   }
 
+  // Subscribe on every listed server; matching the session against that server's id keeps a deck seen on more than one server from opening or notifying twice.
   createKeyed(
-    () => ctx.servers.get("sidecar")?.client,
-    (client) => {
-      onCleanup(
+    () =>
+      ctx.servers.list().flatMap((id) => {
+        const server = ctx.servers.get(id)
+        return server ? [{ id, client: server.client }] : []
+      }),
+    (servers) => {
+      const offs = servers.map(({ id, client }) =>
         client.rpc(Settle).events.on("opened", (event) => {
           const data = event.data as Opened
-          const session = ctx.sessions.list().find((item) => item.id === data.sessionID && item.server.id === "sidecar")
-          if (session) open(session, data.deckID, data.title)
+          const session = ctx.sessions.list().find((item) => item.id === data.sessionID && item.server.id === id)
+          if (!session) return
+          open(session, data.deckID, data.title)
           void ctx.attention.notify({ title: ctx.t("notify.title"), message: data.title })
         }),
       )
+      onCleanup(() => offs.forEach((off) => off()))
+    },
+    {
+      equals: (previous, next) =>
+        previous.length === next.length &&
+        previous.every((server, index) => server.id === next[index]?.id && server.client === next[index]?.client),
     },
   )
 
@@ -579,7 +592,8 @@ export function setupSettleGui(ctx: SetupContext<typeof settleDefinition>): void
     run: async () => {
       const session = ctx.sessions.current()
       if (!session) return
-      const { decks } = (await ctx.client
+      const client = session.server?.client ?? ctx.client
+      const { decks } = (await client
         .rpc(Settle)
         .list({ sessionID: session.id }, { location: { directory: session.directory } })) as {
         decks: { id: string; title: string; status: string }[]
