@@ -122,7 +122,12 @@ export async function setupSettle(ctx: Plugin.Context) {
           .map((entry) => ({
             id: entry.id,
             title: entry.deck.title,
-            status: entry.status === "sent" || entry.state?.queue.length === 0 ? "sent" : "open",
+            status:
+              entry.status === "dismissed"
+                ? "dismissed"
+                : entry.status === "sent" || entry.state?.queue.length === 0
+                  ? "sent"
+                  : "open",
             sessionID: entry.sessionID,
           })),
       }
@@ -136,7 +141,7 @@ export async function setupSettle(ctx: Plugin.Context) {
     save: async (input, context) => {
       const { deckID, state } = input as { deckID: string; state: State }
       const entry = await load(deckID)
-      if (!entry) return context.error("not_found", "No deck with that ID.", {})
+      if (!entry || entry.status === "dismissed") return context.error("not_found", "No deck with that ID.", {})
       // Done follows the picks, so a save that lands after finish can't reopen the deck.
       await store({ ...entry, state, status: state.queue.length === 0 ? "sent" : "open" })
       return {}
@@ -144,8 +149,15 @@ export async function setupSettle(ctx: Plugin.Context) {
     finish: async (input, context) => {
       const { deckID, state } = input as { deckID: string; state: State }
       const entry = await load(deckID)
-      if (!entry) return context.error("not_found", "No deck with that ID.", {})
+      if (!entry || entry.status === "dismissed") return context.error("not_found", "No deck with that ID.", {})
       await store({ ...entry, state, status: "sent", sent: Date.now() })
+      return {}
+    },
+    dismiss: async (input, context) => {
+      const { deckID } = input as { deckID: string }
+      const entry = await load(deckID)
+      if (!entry) return context.error("not_found", "No deck with that ID.", {})
+      if (entry.status !== "dismissed") await store({ ...entry, status: "dismissed", dismissed: Date.now() })
       return {}
     },
   })

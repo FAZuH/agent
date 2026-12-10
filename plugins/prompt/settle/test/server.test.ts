@@ -125,3 +125,25 @@ test("unknown decks are reported, not thrown", async () => {
   const { call } = await load()
   expect(await call("get", { deckID: "dk_missing" })).toEqual({ error: "not_found", message: "No deck with that ID." })
 })
+
+test("dismissing a deck lands it in the dismissed status and blocks save and finish", async () => {
+  const { tools, emitted, call } = await load()
+  await tools.find((item) => item.name === "settle")!.execute(input, { sessionID: "ses_1" })
+  const { deckID } = emitted[0]!.data as { deckID: string }
+  const entry = (await call("get", { deckID })) as { deck: Parameters<typeof run.start>[0] }
+  const state: State = run.start(entry.deck)
+  expect(await call("dismiss", { deckID })).toEqual({})
+  // Idempotent: dismissing again still answers.
+  expect(await call("dismiss", { deckID })).toEqual({})
+  const { decks } = (await call("list", {})) as { decks: { status: string }[] }
+  expect(decks[0]!.status).toBe("dismissed")
+  expect(await call("save", { deckID, state })).toEqual({ error: "not_found", message: "No deck with that ID." })
+  expect(await call("finish", { deckID, state })).toEqual({ error: "not_found", message: "No deck with that ID." })
+  const after = (await call("get", { deckID })) as { status: string }
+  expect(after.status).toBe("dismissed")
+})
+
+test("dismissing an unknown deck is reported, not thrown", async () => {
+  const { call } = await load()
+  expect(await call("dismiss", { deckID: "dk_missing" })).toEqual({ error: "not_found", message: "No deck with that ID." })
+})

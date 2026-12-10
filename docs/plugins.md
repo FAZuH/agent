@@ -469,13 +469,16 @@ existing collapse state stays separate.
 
 The same plugin carries the settle deck, vendored from `opencode-settle` under
 `plugins/prompt/settle/`: the `settle` tool hands the user several open
-decisions as a deck, and the `settle` RPC (`list`, `get`, `save`, `finish`)
-backs the desktop deck panel and the `/settle` command. Each decision shows two
-options at a time; keeping one advances until one is left, with snooze,
-discard, undo, and Markdown copy. When the last decision is settled the answers
-are attached to the composer. Rune's Prompts panel folds the deck in as a
-**Settle** tab: decks list as cards, **Open** shows the deck view, and
-`← Settle` returns to the list. Tests: `bun test plugins/prompt`.
+decisions as a deck, and the `settle` RPC (`list`, `get`, `save`, `finish`,
+`dismiss`) backs the desktop deck panel and the `/settle` command. Each
+decision shows two options at a time; keeping one advances until one is left,
+with snooze, discard, undo, and Markdown copy. When the last decision is
+settled the answers are attached to the composer. In Rune's Prompts panel decks
+list as cards in the Pending, Responses, and Dismissed tabs beside prompts
+(the kind filter has a **Settles** entry): **View** opens the deck in place and
+the back control returns to the tab it was opened from, **Dismiss** marks a
+waiting deck dismissed, and **Copy** copies the decision on show. Tests:
+`bun test plugins/prompt`.
 
 ## Commands
 
