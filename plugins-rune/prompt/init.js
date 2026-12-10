@@ -1,6 +1,7 @@
 // Prompts: a side panel for the prompt records the app's prompt RPC keeps for a session family.
-// The Settle tab folds in the settle deck: the open decisions an agent hands over, listed as
-// cards and settled in place (see settle-run.js, settle-format.js, settle-view.js).
+// Settle decks sit in the same lists as a third kind (see prompt-rows.js): waiting decks are
+// pending, sent decks are answered, dismissed decks are dismissed, and a deck opens in place
+// (see settle-run.js, settle-format.js, settle-view.js).
 // The entry the host loads is init.js (plugin.toml sets no entry, and the manifest default is init.js).
 
 const plugin = require("@opencode/plugin");
@@ -8,6 +9,7 @@ const ui = require("@opencode/ui");
 const settleRun = require("./settle-run");
 const settleFormat = require("./settle-format");
 const settleView = require("./settle-view");
+const { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, tabOfEntry, matchesKindFilter, emptyTextOf, mergeRows } = require("./prompt-rows");
 
 const MAX_SESSION_IDS = 200;
 // The most HTML mockup embeds kept alive; the oldest closes past it (the host caps 16 per plugin).
@@ -16,13 +18,13 @@ const TABS = [
     { key: "pending", label: "Pending" },
     { key: "answered", label: "Responses" },
     { key: "dismissed", label: "Dismissed" },
-    { key: "settle", label: "Settle" },
     { key: "settings", label: "Settings" },
 ];
 const KIND_FILTERS = [
     { key: "all", label: "All" },
     { key: "question", label: "Questions" },
     { key: "procedure", label: "Procedures" },
+    { key: "settle", label: "Settles" },
 ];
 const OUTCOME_CHOICES = [
     { value: "worked", label: "Worked as expected" },
@@ -30,51 +32,7 @@ const OUTCOME_CHOICES = [
     { value: "couldnt-run", label: "Couldn't run it" },
 ];
 
-// The record rules the v2 plugin owns (shared.ts), mirrored here: the Rune
-// panel reads the same records and must name them the same way.
-function kindOf(item) {
-    const hasQuestions = ((item.prompts && item.prompts.questions) || []).length > 0;
-    const hasProcedures = ((item.prompts && item.prompts.procedures) || []).length > 0;
-    if (hasQuestions && hasProcedures) return "mixed";
-    if (hasProcedures) return "procedure";
-    return "question";
-}
-
-function kindLabel(kind) {
-    if (kind === "procedure") return "Procedure";
-    if (kind === "mixed") return "Question + procedure (legacy)";
-    return "Question";
-}
-
-function matchesKindFilter(item, filter) {
-    return filter === "all" || kindOf(item) === filter;
-}
-
-function statusOf(item) {
-    if (item.reportedAt != null) return "reported";
-    if (item.answeredAt != null) return "answered";
-    if (item.dismissedAt != null) return "dismissed";
-    if (item.reportingAt != null) return "unconfirmed";
-    if (item.deferredAt != null) return "deferred";
-    return "pending";
-}
-
-function statusLabel(status) {
-    if (status === "answered") return "Answered";
-    if (status === "reported") return "Outcome sent";
-    if (status === "unconfirmed") return "Outcome unconfirmed";
-    if (status === "dismissed") return "Dismissed";
-    if (status === "deferred") return "Deferred";
-    return "Pending";
-}
-
-// Both a question answer and a procedure outcome land in Responses.
-function tabOf(item) {
-    const status = statusOf(item);
-    if (status === "answered" || status === "reported") return "answered";
-    if (status === "dismissed") return "dismissed";
-    return "pending";
-}
+// The record rules (kindOf, statusOf, tabOf and friends) live in prompt-rows.js.
 
 function needsAnswer(item) {
     return ((item.prompts && item.prompts.questions) || []).length > 0 && !item.answeredAt && !item.dismissedAt;
@@ -109,12 +67,6 @@ function ago(at) {
     const hours = Math.round(minutes / 60);
     if (hours < 48) return hours + "h";
     return Math.round(hours / 24) + "d";
-}
-
-function emptyTextOf(kind, tabLabel) {
-    if (kind === "question") return "No question prompts in " + tabLabel + ".";
-    if (kind === "procedure") return "No procedure prompts in " + tabLabel + ".";
-    return "No prompts in " + tabLabel + ".";
 }
 
 function outcomeChoiceLabel(choice) {
@@ -535,7 +487,8 @@ module.exports = plugin.defineWindow((ctx) => {
         return settleOutput(res);
     }
 
-    // Reads the session's waiting decks, keeps the one on show, then loads its entry.
+    // Reads the session's decks in every status (the lists partition them by tab), keeps
+    // the one on show, then loads its entry.
     function refreshSettle(sid, directory) {
         const settle = settleState(sid);
         if (!sid || settle.loading) return;
@@ -556,9 +509,10 @@ module.exports = plugin.defineWindow((ctx) => {
             try {
                 const listed = await settleRpc("list", { sessionID: sid }, place);
                 const decks = listed && Array.isArray(listed.decks) ? listed.decks : [];
-                settle.decks = decks.filter((deck) => deck.status !== "sent");
+                settle.decks = decks;
                 if (!settle.active || !settle.decks.some((deck) => deck.id === settle.active)) {
-                    settle.active = settle.decks.length > 0 ? settle.decks[0].id : null;
+                    const waiting = settle.decks.find((deck) => tabOfDeck(deck) === "pending");
+                    settle.active = waiting ? waiting.id : settle.decks.length > 0 ? settle.decks[0].id : null;
                 }
                 settle.loaded = true;
                 settle.error = null;
@@ -639,6 +593,7 @@ module.exports = plugin.defineWindow((ctx) => {
             Toast.Info("Answers ready", "Copy them from the deck before leaving it.");
         }
         settle.entries[deckID] = Object.assign({}, settle.entries[deckID], { status: "sent", state: next });
+        settle.decks = settle.decks.map((deck) => (deck.id === deckID ? Object.assign({}, deck, { status: "sent" }) : deck));
         changed.Fire();
     }
 
@@ -649,11 +604,22 @@ module.exports = plugin.defineWindow((ctx) => {
         settle.histories[deckID] = history.slice(-100);
     }
 
+    // A dismissed deck is read-only: picks, snoozes and discards no longer land.
+    function settleDismissed(sid, deckID) {
+        const entry = settleState(sid).entries[deckID];
+        if (entry && entry.status === "dismissed") {
+            if (Toast) Toast.Info("This deck is dismissed.");
+            return true;
+        }
+        return false;
+    }
+
     function chooseSettle(sid, directory, deckID, side) {
         const settle = settleState(sid);
         const entry = settle.entries[deckID];
         const current = settle.states[deckID];
         if (!entry || !current || !settleRun.current(entry.deck, current)) return;
+        if (settleDismissed(sid, deckID)) return;
         const next = settleRun.pick(entry.deck, current, side);
         if (next === current) return;
         rememberSettle(sid, deckID, current);
@@ -666,6 +632,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function snoozeSettle(sid, directory, deckID) {
         const settle = settleState(sid);
+        if (settleDismissed(sid, deckID)) return;
         const current = settle.states[deckID];
         if (!current || current.queue.length < 2) return;
         const next = settleRun.snooze(current);
@@ -677,6 +644,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function discardSettle(sid, directory, deckID) {
         const settle = settleState(sid);
+        if (settleDismissed(sid, deckID)) return;
         const current = settle.states[deckID];
         if (!current || current.queue.length === 0) return;
         const next = settleRun.discard(current);
@@ -690,6 +658,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function undoSettle(sid, directory, deckID) {
         const settle = settleState(sid);
+        if (settleDismissed(sid, deckID)) return;
         const history = settle.histories[deckID] || [];
         const previous = history[history.length - 1];
         if (!previous) return;
@@ -731,6 +700,33 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function backSettle(sid) {
         settleState(sid).viewing = null;
+        changed.Fire();
+    }
+
+    // Dismiss a whole deck from its card, like a prompt card's Dismiss: confirm, mark it
+    // dismissed on the server, and move it to the Dismissed tab. The deck record stays.
+    async function dismissSettleDeck(sid, directory, deck) {
+        const confirmed = await Dialog.ConfirmAsync({
+            title: "Dismiss this deck?",
+            body: "The deck is marked dismissed and its answers won't be attached. The record stays.",
+            confirmLabel: "Dismiss",
+            destructive: true,
+        });
+        if (!confirmed) return;
+        const settle = settleState(sid);
+        try {
+            await settleRpc("dismiss", { deckID: deck.id }, settlePlace(sid, directory));
+        } catch (error) {
+            if (Toast) Toast.Error("Couldn't dismiss the deck", errorText(error));
+            return;
+        }
+        settle.decks = settle.decks.map((item) => (item.id === deck.id ? Object.assign({}, item, { status: "dismissed" }) : item));
+        if (settle.entries[deck.id]) settle.entries[deck.id] = Object.assign({}, settle.entries[deck.id], { status: "dismissed" });
+        if (settle.viewing === deck.id) settle.viewing = null;
+        if (settle.active === deck.id) {
+            const waiting = settle.decks.find((item) => tabOfDeck(item) === "pending");
+            settle.active = waiting ? waiting.id : null;
+        }
         changed.Fire();
     }
 
@@ -863,7 +859,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (connected && session) refresh(session.id, session.directory);
     });
     // The agent opened a settle deck: refresh the session's list and load the deck, so a
-    // waiting deck is ready when the Settle tab is next shown.
+    // waiting deck is ready when the Pending tab is next shown.
     Server.OnEvent("rpc.settle.opened", { server: "*" }).Connect((event) => {
         const data = event && event.data && typeof event.data === "object" ? event.data : {};
         const payload = data.properties && typeof data.properties === "object" ? Object.assign({}, data, data.properties) : data;
@@ -915,26 +911,34 @@ module.exports = plugin.defineWindow((ctx) => {
         onFocus: (props) => {
             refresh(props.sessionId, props.directory);
             const s = state(props.sessionId);
-            if (s.tab === "settle" || s.settle.loaded) refreshSettle(props.sessionId, props.directory);
+            if (s.tab !== "settings" || s.settle.loaded) refreshSettle(props.sessionId, props.directory);
         },
         render: (view, props) => {
             const sid = props.sessionId;
             const directory = props.directory;
             const s = state(sid);
 
-            const groups = () =>
-                groupBySession(s.prompts).sort((a, b) => {
-                    const pendingA = a.prompts.some((item) => tabOf(item) === "pending") ? 1 : 0;
-                    const pendingB = b.prompts.some((item) => tabOf(item) === "pending") ? 1 : 0;
-                    return pendingB - pendingA || ((b.prompts[b.prompts.length - 1] || {}).at || 0) - ((a.prompts[a.prompts.length - 1] || {}).at || 0);
-                });
+            const groups = () => {
+                const list = groupBySession(s.prompts);
+                // Decks belong to this session; give it a group even with no prompts, so
+                // its decks still render in the lists.
+                if (s.settle.decks.length > 0 && !list.some((item) => item.sessionID === sid)) {
+                    list.push({ sessionID: sid, prompts: [] });
+                }
+                const pendingOf = (item) =>
+                    item.prompts.some((prompt) => tabOf(prompt) === "pending") || s.settle.decks.some((deck) => deck.sessionID === item.sessionID && tabOfDeck(deck) === "pending") ? 1 : 0;
+                return list.sort((a, b) => pendingOf(b) - pendingOf(a) || ((b.prompts[b.prompts.length - 1] || {}).at || 0) - ((a.prompts[a.prompts.length - 1] || {}).at || 0));
+            };
             const group = () => groups().find((item) => item.sessionID === s.active) || groups()[0];
-            const visible = () => ((group() && group().prompts) || []).filter((item) => matchesKindFilter(item, s.kind));
-            const familyPending = () => s.prompts.filter((item) => tabOf(item) === "pending").length;
-            const tabPrompts = () =>
-                visible()
-                    .filter((item) => tabOf(item) === s.tab)
-                    .sort((a, b) => (b.at || 0) - (a.at || 0));
+            const groupSID = () => {
+                const current = group();
+                return current ? current.sessionID : sid;
+            };
+            // The decks of the group on show; refreshSettle only ever loads this session's.
+            const groupDecks = () => s.settle.decks.filter((deck) => deck.sessionID === groupSID());
+            const promptPending = () => s.prompts.filter((item) => tabOf(item) === "pending").length;
+            const tabRows = () =>
+                mergeRows((group() && group().prompts) || [], groupDecks(), s.settle.entries).filter((row) => tabOfEntry(row) === s.tab && matchesKindFilter(row, s.kind));
             const viewed = () => (s.viewing ? s.prompts.find((item) => item.id === s.viewing) : null);
             const tabLabel = () => (TABS.find((item) => item.key === s.tab) || {}).label || "Prompts";
 
@@ -1053,7 +1057,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     canUndo: history.length > 0,
                     attachedNow: !!settle.attached[deckID],
                     // The waiting decks as pills, when there is more than one to switch between.
-                    decks: settle.decks.map((deck) => ({ id: deck.id, title: deck.title, active: deck.id === deckID })),
+                    decks: settle.decks.filter((deck) => tabOfDeck(deck) === "pending").map((deck) => ({ id: deck.id, title: deck.title, active: deck.id === deckID })),
                     selectDeck: (id) => {
                         settle.active = id;
                         settle.viewing = id;
@@ -1072,39 +1076,70 @@ module.exports = plugin.defineWindow((ctx) => {
                 };
             }
 
+            // A deck card carries the same actions a prompt card does where the meaning
+            // carries over: View always, Copy when the deck is loaded (the decision on
+            // show), Dismiss while the deck is still waiting.
+            function settleActionsNode(deck) {
+                const buttons = [];
+                buttons.push(ui.button({ text: "View", variant: "ghost-muted", size: "small", onPress: view.Handler(() => openSettle(sid, directory, deck.id)) }));
+                const entry = s.settle.entries[deck.id];
+                const deckState = s.settle.states[deck.id];
+                if (entry && deckState && entry.status !== "dismissed" && settleRun.current(entry.deck, deckState)) {
+                    buttons.push(ui.button({ text: "Copy", variant: "ghost-muted", size: "small", onPress: view.Handler(() => copySettle(sid, deck.id)) }));
+                }
+                if (tabOfDeck(deck) === "pending") {
+                    buttons.push(ui.button({ text: "Dismiss", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => dismissSettleDeck(sid, directory, deck))) }));
+                }
+                return ui.row({ gap: 0, align: "center", justify: "end", wrap: true }, buttons);
+            }
+
             function settleRowNode(deck) {
                 const entry = s.settle.entries[deck.id];
                 const deckState = s.settle.states[deck.id];
                 const steps = entry && deckState ? settleRun.steps(entry.deck, deckState) : null;
-                const status = deck.status && deck.status !== "open" ? String(deck.status) : "waiting";
-                const summary = steps ? steps.done + "/" + steps.total + " picks" : status;
+                const tab = tabOfDeck(deck);
+                const badge = tab === "pending" ? (steps ? steps.done + "/" + steps.total + " picks" : "waiting") : deckStatusLabel(deck);
+                const copy = [];
+                copy.push(ui.row({ gap: 6, align: "center", w: "full", wrap: true }, [
+                    ui.text(deck.title || "Untitled deck", { weight: "semibold", size: 13, wrap: true, grow: 1 }),
+                    ui.badge({ key: "settle-badge:" + deck.id, text: badge }),
+                ]));
+                const meta = [
+                    ui.icon("checklist", { size: 12, color: "text-base" }),
+                    ui.text(kindLabel("settle"), { size: 12, color: "text-base" }),
+                ];
+                const created = entry ? entry.created || 0 : deck.created || 0;
+                if (!isMain(deck.sessionID)) {
+                    meta.push(ui.text("\u00b7", { size: 12, color: "text-weak" }));
+                    if (sessionInfo(deck.sessionID)) {
+                        meta.push(ui.button({ text: sessionLabel(deck.sessionID), variant: "ghost-muted", size: "small", onPress: view.Handler(() => openSession(deck.sessionID)) }));
+                    } else {
+                        meta.push(ui.text("Session unavailable", { size: 12, color: "text-weak" }));
+                    }
+                }
+                if (created) {
+                    meta.push(ui.text("\u00b7", { size: 12, color: "text-weak" }));
+                    meta.push(ui.text(ago(created), { size: 12, color: "text-weak" }));
+                }
+                copy.push(ui.row({ gap: 6, align: "center", wrap: true }, meta));
+                const context = entry && entry.deck.context ? String(entry.deck.context).replace(/\s+/g, " ").trim() : "";
+                copy.push(ui.text(context || deck.id, { size: 12, color: "text-weak", noWrap: true, fadeOut: true }));
+                if (tab !== "pending" && steps) copy.push(ui.text(steps.done + "/" + steps.total + " picks", { size: 12, color: "text-base", wrap: true }));
                 return ui.row({ key: "settle-row:" + deck.id, w: "full", gap: 12, align: "center", py: 12 }, [
-                    ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, [
-                        ui.row({ gap: 6, align: "center", w: "full", wrap: true }, [
-                            ui.icon("checklist", { size: 12, color: "text-base" }),
-                            ui.text(deck.title || "Untitled deck", { weight: "semibold", size: 13, wrap: true, grow: 1 }),
-                            ui.badge({ key: "settle-badge:" + deck.id, text: summary }),
-                        ]),
-                        ui.text(deck.id, { size: 12, color: "text-weak", noWrap: true, fadeOut: true }),
-                    ]),
-                    ui.row({ gap: 0, align: "center", justify: "end", wrap: true }, [
-                        ui.button({ text: "Open", variant: "ghost-muted", size: "small", onPress: view.Handler(() => openSettle(sid, directory, deck.id)) }),
-                    ]),
+                    ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, copy),
+                    settleActionsNode(deck),
                 ]);
             }
 
-            function settleListNode() {
+            // Deck loading and error lines above the merged list, in the tabs that show decks.
+            function settleStatusNodes() {
                 const children = [];
+                if (s.kind !== "all" && s.kind !== "settle") return children;
                 if (s.settle.loading) children.push(ui.text("Loading settle decks\u2026", { size: 12, color: "text-weak" }));
                 if (s.settle.error) {
                     children.push(ui.text(s.settle.error, { size: 12, color: "status-danger", wrap: true }));
                     children.push(ui.button({ text: "Retry", variant: "ghost-muted", size: "small", onPress: view.Handler(() => retrySettle(sid, directory)) }));
                 }
-                if (s.settle.decks.length === 0 && !s.settle.loading && !s.settle.error) {
-                    children.push(ui.text("Nothing to settle in this session.", { size: 12, color: "text-weak" }));
-                    children.push(ui.text("An agent's settle tool opens a deck here.", { size: 12, color: "text-weak" }));
-                }
-                if (s.settle.decks.length > 0) children.push(ui.settingsList({ catalog: true, w: "full" }, s.settle.decks.map(settleRowNode)));
                 return children;
             }
 
@@ -1117,12 +1152,12 @@ module.exports = plugin.defineWindow((ctx) => {
                 }
 
                 // The settle view replaces the tab body, like the prompt detail does; its back
-                // control clears s.settle.viewing and returns to the card list.
-                const deckID = s.tab === "settle" ? s.settle.viewing : null;
+                // control clears s.settle.viewing and returns to the list it was opened from.
+                const deckID = s.settle.viewing;
                 if (deckID) {
                     return ui.col({ w: "full", h: "full", gap: 8, pad: 16 }, [
                         ui.row({ w: "full" }, [
-                            ui.button({ text: "\u2190 Settle", variant: "ghost-muted", size: "small", onPress: view.Handler(() => backSettle(sid)) }),
+                            ui.button({ text: "\u2190 Pending", variant: "ghost-muted", size: "small", onPress: view.Handler(() => backSettle(sid)) }),
                         ]),
                         settleView.render(view, settleEnv(deckID)),
                     ]);
@@ -1133,7 +1168,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     children.push(detailNode(current));
                 } else {
                     const groupNow = group();
-                    if (s.tab !== "settings" && s.tab !== "settle" && groups().length > 1) {
+                    if (s.tab !== "settings" && groups().length > 1) {
                         children.push(ui.select({
                             key: "session-select",
                             maxW: "full",
@@ -1155,17 +1190,16 @@ module.exports = plugin.defineWindow((ctx) => {
                             pressed: s.tab === tab.key,
                             onPress: view.Handler(() => {
                                 s.tab = tab.key;
-                                if (tab.key === "settle") refreshSettle(sid, directory);
                                 changed.Fire();
                             }),
                         }),
-                        tab.key === "pending" && visible().some((item) => statusOf(item) === "pending")
+                        tab.key === "pending" && (((group() && group().prompts) || []).some((item) => statusOf(item) === "pending") || groupDecks().some((deck) => tabOfDeck(deck) === "pending"))
                             ? ui.box({ key: "pending-dot", w: 6, h: 6, radius: 3, fill: "accent", label: "Pending prompts" })
                             : null,
                     ]));
                     children.push(ui.row({ w: "full", wrap: true, gap: 8, align: "center" }, tabs));
 
-                    if (s.tab !== "settings" && s.tab !== "settle") {
+                    if (s.tab !== "settings") {
                         const controls = [
                             ui.select({
                                 key: "kind-filter",
@@ -1174,7 +1208,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                 onChange: view.Handler((event) => { s.kind = event.value; changed.Fire(); }),
                             }),
                         ];
-                        if (s.tab === "pending" && familyPending() > 0) {
+                        if (s.tab === "pending" && promptPending() > 0) {
                             controls.push(ui.button({ text: "Dismiss all", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => dismissAllPrompts(sid, directory))) }));
                         }
                         children.push(ui.row({ w: "full", gap: 8, align: "center" }, controls));
@@ -1203,18 +1237,17 @@ module.exports = plugin.defineWindow((ctx) => {
                         children.push(ui.settingsList({ title: "General", w: "full" }, rows));
                     }
 
-                    if (s.tab === "settle") {
-                        for (const node of settleListNode()) children.push(node);
-                    } else if (s.tab !== "settings") {
-                        const list = tabPrompts();
-                        if (list.length === 0 && !s.loading && !s.error) {
+                    if (s.tab !== "settings") {
+                        for (const node of settleStatusNodes()) children.push(node);
+                        const list = tabRows();
+                        if (list.length === 0 && !s.loading && !s.error && !s.settle.loading) {
                             children.push(ui.text(emptyTextOf(s.kind, tabLabel()), { size: 12, color: "text-weak" }));
                             if (s.kind !== "all") {
                                 children.push(ui.button({ text: "Show all types", variant: "ghost-muted", size: "small", onPress: view.Handler(() => { s.kind = "all"; changed.Fire(); }) }));
                             }
                         }
                         if (list.length > 0) {
-                            children.push(ui.settingsList({ catalog: true, w: "full" }, list.map(rowNode)));
+                            children.push(ui.settingsList({ catalog: true, w: "full" }, list.map((row) => (row.deck ? settleRowNode(row.deck) : rowNode(row.prompt)))));
                         }
                     }
                 }
