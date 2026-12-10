@@ -80,6 +80,7 @@ Task → subagent table and workflow procedures live in @workflows, the single s
 - Subagent reports a blocker (broken dev server, verification couldn't start): re-route to `implement` with a server-only or verification-only brief. Never work around it yourself.
 - Read reports fully; a concise failure report is actionable.
 - Resume with only a child `sessionID`; never the current session ID. Omit optional subagent fields (including `model`) unless required; empty strings are rejected. A resume after a model/provider failure re-states the model.
+- Before resuming, match the id's recorded agent and lane to the brief (@session `Subagent sessions` list): a review brief goes to the review lane. A brief that reached the wrong session: stand that session down at once, then dispatch to the right one.
 - Manifests and lockfiles are SOURCE (`Cargo.toml`/`Cargo.lock`, `package.json`/`package-lock.json`, `pyproject.toml` + lockfile). Route every edit to `implement`, even inside a refactor/extraction task.
 - Mark every asserted fact in a brief `verified` or `assumed` (paths, endpoints, key locations). The child falsifies any fact gating its work before acting.
 
