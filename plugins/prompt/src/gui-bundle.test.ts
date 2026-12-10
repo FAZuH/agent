@@ -132,3 +132,65 @@ test("the shipped GUI separates prompt kinds, filters them, and reports outcomes
   expect(code).toContain("Responses")
   expect(code).toContain("Show all types")
 })
+
+function loadSettleCommand(decks: { id: string; title: string; status: string }[]) {
+  const commands: any[] = []
+  const opened: unknown[] = []
+  const toasts: unknown[] = []
+  const session = {
+    id: "ses_desktop",
+    directory: "/work",
+    server: {
+      id: "remote-server",
+      client: { rpc: () => ({ list: async () => ({ decks }) }) },
+    },
+  }
+  const code = readFileSync(join(import.meta.dir, "../dist/gui-experimental.cjs"), "utf8")
+  const module = { exports: {} as any }
+  const host = {
+    Plugin: { define: (plugin: unknown) => plugin },
+    Panel,
+    MenuItem,
+    Command,
+    createKeyed: () => {},
+    Style: {},
+  }
+  const require = (name: string) => {
+    if (name === "@opencode/plugin/gui") return host
+    if (name === "@opencode/plugin/rpc") return { Rpc: { define: (definition: unknown) => definition } }
+    if (name === "solid-js/web") return { template: () => () => {}, delegateEvents: () => {} }
+    return realRequire(name)
+  }
+  new Function("require", "module", "exports", code)(require, module, module.exports)
+  module.exports.default.setup({
+    id: "fazuh.prompt",
+    add: (registry: unknown, item: any) => {
+      if (registry === Command) commands.push(item)
+    },
+    t: (key: string) => key,
+    sessions: { current: () => session },
+    layout: { state: () => "closed", open: (...args: unknown[]) => opened.push(args) },
+    toast: { show: (input: unknown) => void toasts.push(input) },
+  })
+  return { session, opened, toasts, run: () => commands[0]()!.run() }
+}
+
+test("the settle command opens nothing when only dismissed and sent decks exist", async () => {
+  const { opened, toasts, run } = loadSettleCommand([
+    { id: "dk_dismissed", title: "Dismissed deck", status: "dismissed" },
+    { id: "dk_sent", title: "Sent deck", status: "sent" },
+  ])
+  await run()
+  expect(opened).toEqual([])
+  expect(toasts).toEqual([{ title: "toast.none" }])
+})
+
+test("the settle command still opens an open deck", async () => {
+  const { session, opened, toasts, run } = loadSettleCommand([
+    { id: "dk_dismissed", title: "Dismissed deck", status: "dismissed" },
+    { id: "dk_open", title: "Open deck", status: "open" },
+  ])
+  await run()
+  expect(opened).toEqual([["fazuh.prompt:deck-dk_open", session, { tab: "select", background: true }]])
+  expect(toasts).toEqual([])
+})

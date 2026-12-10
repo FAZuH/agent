@@ -598,7 +598,7 @@ export function setupSettleGui(ctx: SetupContext<typeof settleDefinition>): void
         .list({ sessionID: session.id }, { location: { directory: session.directory } })) as {
         decks: { id: string; title: string; status: string }[]
       }
-      const waiting = decks.filter((deck) => deck.status !== "sent")
+      const waiting = decks.filter((deck) => deck.status === "open")
       if (waiting.length === 0) {
         ctx.toast.show({ title: ctx.t("toast.none") })
         return
