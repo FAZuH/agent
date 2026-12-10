@@ -1,10 +1,14 @@
 # Diagram Copy
 
-A "Copy diagram as PNG" row in a message's context menu (shown only when the
-message holds a ```` ```mermaid ```` fence). The diagram renders through
-OpenCode's own renderer — the prebuilt `mermaid_snap` example binary from the
-pinned Rune checkout — so the PNG matches how the app draws the diagram
-(layout, fonts, theme). The PNG lands on the Wayland clipboard via `wl-copy`.
+Two rows in a message's context menu (shown only when the message holds a
+```` ```mermaid ```` fence):
+
+- **Copy diagram as PNG** renders through OpenCode's own renderer — the
+  prebuilt `mermaid_snap` example binary from the pinned Rune checkout — so
+  the PNG matches how the app draws the diagram (layout, fonts, theme). The
+  PNG lands on the Wayland clipboard via `wl-copy`.
+- **Copy diagram code** puts the raw mermaid source on the clipboard through
+  the host's `System.CopyText`.
 
 ## The renderer binary
 

@@ -1,5 +1,5 @@
-// Diagram Copy: a "Copy diagram as PNG" row in a message's context menu, shown only when
-// the message holds a mermaid fence. The diagram renders through OpenCode's own renderer
+// Diagram Copy: "Copy diagram as PNG" and "Copy diagram code" rows in a message's context
+// menu, shown only when the message holds a mermaid fence. The PNG renders through OpenCode's own renderer
 // (the prebuilt mermaid_snap binary below; rebuild steps in README.md), so the PNG
 // matches how the app draws it. The entry the host loads is init.js (plugin.toml sets
 // no entry, and the manifest default is init.js).
@@ -55,6 +55,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const Toast = ctx.GetService("Toast");
     const Workspace = ctx.GetService("Workspace");
     const Process = ctx.GetService("Process");
+    const System = ctx.GetService("System");
     const Theme = ctx.GetService("Theme");
 
     function errorText(error) {
@@ -171,21 +172,35 @@ module.exports = plugin.defineWindow((ctx) => {
         Toast.Success("Diagram copied as PNG");
     }
 
-    async function copyDiagramFromText(text) {
+    // The mermaid fence to act on, asking which one when the message holds
+    // several. Null when there is none or the picker is dismissed.
+    async function pickDiagram(text, title) {
         const diagrams = mermaidFences(text);
-        if (diagrams.length === 0) return;
-        let source = diagrams[0];
-        if (diagrams.length > 1) {
-            const picked = await Dialog.SelectAsync({
-                title: "Copy diagram as PNG",
-                body: "This message has more than one diagram. Pick the one to copy.",
-                options: diagrams.map((diagram, index) => ({ value: String(index), label: diagramLabel(diagram, index) })),
-            });
-            if (picked == null) return;
-            source = diagrams[Number(picked)];
-            if (!source) return;
+        if (diagrams.length === 0) return null;
+        if (diagrams.length === 1) return diagrams[0];
+        const picked = await Dialog.SelectAsync({
+            title: title,
+            body: "This message has more than one diagram. Pick the one to copy.",
+            options: diagrams.map((diagram, index) => ({ value: String(index), label: diagramLabel(diagram, index) })),
+        });
+        if (picked == null) return null;
+        return diagrams[Number(picked)] || null;
+    }
+
+    async function copyDiagramFromText(text) {
+        const source = await pickDiagram(text, "Copy diagram as PNG");
+        if (source) await copyDiagramPng(source);
+    }
+
+    async function copyDiagramCodeFromText(text) {
+        const source = await pickDiagram(text, "Copy diagram code");
+        if (!source) return;
+        if (!System) {
+            Toast.Error("Couldn't copy diagram code", "The host has no clipboard service.");
+            return;
         }
-        await copyDiagramPng(source);
+        System.CopyText(source);
+        Toast.Success("Diagram code copied");
     }
 
     ctx.AddMenuItem({
@@ -203,6 +218,26 @@ module.exports = plugin.defineWindow((ctx) => {
                     await copyDiagramFromText(text);
                 } catch (error) {
                     Toast.Error("Couldn't copy diagram", errorText(error));
+                }
+            });
+        },
+    });
+
+    ctx.AddMenuItem({
+        menu: "session.message",
+        id: "copy-diagram-code",
+        title: "Copy diagram code",
+        icon: "outline-copy",
+        order: 101,
+        when: (target, context) => mermaidFences(context && context.text).length > 0,
+        run: (target, context) => {
+            const text = context && context.text;
+            if (!text) return;
+            task.spawn(async () => {
+                try {
+                    await copyDiagramCodeFromText(text);
+                } catch (error) {
+                    Toast.Error("Couldn't copy diagram code", errorText(error));
                 }
             });
         },
