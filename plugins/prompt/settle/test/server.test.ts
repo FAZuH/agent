@@ -10,7 +10,12 @@ async function load() {
   const stored = new Map<string, unknown>()
   const handlers: Record<string, Handler> = {}
   const emitted: { name: string; data: unknown }[] = []
-  const tools: { name: string; execute: (input: unknown, context: unknown) => Promise<{ content: string }> }[] = []
+  const tools: {
+    name: string
+    description?: string
+    input?: { properties: { axes: { items: { properties: { id: { pattern?: string; description?: string } } } } } }
+    execute: (input: unknown, context: unknown) => Promise<{ content: string }>
+  }[] = []
   const ctx = {
     location: { directory: "/work" },
     storage: {
@@ -82,6 +87,38 @@ test("a deck counts as done once every decision is picked, even if a save lands 
   await call("save", { deckID, state: done })
   const { decks } = (await call("list", {})) as { decks: { status: string }[] }
   expect(decks[0]!.status).toBe("sent")
+})
+
+test("the settle tool schema carries no id pattern, and natural ids are accepted", async () => {
+  const { tools } = await load()
+  const tool = tools.find((item) => item.name === "settle")!
+  expect(tool.input?.properties.axes.items.properties.id.pattern).toBeUndefined()
+  expect(tool.input?.properties.axes.items.properties.id.description).toContain("normalized")
+  const natural = {
+    ...input,
+    axes: [{ id: "Look", title: "How it looks" }],
+    decisions: [
+      {
+        ...input.decisions[0]!,
+        id: "Picker",
+        axis: "Look ",
+        options: input.decisions[0]!.options.map((option) => ({ ...option, id: option.id.toUpperCase() })),
+      },
+    ],
+  }
+  const result = await tool.execute(natural, { sessionID: "ses_1" })
+  expect(result.content).toContain("Speeds")
+})
+
+test("the settle tool description states the id, block and tag rules", async () => {
+  const { tools } = await load()
+  const tool = tools.find((item) => item.name === "settle")!
+  expect(tool.description).toContain("Ids")
+  expect(tool.description).toContain("normalized")
+  expect(tool.description).toContain("may be omitted")
+  expect(tool.description).toContain("html block requires")
+  expect(tool.description).toContain("image block requires")
+  expect(tool.description).toContain("at most 16")
 })
 
 test("unknown decks are reported, not thrown", async () => {
