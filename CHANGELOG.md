@@ -1,3 +1,23 @@
+## [0.16.10](https://github.com/FAZuH/agent/compare/v0.16.9...v0.16.10) (2026-12-10)
+
+
+### Features
+
+* **plugin:** dismiss settle decks with Dismiss all in Rune Pending ([5bdbbff](https://github.com/FAZuH/agent/commit/5bdbbffbc3695d583ac2d43ac250156256dbe93a))
+* **plugin:** fold settle decks into the Rune Pending tab ([fc5f695](https://github.com/FAZuH/agent/commit/fc5f695e3f11ec319222d41cf16c692bb5fa76c5))
+
+
+### Bug Fixes
+
+* **plugin:** hide dismissed decks from the desktop settle panel ([41d3f98](https://github.com/FAZuH/agent/commit/41d3f98b3fc838c99d10dccf57f6a43a3136b241))
+* **plugin:** keep own settle decks visible over sub-session groups ([04b2243](https://github.com/FAZuH/agent/commit/04b2243a58252a369d491fa68b4d4b2c3bb66f82))
+* **plugin:** keep Rune settle deck footer above the panel bottom ([db3011b](https://github.com/FAZuH/agent/commit/db3011bb95266b689d555f3c6fdb41975b977ec6))
+* **plugin:** normalize settle deck ids instead of rejecting them ([2f753e9](https://github.com/FAZuH/agent/commit/2f753e96bd92630c3af4fa59808376c5f5b3dbd8))
+* **plugin:** restore settle deck panel width 624 ([b19cab5](https://github.com/FAZuH/agent/commit/b19cab57a419cc1014d83d06a7d56368c5e188ae))
+* **plugin:** retry Rune settle deck loads on reopen ([584384c](https://github.com/FAZuH/agent/commit/584384cb23c79975704dd5f2076560328fe47518))
+* **plugin:** route settle GUI through the session server ([facbfdc](https://github.com/FAZuH/agent/commit/facbfdc7d17aba89365d699e6c034829c10c5041))
+* **plugin:** tighten Rune settle footer bottom gap ([c6d221f](https://github.com/FAZuH/agent/commit/c6d221f78976ce113c015fd41155c274ab0cb367))
+
 ## [0.16.9](https://github.com/FAZuH/agent/compare/v0.16.8...v0.16.9) (2026-12-10)
 
 
@@ -60,11 +80,4 @@
 
 * **plugin:** arm from bare /desktop-ask and show confirmation ([8e479cf](https://github.com/FAZuH/agent/commit/8e479cf2fec6af0b509abc5a6cde4dd613ae16a1))
 * **plugin:** keep a late trigger from restoring an old desktop-ask target ([042aa4c](https://github.com/FAZuH/agent/commit/042aa4cc2db2a472ef7ce723d417c08e09918027))
-
-## [0.16.5](https://github.com/FAZuH/agent/compare/v0.16.4...v0.16.5) (2026-11-29)
-
-
-### Bug Fixes
-
-* retarget stale agent-board references to board ([4c6d1eb](https://github.com/FAZuH/agent/commit/4c6d1eb7928b996cd278c64e1f1c558bf58c5644))
 
