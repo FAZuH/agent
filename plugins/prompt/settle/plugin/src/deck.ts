@@ -44,8 +44,6 @@ export type Result = {
   outcomes: Outcome[]
 }
 
-const ID = /^[a-z0-9][a-z0-9-]*$/
-
 export class DeckError extends Error {}
 
 function fail(path: string, message: string): never {
@@ -72,10 +70,23 @@ function optionalNumber(value: unknown, path: string): number | undefined {
   return value
 }
 
+function normalizeID(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+}
+
+function idPair(value: unknown, path: string): { id: string; raw: string } {
+  const raw = string(value, path)
+  const normalized = normalizeID(raw)
+  if (!normalized) fail(path, "must contain at least one letter or digit")
+  return { id: normalized, raw }
+}
+
 function id(value: unknown, path: string): string {
-  const text = string(value, path)
-  if (!ID.test(text)) fail(path, "must be lowercase letters, digits and dashes")
-  return text
+  return idPair(value, path).id
 }
 
 function list(value: unknown, path: string, min: number): unknown[] {
@@ -84,11 +95,19 @@ function list(value: unknown, path: string, min: number): unknown[] {
   return value
 }
 
-function unique<T extends { id: string }>(items: T[], path: string): T[] {
-  const seen = new Set<string>()
+function unique<T extends { id: string }>(items: T[], path: string, raws?: readonly string[]): T[] {
+  const seen = new Map<string, number>()
   for (const [index, item] of items.entries()) {
-    if (seen.has(item.id)) fail(`${path}[${index}].id`, `“${item.id}” is used twice`)
-    seen.add(item.id)
+    const first = seen.get(item.id)
+    if (first !== undefined) {
+      fail(
+        `${path}[${index}].id`,
+        raws
+          ? `“${raws[first]}” and “${raws[index]}” both normalize to “${item.id}”`
+          : `“${item.id}” is used twice`,
+      )
+    }
+    seen.set(item.id, index)
   }
   return items
 }
@@ -130,47 +149,65 @@ function tag(value: unknown, path: string): string | undefined {
   return text
 }
 
-function parseOption(value: unknown, path: string): Option {
+function parseOption(value: unknown, path: string): { option: Option; raw: string } {
   const option = record(value, path)
+  const parsed = idPair(option.id, `${path}.id`)
   return {
-    id: id(option.id, `${path}.id`),
-    title: string(option.title, `${path}.title`),
-    tag: tag(option.tag, `${path}.tag`),
-    blocks: list(option.blocks ?? [], `${path}.blocks`, 0).map((block, index) =>
-      parseBlock(block, `${path}.blocks[${index}]`),
-    ),
+    raw: parsed.raw,
+    option: {
+      id: parsed.id,
+      title: string(option.title, `${path}.title`),
+      tag: tag(option.tag, `${path}.tag`),
+      blocks: list(option.blocks ?? [], `${path}.blocks`, 0).map((block, index) =>
+        parseBlock(block, `${path}.blocks[${index}]`),
+      ),
+    },
   }
 }
 
 export function parseDeck(value: unknown): Deck {
   const deck = record(value, "deck")
+  const parsedAxes = list(deck.axes, "axes", 1).map((value, index) => {
+    const axis = record(value, `axes[${index}]`)
+    const parsed = idPair(axis.id, `axes[${index}].id`)
+    return {
+      raw: parsed.raw,
+      axis: { id: parsed.id, title: string(axis.title, `axes[${index}].title`) },
+    }
+  })
   const axes = unique(
-    list(deck.axes, "axes", 1).map((value, index) => {
-      const axis = record(value, `axes[${index}]`)
-      return { id: id(axis.id, `axes[${index}].id`), title: string(axis.title, `axes[${index}].title`) }
-    }),
+    parsedAxes.map((item) => item.axis),
     "axes",
+    parsedAxes.map((item) => item.raw),
   )
-  const decisions = unique(
-    list(deck.decisions, "decisions", 1).map((value, index) => {
-      const path = `decisions[${index}]`
-      const decision = record(value, path)
-      const axis = id(decision.axis, `${path}.axis`)
-      if (!axes.some((item) => item.id === axis)) fail(`${path}.axis`, `“${axis}” isn't in axes`)
-      return {
-        id: id(decision.id, `${path}.id`),
+  const parsedDecisions = list(deck.decisions, "decisions", 1).map((value, index) => {
+    const path = `decisions[${index}]`
+    const decision = record(value, path)
+    const axis = id(decision.axis, `${path}.axis`)
+    if (!axes.some((item) => item.id === axis)) fail(`${path}.axis`, `“${axis}” isn't in axes`)
+    const parsedID = idPair(decision.id, `${path}.id`)
+    const parsedOptions = list(decision.options, `${path}.options`, 2).map((option, optionIndex) =>
+      parseOption(option, `${path}.options[${optionIndex}]`),
+    )
+    return {
+      raw: parsedID.raw,
+      decision: {
+        id: parsedID.id,
         axis,
         question: string(decision.question, `${path}.question`),
         context: optionalString(decision.context, `${path}.context`),
         options: unique(
-          list(decision.options, `${path}.options`, 2).map((option, index) =>
-            parseOption(option, `${path}.options[${index}]`),
-          ),
+          parsedOptions.map((item) => item.option),
           `${path}.options`,
+          parsedOptions.map((item) => item.raw),
         ),
-      }
-    }),
+      },
+    }
+  })
+  const decisions = unique(
+    parsedDecisions.map((item) => item.decision),
     "decisions",
+    parsedDecisions.map((item) => item.raw),
   )
   return {
     id: id(deck.id, "id"),

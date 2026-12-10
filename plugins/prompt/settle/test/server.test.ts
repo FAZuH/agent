@@ -10,7 +10,12 @@ async function load() {
   const stored = new Map<string, unknown>()
   const handlers: Record<string, Handler> = {}
   const emitted: { name: string; data: unknown }[] = []
-  const tools: { name: string; execute: (input: unknown, context: unknown) => Promise<{ content: string }> }[] = []
+  const tools: {
+    name: string
+    description?: string
+    input?: { properties: { axes: { items: { properties: { id: { pattern?: string; description?: string } } } } } }
+    execute: (input: unknown, context: unknown) => Promise<{ content: string }>
+  }[] = []
   const ctx = {
     location: { directory: "/work" },
     storage: {
@@ -84,7 +89,61 @@ test("a deck counts as done once every decision is picked, even if a save lands 
   expect(decks[0]!.status).toBe("sent")
 })
 
+test("the settle tool schema carries no id pattern, and natural ids are accepted", async () => {
+  const { tools } = await load()
+  const tool = tools.find((item) => item.name === "settle")!
+  expect(tool.input?.properties.axes.items.properties.id.pattern).toBeUndefined()
+  expect(tool.input?.properties.axes.items.properties.id.description).toContain("normalized")
+  const natural = {
+    ...input,
+    axes: [{ id: "Look", title: "How it looks" }],
+    decisions: [
+      {
+        ...input.decisions[0]!,
+        id: "Picker",
+        axis: "Look ",
+        options: input.decisions[0]!.options.map((option) => ({ ...option, id: option.id.toUpperCase() })),
+      },
+    ],
+  }
+  const result = await tool.execute(natural, { sessionID: "ses_1" })
+  expect(result.content).toContain("Speeds")
+})
+
+test("the settle tool description states the id, block and tag rules", async () => {
+  const { tools } = await load()
+  const tool = tools.find((item) => item.name === "settle")!
+  expect(tool.description).toContain("Ids")
+  expect(tool.description).toContain("normalized")
+  expect(tool.description).toContain("may be omitted")
+  expect(tool.description).toContain("html block requires")
+  expect(tool.description).toContain("image block requires")
+  expect(tool.description).toContain("at most 16")
+})
+
 test("unknown decks are reported, not thrown", async () => {
   const { call } = await load()
   expect(await call("get", { deckID: "dk_missing" })).toEqual({ error: "not_found", message: "No deck with that ID." })
+})
+
+test("dismissing a deck lands it in the dismissed status and blocks save and finish", async () => {
+  const { tools, emitted, call } = await load()
+  await tools.find((item) => item.name === "settle")!.execute(input, { sessionID: "ses_1" })
+  const { deckID } = emitted[0]!.data as { deckID: string }
+  const entry = (await call("get", { deckID })) as { deck: Parameters<typeof run.start>[0] }
+  const state: State = run.start(entry.deck)
+  expect(await call("dismiss", { deckID })).toEqual({})
+  // Idempotent: dismissing again still answers.
+  expect(await call("dismiss", { deckID })).toEqual({})
+  const { decks } = (await call("list", {})) as { decks: { status: string }[] }
+  expect(decks[0]!.status).toBe("dismissed")
+  expect(await call("save", { deckID, state })).toEqual({ error: "not_found", message: "No deck with that ID." })
+  expect(await call("finish", { deckID, state })).toEqual({ error: "not_found", message: "No deck with that ID." })
+  const after = (await call("get", { deckID })) as { status: string }
+  expect(after.status).toBe("dismissed")
+})
+
+test("dismissing an unknown deck is reported, not thrown", async () => {
+  const { call } = await load()
+  expect(await call("dismiss", { deckID: "dk_missing" })).toEqual({ error: "not_found", message: "No deck with that ID." })
 })
