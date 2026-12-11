@@ -70,19 +70,22 @@ Done when: each issue has a branch and a path.
 
 ### 5. Implement
 
-Work inside the worktree; run the repo's checks. Scope stays the
-issue's: a follow-up found here gets its own issue (step 3) and a line
-in the report, never a silent expansion.
+Work inside the worktree; run the repo's checks, then @verify-change
+(it picks the lane for this diff) and record its evidence. Repo
+checks alone do not finish this step. Scope stays the issue's: a
+follow-up found here gets its own issue (step 3) and a line in the
+report, never a silent expansion.
 
-`stop=local` ends here: report branch, path, and check results. No
-push, no PR.
+`stop=local` ends here: report branch, path, check results, and the
+@verify-change evidence. No push, no PR.
 
 ### 6. Ship the tail (`stop=pr|merged`)
 
 Delegate — this skill adds ordering only:
 @pr-creator (with `Closes #N` per resolved issue) → @pr-watchmerge →
 @worktree close, i.e. @pr-to-close. `start=worktree|pr` enters here
-directly; step 1 says at which sub-step.
+directly (skipping step 5's verify); step 1 says at which sub-step,
+and @pr-to-close's verify gate catches the skip.
 
 - `stop=pr`: PR open and CI watched; stop before merge, worktree stays.
 - `stop=merged`: full @pr-to-close. Merge carries `[no ci]` and a merge
@@ -105,6 +108,9 @@ directly; step 1 says at which sub-step.
   never duplicates.
 - Report the stop point actually reached. Failing CI → stop at `pr`,
   surface the failure, no merge, no worktree close.
+- No @verify-change evidence, no step 6 and no `stop=local` report:
+  run it in step 5 (lane per that skill); @pr-to-close re-checks at
+  its gate when step 5 was skipped.
 - @report-hygiene before any issue or PR is published; sub-skill safety
   rules bind at every delegation.
 - Never close a worktree whose issues still need closeout, and never
