@@ -1,3 +1,13 @@
+## [0.16.15](https://github.com/FAZuH/agent/compare/v0.16.14...v0.16.15) (2026-12-11)
+
+
+### Features
+
+* **script:** install papercuts pinned and manage its MCP entry ([88ee11d](https://github.com/FAZuH/agent/commit/88ee11d66bd74377549e0cc743ce0e6106d9b6eb))
+* **skill:** add best-of-n ([1642d24](https://github.com/FAZuH/agent/commit/1642d2407522493b92625367868075c9c008e530))
+* **skill:** add council skill ([fdacc20](https://github.com/FAZuH/agent/commit/fdacc2075bd54e5ac8abfb0ba21967752b0b7f8a))
+* **skill:** add review-team skill ([abf6d85](https://github.com/FAZuH/agent/commit/abf6d85c8d99bd933ba9681edab5ff1ff1a74f0c))
+
 ## [0.16.14](https://github.com/FAZuH/agent/compare/v0.16.13...v0.16.14) (2026-12-11)
 
 
@@ -42,24 +52,4 @@
 ### Bug Fixes
 
 * **plugin:** re-render the report dialog as the editor changes ([5faaa46](https://github.com/FAZuH/agent/commit/5faaa461e5591bdd6c183883921ad30a15b30d33))
-
-## [0.16.10](https://github.com/FAZuH/agent/compare/v0.16.9...v0.16.10) (2026-12-10)
-
-
-### Features
-
-* **plugin:** dismiss settle decks with Dismiss all in Rune Pending ([5bdbbff](https://github.com/FAZuH/agent/commit/5bdbbffbc3695d583ac2d43ac250156256dbe93a))
-* **plugin:** fold settle decks into the Rune Pending tab ([fc5f695](https://github.com/FAZuH/agent/commit/fc5f695e3f11ec319222d41cf16c692bb5fa76c5))
-
-
-### Bug Fixes
-
-* **plugin:** hide dismissed decks from the desktop settle panel ([41d3f98](https://github.com/FAZuH/agent/commit/41d3f98b3fc838c99d10dccf57f6a43a3136b241))
-* **plugin:** keep own settle decks visible over sub-session groups ([04b2243](https://github.com/FAZuH/agent/commit/04b2243a58252a369d491fa68b4d4b2c3bb66f82))
-* **plugin:** keep Rune settle deck footer above the panel bottom ([db3011b](https://github.com/FAZuH/agent/commit/db3011bb95266b689d555f3c6fdb41975b977ec6))
-* **plugin:** normalize settle deck ids instead of rejecting them ([2f753e9](https://github.com/FAZuH/agent/commit/2f753e96bd92630c3af4fa59808376c5f5b3dbd8))
-* **plugin:** restore settle deck panel width 624 ([b19cab5](https://github.com/FAZuH/agent/commit/b19cab57a419cc1014d83d06a7d56368c5e188ae))
-* **plugin:** retry Rune settle deck loads on reopen ([584384c](https://github.com/FAZuH/agent/commit/584384cb23c79975704dd5f2076560328fe47518))
-* **plugin:** route settle GUI through the session server ([facbfdc](https://github.com/FAZuH/agent/commit/facbfdc7d17aba89365d699e6c034829c10c5041))
-* **plugin:** tighten Rune settle footer bottom gap ([c6d221f](https://github.com/FAZuH/agent/commit/c6d221f78976ce113c015fd41155c274ab0cb367))
 
