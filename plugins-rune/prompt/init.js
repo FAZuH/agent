@@ -10,7 +10,7 @@ const settleRun = require("./settle-run");
 const settleFormat = require("./settle-format");
 const settleLoad = require("./settle-load");
 const settleView = require("./settle-view");
-const { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, tabOfEntry, matchesKindFilter, emptyTextOf, mergeRows, sortSessionGroups, dismissAllDeckTargets, showDismissAll } = require("./prompt-rows");
+const { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, tabOfEntry, matchesKindFilter, emptyTextOf, mergeRows, sortSessionGroups, dismissAllDeckTargets, showDismissAll, isNewPromptEvent, settingOn } = require("./prompt-rows");
 
 const MAX_SESSION_IDS = 200;
 // The most HTML mockup embeds kept alive; the oldest closes past it (the host caps 16 per plugin).
@@ -948,9 +948,34 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
-    Server.OnEvent("rpc.prompt.changed").Connect(() => {
+    // A newly created prompt opens the panel when the setting is on, as
+    // taskgraph does for a new subagent: a visible panel stays, a tab being
+    // read in an open region is not taken over (Prompts is added behind
+    // it), and narrow windows are left alone while the guard is on. The
+    // payload names its session; only the routed session and its family
+    // open it, so a prompt in another session never steals the panel.
+    async function openPanelForNewPrompt(session) {
+        const [settings] = await rpc("getSettings", {}, session.directory);
+        if (!settings || !settingOn(settings, "openOnNewPrompt")) return;
+        if (Layout.Narrow() && settingOn(settings, "narrowNoAutoOpen")) return;
+        const state = Layout.PanelState("main");
+        if (state === "visible") return;
+        if (Layout.RegionOpen()) {
+            if (state === "closed") Layout.OpenPanel("main", { background: true });
+            return;
+        }
+        Layout.OpenPanel("main");
+    }
+
+    Server.OnEvent("rpc.prompt.changed").Connect((event) => {
         const session = Sessions.Routed();
-        if (session) refresh(session.id, session.directory);
+        if (!session) return;
+        refresh(session.id, session.directory);
+        const data = event && event.data && typeof event.data === "object" ? event.data : {};
+        const payload = data.properties && typeof data.properties === "object" ? Object.assign({}, data, data.properties) : data;
+        if (!isNewPromptEvent(payload)) return;
+        if (payload.sessionID && !family(session.id).includes(payload.sessionID)) return;
+        task.spawn(() => openPanelForNewPrompt(session));
     });
     Server.Connected.Connect((connected) => {
         const session = Sessions.Routed();
@@ -1314,26 +1339,25 @@ module.exports = plugin.defineWindow((ctx) => {
                     }
 
                     if (s.tab === "settings") {
-                        const rows = [];
-                        for (const setting of [
-                            { key: "sidebar", title: "Sidebar", note: "Master visibility toggle" },
-                            { key: "showPrompts", title: "Prompts", note: "Prompts section" },
-                        ]) {
-                            const enabled = !s.settings || s.settings[setting.key] !== false;
-                            rows.push(
-                                ui.settingsRow({ id: "prompts-setting-" + setting.key, title: setting.title, description: setting.note },
-                                    ui.switch({
-                                        checked: enabled,
-                                        disabled: s.busy,
-                                        label: setting.title,
-                                        onChange: view.Handler((event) => {
-                                            task.spawn(() => action(sid, directory, "setSetting", { key: setting.key, value: event.checked }));
-                                        }),
-                                    })
-                                )
+                        const switchRow = (setting) =>
+                            ui.settingsRow({ id: "prompts-setting-" + setting.key, title: setting.title, description: setting.note },
+                                ui.switch({
+                                    checked: settingOn(s.settings, setting.key),
+                                    disabled: s.busy,
+                                    label: setting.title,
+                                    onChange: view.Handler((event) => {
+                                        task.spawn(() => action(sid, directory, "setSetting", { key: setting.key, value: event.checked }));
+                                    }),
+                                })
                             );
-                        }
-                        children.push(ui.settingsList({ title: "General", w: "full" }, rows));
+                        children.push(ui.settingsList({ title: "General", w: "full" }, [
+                            switchRow({ key: "sidebar", title: "Sidebar", note: "Master visibility toggle" }),
+                            switchRow({ key: "showPrompts", title: "Prompts", note: "Prompts section" }),
+                        ]));
+                        children.push(ui.settingsList({ title: "Opening", w: "full" }, [
+                            switchRow({ key: "openOnNewPrompt", title: "Open on new prompt", note: "Open the Prompts view when a new prompt arrives in this session family" }),
+                            switchRow({ key: "narrowNoAutoOpen", title: "Don't open on narrow windows", note: "In a narrow window the side panel covers the conversation, so Prompts never opens by itself there (you can still open it)" }),
+                        ]));
                         const configured = !!(s.settings && s.settings.discordWebhookConfigured);
                         const hint = s.settings && s.settings.discordWebhookHint ? s.settings.discordWebhookHint : "xxxx";
                         children.push(ui.col({ w: "full", gap: 8 }, [

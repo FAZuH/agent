@@ -51,6 +51,8 @@ function settingsFile(): string {
 interface StoredSettings {
   sidebar: boolean
   showPrompts: boolean
+  openOnNewPrompt: boolean
+  narrowNoAutoOpen: boolean
   discordWebhookUrl?: string
 }
 
@@ -62,10 +64,14 @@ function readStoredSettings(): StoredSettings {
     return {
       sidebar: row?.sidebar !== false,
       showPrompts: row?.showPrompts !== false,
+      // Opt-in, so a missing or partial file means off here, unlike the
+      // visibility defaults around it.
+      openOnNewPrompt: row?.openOnNewPrompt === true,
+      narrowNoAutoOpen: row?.narrowNoAutoOpen !== false,
       ...(url ? { discordWebhookUrl: url } : {}),
     }
   } catch {
-    return { sidebar: true, showPrompts: true }
+    return { sidebar: true, showPrompts: true, openOnNewPrompt: false, narrowNoAutoOpen: true }
   }
 }
 
@@ -78,7 +84,8 @@ function writeStoredSettings(next: StoredSettings): void {
 }
 
 /**
- * The wire settings: the two toggles plus the webhook's presence and hint.
+ * The wire settings: the toggles, the auto-open flags, and the webhook's
+ * presence and hint.
  * The URL itself never leaves the server. Missing, partial, or broken
  * settings fall back to the shipped defaults.
  */
@@ -89,6 +96,8 @@ export function readSettings(): SettingsInfo {
   return {
     sidebar: stored.sidebar,
     showPrompts: stored.showPrompts,
+    openOnNewPrompt: stored.openOnNewPrompt,
+    narrowNoAutoOpen: stored.narrowNoAutoOpen,
     discordWebhookConfigured: configured,
     discordWebhookHint: configured ? discordWebhookHint(validated.href) : "",
   }
@@ -126,7 +135,9 @@ type BlockOutcome =
   | { type: "deferred" }
   | { type: "aborted" }
 
-type ChangedEvent = { topic: "prompt"; sessionID: string; prompt: Prompt } | { topic: "settings" }
+type ChangedEvent =
+  | { topic: "prompt"; sessionID: string; prompt: Prompt; created?: boolean }
+  | { topic: "settings" }
 
 /**
  * Host state that must outlive one plugin setup. The server loads the plugin
@@ -223,11 +234,18 @@ function shortDescription(value: unknown): string | undefined {
 export default {
   id: "fazuh.prompt",
   setup: async (ctx: any) => {
-    function emitChanged(prompt: Prompt): void {
+    function emitChanged(prompt: Prompt, created = false): void {
       if (!runtime.emit) return
-      void runtime.emit({ topic: "prompt", sessionID: prompt.sessionID, prompt }).catch((cause) =>
-        console.error(`[prompt] emit failed: ${message(cause)}`),
-      )
+      void runtime
+        .emit({
+          topic: "prompt",
+          sessionID: prompt.sessionID,
+          prompt,
+          ...(created ? { created: true } : {}),
+        })
+        .catch((cause) =>
+          console.error(`[prompt] emit failed: ${message(cause)}`),
+        )
     }
 
     /**
@@ -1072,7 +1090,9 @@ export default {
                 })
               : undefined
             const opened = await openCard(prompt)
-            emitChanged(prompt)
+            // created marks this emit as a new prompt record, so the Rune
+            // panel can tell it apart from an update to an existing one.
+            emitChanged(prompt, true)
             void notifyNewPrompt(prompt)
             if (!waiting) {
               if (kindOf(prompt) === "procedure") {

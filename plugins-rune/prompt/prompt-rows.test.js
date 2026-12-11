@@ -119,3 +119,21 @@ test("showDismissAll is false when nothing it would dismiss is pending", () => {
     assert.equal(rows.showDismissAll(0, [deck("dk_sent", "sent")], "all"), false);
     assert.equal(rows.showDismissAll(0, [deck("dk_wait", "open")], "question"), false);
 });
+
+test("isNewPromptEvent only matches a flagged prompt creation", () => {
+    assert.equal(rows.isNewPromptEvent({ topic: "prompt", created: true, sessionID: "ses_1" }), true);
+    assert.equal(rows.isNewPromptEvent({ topic: "prompt", sessionID: "ses_1" }), false);
+    assert.equal(rows.isNewPromptEvent({ topic: "settings", created: true, sessionID: "ses_1" }), false);
+    assert.equal(rows.isNewPromptEvent({ topic: "prompt", created: true }), false);
+    assert.equal(rows.isNewPromptEvent(null), false);
+});
+
+test("settingOn falls back to each key shipped default", () => {
+    assert.equal(rows.settingOn(null, "sidebar"), true);
+    assert.equal(rows.settingOn(undefined, "showPrompts"), true);
+    assert.equal(rows.settingOn({}, "openOnNewPrompt"), false);
+    assert.equal(rows.settingOn({ openOnNewPrompt: true }, "openOnNewPrompt"), true);
+    assert.equal(rows.settingOn({ sidebar: false }, "sidebar"), false);
+    assert.equal(rows.settingOn({}, "narrowNoAutoOpen"), true);
+    assert.equal(rows.settingOn({ narrowNoAutoOpen: false }, "narrowNoAutoOpen"), false);
+});

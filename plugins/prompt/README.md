@@ -166,11 +166,20 @@ not render as `[object Object]`.
 
 The Rune Prompts panel (`plugins-rune/prompt/`) is the only view. It lists
 the session family in Pending, Responses, and Dismissed tabs, with a kind
-filter (All, Questions, Procedures, Settles) and a Settings tab for the
-sidebar toggles. A card opens in place: an awaiting question can be answered,
+filter (All, Questions, Procedures, Settles) and a Settings tab for
+toggles. A card opens in place: an awaiting question can be answered,
 reopened as a question card, deferred, or dismissed; an awaiting procedure
 can be reported, reconciled, or dismissed. This plugin is server-only: the
 panel drives it over RPC; this plugin ships no UI half of its own.
+
+The Settings tab's **Opening** section holds **Open on new prompt** (off by
+default): a newly created prompt in the routed session or its family opens
+the panel, following the taskgraph reveal pattern — a visible panel stays,
+a tab being read in the open side region is not taken over (Prompts is
+added behind it), and **Don't open on narrow windows** (on by default)
+keeps narrow windows closed. Only creation triggers it; answers,
+dismissals, deferrals, outcomes, and reopens do not, and turning it on
+opens nothing until the next prompt.
 
 Server rules the panel relies on:
 
