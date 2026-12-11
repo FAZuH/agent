@@ -1,3 +1,18 @@
+## [0.16.16](https://github.com/FAZuH/agent/compare/v0.16.15...v0.16.16) (2026-12-11)
+
+
+### Features
+
+* **plugin:** separate question and procedure prompts ([023c0a8](https://github.com/FAZuH/agent/commit/023c0a8c2532b70eaee33bf030e8b101e8c3ca7e))
+* **script:** deploy Rune plugins with the normal sync.sh flow ([b4ea5e6](https://github.com/FAZuH/agent/commit/b4ea5e676c786d36771d9e4844c23c067d7fa7af))
+* **skill:** add gh-fork-setup ([4d38a3d](https://github.com/FAZuH/agent/commit/4d38a3d7ac8219a2b2323caef3cc244b3768029d))
+
+
+### Bug Fixes
+
+* retarget stale agent-board references to board ([f64a83a](https://github.com/FAZuH/agent/commit/f64a83ac8cbdf07146ae79dc4a4378916ad919b9))
+* **skill:** verify session lane before resuming a subagent ([60cb087](https://github.com/FAZuH/agent/commit/60cb087f84df518a3c5506553950d9f8252aca8f))
+
 ## [0.16.15](https://github.com/FAZuH/agent/compare/v0.16.14...v0.16.15) (2026-12-11)
 
 
@@ -40,16 +55,4 @@
 ### Bug Fixes
 
 * **plugin:** grow the diagram snap canvas for tall diagrams ([7792da2](https://github.com/FAZuH/agent/commit/7792da273d54899fcc348e9461163585969519c8))
-
-## [0.16.11](https://github.com/FAZuH/agent/compare/v0.16.10...v0.16.11) (2026-12-10)
-
-
-### Features
-
-* **skill:** add rune-ui-verify for Rune plugin UI ([0cf3e7c](https://github.com/FAZuH/agent/commit/0cf3e7c9f593e5aca7eb70b03d2b0cdc4c21cdb6))
-
-
-### Bug Fixes
-
-* **plugin:** re-render the report dialog as the editor changes ([5faaa46](https://github.com/FAZuH/agent/commit/5faaa461e5591bdd6c183883921ad30a15b30d33))
 
