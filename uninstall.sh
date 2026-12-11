@@ -47,8 +47,7 @@ Default:
 
 Options:
   --dry-run              Show what would be removed without changing files.
-  --external-packages    Also uninstall bgrun and papercuts from this installer,
-                         and remove the papercuts MCP entry.
+  --external-packages    Also uninstall bgrun and papercuts from this installer.
   --external-skills      Also remove legacy global skill copies an older
                          install.sh left in ~/.agents/skills, including the REA
                          registration and skill.
@@ -116,22 +115,7 @@ remove_agent_package() {
   fi
 }
 
-remove_papercuts_mcp() {
-  local helper="$ROOT/scripts/opencode-mcp.py"
-  [[ -f "$GLOBAL_CONFIG" && -f "$helper" ]] || return 0
-  if ((DRY_RUN)); then
-    info "would remove the papercuts MCP entry from $GLOBAL_CONFIG"
-    return 0
-  fi
-  if python3 "$helper" remove "$GLOBAL_CONFIG"; then
-    info "removed the papercuts MCP entry from $GLOBAL_CONFIG"
-  else
-    info "could not remove the papercuts MCP entry; it may remain in $GLOBAL_CONFIG"
-  fi
-}
-
 remove_external_packages() {
-  remove_papercuts_mcp
   if ! command -v cargo >/dev/null 2>&1; then
     die 'cargo is required for --external-packages'
   fi
