@@ -11,7 +11,7 @@ description: >-
 Completion checklist and archive steps: referenced by `finish`, @session, and
 @scratch instead of restating them.
 
-> **Load @following-procedures skill first.** It owns deviation logging and the post-run report. Always follow the gate in the
+> Always follow the gate in the
 > *Completion checklist* section below.
 >
 > **Load @scratch first** for repo verification, slug format and directory layout.

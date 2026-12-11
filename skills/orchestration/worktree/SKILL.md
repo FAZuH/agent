@@ -17,7 +17,7 @@ creating or removing a worktree never touches `.scratch/` or other untracked fil
 
 A worktree sees tracked files only. A task needing `.scratch/` state belongs to the main-tree session, not the branch.
 
-> **Load @following-procedures skill first.** It owns deviation logging and the post-run report. Always follow the rules in the *Safety rules* section at the bottom.
+> Always follow the rules in the *Safety rules* section at the bottom.
 
 ## When to use
 

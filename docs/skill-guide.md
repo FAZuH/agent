@@ -206,7 +206,6 @@ flowchart LR
 - **workflows**: the routing table that turns a task into a workflow and a subagent.
 - **pstack-opencode**: run pstack skills here; maps Cursor names and says which rules win.
 - **gate**: approval gate classes and the `GATE` tag.
-- **following-procedures**: run a numbered procedure without skipping a step.
 - **session**: persists state before the context window runs out (the compaction checkpoint).
 - **offload**: move builds, checks, and agent batches to a remote machine.
 - **long-horizon**: supervisors and heartbeats that keep overnight work alive.

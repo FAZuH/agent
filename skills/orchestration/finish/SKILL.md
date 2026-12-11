@@ -10,8 +10,6 @@ description: >-
 
 Order: docs, commit, archive, summary, next steps, self-improvement.
 
-> **Load @following-procedures skill first.** It owns deviation logging and the post-run report.
-
 Gates live in the loaded skills: GATE `commit-approval` in @commit and GATE
 `offer-sweep` in @self-improve (vocabulary: the @gate skill). `/finish auto`
 grants `commit-approval`. This skill declares no gates and never runs

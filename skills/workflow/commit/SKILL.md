@@ -8,8 +8,7 @@ description: >-
 
 # Commit
 
-> **Load the @following-procedures skill first.** It defines how you run this
-> numbered procedure: live deviation logging and a fixed post-run report. Always follow the rules in the *Mode and commit
+> Always follow the rules in the *Mode and commit
 > permission* section below.
 
 ## Mode and commit permission

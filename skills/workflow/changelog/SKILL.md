@@ -9,8 +9,6 @@ description: >-
 
 # Create the next version's changelog
 
-> **Load @following-procedures first:** live deviation logging and fixed post-run report.
-
 ## 1. Check changelog support
 
 Glob `docs/dev/*`. Follow `docs/dev/changelog.md` and the commit, style, bump docs under `docs/dev/`.
