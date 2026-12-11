@@ -8,8 +8,7 @@ description: >-
 
 # PR watch-and-merge
 
-> **Load the @following-procedures skill first.** It defines how you run this
-> numbered procedure: live deviation logging and a fixed post-run report. Always follow the rules in the *Safety rules* section
+> Always follow the rules in the *Safety rules* section
 > at the bottom.
 
 ## Workflow

@@ -11,8 +11,6 @@ description: >-
 Collect and validate, then offer the sweep. The friction loop applies what the
 user approves.
 
-> **Load @following-procedures skill first.** It owns deviation logging and the post-run report.
-
 Follow the *Rules* section below.
 
 1. **Collect, gated.** Mine the session (§1), draft the proposals (§2), gate

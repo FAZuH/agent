@@ -11,9 +11,6 @@ description: >-
 Every non-trivial feature gets a `.scratch/` workspace; its spec is the single
 source of truth.
 
-> **Load @following-procedures skill first.** It owns deviation logging and the post-run report. The `## Interrupted procedures` section
-> it defines lives in this workspace's `spec.md`.
->
 > **Load @scratch skill first.** It owns the workspace layout, slug format, and
 > lifecycle. This skill owns what goes *inside* the workspace.
 
@@ -73,8 +70,7 @@ placement and empty placeholders; each owning skill states its entry format.
 - `## Gate log`, approval-gate decisions and run-mode switches. The @gate
   skill owns the entry format; never fold these into the deviation log.
 - `## Interrupted procedures`, one entry per interrupted procedure, updated
-  in place and never deleted until the procedure resumes and finishes. The
-  @following-procedures skill owns the entry format.
+  in place and never deleted until the procedure resumes and finishes.
 
 Keep the worker ledger in `## Subagent sessions`. Record task/lane ID,
 attempt ID, session ID, editable files, and status.
