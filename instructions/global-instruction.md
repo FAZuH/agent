@@ -36,7 +36,7 @@ Before declaring a code/UI change complete:
 3. Check affected providers, agents, shared contracts, config defaults, persisted data; confirm consumers accept the changed output.
 4. Exercise success and failure/reverse paths: empty input, errors, cancel, retry, reconnect, undo, disabled states.
 5. UI: inspect render at supported sizes; check keyboard access, loading/empty/error states, translations for changed text.
-6. Run relevant checks, update docs. Report unverified surfaces and why; never claim they passed. A passing build alone is insufficient.
+6. Run relevant checks, update docs. For code/UI changes run @verify-change before declaring complete — repo checks are its floor, its lane evidence is the proof. Report unverified surfaces and why; never claim they passed. A passing build alone is insufficient.
 
 ## Friction
 
