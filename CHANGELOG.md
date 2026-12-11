@@ -1,3 +1,10 @@
+## [0.16.14](https://github.com/FAZuH/agent/compare/v0.16.13...v0.16.14) (2026-12-11)
+
+
+### Features
+
+* **skill:** add short-simple skill ([164f14a](https://github.com/FAZuH/agent/commit/164f14a90af32762d40486eba512e09beb127128))
+
 ## [0.16.13](https://github.com/FAZuH/agent/compare/v0.16.12...v0.16.13) (2026-12-11)
 
 
@@ -55,16 +62,4 @@
 * **plugin:** retry Rune settle deck loads on reopen ([584384c](https://github.com/FAZuH/agent/commit/584384cb23c79975704dd5f2076560328fe47518))
 * **plugin:** route settle GUI through the session server ([facbfdc](https://github.com/FAZuH/agent/commit/facbfdc7d17aba89365d699e6c034829c10c5041))
 * **plugin:** tighten Rune settle footer bottom gap ([c6d221f](https://github.com/FAZuH/agent/commit/c6d221f78976ce113c015fd41155c274ab0cb367))
-
-## [0.16.9](https://github.com/FAZuH/agent/compare/v0.16.8...v0.16.9) (2026-12-10)
-
-
-### Features
-
-* **plugin:** add diagram-copy plugin rendering PNGs with mermaid-snap ([61c6e2b](https://github.com/FAZuH/agent/commit/61c6e2b38bb8e9468028110a79d8ce8a50930aae))
-
-
-### Bug Fixes
-
-* **skill:** verify session lane before resuming a subagent ([216f03b](https://github.com/FAZuH/agent/commit/216f03b7f9a961a18297c07082219731f90a2819))
 
