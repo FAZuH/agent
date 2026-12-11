@@ -83,7 +83,6 @@ These skills are loaded only when another skill or agent references them.
 
 - **[following-procedures](../skills/shared/following-procedures/SKILL.md)**: Run numbered procedures without skipping steps.
 - **[report-hygiene](../skills/shared/report-hygiene/SKILL.md)**: Keep published artifacts clear and free of private device, session, and instruction context.
-- **[prompt-user](../skills/shared/prompt-user/SKILL.md)**: The shape of the bottom-of-message prompts: 🏁 procedures with steps, ❓ questions with a recommended answer.
 - **[gate](../skills/shared/gate/SKILL.md)**: Define approval gates, run modes, and the `GATE` tag format.
 - **[scratch](../skills/shared/scratch/SKILL.md)**: Define the `.scratch/` workspace lifecycle and layout.
 
@@ -92,6 +91,7 @@ These skills are loaded only when another skill or agent references them.
 - **[opencode-guideline](../skills/ocv2/opencode-guideline/SKILL.md)**: OpenCode v2 operations: the HTTP API, plugin authoring, plugin loading health, and session forking. Model choice follows the host `AGENTS.md`.
 - **[opencode-plugin-gui](../skills/ocv2/opencode-plugin-gui/SKILL.md)**: Build plugin Desktop panels that match OpenCode's Preferences UI: settings layout, tokens, row structure, and build/deploy.
 - **[opencode-plugin-gui-verify](../skills/ocv2/opencode-plugin-gui-verify/SKILL.md)**: Verify plugin GUI changes visually: browser check, static renders, headless screenshots, and evidence hand-off.
+- **[rune-ui-verify](../skills/ocv2/rune-ui-verify/SKILL.md)**: Verify Rune plugin UI without the desktop: a headless host harness that renders panels and dialogs into a testable tree, simulated typing, read-only live checks, and evidence hand-off.
 
 ## External
 
@@ -101,8 +101,8 @@ default. Refresh with `scripts/update-external-skills refresh external`.
 - **[cursor/plugins pstack (60)](https://github.com/cursor/plugins/tree/main/pstack)** (MIT, Lauren Tan): [poteto-mode](../skills/external/poteto-mode/SKILL.md) with its `playbooks/`, plus every skill under `pstack/skills/` (`architect`, `interrogate`, `blast-radius`, `swarm`, `arena`, `tdd`, `teach`, `how`, `why`, `statechart`, `create-verification-skill`, `create-formal-verification-skill`, the `principle-*` set, ...). Hidden from the skill list; load by ID after [pstack-opencode](../skills/orchestration/pstack-opencode/SKILL.md).
 - **[mattpocock/skills (4)](https://github.com/mattpocock/skills)**: [domain-modeling](../skills/external/domain-modeling/SKILL.md), [grilling](../skills/external/grilling/SKILL.md), [handoff](../skills/external/handoff/SKILL.md), [writing-for-agents](../skills/external/writing-for-agents/SKILL.md).
 - **[miqdadbadjuber/anti-slop (3)](https://github.com/miqdadbadjuber/anti-slop)**: [antislop](../skills/external/antislop/SKILL.md), [antislop-code](../skills/external/antislop-code/SKILL.md), [antislop-copywriting](../skills/external/antislop-copywriting/SKILL.md).
-- **Other**: [simple-english](../skills/external/simple-english/SKILL.md) ([AminBlg/SimpleEnglish](https://github.com/AminBlg/SimpleEnglish)), [bgrun](../skills/external/bgrun/SKILL.md) ([FAZuH/bgrun](https://github.com/FAZuH/bgrun)), [hindsight-docs](../skills/external/hindsight-docs/SKILL.md) ([vectorize-io/hindsight](https://github.com/vectorize-io/hindsight)).
-- **Lock**: [skills/external/skills-lock.json](../skills/external/skills-lock.json). Records the 70 vendored skills.
+- **Other**: [simple-english](../skills/external/simple-english/SKILL.md) ([AminBlg/SimpleEnglish](https://github.com/AminBlg/SimpleEnglish)), [bgrun](../skills/external/bgrun/SKILL.md) ([FAZuH/bgrun](https://github.com/FAZuH/bgrun)), [hindsight-docs](../skills/external/hindsight-docs/SKILL.md) ([vectorize-io/hindsight](https://github.com/vectorize-io/hindsight)), [tear](../skills/external/tear/SKILL.md) ([anomalyco/tear](https://github.com/anomalyco/tear)).
+- **Lock**: [skills/external/skills-lock.json](../skills/external/skills-lock.json). Records the 71 vendored skills.
 
 ## Bonus
 

@@ -25,7 +25,8 @@ wins:
   "just do it", "never block on the human", and worker.md's "never call a tool
   that shows a person a question". Reversible work still proceeds without
   asking.
-- Questions and sign-offs go through `prompt_user` (@prompt-user).
+- Questions and sign-offs go through `prompt_user` (prompt plugin). Its
+  shape differs from AskQuestion's; translate fields per Tools below.
 - @orchestrate owns delegation, session reuse, and `.scratch/` (@session).
   @workflows decides which playbook step runs where.
 - Branches, PRs, and merges follow @branch-flow and @pr-creator, not
@@ -48,12 +49,43 @@ A missing catalog entry does not mean pstack is absent.
 | Cursor | OpenCode |
 | --- | --- |
 | `Task` | `subagent` |
-| `AskQuestion` | `prompt_user` |
+| `AskQuestion` | `prompt_user` (Code Mode: `tools.prompt_user({...})`); translate fields, see below |
 | Todolist tool | `todowrite` |
 | `Grep`, `Glob` | `grep`, `glob` |
 | Built-in PR tool | `gh` via @pr-creator |
 | `/deslop` (cursor-team-kit) | @antislop-code on the diff |
-| `control-ui`, `control-cli` (cursor-team-kit), "the control skill" | The repo's verification skill if one exists; else the @browser skill for web UI, @opencode-plugin-gui-verify for OpenCode plugin panels, the real CLI for CLIs |
+| `control-ui`, `control-cli` (cursor-team-kit), "the control skill" | The repo's verification skill if one exists; else @gui-test-guidelines for web UI, @opencode-plugin-gui-verify for OpenCode plugin panels, @rune-ui-verify for Rune plugin UI, the real CLI for CLIs |
+
+### AskQuestion → `prompt_user`
+
+AskQuestion fields do not carry over. `prompt_user` wants `description`
+(required, at most 35 characters) plus exactly one kind. The Code Mode
+catalog may show its signature as `unknown`; the tool description carries
+the shape and an example — read it there, and send the canonical shape:
+
+```js
+await tools.prompt_user({
+  description: "PR base", // ≤35 chars; the AskQuestion header fits here too
+  questions: [{
+    title: "PR base", // AskQuestion header
+    body: "How should the PR be based?", // AskQuestion question
+    recommendation: "Rebase onto origin/main", // the "(Recommended)" option, suffix dropped
+  }],
+})
+```
+
+Field map: `header` → `title`, `question` → `body`. Options have no
+clickable equivalent: list the other options (label + description) in
+`body`, and put the `(Recommended)` one in `recommendation` — the card
+shows it as the first option with free text still allowed. `multiple` and
+`custom`: drop, and say so in one line. The plugin also accepts the
+AskQuestion/`question` fields (`header`, `question`, `options`) as aliases
+and its empty-call error names the expected shape, but translate anyway:
+the canonical shape is what every client renders.
+
+Procedures (steps the user must run) are the other kind:
+`procedures: [{title, steps, description?}]` — never mix both kinds in one
+call. Omit `block` unless the user explicitly asks to wait in this turn.
 
 ## Subagents
 

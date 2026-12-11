@@ -60,7 +60,7 @@ Personal-private skills (`fazuh-*`, including `fazuh-workspace-maintenance`) are
 drift).
 
 **Shared** — loaded only when referenced: `report-hygiene`,
-`prompt-user`, `following-procedures`, `gate`, `scratch`.
+`following-procedures`, `gate`, `scratch`.
 
 Global rules are not a skill: global config loads `instructions/` every session.
 

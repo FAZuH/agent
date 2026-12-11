@@ -450,6 +450,12 @@
       "skillPath": "pstack/skills/teach/SKILL.md",
       "computedHash": "36133df8a3c9d01fe298d0d8cd7333d56adf8c1cdafb9aeea764a69d40f77bd3"
     },
+    "tear": {
+      "source": "anomalyco/tear",
+      "sourceType": "github",
+      "skillPath": "skills/tear/SKILL.md",
+      "computedHash": "b6f86fc99f09af2e3d3866ccd3a777026dfee122fea862feb384220674df443a"
+    },
     "technical-writing": {
       "source": "cursor/plugins",
       "ref": "main",

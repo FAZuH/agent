@@ -13,7 +13,7 @@ where declared (a `GATE` tag), only to the guarded action.
 
 ## Run mode
 
-- `interactive`: the default. Use @prompt-user to present gates and recover their stored status and answers.
+- `interactive`: the default. Use `prompt_user` (prompt plugin) to present gates and `prompt_list` to recover their stored status and answers.
 - `auto`: the user pre-approved the scoped action set. `normal` and `subagent` gates skip; `always` still fires.
 
 **Auto never comes from the agent itself.** Only from the user, by scope:
@@ -28,8 +28,8 @@ In doubt: interactive. Agents never self-grant auto.
 
 | Class | Interactive | Auto | Subagent context |
 |---|---|---|---|
-| `always` | ask | **ask (still fires)** | ask through @prompt-user |
-| `normal` | ask | **skip** (auto-resolution, log) | ask through @prompt-user |
+| `always` | ask | **ask (still fires)** | ask through `prompt_user` |
+| `normal` | ask | **skip** (auto-resolution, log) | ask through `prompt_user` |
 | `subagent` | ask | skip (auto-resolution, log) | **skip (delegation covered it)** |
 
 - `always`: irreversible, destructive, global, or convention-changing (push, config edits, publishing, deletions, closed-vocabulary changes). Never skipped.
@@ -85,8 +85,7 @@ If authorization is unknown, do not mutate.
 ### Recovery
 
 Record the prompt ID and guarded scope when a gate fires. After resume or
-compaction, use @prompt-user's lookup procedure to recover stored status and
-answers. The prompt store owns answers. Do not create a second answer store.
+compaction, use `prompt_list` to recover stored status and answers. The prompt store owns answers. Do not create a second answer store.
 
 Pending, deferred, and dismissed prompts are not approval. Reuse an existing
 pending card instead of creating a duplicate. An answered prompt grants approval
@@ -121,5 +120,5 @@ steps (tests, CI, checklists) and interaction gates (quizzes) are not approval
 gates and do not reference it.
 
 Harness permission rules (`ask` / `allow` / `deny`) are a separate layer.
-@prompt-user owns the gate's presentation and lookup, not permission prompts.
+The `prompt_user` tool owns the gate's presentation and lookup, not permission prompts.
 Never implement a gate as a frontmatter `ask` rule.
