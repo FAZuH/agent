@@ -11,6 +11,10 @@ prompt in the reply.
   prompt for a standalone ask. `description` is required and at
   most 35 characters. Send exactly one kind: `procedures` or `questions`, never
   both, even when one array is empty. Several items of the same kind are fine.
+  A question item may also use the `question` tool's fields: `header` for
+  `title`, `question` for `body`, and `options` (`label`/`description` pairs)
+  listed in the body, with a `(Recommended)` label becoming the
+  recommendation. An empty call's error names this expected shape.
   Calls are non-blocking by default: the tool returns immediately and the
   answer arrives as a new message. Set `block: true` only when the user
   explicitly asks to wait for the answer in the same turn; it needs at least
