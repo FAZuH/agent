@@ -222,13 +222,15 @@ Tests: `bun test plugins/desktop-ask`.
 
 ## prompt (`fazuh.prompt`)
 
-`prompt_user` replaces the prompt-user block at the end of a reply. The tool
-stores a record; the reply carries only the answer. The skill in
-`skills/shared/prompt-user` calls the tool and keeps the printed block as a
-fallback for hosts without the plugin.
+`prompt_user` replaces a printed prompt block at the end of a reply. The tool
+stores a record; the reply carries only the answer. It replaces the `question`
+tool for follow-ups: calls are non-blocking by default, so the agent prompts,
+continues with independent work, and resumes the waiting task when the answer
+arrives as a new message. Hosts without the plugin fall back to printing the
+prompt in the reply.
 
 - **`prompt_user`** (`description`, `procedures?`, `questions?`, `block?`): the
-  @prompt-user block for a standalone ask. `description` is required and at
+  prompt for a standalone ask. `description` is required and at
   most 35 characters. Send exactly one kind: `procedures` or `questions`, never
   both, even when one array is empty. Several items of the same kind are fine.
   Calls are non-blocking by default: the tool returns immediately and the
