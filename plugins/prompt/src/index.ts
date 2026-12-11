@@ -7,7 +7,6 @@ import { dirname, join } from "node:path"
 import { cancelNativeForm, openNativeForm } from "./form.ts"
 import {
   Contract,
-  DEFAULT_SETTINGS,
   SETTING_KEYS,
   type SettingKey,
   type SettingsInfo,
@@ -30,6 +29,13 @@ import {
   type PromptOutcome,
   type Prompts,
 } from "./shared.ts"
+import {
+  discordPayloadOf,
+  discordTestPayload,
+  discordWebhookHint,
+  sendDiscordWebhook,
+  validateDiscordWebhookUrl,
+} from "./discord.ts"
 import { acquireSendLease, PromptLockError, sendInFlight, withSessionLock, withSessionLockSync } from "./lock.ts"
 import { setupSettle } from "../settle/plugin/src/server.ts"
 import { appendPrompt, claimPrompt, promptsDir, readMany, readPrompts, updatePrompt } from "./store.ts"
@@ -41,29 +47,76 @@ function settingsFile(): string {
   return join(dirname(promptsDir()), "settings.json")
 }
 
-/** Missing, partial, or broken settings fall back to the shipped defaults. */
-export function readSettings(): SettingsInfo {
+/** What settings.json holds, including the stored-only webhook URL. */
+interface StoredSettings {
+  sidebar: boolean
+  showPrompts: boolean
+  discordWebhookUrl?: string
+}
+
+/** The stored settings. The URL stays here, server-side only. */
+function readStoredSettings(): StoredSettings {
   try {
     const row = JSON.parse(readFileSync(settingsFile(), "utf8")) as Record<string, unknown> | null
+    const url = typeof row?.discordWebhookUrl === "string" ? row.discordWebhookUrl.trim() : ""
     return {
       sidebar: row?.sidebar !== false,
       showPrompts: row?.showPrompts !== false,
+      ...(url ? { discordWebhookUrl: url } : {}),
     }
   } catch {
-    return { ...DEFAULT_SETTINGS }
+    return { sidebar: true, showPrompts: true }
   }
 }
 
-/** Validate one toggle and persist it atomically. No fields beyond the two keys. */
-export function writeSetting(key: unknown, value: unknown): { ok: boolean; error?: string } {
-  if (!SETTING_KEYS.includes(key as SettingKey)) return { ok: false, error: "invalid setting key" }
-  if (typeof value !== "boolean") return { ok: false, error: "value must be a boolean" }
-  const next = { ...readSettings(), [key as SettingKey]: value }
+function writeStoredSettings(next: StoredSettings): void {
   const file = settingsFile()
   mkdirSync(dirname(file), { recursive: true })
   const temp = `${file}.${process.pid}.tmp`
   writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, { encoding: "utf8", mode: 0o600 })
   renameSync(temp, file)
+}
+
+/**
+ * The wire settings: the two toggles plus the webhook's presence and hint.
+ * The URL itself never leaves the server. Missing, partial, or broken
+ * settings fall back to the shipped defaults.
+ */
+export function readSettings(): SettingsInfo {
+  const stored = readStoredSettings()
+  const validated = stored.discordWebhookUrl ? validateDiscordWebhookUrl(stored.discordWebhookUrl) : undefined
+  const configured = validated?.ok === true
+  return {
+    sidebar: stored.sidebar,
+    showPrompts: stored.showPrompts,
+    discordWebhookConfigured: configured,
+    discordWebhookHint: configured ? discordWebhookHint(validated.href) : "",
+  }
+}
+
+/** Validate one toggle and persist it atomically, preserving the stored webhook URL. */
+export function writeSetting(key: unknown, value: unknown): { ok: boolean; error?: string } {
+  if (!SETTING_KEYS.includes(key as SettingKey)) return { ok: false, error: "invalid setting key" }
+  if (typeof value !== "boolean") return { ok: false, error: "value must be a boolean" }
+  // Spread the raw stored settings, not the wire shape: the wire shape has no
+  // URL, so spreading it here would drop a stored webhook on every flip.
+  writeStoredSettings({ ...readStoredSettings(), [key as SettingKey]: value })
+  return { ok: true }
+}
+
+/** Store or clear the Discord webhook URL. Empty clears; errors never echo the value. */
+export function writeDiscordWebhook(value: unknown): { ok: boolean; error?: string } {
+  if (typeof value !== "string") return { ok: false, error: "Expected a Discord webhook URL like https://discord.com/api/webhooks/<id>/<token>." }
+  const trimmed = value.trim()
+  const rest: StoredSettings = { ...readStoredSettings() }
+  delete rest.discordWebhookUrl
+  if (!trimmed) {
+    writeStoredSettings(rest)
+    return { ok: true }
+  }
+  const validated = validateDiscordWebhookUrl(trimmed)
+  if (!validated.ok) return { ok: false, error: validated.error }
+  writeStoredSettings({ ...rest, discordWebhookUrl: validated.href })
   return { ok: true }
 }
 
@@ -176,6 +229,34 @@ export default {
       void runtime.emit({ topic: "prompt", sessionID: prompt.sessionID, prompt }).catch((cause) =>
         console.error(`[prompt] emit failed: ${message(cause)}`),
       )
+    }
+
+    /**
+     * Fire-and-forget Discord notification for one new prompt. Reads the
+     * stored URL fresh, resolves the session title best-effort, and never
+     * throws or delays the tool result: failures log the status only.
+     */
+    async function notifyNewPrompt(prompt: Prompt): Promise<void> {
+      try {
+        const stored = readStoredSettings().discordWebhookUrl
+        if (!stored) return
+        const validated = validateDiscordWebhookUrl(stored)
+        if (!validated.ok) return
+        let sessionTitle: string | undefined
+        try {
+          if (typeof ctx?.session?.get === "function") {
+            const resolved: any = await ctx.session.get({ sessionID: prompt.sessionID })
+            const info = resolved?.data ?? resolved
+            if (typeof info?.title === "string" && info.title.trim()) sessionTitle = info.title
+          }
+        } catch {
+          sessionTitle = undefined
+        }
+        const result = await sendDiscordWebhook(validated.href, discordPayloadOf(prompt, sessionTitle))
+        if (!result.ok) console.error(`[prompt] discord notification failed: ${result.error}`)
+      } catch {
+        // A notification must never surface in the prompt flow.
+      }
     }
 
     function dropForm(sessionID: string, promptID: string): void {
@@ -798,6 +879,23 @@ export default {
             }
             return result
           },
+          setDiscordWebhook: async (input: any) => {
+            const result = writeDiscordWebhook(input?.value)
+            if (result.ok) {
+              void registration.events.emit("changed", { topic: "settings" }).catch((cause: unknown) =>
+                console.error(`[prompt] settings emit failed: ${message(cause)}`),
+              )
+            }
+            return result
+          },
+          testDiscordWebhook: async () => {
+            const stored = readStoredSettings().discordWebhookUrl
+            const validated = stored ? validateDiscordWebhookUrl(stored) : undefined
+            if (!validated?.ok) return { ok: false, error: "No Discord webhook is configured." }
+            const result = await sendDiscordWebhook(validated.href, discordTestPayload())
+            if (!result.ok) console.error(`[prompt] discord test failed: ${result.error}`)
+            return result.ok ? { ok: true } : { ok: false, error: result.error }
+          },
         })
         runtime.emit = (event) => registration.events.emit("changed", event)
       } catch (error) {
@@ -976,6 +1074,7 @@ export default {
               : undefined
             const opened = await openCard(prompt)
             emitChanged(prompt)
+            void notifyNewPrompt(prompt)
             if (!waiting) {
               if (kindOf(prompt) === "procedure") {
                 return {
