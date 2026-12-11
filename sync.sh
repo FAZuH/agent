@@ -15,6 +15,7 @@ TAGS_CONF="$REPO/configs/tags.conf"
 BIN_DIR="$(realpath -m "${AGENT_BIN_DIR:-$HOME/.local/bin}")"
 REPO_POINTER=".agent-repo"
 TOPS=(skills agents plugins commands instructions lib)
+# Rune Luau plugins: repo source linked into Rune's data dir by normal deploy.
 RUNE_SRC="$REPO/plugins-rune"
 RUNE_DST="$(realpath -m "${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugins")"
 
@@ -83,6 +84,10 @@ ${B}Options:${R}
   -x, --exclude-tags  drop items tagged TAGS in $TAGS_CONF, same syntax as -t;
                   an exclusion wins over -t
   -h, --help      this help
+
+  Rune Luau plugins in plugins-rune/<name>/ deploy with this same command:
+  symlinks land in $RUNE_DST (Rune reads rune-opencode on Linux,
+  not opencode-rune). -f backs up a real plugin dir before linking.
 EOF
 }
 
