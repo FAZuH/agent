@@ -15,6 +15,8 @@ import {
 import {
   answerText,
   answersOfForm,
+  dismissalText,
+  dismissalsText,
   isEmpty,
   isOutcomeChoice,
   kindOf,
@@ -560,18 +562,42 @@ export default {
       return { ok: true }
     }
 
-    async function settleDismiss(sessionID: string, promptID: string) {
+    // Dismissal notices (#28): one synthetic per dismissed prompt, or one
+    // per session for dismissAll, with resume:false and no steer delivery so
+    // an idle agent is not woken. A failed send leaves the dismissal standing.
+    async function notifyDismissed(sessionID: string, text: string): Promise<void> {
+      try {
+        await ctx.session.synthetic({ sessionID, text, resume: false })
+      } catch (error) {
+        console.error(`[prompt] dismissal notice failed: ${message(error)}`)
+      }
+    }
+
+    async function settleDismiss(
+      sessionID: string,
+      promptID: string,
+      notify = true,
+    ): Promise<{ ok: boolean; error?: string; duplicate?: boolean; prompt?: Prompt; blocked?: boolean }> {
       let updated: Prompt | undefined
       try {
         updated = await withSessionLock(sessionID, () => {
           const prompt = readPrompts(sessionID).find((item) => item.id === promptID)
           if (!prompt) return undefined
           if (prompt.reportingAt != null) return undefined
-          return updatePrompt(sessionID, promptID, (current) => ({
-            ...current,
-            dismissedAt: Date.now(),
-            revision: (current.revision ?? 0) + 1,
-          }))
+          // The claim is the first transition to dismissed: an answered,
+          // reported or already-dismissed record takes no second stamp, so a
+          // repeated dismissal sends no second notice.
+          return claimPrompt(
+            sessionID,
+            promptID,
+            (current) =>
+              current.dismissedAt != null || current.answeredAt != null || current.reportedAt != null,
+            (current) => ({
+              ...current,
+              dismissedAt: Date.now(),
+              revision: (current.revision ?? 0) + 1,
+            }),
+          )
         })
       } catch (error) {
         if (error instanceof PromptLockError) return { ok: false, error: error.message }
@@ -580,14 +606,27 @@ export default {
       if (!updated) {
         const prompt = readPrompts(sessionID).find((item) => item.id === promptID)
         if (!prompt) return { ok: false, error: "Prompt not found in that session." }
-        return { ok: false, error: "An outcome is being sent. Mark it sent or retry it first." }
+        if (prompt.reportingAt != null) {
+          return { ok: false, error: "An outcome is being sent. Mark it sent or retry it first." }
+        }
+        // Already settled: no stamp and no notice. A waiter still registered
+        // here (a cross-process race) resolves as dismissed.
+        const waiter = runtime.blocked.get(promptID)
+        if (waiter && prompt.dismissedAt != null) {
+          runtime.blocked.delete(promptID)
+          waiter({ type: "dismissed" })
+        }
+        return { ok: true, duplicate: true }
       }
       const waiter = runtime.blocked.get(promptID)
       runtime.blocked.delete(promptID)
       dropForm(sessionID, promptID)
       emitChanged(updated)
       waiter?.({ type: "dismissed" })
-      return { ok: true }
+      // A blocking prompt already reports the dismissal as its tool result;
+      // only a non-blocking record gets the synthetic notice.
+      if (notify && !waiter) await notifyDismissed(sessionID, dismissalText(updated))
+      return { ok: true, prompt: updated, blocked: waiter != null }
     }
 
     async function settleDefer(sessionID: string, promptID: string) {
@@ -691,8 +730,13 @@ export default {
             }
             return settleAnswer(sessionID, promptID, answers, mode)
           },
-          dismiss: async (input: any) =>
-            settleDismiss(String(input?.sessionID ?? ""), String(input?.promptID ?? "")),
+          dismiss: async (input: any) => {
+            const result = await settleDismiss(
+              String(input?.sessionID ?? ""),
+              String(input?.promptID ?? ""),
+            )
+            return { ok: result.ok, ...(result.error ? { error: result.error } : {}) }
+          },
           defer: async (input: any) => settleDefer(String(input?.sessionID ?? ""), String(input?.promptID ?? "")),
           resolveReport: async (input: any) =>
             settleResolve(
@@ -719,19 +763,28 @@ export default {
               : []
             let count = 0
             for (const sessionID of ids.slice(0, 200)) {
+              // Dismissals (#28) coalesce to one notice per session: claim
+              // each record silently, then send a single batch naming the
+              // non-blocking ones. A blocking prompt resolves its waiter as
+              // dismissed and stays out of the batch.
+              const noticed: Prompt[] = []
               // Read first: settleDismiss emits a changed event and closes any
               // open card, so the snapshot keeps this pass to its own prompts.
               for (const prompt of readPrompts(sessionID)) {
                 if (
-                  !prompt.answeredAt &&
-                  !prompt.dismissedAt &&
-                  !prompt.reportedAt &&
-                  prompt.reportingAt == null &&
-                  (await settleDismiss(sessionID, prompt.id)).ok
+                  prompt.answeredAt ||
+                  prompt.dismissedAt ||
+                  prompt.reportedAt ||
+                  prompt.reportingAt != null
                 ) {
-                  count++
+                  continue
                 }
+                const result = await settleDismiss(sessionID, prompt.id, false)
+                if (!result.ok || !result.prompt) continue
+                count++
+                if (!result.blocked) noticed.push(result.prompt)
               }
+              if (noticed.length) await notifyDismissed(sessionID, dismissalsText(noticed))
             }
             return { ok: true, count }
           },

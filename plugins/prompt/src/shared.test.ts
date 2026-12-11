@@ -13,6 +13,8 @@ import {
   answersOfForm,
   attentionOf,
   descriptionOf,
+  dismissalText,
+  dismissalsText,
   formDescription,
   formFieldsOf,
   formIDOf,
@@ -399,6 +401,77 @@ describe("answerText", () => {
       { "0": "one" },
     )
     expect(text).toBe("# Prompt: First?\n\nFirst?\none\n\nSecond?\nNot answered")
+  })
+})
+
+describe("dismissalText", () => {
+  test("names the title, id, kind and dismissal minute, and denies approval", () => {
+    const text = dismissalText(
+      {
+        ...base,
+        id: "prompt-7",
+        description: "Run the migration",
+        prompts: { procedures: [{ title: "Run the migration", steps: ["one"] }] },
+      },
+      Date.UTC(2026, 11, 11, 9, 41, 37),
+    )
+    expect(text).toBe(
+      "# Prompt dismissed: Run the migration\n\nPrompt prompt-7: Run the migration\nKind: Procedure\nProcedures: Run the migration\nDismissed: 2026-12-11T09:41Z. The user dismissed this prompt without answering it. A dismissal grants no approval and is not an answer.",
+    )
+  })
+
+  test("includes the description and question titles when they differ from the title", () => {
+    const text = dismissalText(
+      {
+        ...base,
+        id: "prompt-8",
+        description: "Choose base",
+        prompts: {
+          questions: [
+            { title: "PR base", body: "How?" },
+            { title: "Target branch", body: "Which?" },
+          ],
+        },
+      },
+      Date.UTC(2026, 11, 11, 9, 41),
+    )
+    expect(text).toContain("Description: Choose base")
+    expect(text).toContain("Kind: Question")
+    expect(text).toContain("Questions: PR base; Target branch")
+  })
+})
+
+describe("dismissalsText", () => {
+  const bulk = (index: number): Prompt => ({
+    ...base,
+    id: `bulk-${index}`,
+    at: Date.UTC(2026, 11, 10, 21, index),
+    title: `Title ${index}`,
+    prompts: { questions: [{ title: `Title ${index}`, body: "" }] },
+  })
+
+  test("lists every prompt earliest first with its creation minute and points at prompt_list", () => {
+    const text = dismissalsText([bulk(2), bulk(0), bulk(1)])
+    expect(text).toBe(
+      "# Prompts dismissed: 3\n\nThe user dismissed 3 prompts in this session without answering them. A dismissal grants no approval and is not an answer.\n\n- 2026-12-10T21:00Z Title 0 (bulk-0)\n- 2026-12-10T21:01Z Title 1 (bulk-1)\n- 2026-12-10T21:02Z Title 2 (bulk-2)\nUse prompt_list with status \"dismissed\" to recover every dismissed prompt in this session.",
+    )
+  })
+
+  test("caps the list at the 10 most recent and names the omitted count and cutoff minute", () => {
+    const text = dismissalsText(Array.from({ length: 12 }, (_, index) => bulk(index)))
+    const entries = text.split("\n").filter((line) => line.startsWith("- "))
+    expect(entries).toHaveLength(10)
+    expect(entries[0]).toBe("- 2026-12-10T21:02Z Title 2 (bulk-2)")
+    expect(entries[9]).toBe("- 2026-12-10T21:11Z Title 11 (bulk-11)")
+    expect(text).toContain("[and 2 more older than 2026-12-10T21:02Z]")
+    expect(text).not.toContain("Title 0 (bulk-0)")
+    expect(text).not.toContain("Title 1 (bulk-1)")
+  })
+
+  test("shows no suffix when exactly 10 prompts were dismissed", () => {
+    const text = dismissalsText(Array.from({ length: 10 }, (_, index) => bulk(index)))
+    expect(text.split("\n").filter((line) => line.startsWith("- "))).toHaveLength(10)
+    expect(text).not.toContain("more older than")
   })
 })
 

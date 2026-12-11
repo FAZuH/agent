@@ -47,13 +47,36 @@ prompt in the reply.
   derived `kind`: `question`, `procedure`, or `mixed` for an old record that
   carried both.
 
+Dismissing a prompt notifies the owning session without waking it. A single
+dismissal (`prompt.dismiss`) sends one synthetic notice (`resume: false`, no
+steer delivery) naming the prompt's title, id, kind and question/procedure
+titles, the description when it differs from the title, and the dismissal
+minute, stating that a dismissal is not an answer and grants no approval. The
+notice is sent only on the first transition to dismissed: a repeated dismissal
+changes nothing and sends nothing, a blocking `prompt_user` prompt is excluded
+because it resolves as a dismissed tool result instead, and a deferral or
+native-card cancellation stays silent. If the notice cannot be sent, the
+failure is logged and the dismissal stands.
+
+`prompt.dismissAll` coalesces to one notice per affected session, including
+subagent sessions, listing each dismissed prompt's title, id and creation
+minute earliest first. At most 10 entries are listed per session: when more
+were dismissed, the 10 most recent are listed earliest first, followed by
+`[and N more older than ...]` naming the earliest listed prompt's time, and
+the notice points at `prompt_list` with status `dismissed` to recover the
+omitted entries. Answered, reported and already-dismissed records are skipped,
+as is a record with an outcome still being sent; a blocking prompt in the
+batch resolves its waiter as dismissed and is excluded from the list. The TUI
+`/dismiss-prompts` command calls `prompt.dismissAll` once, so its scope is
+every unresolved prompt in the routed family, procedure-only prompts included.
+
 Records are one JSON file per session under
 `${XDG_STATE_HOME:-~/.local/state}/opencode/prompt/prompts/`, newest last,
 capped at 50; `OPENCODE_PROMPT_STATE_HOME` overrides the root. The server
 writes them atomically and exposes `prompt.list({sessionIDs})`,
 `prompt.answer`, `prompt.report({sessionID, promptID, comment, choice?})`,
 `prompt.resolveReport({sessionID, promptID, delivered, reportToken?})`,
-`prompt.dismiss`, `prompt.defer`, `prompt.reopen({sessionID, promptID?})`, and a
+`prompt.dismiss`, `prompt.dismissAll`, `prompt.defer`, `prompt.reopen({sessionID, promptID?})`, and a
 `changed` event over RPC. `resolveReport` settles an uncertain outcome by its
 claim token: `delivered: true` records it as sent without sending again,
 `delivered: false` releases the claim and keeps the draft. A token that no
