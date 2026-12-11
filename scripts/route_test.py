@@ -180,9 +180,9 @@ class SessionTests(RouteTestCase):
 
     def test_title_hits_include_child_sessions(self):
         repo = self.repo("workbench")
-        self.add_session("ses_child", "Hindsight relay", repo, parent="ses_parent")
+        self.add_session("ses_child", "Memory relay", repo, parent="ses_parent")
         projects = [self.project(repo)]
-        hits = route.session_title_hits("hindsight relay", projects, self.registry(), set())
+        hits = route.session_title_hits("memory relay", projects, self.registry(), set())
         self.assertIn(str(repo), hits)
         self.assertEqual(hits[str(repo)][0]["row"]["parentID"], "ses_parent")
 
@@ -190,18 +190,18 @@ class SessionTests(RouteTestCase):
         repo = self.repo("repo")
         for index in range(20):
             self.add_session(f"ses_noise_{index}", "Planning notes", self.root / "elsewhere")
-        self.add_session("ses_target", "Hindsight planning", repo)
+        self.add_session("ses_target", "Memory planning", repo)
         projects = [self.project(repo)]
-        hits = route.session_title_hits("planning hindsight", projects, self.registry(), set())
+        hits = route.session_title_hits("planning memory", projects, self.registry(), set())
         self.assertIn(str(repo), hits)
-        self.assertEqual(hits[str(repo)][0]["matched"], ["hindsight"])
+        self.assertEqual(hits[str(repo)][0]["matched"], ["memory"])
 
     def test_archived_sessions_do_not_match(self):
         repo = self.repo("repo")
-        self.add_session("ses_archived", "Hindsight work", repo, archived=1)
+        self.add_session("ses_archived", "Memory work", repo, archived=1)
         projects = [self.project(repo)]
         self.assertEqual(
-            route.session_title_hits("hindsight", projects, self.registry(), set()), {}
+            route.session_title_hits("memory", projects, self.registry(), set()), {}
         )
 
     def test_drift_detection_reads_recent_text(self):

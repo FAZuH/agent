@@ -14,8 +14,8 @@ Method: poteto `playbooks/feature.md`; a behavior-preserving change follows
 
 ```
 START (user request: feature / ticket / bug fix)
-  → RECALL    hindsight memory: recall decisions/outcomes relevant to the request
-      │  server down? → note it, continue without memory
+  → RECALL    papercuts: list open friction relevant to the request
+      │  tools absent? → note it, continue
   → PLAN      create a plan in Plan mode
   → GRILL     cover plan gaps
   → PERSIST   session doc + CONTEXT.md + ADRs, then read them
@@ -25,8 +25,8 @@ START (user request: feature / ticket / bug fix)
       │  failures? → loop back to IMPLEMENT (RESUME sessions via sessionID)
   → REVIEW    delegate to review (Standards + Spec)
       │  fixes found? → loop back to IMPLEMENT, then VERIFY again (RESUME sessions via sessionID)
-  → REMEMBER  hindsight memory: retain decisions/deviations/outcomes
-      │  server down? → note it, continue
+  → REMEMBER  papercuts: file friction hit during the work
+      │  tools absent? → note it, continue
   → FINISH    only on explicit user request
   → DONE
 ```
@@ -35,7 +35,7 @@ START (user request: feature / ticket / bug fix)
 
 | # | State | Owner | Action |
 |---|---|---|---|
-| 1 | RECALL | you | Hindsight MCP `recall` (query = request, budget `mid`) before planning; @hindsight-docs for tools. Server down → note, continue. |
+| 1 | RECALL | you | `papercuts_list` open `type:friction` entries relevant to the request before planning. Tools absent → note, continue. |
 | 2 | PLAN | you | Plan in Plan mode. Playbook steps 1–3: trace the subsystem, @architect for the shape, write the throughput checkpoint. A fork a run can settle → `playbooks/prototype.md`, not a question. |
 | 3 | GRILL | you | Gaps: @grilling. Plan too large for one session → `playbooks/multi-phase-plan.md`. |
 | 4 | PERSIST | you | @domain-modeling keeps `GLOSSARY.md` + `docs/adr/`; read before implementation for domain names. @session persists plan and logs plan deviations as they surface. |
@@ -43,7 +43,7 @@ START (user request: feature / ticket / bug fix)
 | 6 | IMPLEMENT | `implement` | Playbook step 4. Spawn/resume with research report, file scope, and the named data shape; role handoffs stay subagents. |
 | 7 | VERIFY | `implement` | Playbook step 5, @principle-prove-it-works: checks in verification-only mode plus the matching real surface; wrong surface is not a pass. Fail → resume IMPLEMENT (step 6). |
 | 8 | REVIEW | `review` | Spawn/resume with implement report. Contested design → @interrogate; cross-module change → @blast-radius. Fixes → resume implement session; never switch running child to another agent. |
-| 9 | REMEMBER | you | After review passes: hindsight MCP `retain` decisions/deviations/outcomes. Server down → note, continue. |
+| 9 | REMEMBER | you | After review passes: `papercuts_add` any friction hit during the work (global friction contract). Tools absent → note, continue. |
 | 10 | FINISH | `finish` | Commit only on explicit user request. Delegate grouped commit proposals to `finish`, restate for approval, run `git add` + `git commit` yourself. |
 
 ## Dependency graph
@@ -58,7 +58,7 @@ parallel writers need separate worktrees.
 
 ## Gates
 
-- RECALL every loop entry; hindsight MCP failure → skip, not failure.
+- RECALL every loop entry; papercuts failure → skip, not failure.
 - GRILL only on plan gaps.
 - Gate not fired → step skipped, not failed; later steps run.
 - REMEMBER after review passes; IMPROVE inside FINISH retains explicit-user-request gate.

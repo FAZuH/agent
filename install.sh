@@ -19,10 +19,14 @@ EXTRA_INSTRUCTIONS_FILE="$ROOT/configs/extra-instructions.conf"
 TMP_DIR=""
 
 # Pinned versions of everything this script fetches: the rea-agents npm
-# package by version, and the git checkouts by commit. The skills CLI pin
+# package by version, the git checkouts by commit, and the bgrun/papercuts
+# release binaries by version plus sha256 fingerprint. The skills CLI pin
 # lives in scripts/update-external-skills. Move a pin with the update-pins
 # skill; it checks the remote and reports the diff before editing.
-BGRUN_REV="2d2c81818a6afeb1091c993b06f630b7727737b1"
+BGRUN_VERSION="0.2.1"
+BGRUN_SHA256="2d5eaf42389fa5a2a4199d17b44c19892c245271e3db16fecb18e1f3d31470af"
+PAPERCUTS_VERSION="0.1.2"
+PAPERCUTS_SHA256="1611fdf249b97d6c322710e10586c57cd42042e3c33cffb7c09a8a80cbac9f2a"
 FFMPEG_SKILL_REV="df5d2736b171473742b86789e5179bdfb0976373"
 REA_AGENTS_VERSION="6.4.0"
 
@@ -159,6 +163,23 @@ check_mmdc() {
   esac
 }
 
+# Soft note only: an older binary still runs, but ./install.sh would
+# replace it with the pin. Mirrors check_mmdc.
+check_release_versions() {
+  local name version installed
+  while IFS=: read -r name version; do
+    [[ -n "$name" ]] || continue
+    command -v "$name" >/dev/null 2>&1 || continue
+    installed="$(release_version "$name" || true)"
+    if [[ "$installed" != "$version" ]]; then
+      info "note: $name is ${installed:-unknown}, pin is $version — run ./install.sh to update"
+    fi
+  done <<VERSIONS
+bgrun:$BGRUN_VERSION
+papercuts:$PAPERCUTS_VERSION
+VERSIONS
+}
+
 cleanup() {
   if [[ -n "$TMP_DIR" ]]; then
     rm -rf -- "$TMP_DIR"
@@ -205,6 +226,47 @@ install_rea() {
   info "registered REA with OpenCode (rea-agents $REA_AGENTS_VERSION)"
 }
 
+release_version() { # <command or path>
+  local out
+  out="$("$1" --version 2>/dev/null)" || return 1
+  printf '%s\n' "$out" | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1
+}
+
+# Download one pinned release binary. The installed version is checked
+# first, so a machine that already has the pin never touches the network.
+# Only a linux-x64 asset is published for these tools, so any other
+# platform stops here instead of falling back to a source build.
+install_release_binary() { # <name> <version> <sha256>
+  local name="$1" version="$2" expected="$3"
+  local dest staged actual installed
+  installed="$(release_version "$name" || true)"
+  if [[ "$installed" == "$version" ]]; then
+    info "$name $version already installed — skipping download"
+    return 0
+  fi
+  if [[ "$(uname -s)" != Linux || "$(uname -m)" != x86_64 ]]; then
+    die "no $name release binary for $(uname -s)/$(uname -m); only linux-x64 is published for v$version"
+  fi
+  command -v sha256sum >/dev/null 2>&1 || die "sha256sum missing — cannot verify the $name download"
+  dest="$HOME/.cargo/bin/$name"
+  mkdir -p "${dest%/*}"
+  staged="$dest.tmp.$$"
+  rm -f -- "$staged"
+  curl -fsSL -o "$staged" "https://github.com/FAZuH/$name/releases/download/v$version/$name-linux-x64" \
+    || { rm -f -- "$staged"; die "download failed for $name v$version"; }
+  actual="$(sha256sum "$staged" | awk '{print $1}')" \
+    || { rm -f -- "$staged"; die "could not fingerprint the $name download"; }
+  if [[ "$actual" != "$expected" ]]; then
+    rm -f -- "$staged"
+    die "sha256 mismatch for $name v$version (got $actual, pin is $expected)"
+  fi
+  chmod 0755 "$staged"
+  mv -f -- "$staged" "$dest"
+  installed="$(release_version "$dest" || true)"
+  [[ "$installed" == "$version" ]] || die "$name installed but reports '${installed:-no version}', expected $version"
+  info "installed $name $version from the v$version release"
+}
+
 # Every check in one place, so `--check` and the install can never disagree.
 # Format: name:package hint:skill that uses it. Blank hint = ships with the OS
 # or the base install.
@@ -212,7 +274,8 @@ required_packages() {
   cat <<'PACKAGES'
 opencode::the harness every skill runs in
 git::the install itself
-cargo::bgrun, octask
+cargo::octask
+curl:pacman -S curl:downloading bgrun and papercuts release binaries
 npx::rea-agents and scripts/update-external-skills
 python3::install.sh, skill-doctor
 zele:npm i -g zele:the fazuh-email skill and mail search
@@ -264,6 +327,7 @@ installed_items() {
   cat <<ITEMS
 octask:scheduled-task
 bgrun:the bgrun skill and CLI
+papercuts:the friction log CLI and MCP server
 skills:$HOME/.config/opencode/skills
 agents:$HOME/.config/opencode/agents
 plugins:$HOME/.config/opencode/plugins
@@ -309,6 +373,7 @@ checklist() {
   done < <(optional_packages)
 
   check_mmdc
+  check_release_versions
 
   printf '\nHost configuration\n'
   ensure_instructions_config check
@@ -385,7 +450,8 @@ done < <(optional_packages)
 check_mmdc
 
 step "Installing required tools"
-cargo install --git https://github.com/FAZuH/bgrun --rev "$BGRUN_REV"
+install_release_binary bgrun "$BGRUN_VERSION" "$BGRUN_SHA256"
+install_release_binary papercuts "$PAPERCUTS_VERSION" "$PAPERCUTS_SHA256"
 
 step "Installing repository packages"
 git -C "$ROOT" submodule update --init
