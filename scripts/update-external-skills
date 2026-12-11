@@ -30,6 +30,7 @@ EXTERNAL_SOURCES=(
   'bgrun|FAZuH/bgrun|0|bgrun'
   'anti-slop|miqdadbadjuber/anti-slop|0|antislop antislop-code antislop-copywriting'
   'hindsight|https://github.com/vectorize-io/hindsight|900000|hindsight-docs'
+  'tear|https://github.com/anomalyco/tear|0|tear'
 )
 
 BONUS_SOURCES=(
