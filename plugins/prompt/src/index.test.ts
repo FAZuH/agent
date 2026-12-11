@@ -6,7 +6,7 @@
  *   bun test src/index.test.ts
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -25,6 +25,8 @@ let synthetics: { sessionID: string; text: string; resume: unknown; delivery: un
 let failNextSynthetic: Error | undefined
 let failAfterEnqueue: Error | undefined
 let duringDelivery: (() => void | Promise<void>) | undefined
+let fakeSessionTitle: string | undefined
+let failSessionGet = false
 let store: typeof import("./store.ts")
 let formEmit: (event: any) => void
 let emits: { topic: string; payload: any }[]
@@ -52,6 +54,10 @@ async function setupHost() {
     command: { transform: async (fn: any) => fn({ add: (_command: any) => {} }) },
     event: { subscribe: () => stream },
     session: {
+      get: async () => {
+        if (failSessionGet) throw new Error("session lookup failed")
+        return fakeSessionTitle ? { data: { title: fakeSessionTitle } } : undefined
+      },
       prompt: async (input: any) => {
         if (failNextPrompt) {
           const error = failNextPrompt
@@ -133,6 +139,8 @@ beforeEach(() => {
   failNextPrompt = undefined
   failAfterEnqueue = undefined
   duringDelivery = undefined
+  fakeSessionTitle = undefined
+  failSessionGet = false
 })
 
 test("the merged plugin registers both RPC contracts and each tool once", async () => {
@@ -1740,12 +1748,22 @@ describe("settings RPC", () => {
   beforeEach(() => rmSync(file(), { force: true }))
 
   test("getSettings returns both visibility defaults when no file exists", async () => {
-    expect(await handlers.getSettings({})).toEqual({ sidebar: true, showPrompts: true })
+    expect(await handlers.getSettings({})).toEqual({
+      sidebar: true,
+      showPrompts: true,
+      discordWebhookConfigured: false,
+      discordWebhookHint: "",
+    })
   })
 
   test("setSetting persists one toggle and getSettings reads it back", async () => {
     expect(await handlers.setSetting({ key: "showPrompts", value: false })).toEqual({ ok: true })
-    expect(await handlers.getSettings({})).toEqual({ sidebar: true, showPrompts: false })
+    expect(await handlers.getSettings({})).toEqual({
+      sidebar: true,
+      showPrompts: false,
+      discordWebhookConfigured: false,
+      discordWebhookHint: "",
+    })
     expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({ sidebar: true, showPrompts: false })
   })
 
@@ -1794,5 +1812,341 @@ describe("settings RPC", () => {
     emits.length = 0
     await handlers.setSetting({ key: "sidebar", value: 1 })
     expect(emits).toEqual([])
+  })
+})
+
+describe("discord webhook notifications", () => {
+  const settingsFile = () => join(dir, "settings.json")
+  const webhookUrl = "https://discord.com/api/webhooks/1234567890/FAKEtokenwxyz"
+  const realFetch = globalThis.fetch
+  let fetchCalls: { url: string; init: any }[]
+  let fetchImpl: (url: string, init: any) => Promise<any>
+
+  const flush = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+
+  const createQuestion = async (sessionID: string, description = "Pick lane") => {
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    return prompt.execute(
+      { description, questions: [{ title: "Which lane?", body: "BODY_SECRET_MARKER_index" }] },
+      { sessionID },
+    )
+  }
+
+  const sentEmbed = (at: number) => JSON.parse(fetchCalls[at]!.init.body)
+
+  beforeEach(() => {
+    rmSync(settingsFile(), { force: true })
+    fetchCalls = []
+    fetchImpl = async () => ({ ok: true, status: 204 })
+    globalThis.fetch = (async (url: unknown, init: unknown) => {
+      fetchCalls.push({ url: String(url), init })
+      return fetchImpl(String(url), init)
+    }) as typeof fetch
+  })
+
+  afterEach(() => {
+    globalThis.fetch = realFetch
+    fakeSessionTitle = undefined
+    failSessionGet = false
+    rmSync(settingsFile(), { force: true })
+  })
+
+  test("with no webhook configured, creating a prompt sends nothing", async () => {
+    const result = await createQuestion("ses_discord_unset")
+    await flush()
+
+    expect(result.content).toContain("Saved as prompt")
+    expect(fetchCalls).toEqual([])
+  })
+
+  test("a configured webhook receives exactly one POST per new question prompt", async () => {
+    fakeSessionTitle = "Main session title"
+    expect(await handlers.setDiscordWebhook({ value: webhookUrl })).toEqual({ ok: true })
+
+    const result = await createQuestion("ses_discord_question", "lane pick")
+    await flush()
+
+    expect(result.content).toContain("Saved as prompt")
+    expect(fetchCalls).toHaveLength(1)
+    expect(fetchCalls[0]!.url).toBe(webhookUrl)
+    expect(fetchCalls[0]!.init.method).toBe("POST")
+    const payload = sentEmbed(0)
+    expect(payload.embeds[0].title).toBe("lane pick")
+    expect(payload.embeds[0].description).toContain("Which lane?")
+    expect(payload.embeds[0].fields).toContainEqual({ name: "Title", value: "Which lane?" })
+    expect(payload.embeds[0].fields).toContainEqual({ name: "Kind", value: "Question" })
+    expect(payload.embeds[0].fields).toContainEqual({ name: "Session", value: "Main session title", inline: true })
+    expect(payload.allowed_mentions).toEqual({ parse: [] })
+    expect(JSON.stringify(payload)).not.toContain("BODY_SECRET_MARKER_index")
+  })
+
+  test("a procedure prompt posts its titles and step counts, never the step text", async () => {
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+
+    await prompt.execute(
+      {
+        description: "deploy",
+        procedures: [{ title: "Ship release", steps: ["STEP_SECRET_MARKER_index_one", "second"] }],
+      },
+      { sessionID: "ses_discord_procedure" },
+    )
+    await flush()
+
+    expect(fetchCalls).toHaveLength(1)
+    const payload = sentEmbed(0)
+    expect(payload.embeds[0].description).toContain("Ship release (2 steps)")
+    expect(payload.embeds[0].fields).toContainEqual({ name: "Kind", value: "Procedure" })
+    expect(JSON.stringify(payload)).not.toContain("STEP_SECRET_MARKER_index_one")
+  })
+
+  test("a failed session lookup still sends, without the Session field", async () => {
+    failSessionGet = true
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+
+    await createQuestion("ses_discord_nosession")
+    await flush()
+
+    expect(fetchCalls).toHaveLength(1)
+    expect(sentEmbed(0).embeds[0].fields.map((field: any) => field.name)).not.toContain("Session")
+  })
+
+  test("a rejected webhook never changes the prompt_user result, and nothing logged carries the URL", async () => {
+    fetchImpl = async () => {
+      throw new Error(`dial failed for ${webhookUrl}`)
+    }
+    const logged: string[] = []
+    const spy = spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(" "))
+    })
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+    try {
+      const result = await createQuestion("ses_discord_fails")
+      await flush()
+      expect(result.content).toContain("Saved as prompt")
+      expect(store.readPrompts("ses_discord_fails")).toHaveLength(1)
+    } finally {
+      spy.mockRestore()
+    }
+    expect(fetchCalls).toHaveLength(1)
+    expect(logged.join("\n")).not.toContain(webhookUrl)
+    expect(logged.join("\n")).not.toContain("FAKEtokenwxyz")
+    expect(logged.join("\n")).not.toContain("dial failed")
+  })
+
+  test("getSettings reports only the masked hint, never the URL or its token", async () => {
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+
+    const settings = await handlers.getSettings({})
+    const serialized = JSON.stringify(settings)
+
+    expect(settings).toEqual({
+      sidebar: true,
+      showPrompts: true,
+      discordWebhookConfigured: true,
+      discordWebhookHint: "wxyz",
+    })
+    expect(serialized).not.toContain("FAKEtokenwxyz")
+    expect(serialized).not.toContain(webhookUrl)
+    expect(readFileSync(settingsFile(), "utf8")).toContain(webhookUrl)
+  })
+
+  test("an invalid webhook URL is refused without echoing the submitted value", async () => {
+    const invalid = "http://discord.com/api/webhooks/1234567890/FAKEtokenwxyz"
+
+    const result = await handlers.setDiscordWebhook({ value: invalid })
+
+    expect(result.ok).toBe(false)
+    expect(result.error).not.toContain(invalid)
+    expect(result.error).not.toContain("FAKEtokenwxyz")
+    expect((await handlers.getSettings({})).discordWebhookConfigured).toBe(false)
+    expect(existsSync(settingsFile())).toBe(false)
+  })
+
+  test("clearing the webhook stops later sends", async () => {
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+    await createQuestion("ses_discord_clear_one")
+    await flush()
+    expect(fetchCalls).toHaveLength(1)
+
+    expect(await handlers.setDiscordWebhook({ value: "   " })).toEqual({ ok: true })
+    expect(await handlers.getSettings({})).toMatchObject({
+      discordWebhookConfigured: false,
+      discordWebhookHint: "",
+    })
+
+    await createQuestion("ses_discord_clear_two")
+    await flush()
+    expect(fetchCalls).toHaveLength(1)
+  })
+
+  test("flipping a visibility toggle preserves the stored webhook URL", async () => {
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+
+    expect(await handlers.setSetting({ key: "sidebar", value: false })).toEqual({ ok: true })
+
+    expect(await handlers.getSettings({})).toMatchObject({
+      sidebar: false,
+      discordWebhookConfigured: true,
+      discordWebhookHint: "wxyz",
+    })
+    expect(JSON.parse(readFileSync(settingsFile(), "utf8")).discordWebhookUrl).toBe(webhookUrl)
+
+    await createQuestion("ses_discord_preserved")
+    await flush()
+    expect(fetchCalls).toHaveLength(1)
+    expect(fetchCalls[0]!.url).toBe(webhookUrl)
+  })
+
+  test("saving the webhook emits the settings changed event", async () => {
+    emits.length = 0
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+    expect(emits).toContainEqual({ topic: "changed", payload: { topic: "settings" } })
+  })
+
+  test("reopening a prompt sends nothing", async () => {
+    const priorState = process.env.XDG_STATE_HOME
+    const priorOff = process.env.OPENCODE_PROMPT_NO_NATIVE_FORM
+    const tmp = mkdtempSync(join(tmpdir(), "prompt-discord-reopen-"))
+    mkdirSync(join(tmp, "opencode"), { recursive: true })
+    writeFileSync(
+      join(tmp, "opencode", "service.json"),
+      JSON.stringify({ url: "http://127.0.0.1:4199", password: "x" }),
+    )
+    process.env.XDG_STATE_HOME = tmp
+    delete process.env.OPENCODE_PROMPT_NO_NATIVE_FORM
+    const formCalls: string[] = []
+    globalThis.fetch = (async (input: any, init: any) => {
+      const url = String(input)
+      if (url !== webhookUrl) {
+        formCalls.push(`${init?.method ?? ""} ${url}`)
+        return new Response("", { status: 200 })
+      }
+      fetchCalls.push({ url, init })
+      return fetchImpl(url, init)
+    }) as typeof fetch
+    try {
+      await handlers.setDiscordWebhook({ value: webhookUrl })
+      const sessionID = "ses_discord_reopen"
+      store.appendPrompt({
+        id: "discord-reopen-1",
+        sessionID,
+        at: 1,
+        title: "Reopen me",
+        description: "Reopen me",
+        prompts: { questions: [{ title: "Reopen me", body: "" }] },
+      })
+      fetchCalls.length = 0
+
+      const result = await handlers.reopen({ sessionID, promptID: "discord-reopen-1" })
+      await flush()
+
+      expect(result.ok).toBe(true)
+      expect(formCalls.length).toBeGreaterThan(0)
+      expect(fetchCalls.filter((call) => call.url === webhookUrl)).toEqual([])
+    } finally {
+      if (priorState === undefined) delete process.env.XDG_STATE_HOME
+      else process.env.XDG_STATE_HOME = priorState
+      if (priorOff === undefined) delete process.env.OPENCODE_PROMPT_NO_NATIVE_FORM
+      else process.env.OPENCODE_PROMPT_NO_NATIVE_FORM = priorOff
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  test("testDiscordWebhook posts one test embed and reports success", async () => {
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+    fetchCalls.length = 0
+
+    expect(await handlers.testDiscordWebhook({})).toEqual({ ok: true })
+
+    expect(fetchCalls).toHaveLength(1)
+    expect(fetchCalls[0]!.url).toBe(webhookUrl)
+    expect(sentEmbed(0).embeds[0].title).toContain("test")
+    expect(sentEmbed(0).allowed_mentions).toEqual({ parse: [] })
+  })
+
+  test("testDiscordWebhook surfaces an HTTP failure by status only, never the URL", async () => {
+    fetchImpl = async () => ({ ok: false, status: 500 })
+    const logged: string[] = []
+    const spy = spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(" "))
+    })
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+    try {
+      const result = await handlers.testDiscordWebhook({})
+      expect(result.ok).toBe(false)
+      expect(result.error).toContain("500")
+      expect(result.error).not.toContain(webhookUrl)
+      expect(result.error).not.toContain("FAKEtokenwxyz")
+    } finally {
+      spy.mockRestore()
+    }
+    expect(logged.join("\n")).not.toContain("FAKEtokenwxyz")
+  })
+
+  test("a hand-edited http webhook URL in settings.json sends nothing and reports unset", async () => {
+    writeFileSync(
+      settingsFile(),
+      `${JSON.stringify(
+        {
+          sidebar: true,
+          showPrompts: true,
+          discordWebhookUrl: "http://discord.com/api/webhooks/1234567890/FAKEtokenwxyz",
+        },
+        null,
+        2,
+      )}\n`,
+      { encoding: "utf8", mode: 0o600 },
+    )
+
+    const result = await createQuestion("ses_discord_handedit_http")
+    await flush()
+
+    expect(result.content).toContain("Saved as prompt")
+    expect(fetchCalls).toEqual([])
+    expect(await handlers.getSettings({})).toMatchObject({
+      discordWebhookConfigured: false,
+      discordWebhookHint: "",
+    })
+
+    const testResult = await handlers.testDiscordWebhook({})
+    expect(testResult.ok).toBe(false)
+    expect(fetchCalls).toEqual([])
+  })
+
+  test("a hand-edited non-Discord webhook URL in settings.json reports unset and refuses the test post", async () => {
+    writeFileSync(
+      settingsFile(),
+      `${JSON.stringify(
+        {
+          sidebar: true,
+          showPrompts: true,
+          discordWebhookUrl: "https://example.com/api/webhooks/1234567890/FAKEtokenwxyz",
+        },
+        null,
+        2,
+      )}\n`,
+      { encoding: "utf8", mode: 0o600 },
+    )
+
+    expect(await handlers.getSettings({})).toMatchObject({
+      discordWebhookConfigured: false,
+      discordWebhookHint: "",
+    })
+
+    const testResult = await handlers.testDiscordWebhook({})
+    expect(testResult.ok).toBe(false)
+    expect(testResult.error).not.toContain("FAKEtokenwxyz")
+    expect(fetchCalls).toEqual([])
+  })
+  test("testDiscordWebhook without a configured webhook refuses and sends nothing", async () => {
+    const result = await handlers.testDiscordWebhook({})
+
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain("No Discord webhook")
+    expect(fetchCalls).toEqual([])
   })
 })

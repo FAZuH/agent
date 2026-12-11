@@ -28,6 +28,15 @@ function harness(overrides: Partial<PromptRPC> = {}, dialogOverrides: Partial<Pr
     dismissAll: async () => ({ ok: true, count: 0 }),
     report: async () => ({ ok: true, reported: true }),
     resolveReport: async () => ({ ok: true }),
+    getSettings: async () => ({
+      sidebar: true,
+      showPrompts: true,
+      discordWebhookConfigured: false,
+      discordWebhookHint: "",
+    }),
+    setSetting: async () => ({ ok: true }),
+    setDiscordWebhook: async () => ({ ok: true }),
+    testDiscordWebhook: async () => ({ ok: true }),
     subscribe: () => () => {},
     ...overrides,
   }
@@ -398,17 +407,22 @@ describe("report", () => {
 describe("settings", () => {
   test("loadSettings puts the fetched values into view state", async () => {
     const { view, states } = harness({
-      getSettings: async () => ({ sidebar: false, showPrompts: true }),
+      getSettings: async () => ({ sidebar: false, showPrompts: true, discordWebhookConfigured: false, discordWebhookHint: "" }),
     })
     await view.loadSettings()
-    expect(states.at(-1)?.settings).toEqual({ sidebar: false, showPrompts: true })
+    expect(states.at(-1)?.settings).toEqual({
+      sidebar: false,
+      showPrompts: true,
+      discordWebhookConfigured: false,
+      discordWebhookHint: "",
+    })
     view.dispose()
   })
 
   test("setSetting forwards the key and value and updates only that field", async () => {
     const sent: unknown[] = []
     const { view, states } = harness({
-      getSettings: async () => ({ sidebar: true, showPrompts: true }),
+      getSettings: async () => ({ sidebar: true, showPrompts: true, discordWebhookConfigured: false, discordWebhookHint: "" }),
       setSetting: async (input) => {
         sent.push(input)
         return { ok: true }
@@ -417,19 +431,148 @@ describe("settings", () => {
     await view.loadSettings()
     await view.setSetting("showPrompts", false)
     expect(sent).toEqual([{ key: "showPrompts", value: false }])
-    expect(states.at(-1)?.settings).toEqual({ sidebar: true, showPrompts: false })
+    expect(states.at(-1)?.settings).toEqual({
+      sidebar: true,
+      showPrompts: false,
+      discordWebhookConfigured: false,
+      discordWebhookHint: "",
+    })
     view.dispose()
   })
 
   test("setSetting reports a rejected write without changing state", async () => {
     const { view, errors, states } = harness({
-      getSettings: async () => ({ sidebar: true, showPrompts: true }),
+      getSettings: async () => ({ sidebar: true, showPrompts: true, discordWebhookConfigured: false, discordWebhookHint: "" }),
       setSetting: async () => ({ ok: false, error: "invalid setting key" }),
     })
     await view.loadSettings()
     await view.setSetting("sidebar", false)
     expect(errors).toEqual(["invalid setting key"])
-    expect(states.at(-1)?.settings).toEqual({ sidebar: true, showPrompts: true })
+    expect(states.at(-1)?.settings).toEqual({
+      sidebar: true,
+      showPrompts: true,
+      discordWebhookConfigured: false,
+      discordWebhookHint: "",
+    })
+    view.dispose()
+  })
+
+  test("setDiscordWebhook forwards the value, reloads the masked settings, and reports success", async () => {
+    const sent: unknown[] = []
+    let configured = false
+    const { view, states, errors } = harness({
+      getSettings: async () => ({
+        sidebar: true,
+        showPrompts: true,
+        discordWebhookConfigured: configured,
+        discordWebhookHint: configured ? "wxyz" : "",
+      }),
+      setDiscordWebhook: async (input) => {
+        sent.push(input)
+        configured = input.value.trim().length > 0
+        return { ok: true }
+      },
+    })
+    await view.loadSettings()
+
+    expect(await view.setDiscordWebhook("https://discord.com/api/webhooks/1234567890/FAKEtokenwxyz")).toBe(true)
+
+    expect(sent).toEqual([{ value: "https://discord.com/api/webhooks/1234567890/FAKEtokenwxyz" }])
+    expect(errors).toEqual([])
+    expect(states.at(-1)?.settings).toEqual({
+      sidebar: true,
+      showPrompts: true,
+      discordWebhookConfigured: true,
+      discordWebhookHint: "wxyz",
+    })
+    view.dispose()
+  })
+
+  test("setDiscordWebhook with an empty value clears and reloads", async () => {
+    const sent: unknown[] = []
+    let configured = true
+    const { view, states } = harness({
+      getSettings: async () => ({
+        sidebar: true,
+        showPrompts: true,
+        discordWebhookConfigured: configured,
+        discordWebhookHint: configured ? "wxyz" : "",
+      }),
+      setDiscordWebhook: async (input) => {
+        sent.push(input)
+        configured = false
+        return { ok: true }
+      },
+    })
+    await view.loadSettings()
+
+    expect(await view.setDiscordWebhook("")).toBe(true)
+
+    expect(sent).toEqual([{ value: "" }])
+    expect(states.at(-1)?.settings?.discordWebhookConfigured).toBe(false)
+    expect(states.at(-1)?.settings?.discordWebhookHint).toBe("")
+    view.dispose()
+  })
+
+  test("setDiscordWebhook reports a rejected write without changing state", async () => {
+    const { view, errors, states } = harness({
+      getSettings: async () => ({
+        sidebar: true,
+        showPrompts: true,
+        discordWebhookConfigured: false,
+        discordWebhookHint: "",
+      }),
+      setDiscordWebhook: async () => ({ ok: false, error: "Expected a Discord webhook URL" }),
+    })
+    await view.loadSettings()
+
+    expect(await view.setDiscordWebhook("http://discord.com/api/webhooks/1/FAKEtokenwxyz")).toBe(false)
+
+    expect(errors).toEqual(["Expected a Discord webhook URL"])
+    expect(states.at(-1)?.settings?.discordWebhookConfigured).toBe(false)
+    view.dispose()
+  })
+
+
+  test("setDiscordWebhook does not report success when the masked-state reload fails", async () => {
+    let loads = 0
+    const { view, errors, states } = harness({
+      getSettings: async () => {
+        loads++
+        if (loads > 1) throw { message: "reload boom" }
+        return {
+          sidebar: true,
+          showPrompts: true,
+          discordWebhookConfigured: false,
+          discordWebhookHint: "",
+        }
+      },
+      setDiscordWebhook: async () => ({ ok: true }),
+    })
+    await view.loadSettings()
+
+    expect(await view.setDiscordWebhook("https://discord.com/api/webhooks/1234567890/FAKEtokenwxyz")).toBe(false)
+
+    expect(errors).toEqual(["reload boom"])
+    expect(states.at(-1)?.settings?.discordWebhookConfigured).toBe(false)
+    view.dispose()
+  })
+  test("testDiscordWebhook forwards and reports success and status-only failure", async () => {
+    let calls = 0
+    let failing = false
+    const { view, errors } = harness({
+      testDiscordWebhook: async () => {
+        calls++
+        return failing ? { ok: false, error: "Discord webhook failed with status 500" } : { ok: true }
+      },
+    })
+
+    expect(await view.testDiscordWebhook()).toBe(true)
+    failing = true
+    expect(await view.testDiscordWebhook()).toBe(false)
+
+    expect(calls).toBe(2)
+    expect(errors).toEqual(["Discord webhook failed with status 500"])
     view.dispose()
   })
 
@@ -444,7 +587,7 @@ describe("settings", () => {
       },
       getSettings: async () => {
         loads++
-        return { sidebar: false, showPrompts: false }
+        return { sidebar: false, showPrompts: false, discordWebhookConfigured: false, discordWebhookHint: "" }
       },
       subscribe: (fn) => {
         listener = fn

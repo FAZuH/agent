@@ -9,10 +9,19 @@ export type SettingKey = "sidebar" | "showPrompts"
 export interface SettingsInfo {
   sidebar: boolean
   showPrompts: boolean
+  /** Whether a Discord webhook URL is stored. The URL itself is write-only. */
+  discordWebhookConfigured: boolean
+  /** The last 4 characters of the webhook token, or "" when unset. */
+  discordWebhookHint: string
 }
 
 export const SETTING_KEYS: readonly SettingKey[] = ["sidebar", "showPrompts"]
-export const DEFAULT_SETTINGS: SettingsInfo = { sidebar: true, showPrompts: true }
+export const DEFAULT_SETTINGS: SettingsInfo = {
+  sidebar: true,
+  showPrompts: true,
+  discordWebhookConfigured: false,
+  discordWebhookHint: "",
+}
 
 export const Contract = {
   id: "prompt",
@@ -209,8 +218,41 @@ export const Contract = {
         properties: {
           sidebar: { type: "boolean" },
           showPrompts: { type: "boolean" },
+          discordWebhookConfigured: { type: "boolean" },
+          discordWebhookHint: { type: "string" },
         },
-        required: ["sidebar", "showPrompts"],
+        required: ["sidebar", "showPrompts", "discordWebhookConfigured", "discordWebhookHint"],
+        additionalProperties: false,
+      },
+    },
+    setDiscordWebhook: {
+      input: {
+        type: "object",
+        properties: {
+          value: { type: "string" },
+        },
+        required: ["value"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          ok: { type: "boolean" },
+          error: { type: "string" },
+        },
+        required: ["ok"],
+        additionalProperties: false,
+      },
+    },
+    testDiscordWebhook: {
+      input: { type: "object", properties: {}, additionalProperties: false },
+      output: {
+        type: "object",
+        properties: {
+          ok: { type: "boolean" },
+          error: { type: "string" },
+        },
+        required: ["ok"],
         additionalProperties: false,
       },
     },

@@ -274,6 +274,32 @@ sidebar section. `/prompt-settings` toggles the whole sidebar and the Prompts
 section; the flags persist in the `prompt-view-v2` view store, and the
 existing collapse state stays separate.
 
+The **Notifications** section in the Settings tab (Rune, and the Desktop panel
+for parity) accepts a Discord webhook URL. The server stores it in
+`settings.json` beside the prompt records (same atomic write, mode `0600`)
+under a stored-only field. The URL is a credential: it is write-only over
+RPC, never returned to a panel, never prefilled in the field, and never
+logged or echoed in an error. Panels see only whether one is configured and
+the last 4 characters of its token. Only `https` Discord webhook URLs are
+accepted (host `discord.com`, `discordapp.com`, `canary.discord.com`, or
+`ptb.discord.com`, path `/api/webhooks/<numeric id>/<token>`, no query
+string or hash, at most 512 characters). **Save** stores it, **Clear**
+removes it (an empty save clears too), and **Send test** posts one test
+message through the stored URL. Each new question or procedure prompt then
+posts one Discord message, fire-and-forget after the prompt is saved, so a
+Discord outage, revoked webhook, or timeout never delays or fails
+`prompt_user`; failures are logged by status only and dropped, with no
+retry (a burst can exceed Discord's roughly 5 requests per 2 seconds
+per-webhook limit). Reopening a prompt sends nothing. The message is one
+embed: its title is the prompt description, its description lists child
+titles only (question titles, or procedure titles with their step counts),
+and its fields are the prompt title, its kind, and the session title when
+one resolves. Question bodies and procedure step text are never included,
+and every send carries `allowed_mentions: {parse: []}`, so a prompt titled
+with `@everyone` pings no one. The TUI `/prompt-settings` command stays
+boolean toggles only and cannot edit the URL, but flipping those toggles
+preserves the stored webhook.
+
 The same plugin carries the settle deck, vendored from `opencode-settle` under
 `plugins/prompt/settle/`: the `settle` tool hands the user several open
 decisions as a deck, and the `settle` RPC (`list`, `get`, `save`, `finish`,

@@ -126,6 +126,13 @@ const CSS = `
 .fazuh-prompts-report-field textarea { min-height: 120px; resize: vertical; font: inherit; font-size: 13px; padding: 8px; border: 1px solid var(--border-weak-base); border-radius: 6px; background: var(--surface-base); color: inherit; }
 .fazuh-prompts-report-field textarea:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .fazuh-prompts-report-error { font-size: 13px; color: var(--v2-state-danger-fg, var(--text-base)); }
+.fazuh-prompts-webhook-status { font-size: 13px; opacity: .8; }
+.fazuh-prompts-webhook-field { display: flex; flex-direction: column; gap: 6px; max-width: 560px; }
+.fazuh-prompts-webhook-field span { font-size: 13px; font-weight: 600; }
+.fazuh-prompts-webhook-field input { font: inherit; font-size: 13px; padding: 8px 10px; border: 1px solid var(--border-weak-base); border-radius: 6px; background: var(--surface-base); color: inherit; width: 100%; box-sizing: border-box; }
+.fazuh-prompts-webhook-field input:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.fazuh-prompts-webhook-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.fazuh-prompts-webhook-actions > * { flex-shrink: 0; max-width: 100%; }
 `
 
 function shortTitle(value: string): string {
@@ -283,6 +290,7 @@ function PromptsView(props: { ctx: any; session: any; server: any }) {
   const [kind, setKind] = createSignal<PromptKindFilter>("all")
   const [viewing, setViewing] = createSignal<string>()
   const [busy, setBusy] = createSignal(false)
+  const [webhookUrl, setWebhookUrl] = createSignal("")
   let detailHeading: HTMLElement | undefined
   const rpc = props.server.client.rpc(Contract)
   const view = createPromptView(
@@ -294,6 +302,8 @@ function PromptsView(props: { ctx: any; session: any; server: any }) {
       report: (input) => rpc.report(input),
       getSettings: () => rpc.getSettings({}),
       setSetting: (input) => rpc.setSetting(input),
+      setDiscordWebhook: (input) => rpc.setDiscordWebhook(input),
+      testDiscordWebhook: () => rpc.testDiscordWebhook({}),
       subscribe: (listener) => rpc.events.on("changed", (event: any) => listener(event.data)),
     },
     {
@@ -389,6 +399,32 @@ function PromptsView(props: { ctx: any; session: any; server: any }) {
   }
 
   const emptyText = () => emptyTextOf(kind(), labelOf(tab()) ?? "Prompts")
+
+  const webhookConfigured = () => state().settings?.discordWebhookConfigured === true
+  const webhookStatus = () =>
+    webhookConfigured()
+      ? `Configured (\u2026${state().settings?.discordWebhookHint || "xxxx"})`
+      : "Not set"
+
+  const saveWebhook = async () => {
+    if (await view.setDiscordWebhook(webhookUrl())) {
+      setWebhookUrl("")
+      props.ctx.toast.show({ title: "Prompt", description: "Discord webhook saved.", variant: "success" })
+    }
+  }
+
+  const clearWebhook = async () => {
+    if (await view.setDiscordWebhook("")) {
+      setWebhookUrl("")
+      props.ctx.toast.show({ title: "Prompt", description: "Discord webhook cleared.", variant: "success" })
+    }
+  }
+
+  const testWebhook = async () => {
+    if (await view.testDiscordWebhook()) {
+      props.ctx.toast.show({ title: "Prompt", description: "Test notification sent.", variant: "success" })
+    }
+  }
 
   const dismissPrompt = async (prompt: Prompt) => {
     const confirmed = await props.ctx.dialogs.confirm({
@@ -576,6 +612,53 @@ function PromptsView(props: { ctx: any; session: any; server: any }) {
                         )}
                       </For>
                     </div>
+                  </div>
+                  <div class="fazuh-prompts-settings-section">
+                    <div class="fazuh-prompts-settings-section-title">Notifications</div>
+                    <p class="fazuh-prompts-webhook-status">{webhookStatus()}</p>
+                    <label class="fazuh-prompts-webhook-field">
+                      <span>Discord webhook URL</span>
+                      <input
+                        type="password"
+                        aria-label="Discord webhook URL"
+                        autocomplete="off"
+                        placeholder="https://discord.com/api/webhooks/..."
+                        value={webhookUrl()}
+                        disabled={busy()}
+                        onInput={(event) => setWebhookUrl(event.currentTarget.value)}
+                      />
+                    </label>
+                    <div class="fazuh-prompts-webhook-actions">
+                      <ui.Button
+                        variant="contrast"
+                        size="small"
+                        disabled={busy() || !webhookUrl().trim()}
+                        busy={busy()}
+                        onClick={() => void act(saveWebhook)}
+                      >
+                        Save
+                      </ui.Button>
+                      <ui.Button
+                        variant="ghost"
+                        size="small"
+                        disabled={busy() || !webhookConfigured()}
+                        onClick={() => void act(clearWebhook)}
+                      >
+                        Clear
+                      </ui.Button>
+                      <ui.Button
+                        variant="ghost"
+                        size="small"
+                        disabled={busy() || !webhookConfigured()}
+                        onClick={() => void act(testWebhook)}
+                      >
+                        Send test
+                      </ui.Button>
+                    </div>
+                    <p class="fazuh-prompts-webhook-status">
+                      New prompts post a short Discord message here. The URL is stored on the server and never shown
+                      again.
+                    </p>
                   </div>
                 </div>
               </Show>

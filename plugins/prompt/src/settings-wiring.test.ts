@@ -20,6 +20,10 @@ describe("Prompt settings RPC contract", () => {
     expect(rpc, "changed event must carry a topic so settings emit is distinguishable").toMatch(
       /required:\s*\[\s*"topic"\s*\]/,
     )
+    expect(rpc, "getSettings must expose the masked webhook state").toMatch(/discordWebhookConfigured/)
+    expect(rpc, "getSettings must expose the masked webhook hint").toMatch(/discordWebhookHint/)
+    expect(rpc, "the webhook write must be a dedicated RPC").toMatch(/\bsetDiscordWebhook\s*:\s*\{/)
+    expect(rpc, "the webhook test must be a dedicated RPC").toMatch(/\btestDiscordWebhook\s*:\s*\{/)
   })
 })
 
@@ -33,6 +37,25 @@ describe("Prompt settings server handlers", () => {
     expect(index, "mutation must emit the changed event with topic settings").toMatch(
       /emit\(\s*["']changed["']\s*,\s*\{\s*topic\s*:\s*["']settings["']/,
     )
+    expect(index, "the server must register the webhook write").toMatch(/\bsetDiscordWebhook\s*:\s*async/)
+    expect(index, "the server must register the webhook test").toMatch(/\btestDiscordWebhook\s*:\s*async/)
+    expect(index, "new prompts must notify fire-and-forget after the changed emit").toMatch(
+      /emitChanged\(prompt\)\s*\n\s*void notifyNewPrompt\(prompt\)/,
+    )
+    expect(index, "the boolean writer must spread the raw stored settings so a toggle flip keeps the URL").toMatch(
+      /writeStoredSettings\(\{ \.\.\.readStoredSettings\(\), \[key as SettingKey\]: value \}\)/,
+    )
+  })
+
+  test("discord.ts stays server-only: shared and GUI sources never import it", () => {
+    expect(src("shared.ts"), "shared.ts must not import the server-only discord module").not.toContain(
+      '"./discord.ts"',
+    )
+    expect(src("gui.tsx"), "gui.tsx must not import the server-only discord module").not.toContain('"./discord.ts"')
+    expect(src("gui-controller.ts"), "the controller must not import the server-only discord module").not.toContain(
+      '"./discord.ts"',
+    )
+    expect(src("index.ts"), "only the server entry imports the discord module").toContain('"./discord.ts"')
   })
 })
 
@@ -50,6 +73,12 @@ describe("Prompt settings GUI controller", () => {
     expect(controller).toMatch(/\bsetSetting\s*\(\s*input\s*:/)
     expect(controller, "controller must load settings").toMatch(/async\s+(function\s+)?loadSettings/)
     expect(controller, "controller must expose a settings mutation").toMatch(/async\s+setSetting/)
+    expect(controller, "controller RPC surface must forward the webhook write").toMatch(
+      /\bsetDiscordWebhook\s*\(\s*input\s*:/,
+    )
+    expect(controller, "controller RPC surface must forward the webhook test").toMatch(/\btestDiscordWebhook\s*\(/)
+    expect(controller, "controller must expose a webhook mutation").toMatch(/async\s+setDiscordWebhook/)
+    expect(controller, "controller must expose a webhook test").toMatch(/async\s+testDiscordWebhook/)
   })
 })
 
@@ -63,6 +92,18 @@ describe("Prompt settings GUI panel", () => {
     expect(gui, "settings view must load on mount").toMatch(/view\.loadSettings\(\)/)
     expect(gui, "toggles must call the controller mutation").toMatch(/view\.setSetting\(/)
     expect(gui, "toggles must use switch controls").toContain('role="switch"')
+    expect(gui, "wrapper must forward setDiscordWebhook").toMatch(
+      /setDiscordWebhook:\s*\(input\)\s*=>\s*rpc\.setDiscordWebhook\(input\)/,
+    )
+    expect(gui, "wrapper must forward testDiscordWebhook").toMatch(
+      /testDiscordWebhook:\s*\(\)\s*=>\s*rpc\.testDiscordWebhook\(\{\}\)/,
+    )
+    expect(gui, "settings must have a Notifications section").toContain("Notifications")
+    expect(gui, "the webhook field must be password-style").toContain('type="password"')
+    expect(gui, "the webhook field must name the expected Discord shape").toContain(
+      "https://discord.com/api/webhooks/...",
+    )
+    expect(gui, "the section must offer save, clear, and send test").toContain("Send test")
   })
 })
 

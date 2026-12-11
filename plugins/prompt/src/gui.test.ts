@@ -28,6 +28,15 @@ function harness(overrides: Partial<PromptRPC> = {}, dialogOverrides: Partial<Pr
     dismissAll: async () => ({ ok: true, count: 0 }),
     report: async () => ({ ok: true, reported: true }),
     resolveReport: async () => ({ ok: true }),
+    getSettings: async () => ({
+      sidebar: true,
+      showPrompts: true,
+      discordWebhookConfigured: false,
+      discordWebhookHint: "",
+    }),
+    setSetting: async () => ({ ok: true }),
+    setDiscordWebhook: async () => ({ ok: true }),
+    testDiscordWebhook: async () => ({ ok: true }),
     subscribe: () => () => {},
     ...overrides,
   }

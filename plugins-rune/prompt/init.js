@@ -131,6 +131,9 @@ module.exports = plugin.defineWindow((ctx) => {
     // The report dialog's multiline field and its state. The editor is made once
     // so a hot reload keeps the text the user typed.
     const reportComment = ctx.CreateEditor();
+    // The Discord webhook field in Settings. Made once like the report editor;
+    // it starts empty and is cleared after a successful save, never prefilled.
+    const discordWebhookUrl = ctx.CreateEditor();
     const report = { prompt: null, choice: null, sending: false, locked: false, error: null, open: false, launchKey: null };
 
     function state(sid) {
@@ -281,24 +284,43 @@ module.exports = plugin.defineWindow((ctx) => {
         Tabs.Open({ sessionId: id, server: info.serverId, focus: true });
     }
 
+    // Returns whether the RPC itself succeeded, captured before the reload
+    // below: a failed reload sets s.error but must not turn a saved change
+    // into a reported failure. Other callers ignore the return value.
     async function action(sid, directory, method, input) {
         const s = state(sid);
-        if (s.busy) return;
+        if (s.busy) return false;
         s.busy = true;
         changed.Fire();
         try {
             const [result, err] = await rpc(method, input, directory);
             if (err || !result || !result.ok) {
                 s.error = err || (result && (result.reason || result.error)) || "Action failed";
-                return;
+                return false;
             }
+            const rpcOk = true;
             await load(sid, directory);
+            return rpcOk;
         } catch (error) {
             s.error = errorText(error);
+            return false;
         } finally {
             s.busy = false;
             changed.Fire();
         }
+    }
+
+    async function saveDiscordWebhook(sid, directory) {
+        const s = state(sid);
+        if (s.busy) return;
+        const value = discordWebhookUrl.Text().trim();
+        if (await action(sid, directory, "setDiscordWebhook", { value })) discordWebhookUrl.SetText("");
+    }
+
+    async function clearDiscordWebhook(sid, directory) {
+        const s = state(sid);
+        if (s.busy) return;
+        if (await action(sid, directory, "setDiscordWebhook", { value: "" })) discordWebhookUrl.SetText("");
     }
 
     async function dismissPrompt(sid, directory, item) {
@@ -1220,7 +1242,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 return children;
             }
 
-            return view.Memo("prompts:" + sid, changed.Version() + ":" + Sessions.Changed.Version(), () => {
+            return view.Memo("prompts:" + sid, changed.Version() + ":" + Sessions.Changed.Version() + ":" + discordWebhookUrl.Version(), () => {
                 const children = [];
                 if (s.loading) children.push(ui.text("Loading prompts\u2026", { size: 12, color: "text-weak" }));
                 if (s.error) {
@@ -1312,6 +1334,25 @@ module.exports = plugin.defineWindow((ctx) => {
                             );
                         }
                         children.push(ui.settingsList({ title: "General", w: "full" }, rows));
+                        const configured = !!(s.settings && s.settings.discordWebhookConfigured);
+                        const hint = s.settings && s.settings.discordWebhookHint ? s.settings.discordWebhookHint : "xxxx";
+                        children.push(ui.col({ w: "full", gap: 8 }, [
+                            ui.text("Notifications", { size: 13, weight: "semibold" }),
+                            ui.text(configured ? "Configured (\u2026" + hint + ")" : "Not set", { size: 12, color: "text-weak", wrap: true }),
+                            ui.field({
+                                label: "Discord webhook URL",
+                                editor: discordWebhookUrl,
+                                placeholder: "https://discord.com/api/webhooks/...",
+                                disabled: s.busy,
+                                onSubmit: view.Handler(() => task.spawn(() => saveDiscordWebhook(sid, directory))),
+                            }),
+                            ui.row({ gap: 8, wrap: true }, [
+                                ui.button({ text: "Save", variant: "neutral", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => saveDiscordWebhook(sid, directory))) }),
+                                ui.button({ text: "Clear", variant: "ghost-muted", size: "small", disabled: s.busy || !configured, onPress: view.Handler(() => task.spawn(() => clearDiscordWebhook(sid, directory))) }),
+                                ui.button({ text: "Send test", variant: "ghost-muted", size: "small", disabled: s.busy || !configured, onPress: view.Handler(() => task.spawn(() => action(sid, directory, "testDiscordWebhook", {}))) }),
+                            ]),
+                            ui.text("New prompts post a short Discord message here. The URL is stored on the server and never shown again.", { size: 12, color: "text-weak", wrap: true }),
+                        ]));
                     }
 
                     if (s.tab !== "settings") {

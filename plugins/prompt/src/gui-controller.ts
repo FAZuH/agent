@@ -55,6 +55,8 @@ export interface PromptRPC {
   }): Promise<{ ok: boolean; error?: string }>
   getSettings(): Promise<SettingsInfo>
   setSetting(input: { key: SettingKey; value: boolean }): Promise<{ ok: boolean; error?: string }>
+  setDiscordWebhook(input: { value: string }): Promise<{ ok: boolean; error?: string }>
+  testDiscordWebhook(): Promise<{ ok: boolean; error?: string }>
   subscribe(listener: (event: PromptChangedEvent) => void): () => void
 }
 
@@ -124,13 +126,15 @@ export function createPromptView(rpc: PromptRPC, dialogs: PromptDialogs) {
     }
   }
 
-  async function loadSettings() {
-    if (disposed) return
+  async function loadSettings(): Promise<boolean> {
+    if (disposed) return false
     try {
       const settings = await rpc.getSettings()
       update({ ...state, settings })
+      return true
     } catch (error) {
       dialogs.error(errorText(error))
+      return false
     }
   }
 
@@ -156,6 +160,42 @@ export function createPromptView(rpc: PromptRPC, dialogs: PromptDialogs) {
         update({ ...state, settings: { ...(state.settings ?? DEFAULT_SETTINGS), [key]: value } })
       } catch (error) {
         dialogs.error(errorText(error))
+      }
+    },
+    /**
+     * Save or clear the Discord webhook URL (empty clears). The URL is
+     * write-only: on success the masked state is reloaded from the server,
+     * never derived from the submitted value.
+     */
+    async setDiscordWebhook(value: string): Promise<boolean> {
+      try {
+        const result = await rpc.setDiscordWebhook({ value })
+        if (!result.ok) {
+          dialogs.error(result.error || "Could not save the webhook URL")
+          return false
+        }
+        // The write succeeded, but success is only reported once the masked
+        // state reloads: otherwise the panel would clear the field and claim
+        // "saved" while still showing the stale status. loadSettings has
+        // already surfaced the reload error.
+        return loadSettings()
+      } catch (error) {
+        dialogs.error(errorText(error))
+        return false
+      }
+    },
+    /** Post the test embed through the stored webhook URL. */
+    async testDiscordWebhook(): Promise<boolean> {
+      try {
+        const result = await rpc.testDiscordWebhook()
+        if (!result.ok) {
+          dialogs.error(result.error || "Could not send the test notification")
+          return false
+        }
+        return true
+      } catch (error) {
+        dialogs.error(errorText(error))
+        return false
       }
     },
     /** Reopen one prompt or the latest in the family as a native question card. */
