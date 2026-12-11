@@ -11,7 +11,6 @@ description: >-
 
 Finish worktree: open PR → watch CI → merge green → close worktree.
 
-> **Load @following-procedures first** for deviation logging and post-run report.
 > Always follow *Safety rules* below.
 
 ## Workflow

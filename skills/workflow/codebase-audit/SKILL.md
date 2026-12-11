@@ -19,9 +19,6 @@ belong to the `review` subagent and @interrogate. Trust boundaries belong to
 Architecture redesign belongs to @architect. This skill reads and reports;
 it does not fix.
 
-> **Load the @following-procedures skill first.** It defines how you run this
-> numbered procedure: live deviation logging and a fixed post-run report.
-
 ## Invocation
 
 User-driven only: named or plainly asked for ("audit this repo", "find what is

@@ -1,6 +1,6 @@
 # Bug reports / hard bugs
 
-> **Load @following-procedures first**; always follow *Gates* below.
+> Always follow *Gates* below.
 
 ## When to use
 
