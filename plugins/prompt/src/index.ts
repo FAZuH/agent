@@ -1,4 +1,4 @@
-// fazuh.prompt — the prompt-user prompts as records, not as plain text at the
+// fazuh.prompt — user prompts as records, not as plain text at the
 // end of a reply. The server owns the tool, the record store, and the native
 // question card; the TUI and Desktop halves only read and answer through RPC.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
@@ -859,7 +859,7 @@ export default {
       tools.add({
         name: "prompt_user",
         description:
-          "Call this instead of printing the prompt-user block in your reply. Send exactly one kind per call: procedures or questions, never both. Questions open as a native question card on every client; procedures are listed in the Prompts view on Desktop, where the user reports the outcome. `description` is required: the short slot label, at most 35 characters. Do not repeat them in the reply. Calls are non-blocking by default: the tool returns immediately and the answer arrives as a new message. Set `block: true` only when the user explicitly asks to wait for the answer in this turn; blocking needs at least one question. Use when the user must decide something or run steps, per the @prompt-user skill.",
+          "Call this instead of printing a prompt block in your reply. Prefer this over the `question` tool for follow-ups. Send exactly one kind per call: procedures or questions, never both. Questions open as a native question card on every client; procedures are listed in the Prompts view on Desktop, where the user reports the outcome. `description` is required: the short slot label, at most 35 characters. Do not repeat them in the reply. Calls are non-blocking by default: the tool returns immediately, the answer arrives as a new message, and the task waiting on it resumes then — continue other independent work instead of idling. Set `block: true` only when the user explicitly asks to wait for the answer in this turn; blocking needs at least one question. Use when the user must decide something or run steps.",
         input: promptInput,
         execute: async (input: any, tctx: any) => {
           const sessionID = typeof tctx?.sessionID === "string" ? tctx.sessionID : ""
