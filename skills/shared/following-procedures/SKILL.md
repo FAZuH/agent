@@ -55,7 +55,7 @@ One entry/interruption, updated in place; delete only when resumed and finished:
 ## The EOT report
 
 End of turn (EOT): report procedure output. Decisions/actions → separate
-`prompt_user` call (@prompt-user).
+`prompt_user` call (prompt plugin).
 
 ## Authoring convention (for procedure authors)
 

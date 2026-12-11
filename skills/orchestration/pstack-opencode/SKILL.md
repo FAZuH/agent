@@ -25,7 +25,7 @@ wins:
   "just do it", "never block on the human", and worker.md's "never call a tool
   that shows a person a question". Reversible work still proceeds without
   asking.
-- Questions and sign-offs go through `prompt_user` (@prompt-user).
+- Questions and sign-offs go through `prompt_user` (prompt plugin).
 - @orchestrate owns delegation, session reuse, and `.scratch/` (@session).
   @workflows decides which playbook step runs where.
 - Branches, PRs, and merges follow @branch-flow and @pr-creator, not
