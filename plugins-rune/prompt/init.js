@@ -19,7 +19,6 @@ const TABS = [
     { key: "pending", label: "Pending" },
     { key: "answered", label: "Responses" },
     { key: "dismissed", label: "Dismissed" },
-    { key: "settings", label: "Settings" },
 ];
 const KIND_FILTERS = [
     { key: "all", label: "All" },
@@ -134,6 +133,9 @@ module.exports = plugin.defineWindow((ctx) => {
     // The Discord webhook field in Settings. Made once like the report editor;
     // it starts empty and is cleared after a successful save, never prefilled.
     const discordWebhookUrl = ctx.CreateEditor();
+    // Which session+directory the Settings page last asked to load settings for; the page has no
+    // focus signal, so this guard keeps a failed load from respawning on every redraw.
+    let settingsLoadKey = null;
     const report = { prompt: null, choice: null, sending: false, locked: false, error: null, open: false, launchKey: null };
 
     function state(sid) {
@@ -1035,8 +1037,7 @@ module.exports = plugin.defineWindow((ctx) => {
         mobile: { title: "Prompts", order: 52, kind: "menu", icon: "checklist" },
         onFocus: (props) => {
             refresh(props.sessionId, props.directory);
-            const s = state(props.sessionId);
-            if (s.tab !== "settings" || s.settle.loaded) refreshSettle(props.sessionId, props.directory);
+            refreshSettle(props.sessionId, props.directory);
         },
         render: (view, props) => {
             const sid = props.sessionId;
@@ -1292,7 +1293,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     children.push(detailNode(current));
                 } else {
                     const groupNow = group();
-                    if (s.tab !== "settings" && groups().length > 1) {
+                    if (groups().length > 1) {
                         children.push(ui.select({
                             key: "session-select",
                             maxW: "full",
@@ -1323,74 +1324,29 @@ module.exports = plugin.defineWindow((ctx) => {
                     ]));
                     children.push(ui.row({ w: "full", wrap: true, gap: 8, align: "center" }, tabs));
 
-                    if (s.tab !== "settings") {
-                        const controls = [
-                            ui.select({
-                                key: "kind-filter",
-                                value: s.kind,
-                                options: KIND_FILTERS.map((filter) => ({ value: filter.key, label: filter.label })),
-                                onChange: view.Handler((event) => { s.kind = event.value; changed.Fire(); }),
-                            }),
-                        ];
-                        if (s.tab === "pending" && showDismissAll(promptPending(), s.settle.decks, s.kind)) {
-                            controls.push(ui.button({ text: "Dismiss all", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => dismissAllPending(sid, directory))) }));
-                        }
-                        children.push(ui.row({ w: "full", gap: 8, align: "center" }, controls));
+                    const controls = [
+                        ui.select({
+                            key: "kind-filter",
+                            value: s.kind,
+                            options: KIND_FILTERS.map((filter) => ({ value: filter.key, label: filter.label })),
+                            onChange: view.Handler((event) => { s.kind = event.value; changed.Fire(); }),
+                        }),
+                    ];
+                    if (s.tab === "pending" && showDismissAll(promptPending(), s.settle.decks, s.kind)) {
+                        controls.push(ui.button({ text: "Dismiss all", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => dismissAllPending(sid, directory))) }));
                     }
+                    children.push(ui.row({ w: "full", gap: 8, align: "center" }, controls));
 
-                    if (s.tab === "settings") {
-                        const switchRow = (setting) =>
-                            ui.settingsRow({ id: "prompts-setting-" + setting.key, title: setting.title, description: setting.note },
-                                ui.switch({
-                                    checked: settingOn(s.settings, setting.key),
-                                    disabled: s.busy,
-                                    label: setting.title,
-                                    onChange: view.Handler((event) => {
-                                        task.spawn(() => action(sid, directory, "setSetting", { key: setting.key, value: event.checked }));
-                                    }),
-                                })
-                            );
-                        children.push(ui.settingsList({ title: "General", w: "full" }, [
-                            switchRow({ key: "sidebar", title: "Sidebar", note: "Master visibility toggle" }),
-                            switchRow({ key: "showPrompts", title: "Prompts", note: "Prompts section" }),
-                        ]));
-                        children.push(ui.settingsList({ title: "Opening", w: "full" }, [
-                            switchRow({ key: "openOnNewPrompt", title: "Open on new prompt", note: "Open the Prompts view when a new prompt arrives in this session family" }),
-                            switchRow({ key: "narrowNoAutoOpen", title: "Don't open on narrow windows", note: "In a narrow window the side panel covers the conversation, so Prompts never opens by itself there (you can still open it)" }),
-                        ]));
-                        const configured = !!(s.settings && s.settings.discordWebhookConfigured);
-                        const hint = s.settings && s.settings.discordWebhookHint ? s.settings.discordWebhookHint : "xxxx";
-                        children.push(ui.col({ w: "full", gap: 8 }, [
-                            ui.text("Notifications", { size: 13, weight: "semibold" }),
-                            ui.text(configured ? "Configured (\u2026" + hint + ")" : "Not set", { size: 12, color: "text-weak", wrap: true }),
-                            ui.field({
-                                label: "Discord webhook URL",
-                                editor: discordWebhookUrl,
-                                placeholder: "https://discord.com/api/webhooks/...",
-                                disabled: s.busy,
-                                onSubmit: view.Handler(() => task.spawn(() => saveDiscordWebhook(sid, directory))),
-                            }),
-                            ui.row({ gap: 8, wrap: true }, [
-                                ui.button({ text: "Save", variant: "neutral", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => saveDiscordWebhook(sid, directory))) }),
-                                ui.button({ text: "Clear", variant: "ghost-muted", size: "small", disabled: s.busy || !configured, onPress: view.Handler(() => task.spawn(() => clearDiscordWebhook(sid, directory))) }),
-                                ui.button({ text: "Send test", variant: "ghost-muted", size: "small", disabled: s.busy || !configured, onPress: view.Handler(() => task.spawn(() => action(sid, directory, "testDiscordWebhook", {}))) }),
-                            ]),
-                            ui.text("New prompts post a short Discord message here. The URL is stored on the server and never shown again.", { size: 12, color: "text-weak", wrap: true }),
-                        ]));
+                    for (const node of settleStatusNodes()) children.push(node);
+                    const list = tabRows();
+                    if (list.length === 0 && !s.loading && !s.error && !s.settle.loading) {
+                        children.push(ui.text(emptyTextOf(s.kind, tabLabel()), { size: 12, color: "text-weak" }));
+                        if (s.kind !== "all") {
+                            children.push(ui.button({ text: "Show all types", variant: "ghost-muted", size: "small", onPress: view.Handler(() => { s.kind = "all"; changed.Fire(); }) }));
+                        }
                     }
-
-                    if (s.tab !== "settings") {
-                        for (const node of settleStatusNodes()) children.push(node);
-                        const list = tabRows();
-                        if (list.length === 0 && !s.loading && !s.error && !s.settle.loading) {
-                            children.push(ui.text(emptyTextOf(s.kind, tabLabel()), { size: 12, color: "text-weak" }));
-                            if (s.kind !== "all") {
-                                children.push(ui.button({ text: "Show all types", variant: "ghost-muted", size: "small", onPress: view.Handler(() => { s.kind = "all"; changed.Fire(); }) }));
-                            }
-                        }
-                        if (list.length > 0) {
-                            children.push(ui.settingsList({ catalog: true, w: "full" }, list.map((row) => (row.deck ? settleRowNode(row.deck) : rowNode(row.prompt)))));
-                        }
+                    if (list.length > 0) {
+                        children.push(ui.settingsList({ catalog: true, w: "full" }, list.map((row) => (row.deck ? settleRowNode(row.deck) : rowNode(row.prompt)))));
                     }
                 }
                 return ui.col({ w: "full", h: "full", pad: 16, gap: 12, scrollY: true }, children);
@@ -1460,4 +1416,89 @@ module.exports = plugin.defineWindow((ctx) => {
     });
 
     ctx.AddCommand({ id: "open", title: "Open Prompts", group: "View", requiresSession: true, run: () => Layout.OpenPanel("main") });
+
+    ctx.AddCommand({ id: "settings", title: "Prompts settings", group: "View", run: () => Layout.OpenSettings("fazuh-prompts") });
+
+    // The native Settings page: the rows the panel Settings tab used to draw, bound to the same
+    // server RPC. SettingsPageProps carries no session, so the page resolves the routed session
+    // at render and action time; without one (or before the first load lands) rows stay disabled.
+    function renderSettings(v) {
+        const routed = Sessions.Routed();
+        const sid = routed ? routed.id : null;
+        const directory = routed ? routed.directory : null;
+        const s = sid ? state(sid) : null;
+        if (s && !s.settings && !s.loading) {
+            const key = sid + "\n" + directory;
+            if (settingsLoadKey !== key) {
+                settingsLoadKey = key;
+                refresh(sid, directory);
+            }
+        }
+        const version = sid + ":" + directory + ":" + changed.Version() + ":" + discordWebhookUrl.Version() + ":" + (s && s.settings ? "loaded" : "unloaded");
+        return v.Memo("prompts-settings", version, () => {
+            const switchRow = (setting) =>
+                ui.settingsRow({ id: "prompts-setting-" + setting.key, title: setting.title, description: setting.note },
+                    ui.switch({
+                        checked: settingOn(s ? s.settings : null, setting.key),
+                        disabled: !s || !s.settings || s.busy,
+                        label: setting.title,
+                        onChange: (event) => {
+                            task.spawn(() => action(sid, directory, "setSetting", { key: setting.key, value: event.checked }));
+                        },
+                    })
+                );
+            const children = [];
+            if (!s) {
+                children.push(ui.text("Open a session to change Prompts settings.", { size: 12, color: "text-weak", wrap: true }));
+            } else if (!s.settings && s.error) {
+                children.push(ui.text(s.error, { size: 12, color: "status-danger", wrap: true }));
+                children.push(ui.button({
+                    text: "Retry", variant: "ghost-muted", size: "small",
+                    onPress: () => { settingsLoadKey = null; refresh(sid, directory); },
+                }));
+            }
+            children.push(ui.settingsList({ title: "General", w: "full" }, [
+                switchRow({ key: "sidebar", title: "Sidebar", note: "Master visibility toggle" }),
+                switchRow({ key: "showPrompts", title: "Prompts", note: "Prompts section" }),
+            ]));
+            children.push(ui.settingsList({ title: "Opening", w: "full" }, [
+                switchRow({ key: "openOnNewPrompt", title: "Open on new prompt", note: "Open the Prompts view when a new prompt arrives in this session family" }),
+                switchRow({ key: "narrowNoAutoOpen", title: "Don't open on narrow windows", note: "In a narrow window the side panel covers the conversation, so Prompts never opens by itself there (you can still open it)" }),
+            ]));
+            const configured = !!(s && s.settings && s.settings.discordWebhookConfigured);
+            const hint = s && s.settings && s.settings.discordWebhookHint ? s.settings.discordWebhookHint : "xxxx";
+            children.push(ui.col({ w: "full", gap: 8 }, [
+                ui.text("Notifications", { size: 13, weight: "semibold" }),
+                ui.text(configured ? "Configured (\u2026" + hint + ")" : "Not set", { size: 12, color: "text-weak", wrap: true }),
+                ui.field({
+                    label: "Discord webhook URL",
+                    editor: discordWebhookUrl,
+                    placeholder: "https://discord.com/api/webhooks/...",
+                    disabled: !s || !s.settings || s.busy,
+                    onSubmit: () => task.spawn(() => saveDiscordWebhook(sid, directory)),
+                }),
+                ui.row({ gap: 8, wrap: true }, [
+                    ui.button({ text: "Save", variant: "neutral", size: "small", disabled: !s || !s.settings || s.busy, onPress: () => task.spawn(() => saveDiscordWebhook(sid, directory)) }),
+                    ui.button({ text: "Clear", variant: "ghost-muted", size: "small", disabled: !s || !s.settings || s.busy || !configured, onPress: () => task.spawn(() => clearDiscordWebhook(sid, directory)) }),
+                    ui.button({ text: "Send test", variant: "ghost-muted", size: "small", disabled: !s || !s.settings || s.busy || !configured, onPress: () => task.spawn(() => action(sid, directory, "testDiscordWebhook", {})) }),
+                ]),
+                ui.text("New prompts post a short Discord message here. The URL is stored on the server and never shown again.", { size: 12, color: "text-weak", wrap: true }),
+            ]));
+            return ui.col({ w: "full", gap: 16 }, children);
+        });
+    }
+
+    ctx.AddSettingsPage({
+        id: "fazuh-prompts",
+        icon: "checklist",
+        title: "Prompts",
+        description: "Behaviour of the Prompts panel and its Discord notifications.",
+        entries: [
+            { id: "prompts-setting-sidebar", title: "Sidebar" },
+            { id: "prompts-setting-showPrompts", title: "Prompts" },
+            { id: "prompts-setting-openOnNewPrompt", title: "Open on new prompt" },
+            { id: "prompts-setting-narrowNoAutoOpen", title: "Don't open on narrow windows" },
+        ],
+        render: (v) => renderSettings(v),
+    });
 });
