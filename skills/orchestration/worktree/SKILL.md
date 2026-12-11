@@ -47,14 +47,16 @@ Use these branch-name, sibling-location and `git worktree add` conventions.
 
 ## While working
 
+- Before calling work done on a path with no PR (local stop), run @verify-change and report its evidence.
 - No `git worktree remove` or `git branch -D` mid-work; removal belongs to the removal section below.
 - Rust worktree: `CARGO_TARGET_DIR=<worktree-path>/target` before building. Path-sensitive locks and fingerprints serialize concurrent worktrees on a shared target dir and can force a cold rebuild.
 
 ## Finishing the branch
 
-1. **Run the session finish workflow.** Read and follow the @finish skill first. Keep its proposed commit groups for the orchestrator.
-2. **Load the PR workflow.** Read and follow the @pr-creator skill before creating, updating, or pushing the PR. Its branch-safety, template, checks, and push rules are authoritative.
-3. **Identify the worktree and PR.** Read-only checks for the current worktree, branch, remote, and PR:
+1. **Verify the change.** Load and follow @verify-change: pick its lane for this diff and drive the real thing with isolated data. No PR until evidence exists — or @verify-change records why repo checks alone suffice. Skip when arriving from @pr-to-close (already merged; verification ran before the PR). Re-run after any later change (conflict resolution included) before step 8.
+2. **Run the session finish workflow.** Read and follow the @finish skill first. Keep its proposed commit groups for the orchestrator.
+3. **Load the PR workflow.** Read and follow the @pr-creator skill before creating, updating, or pushing the PR. Its branch-safety, template, checks, and push rules are authoritative.
+4. **Identify the worktree and PR.** Read-only checks for the current worktree, branch, remote, and PR:
 
    ```bash
    git worktree list
@@ -63,7 +65,7 @@ Use these branch-name, sibling-location and `git worktree add` conventions.
    ```
 
    If no PR exists, complete the applicable @pr-creator steps first. If the current directory is the main tree rather than the feature worktree, locate the feature worktree from `git worktree list` and run worktree commands there.
-4. **Check mergeability.** Inspect the PR's mergeability and compare the feature branch with its current base branch. Refresh the base branch first when the repo's normal workflow permits it. Use the repo's standard PR or CI checks per @pr-creator.
+5. **Check mergeability.** Inspect the PR's mergeability and compare the feature branch with its current base branch. Refresh the base branch first when the repo's normal workflow permits it. Use the repo's standard PR or CI checks per @pr-creator.
 
    Treat these as conflict signals:
 
@@ -71,7 +73,7 @@ Use these branch-name, sibling-location and `git worktree add` conventions.
    - `mergeStateStatus` reports conflicts or a blocked merge caused by divergence.
    - Git reports conflicts during a merge or rebase against the PR base.
    - Required checks reveal a conflict-resolution regression.
-5. **Resolve only simple conflicts.** When conflicts are limited, mechanical, and behavior-preserving, resolve them in the worktree. Examples: importing both independent additions, keeping compatible formatting changes, choosing the version matching the already-agreed implementation without changing its behavior.
+6. **Resolve only simple conflicts.** When conflicts are limited, mechanical, and behavior-preserving, resolve them in the worktree. Examples: importing both independent additions, keeping compatible formatting changes, choosing the version matching the already-agreed implementation without changing its behavior.
 
    After each resolution:
 
@@ -80,7 +82,7 @@ Use these branch-name, sibling-location and `git worktree add` conventions.
    3. Run the repository's relevant checks from @pr-creator.
    4. Commit the conflict resolution using the repository's commit convention.
    5. Push the feature branch and re-check the PR's mergeability.
-6. **Ask before semantic resolution.**
+7. **Ask before semantic resolution.**
 
    **GATE conflict-resolution (normal → resolve by intent per this skill's
    conflict signals, flag every auto-resolved choice in the report):** resolving
@@ -91,7 +93,7 @@ Use these branch-name, sibling-location and `git worktree add` conventions.
    (Vocabulary: the @gate skill.)
 
    Explain choices, likely behavior or compatibility impact, and files involved. Never commit, push, or discard either choice until the user answers.
-7. **Finish the worktree.** When the PR is conflict-free and checks pass, report the PR URL, branch, checks, and what changed, and whether the worktree is safe to remove. If the user wants it removed, follow the removal section below to finish and clean up.
+8. **Finish the worktree.** When the PR is verified (step 1), conflict-free, and checks pass, report the PR URL, branch, checks, and what changed, and whether the worktree is safe to remove. If the user wants it removed, follow the removal section below to finish and clean up.
 
 ## Removing the worktree
 
@@ -118,12 +120,13 @@ Only when branch work is done (merged, or the user wants the worktree gone).
 ## Dependency graph
 
 - step1
-- step2
+- step2 -> step1
 - step3 -> step1, step2
-- step4 -> step3
+- step4 -> step2, step3
 - step5 -> step4
-- step6 -> step4
-- step7 -> step5, step6
+- step6 -> step5
+- step7 -> step5
+- step8 -> step1, step6, step7
 
 ## Safety rules
 
@@ -134,4 +137,4 @@ Only when branch work is done (merged, or the user wants the worktree gone).
 - `git worktree remove` / `git branch -D` always from the **main** tree, never inside the worktree being removed.
 - Decide the deploy source before the first commit. When an unmerged branch is what the live deploy runs, land the fix on that branch and merge once; fixing the base branch instead forces a cherry-pick, and the merge then carries the same patch twice (duplicate commits, a pre-push reset).
 - Never push the default branch; follow @pr-creator branch-safety rules.
-- Never claim a PR is ready until mergeability and relevant checks have been verified after the final push.
+- Never claim a PR is ready until mergeability and relevant checks have been verified after the final push, with @verify-change evidence on record.

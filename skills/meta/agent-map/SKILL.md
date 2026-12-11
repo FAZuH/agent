@@ -35,7 +35,8 @@ skills here), `session`
 (spec, context packet, checkpoints in `.scratch/`), `finish`, `scratch-finish`,
 `self-improve` (retro and sweep), `long-horizon` (overnight runs), `offload`
 (remote machines), `worktree` (branch work), `pr-to-close`,
-`ship-issue` (idea/issue to merged PR).
+`ship-issue` (idea/issue to merged PR), `verify-change`
+(prove a change before shipping).
 
 **Workflow** — repeatable procedures:
 `branch-flow` (main/release lines), `commit` (grouping and messages),

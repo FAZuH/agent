@@ -205,6 +205,7 @@ flowchart LR
 
 - **orchestrate**: the orchestrator role: delegation, permissions, run mode, subagent reuse.
 - **workflows**: the routing table that turns a task into a workflow and a subagent.
+- **verify-change**: prove a change works before it ships (verify-<app>, tear, GUI, or isolated-tmp lane); @worktree calls it when finishing a branch.
 - **pstack-opencode**: run pstack skills here; maps Cursor names and says which rules win.
 - **gate**: approval gate classes and the `GATE` tag.
 - **session**: persists state before the context window runs out (the compaction checkpoint).
