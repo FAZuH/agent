@@ -1,7 +1,7 @@
 // Run with: node --test plugins-rune/prompt/discord-settings.test.js
 // A headless Rune host: it loads init.js with fake @opencode/plugin and
-// @opencode/ui modules, so the Settings tab renders into a plain tree and
-// Save / Clear / Send test press through the real panel handlers. Typing is
+// @opencode/ui modules, so the Settings page renders into a plain tree and
+// Save / Clear / Send test press through the real page handlers. Typing is
 // simulated on the host editor (text plus Version). The Server stub is
 // stateful: saving a webhook flips its configured flag, and one test makes
 // the post-save list reload fail on purpose. Nothing here touches the
@@ -148,6 +148,7 @@ function setupHost(options) {
     const opts = options || {};
     const session = { id: "ses_1", directory: "/repo", serverId: "local", title: "Main session" };
     const calls = [];
+    const openedSettings = [];
     const remote = { configured: !!opts.configured, failNextList: false };
     let changedVersion = 0;
     const services = {
@@ -179,6 +180,9 @@ function setupHost(options) {
                     remote.configured = !!(body.input && body.input.value);
                     return { ok: true, json: { output: { ok: true } } };
                 }
+                if (path.includes("/prompt/setSetting")) {
+                    return { ok: true, json: { output: { ok: true } } };
+                }
                 if (path.includes("/prompt/testDiscordWebhook")) {
                     return { ok: true, json: { output: { ok: true } } };
                 }
@@ -194,7 +198,7 @@ function setupHost(options) {
             Routed: () => session,
             Changed: { Version: () => 0 },
         },
-        Layout: { Focus() {}, OpenPanel() {} },
+        Layout: { Focus() {}, OpenPanel() {}, OpenSettings(page) { openedSettings.push(page); } },
         Dialog: { Open() {}, Close() {}, ConfirmAsync: async () => true },
         Tabs: { Open() {} },
         Toast: { Error() {}, Info() {}, Success() {} },
@@ -203,27 +207,26 @@ function setupHost(options) {
         Theme: { Resolve: () => "#000" },
     };
     const ctx = {
+        commands: [],
         GetService: (name) => services[name],
         CreateSignal: () => ({ Fire: () => { changedVersion += 1; }, Version: () => changedVersion }),
         CreateEditor: (initial) => createEditor(initial),
         AddPanel: (spec) => { ctx.panel = spec; },
         AddDialog: (spec) => { ctx.dialog = spec; },
-        AddCommand: () => {},
+        AddCommand: (spec) => { ctx.commands.push(spec); },
+        AddSettingsPage: (spec) => { ctx.settingsPage = spec; },
     };
-    return { ctx, session, calls, remote };
+    return { ctx, session, calls, remote, openedSettings };
 }
 
-// Open the panel on the Settings tab; returns the rendered tree.
-async function openSettingsTab(host) {
+// Render the native Settings page for the routed session; returns the rendered tree as
+// `panel` so the assertions below walk the same shape they did for the old tab.
+async function openSettingsPage(host) {
     const view = createView();
-    const propsIn = { sessionId: host.session.id, directory: host.session.directory, active: true, placement: "side", width: 600, height: 800 };
-    host.ctx.panel.onFocus(propsIn);
+    const propsIn = { sessionId: host.session.id, directory: host.session.directory };
+    let panel = host.ctx.settingsPage.render(view, {});
     await settle();
-    let panel = host.ctx.panel.render(view, propsIn);
-    const tab = button(panel, "Settings");
-    assert.ok(tab, "the Settings tab button exists");
-    tab.onPress();
-    panel = host.ctx.panel.render(view, propsIn);
+    panel = host.ctx.settingsPage.render(view, {});
     return { view, propsIn, panel };
 }
 
@@ -237,11 +240,11 @@ function rpcCalls(calls, method) {
     return calls.filter((call) => call.path.includes("/prompt/" + method));
 }
 
-test("settings tab renders Notifications with unset status and an empty webhook field", async () => {
+test("settings page renders Notifications with unset status and an empty webhook field", async () => {
     const host = setupHost();
     loadPlugin().setup(host.ctx);
 
-    const { panel } = await openSettingsTab(host);
+    const { panel } = await openSettingsPage(host);
     const shown = texts(panel).join("\n");
 
     assert.ok(shown.includes("Notifications"), "the Notifications section renders");
@@ -254,7 +257,7 @@ test("settings tab renders Notifications with unset status and an empty webhook 
 test("saving the webhook posts the typed URL once and clears the editor", async () => {
     const host = setupHost();
     loadPlugin().setup(host.ctx);
-    const { view, propsIn, panel } = await openSettingsTab(host);
+    const { view, propsIn, panel } = await openSettingsPage(host);
     const editor = webhookField(panel).editor;
 
     editor.Insert(FAKE_WEBHOOK);
@@ -268,14 +271,14 @@ test("saving the webhook posts the typed URL once and clears the editor", async 
     assert.deepEqual(saves[0].input, { value: FAKE_WEBHOOK }, "Save sends the typed URL");
     assert.equal(editor.Text(), "", "the editor is cleared after a successful save");
 
-    const reloaded = host.ctx.panel.render(view, propsIn);
+    const reloaded = host.ctx.settingsPage.render(view, {});
     assert.ok(texts(reloaded).join("\n").includes("Configured"), "the masked configured status shows after the reload");
 });
 
 test("a successful save clears the editor even when the post-save reload fails", async () => {
     const host = setupHost();
     loadPlugin().setup(host.ctx);
-    const { view, propsIn, panel } = await openSettingsTab(host);
+    const { view, propsIn, panel } = await openSettingsPage(host);
     const editor = webhookField(panel).editor;
 
     editor.Insert(FAKE_WEBHOOK);
@@ -295,7 +298,7 @@ test("a successful save clears the editor even when the post-save reload fails",
     // status appears.
     host.ctx.panel.onFocus(propsIn);
     await settle();
-    const reloaded = host.ctx.panel.render(view, propsIn);
+    const reloaded = host.ctx.settingsPage.render(view, {});
     const shown = texts(reloaded).join("\n");
     assert.ok(!shown.includes("list boom"), "no stale reload error stays on screen");
     assert.ok(shown.includes("Configured"), "the masked configured status shows after a clean reload");
@@ -304,7 +307,7 @@ test("a successful save clears the editor even when the post-save reload fails",
 test("clear posts an empty value and clears the editor", async () => {
     const host = setupHost({ configured: true });
     loadPlugin().setup(host.ctx);
-    const { panel } = await openSettingsTab(host);
+    const { panel } = await openSettingsPage(host);
     const editor = webhookField(panel).editor;
     editor.Insert("leftover text");
 
@@ -322,7 +325,7 @@ test("clear posts an empty value and clears the editor", async () => {
 test("send test posts testDiscordWebhook through the stored URL", async () => {
     const host = setupHost({ configured: true });
     loadPlugin().setup(host.ctx);
-    const { panel } = await openSettingsTab(host);
+    const { panel } = await openSettingsPage(host);
 
     const sendTest = button(panel, "Send test");
     assert.ok(sendTest && !sendTest.disabled, "Send test is enabled when a webhook is configured");
@@ -331,4 +334,47 @@ test("send test posts testDiscordWebhook through the stored URL", async () => {
 
     const tests = rpcCalls(host.calls, "testDiscordWebhook");
     assert.equal(tests.length, 1, "Send test posts testDiscordWebhook exactly once");
+});
+
+test("settings page toggles write through setSetting", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    assert.equal(host.ctx.settingsPage.id, "fazuh-prompts", "the page id matches the plugin id");
+    assert.deepEqual(
+        host.ctx.settingsPage.entries.map((entry) => entry.id),
+        ["prompts-setting-sidebar", "prompts-setting-showPrompts", "prompts-setting-openOnNewPrompt", "prompts-setting-narrowNoAutoOpen"],
+        "search entries name each switch row id"
+    );
+    const { panel } = await openSettingsPage(host);
+
+    const toggle = props(findNode(panel, (n) => n.kind === "switch" && props(n).label === "Don't open on narrow windows"));
+    assert.ok(toggle.label, "the narrow-window switch renders");
+    assert.equal(toggle.checked, true, "the switch starts from the server settings");
+    toggle.onChange({ checked: false });
+    await settle();
+
+    const writes = rpcCalls(host.calls, "setSetting");
+    assert.equal(writes.length, 1, "the toggle posts setSetting exactly once");
+    assert.deepEqual(writes[0].input, { key: "narrowNoAutoOpen", value: false }, "the toggle sends its key and value");
+});
+
+test("the settings command opens the native page", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const command = host.ctx.commands.find((c) => c.id === "settings");
+    assert.ok(command, "a settings command is registered");
+    command.run();
+    assert.deepEqual(host.openedSettings, ["fazuh-prompts"], "the command opens the prompts page");
+});
+
+test("the panel no longer has a Settings tab button", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    const propsIn = { sessionId: host.session.id, directory: host.session.directory, active: true, placement: "side", width: 600, height: 800 };
+    host.ctx.panel.onFocus(propsIn);
+    await settle();
+    const panel = host.ctx.panel.render(view, propsIn);
+    assert.equal(button(panel, "Pending").text, "Pending", "the Pending tab remains");
+    assert.equal(button(panel, "Settings").text, undefined, "no Settings tab remains");
 });
