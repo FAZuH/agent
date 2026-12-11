@@ -3,8 +3,8 @@
  *
  * One JSON file per session under the plugin's state home. The file is the
  * channel between the tool that writes a prompt and the views that show it:
- * the server owns writes, the TUI reads through the RPC, and a half-written
- * file must never be observable. Write a sibling temp file, then rename it
+ * the server owns writes, the Rune panel reads through the RPC, and a
+ * half-written file must never be observable. Write a sibling temp file, then rename it
  * over the old one.
  *
  * Mutations are serialized across processes by `lock.ts`; this module only

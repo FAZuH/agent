@@ -1,8 +1,8 @@
 /**
  * Cross-process mutual exclusion for the prompt store.
  *
- * A state directory can serve more than one server: Desktop, the TUI, and a
- * second `opencode2` process. Temp-and-rename keeps a record file whole but
+ * A state directory can serve more than one server: Desktop and a second
+ * `opencode2` process. Temp-and-rename keeps a record file whole but
  * not the read-modify-write around it, so two processes could claim the same
  * record and both send the outcome.
  *

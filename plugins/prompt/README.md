@@ -20,16 +20,15 @@ prompt in the reply.
   explicitly asks to wait for the answer in the same turn; it needs at least
   one question. A dismissed blocking prompt returns as dismissed, and a
   deferred one returns as deferred and stays unanswered.
-- A question left blank, on a card submitted with no field values or in the TUI,
+- A question left blank, on a card submitted with no field values or left blank in the Rune panel,
   is recorded with no answer and shown as "Not answered" in the agent's text
   and the views. The recommendation stays a hint on the card and is never used
   as an answer.
 - A procedure opens no question card. The user reports what happened from the
-  Desktop Prompts panel, optionally with a quick choice plus notes or notes
+  Rune Prompts panel, optionally with a quick choice plus notes or notes
   alone. The server sends that report to the record's own session as a new
   message and stores it as a separate `outcome` with status `reported`. An
-  outcome is not a question answer. The TUI, web, and mobile have no procedure
-  report control.
+  outcome is not a question answer. Web and mobile have no report control.
 - `prompt_list` (`promptID?`, `status?`, `limit?`, `offset?`) reads the caller
   session's stored prompts, answers, and outcomes without changing cards.
   Status is `pending`, `answered`, `dismissed`, `deferred`, `reported`, or
@@ -66,9 +65,9 @@ were dismissed, the 10 most recent are listed earliest first, followed by
 the notice points at `prompt_list` with status `dismissed` to recover the
 omitted entries. Answered, reported and already-dismissed records are skipped,
 as is a record with an outcome still being sent; a blocking prompt in the
-batch resolves its waiter as dismissed and is excluded from the list. The TUI
-`/dismiss-prompts` command calls `prompt.dismissAll` once, so its scope is
-every unresolved prompt in the routed family, procedure-only prompts included.
+batch resolves its waiter as dismissed and is excluded from the list. Its
+scope is every unresolved prompt in the routed family, procedure-only
+prompts included.
 
 Records are one JSON file per session under
 `${XDG_STATE_HOME:-~/.local/state}/opencode/prompt/prompts/`, newest last,
@@ -90,7 +89,7 @@ SQLite `BEGIN IMMEDIATE` transaction on small database files under
 `<state>/locks/`: one per session for a read-modify-write, one per prompt held
 across a delivery. SQLite takes an OS file lock, which the kernel grants to one
 process at a time and releases when that process exits, including a crash or a
-`SIGKILL`. More than one server on one directory — Desktop, a TUI, a second
+`SIGKILL`. More than one server on one directory — Desktop, a second
 `opencode2` process — therefore cannot claim the same record twice, and a dead
 holder leaves nothing to reap: there is no owner record, no expiry, and no PID
 check. Ownership is a file descriptor inside one kernel: processes in different
@@ -143,139 +142,63 @@ mutation.
 Run one plugin version per state directory. The lock only orders processes that
 take it: an older plugin build still serving the same directory writes records
 without the mutex and can claim the same outcome twice. Stop every server that
-shares the directory — Desktop, the TUI, each `opencode2` process — before the
+shares the directory — Desktop, each `opencode2` process — before the
 new version starts, rather than upgrading under a running one.
 
-The view passes the routed session's family
+The panel passes the routed session's family
 (`data.session.family`), so a subagent's prompts appear in the parent's view.
 Forks stay out of the family.
 
 The server also opens each question prompt as a native question card through
 `POST /api/session/{id}/form`, with `metadata.kind: "question"` because Desktop
 and the web client render only that kind (and `mcp-elicitation` and
-`websearch.provider`). Creating it server-side is what reaches the mobile web
-app, which loads no plugin UI half. Its fields are one per question, with the
+`websearch.provider`). Creating it server-side is what reaches every client, including mobile. Its fields are one per question, with the
 recommendation as the first option and free text still allowed. The host paints
 `description ?? title` as the card's question text and never shows `title` on
 its own, and newlines collapse, so each description leads with a bracketed
 title to keep it distinct from the body. The server
 listens for `form.replied` and `form.cancelled` and settles the same record the
-RPC handles, so answering the card, the TUI section, or the Desktop panel all
-take one path. `/prompt-latest` reopens the latest unanswered question as a new
+RPC handles, so answering the card or the Rune panel takes one path. `/prompt-latest` reopens the latest unanswered question as a new
 card when the old one is still pending or has scrolled away. It is registered
-once, server-side, so TUI, Desktop, and mobile autocomplete each show a single
-entry. GUI errors are read from the object's `message` field so RPC failures do
+once, server-side, so Desktop and mobile autocomplete each show a single
+entry. Panel errors are read from the object's `message` field so RPC failures do
 not render as `[object Object]`.
 
-The Desktop panel is history and reporting in four tabs: **Awaiting**,
-**Responses**, **Dismissed**, and **Settings**. Responses holds both question
-answers and procedure outcomes. Each tab shows a count for the selected session
-and prompt type. A type filter — **All**, **Questions**, **Procedures** — sits
-under the tabs and defaults to All; legacy mixed records (stored before the
-one-kind rule) appear only under All. A no-match result names the active type
-and tab (for example "No question prompts in Responses") and offers **Show all
-types**, which resets only the type filter. The session bar switches
-sessions when the family has more than one. A card shows the kind with its icon
-and label, a one-line preview (a question's body or a procedure's step count),
-the status when it is not plain awaiting, and the session with a relative time.
-A main session shows only the time; a subagent's title opens or focuses that
-conversation through `ctx.tabs.open`. If the session is no longer known, the
-card says **Session unavailable** without a link. **View full prompt** replaces
-the list with the whole prompt: kind and status badges, the session line, the
-Markdown, and the same actions.
+The Rune Prompts panel (`plugins-rune/prompt/`) is the only view. It lists
+the session family in Pending, Responses, and Dismissed tabs, with a kind
+filter (All, Questions, Procedures, Settles) and a Settings tab for the
+sidebar toggles. A card opens in place: an awaiting question can be answered,
+reopened as a question card, deferred, or dismissed; an awaiting procedure
+can be reported, reconciled, or dismissed. This plugin is server-only: the
+panel drives it over RPC; this plugin ships no UI half of its own.
 
-An awaiting question offers **Open question card**, which calls `prompt.reopen`
-with the prompt id. Because the host shows one card at a time and queues later
-ones, `prompt.reopen` cancels every card this plugin has open in that session
-before creating the new one: the selected prompt replaces the card on screen
-instead of waiting behind it. The prompts themselves stay unanswered. An
-awaiting procedure offers **Report outcome** instead: a dialog with the
-procedure title, three optional quick outcomes — **Worked as expected**,
-**Hit an issue**, **Couldn't run it** — a multiline **What happened?** field,
-**Send to agent**, and **Cancel**. None is selected by default and selecting
-one sends nothing by itself; clicking the selected choice again clears it. A
-choice can be sent with optional notes, and without a choice the comment is
-required. A blank report is refused. Before a send starts, Cancel or Escape
-changes nothing; once it is in flight both are ignored, and closing the dialog
-from the host header or backdrop does not abort the send. The server takes the
-delivery lease and claims the record before sending, then sends one
-`# Procedure outcome: …` block naming the stored title, prompt id, and the
-outcome when one was picked, to the record's own session. A second process that
-tries to send the same record finds the lease held and does not send. A throw
-from the transport is uncertain, because the host may have enqueued the message
-first: the claim stays, the record shows **Outcome unconfirmed** in Awaiting,
-and it is never resent automatically. If the sending process dies, the kernel
-releases its lock and a later **Retry outcome** can claim the record again, but
-the record still waits for the user. The user
-checks the conversation, then picks **Mark outcome sent** to record it without
-sending again or **Retry outcome** to release the claim and reopen the dialog
-with the draft. A successful report moves the record to Responses and shows the choice
-and notes in detail. **Dismiss** asks for confirmation in both the card and the
-full view, then calls `prompt.dismiss` with the session and prompt id; it is
-refused while an outcome claim is unresolved, as are an answer and a deferral.
+Server rules the panel relies on:
 
-A question with `deferredAt` shows **Deferred** in the list and detail and
-stays in Awaiting. A successful **Open question card** clears the deferral; a
-failed open leaves it. Closing the report dialog is not a deferral.
+- `prompt.reopen` cancels every card this plugin has opened in the session
+  before creating the new one, so the selected prompt replaces the card on
+  screen instead of waiting behind it. The record stays unanswered. A
+  successful reopen clears a deferral; a failed open leaves it.
+- A report takes the delivery lease and claims the record before sending,
+  then sends one `# Procedure outcome: …` block to the record's own session.
+  A second process finds the lease held and does not send. A transport throw
+  is uncertain: the host may have enqueued the message first, so the claim
+  stays `unconfirmed` and is never resent automatically. If the sending
+  process dies, the kernel releases the lock and **Retry outcome** can claim
+  the record again. The user then marks it sent (`resolveReport` with
+  `delivered: true`) or retries with the draft kept.
+- Dismiss, answer, and deferral are refused while an outcome claim is
+  unresolved.
+- `prompt.dismissAll({sessionIDs})` dismisses every unresolved record in the
+  family, hidden by filters included. It reads each session's prompts before
+  settling any of them, closes any card those prompts had open, and skips a
+  record whose outcome is still being sent.
+- Answers reach the agent as a `# Prompt: <description>` block. The native
+  card caps each question body at 12 lines and 1,200 characters and appends
+  a pointer to the Prompts panel, because the host card has no height cap
+  or scroll.
 
-The Awaiting tab has a bulk bar with the family-wide awaiting count and
-**Dismiss all**. It asks for confirmation and names the scope: every
-unresolved prompt in the family, including prompts the session or type filters
-hide. It then calls `prompt.dismissAll({sessionIDs})` to mark them dismissed,
-including prompts with no questions. The bulk handler reads each session's
-prompts before settling any of them, so one pass cannot dismiss a prompt twice.
-It closes any card those prompts had open and leaves answered, reported, and
-already-dismissed records untouched, and skips a record whose outcome is still
-being sent.
-
-The TUI half (`./tui`) adds one sidebar section, a slot per agent (the routed
-session and each subagent that has a record). OpenCode Desktop's
-`./gui-experimental` half adds **Prompts** to the session panel menu. It lists
-the same family, opens each agent's prompt history, and offers **Answer** and
-**Dismiss**. Procedure records stay in the terminal history and show a sent
-outcome in their Markdown, or "outcome unconfirmed" while a claim waits to be resolved;
-there is no terminal report control. Answering walks
-the questions, then offers steer or queue; cancelling defers the prompt
-without answering. Both delivery modes wait for
-a running turn to end; steer also wakes an idle agent. Rebuild its shipped
-`dist/gui-experimental.cjs` with `bun run --cwd plugins/prompt build:gui` or
-`./dev.sh gui`. The TUI dot is yellow while a record has questions without
-answers, and muted once it is
-answered or dismissed. Clicking a slot opens that agent's history: `←`/`→`
-move through it, `Ctrl+↑`/`Ctrl+↓` switch to the previous/next session in the
-list the history was opened from (wrapping at the ends; with the attention
-filter on, sessions with nothing matching are skipped), and `enter` on an open
-prompt walks the questions and sends the answers to the agent. Answering uses
-**Enter** to steer the answer or **Ctrl+Enter** to queue it; both wait for the
-agent's current turn to end, and steer is the lane that wakes an idle session.
-An empty answer takes the question's recommendation. The answers reach the
-agent as a `# Prompt: <description>` block with each question and its answer
-under it, like the host's question card. The dialog renders the record as
-Markdown with padding, shows the reporting session's title, its 35-character
-description, and its relative age, colors keybinds apart from their
-descriptions, and grows with `↑/↓`, `PgUp`/`PgDn`, and `Home`/`End` scrolling
-up to about half the terminal height; the scroll hint appears only when the
-record overflows. The native card caps each question body at 12 lines and
-1,200 characters and appends a pointer to the Prompts section, because the
-host card has no height cap or scroll. The answer dialog centers vertically and bounds the question
-body to about a quarter of the terminal height, with `PgUp`/`PgDn` scrolling,
-so the answer field and key hints stay visible under a long question.
-
-The section shows at most five slots: unanswered first, then the rest, each
-group newest first. The picker lists every slot. The number beside the section
-header counts only the slots needing an answer. `Ctrl+A` in the picker toggles
-the section between all entries and unanswered-only (default: all); inside a
-history it filters the entries to unanswered prompts, using the state when the
-key was pressed so dismissing the shown entry does not remove it, and `Ctrl+A`
-again shows all. `/prompts` opens the same history by picker;
-`/dismiss-prompts` dismisses every prompt still awaiting an answer. Context
-usage is not drawn here: the `opencode-context-watch` plugin renders its own
-sidebar section. `/prompt-settings` toggles the whole sidebar and the Prompts
-section; the flags persist in the `prompt-view-v2` view store, and the
-existing collapse state stays separate.
-
-The **Notifications** section in the Settings tab (Rune, and the Desktop panel
-for parity) accepts a Discord webhook URL. The server stores it in
+The **Notifications** section in the Rune panel's Settings tab accepts a
+Discord webhook URL. The server stores it in
 `settings.json` beside the prompt records (same atomic write, mode `0600`)
 under a stored-only field. The URL is a credential: it is write-only over
 RPC, never returned to a panel, never prefilled in the field, and never
@@ -296,14 +219,13 @@ titles only (question titles, or procedure titles with their step counts),
 and its fields are the prompt title, its kind, and the session title when
 one resolves. Question bodies and procedure step text are never included,
 and every send carries `allowed_mentions: {parse: []}`, so a prompt titled
-with `@everyone` pings no one. The TUI `/prompt-settings` command stays
-boolean toggles only and cannot edit the URL, but flipping those toggles
-preserves the stored webhook.
+with `@everyone` pings no one. The boolean visibility toggles beside the
+field cannot edit the URL, but flipping them preserves the stored webhook.
 
 The same plugin carries the settle deck, vendored from `opencode-settle` under
 `plugins/prompt/settle/`: the `settle` tool hands the user several open
 decisions as a deck, and the `settle` RPC (`list`, `get`, `save`, `finish`,
-`dismiss`) backs the desktop deck panel and the `/settle` command. Each
+`dismiss`) backs the Rune deck view and the `/settle` command. Each
 decision shows two options at a time; keeping one advances until one is left,
 with snooze, discard, undo, and Markdown copy. When the last decision is
 settled the answers are attached to the composer. In Rune's Prompts panel decks

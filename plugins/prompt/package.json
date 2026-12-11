@@ -4,11 +4,6 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./tui": "./src/tui.tsx",
-    "./rpc": "./src/rpc.ts",
-    "./gui-experimental": "./dist/gui-experimental.cjs"
-  },
-  "scripts": {
-    "build:gui": "vite build"
+    "./rpc": "./src/rpc.ts"
   }
 }

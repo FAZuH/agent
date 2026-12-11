@@ -1,6 +1,6 @@
 /**
- * Self-check for the prompt shapes. No host: these decide what the view lists,
- * how a record reads as Markdown, and what the inline form asks.
+ * Self-check for the prompt shapes. No host: these decide what the inline
+ * form asks and what the agent reads back.
  *
  *   bun test src/shared.test.ts
  */
@@ -8,37 +8,27 @@
 import { describe, expect, test } from "bun:test"
 
 import {
-  ago,
   answerText,
   answersOfForm,
-  attentionOf,
   descriptionOf,
   dismissalText,
   dismissalsText,
   formDescription,
   formFieldsOf,
   formIDOf,
-  groupBySession,
   isEmpty,
   isOutcomeChoice,
   kindLabel,
   kindOf,
-  markdownOf,
-  matchesKindFilter,
-  needsAnswer,
-  nextSessionOf,
   OUTCOME_CHOICES,
   outcomeChoiceLabel,
   outcomeText,
-  promptMarkdown,
   promptsOf,
   promptIDOfForm,
   reopenFormIDOf,
-  statusLabel,
   statusOf,
   titleOf,
   type Prompt,
-  type PromptGroup,
 } from "./shared.ts"
 
 const base = { id: "p1", sessionID: "ses_1", at: 1000, title: "" }
@@ -105,21 +95,6 @@ describe("kindOf", () => {
     expect(kindLabel("procedure")).toBe("Procedure")
     expect(kindLabel("mixed")).toBe("Question + procedure (legacy)")
   })
-
-  test("mixed records appear only under All", () => {
-    const mixed = {
-      ...base,
-      prompts: { questions: [question], procedures: [{ title: "run", steps: ["one"] }] },
-    }
-    const questionPrompt = { ...base, prompts: { questions: [question] } }
-    const procedurePrompt = { ...base, prompts: { procedures: [{ title: "run", steps: ["one"] }] } }
-
-    expect(matchesKindFilter(mixed, "all")).toBe(true)
-    expect(matchesKindFilter(mixed, "question")).toBe(false)
-    expect(matchesKindFilter(mixed, "procedure")).toBe(false)
-    expect(matchesKindFilter(questionPrompt, "question")).toBe(true)
-    expect(matchesKindFilter(procedurePrompt, "procedure")).toBe(true)
-  })
 })
 
 describe("statusOf", () => {
@@ -139,14 +114,6 @@ describe("statusOf", () => {
     expect(statusOf({ ...base, reportingAt: 1, reportedAt: 2 })).toBe("reported")
   })
 
-  test("labels a status for the list and detail", () => {
-    expect(statusLabel("pending")).toBe("Awaiting")
-    expect(statusLabel("answered")).toBe("Answered")
-    expect(statusLabel("reported")).toBe("Outcome sent")
-    expect(statusLabel("unconfirmed")).toBe("Outcome unconfirmed")
-    expect(statusLabel("dismissed")).toBe("Dismissed")
-    expect(statusLabel("deferred")).toBe("Deferred")
-  })
 })
 
 describe("titleOf", () => {
@@ -164,82 +131,7 @@ describe("descriptionOf", () => {
   })
 })
 
-describe("promptMarkdown", () => {
-  test("questions are prose with a quoted recommendation, not nested bullets", () => {
-    const text = promptMarkdown({ questions: [{ title: "Pick", body: "Which one?", recommendation: "this" }] })
-    expect(text).toContain("### ❓ Questions")
-    expect(text).toContain("**Q1: Pick**")
-    expect(text).toContain("Which one?")
-    expect(text).toContain("> ➡️ this")
-    expect(text).not.toContain("- **Q1")
-  })
 
-  test("procedures keep their numbered steps", () => {
-    const text = promptMarkdown({ procedures: [{ title: "Run", steps: ["one", "two"] }] })
-    expect(text).toContain("**P1: Run**")
-    expect(text).toContain("1. one")
-    expect(text).toContain("2. two")
-  })
-})
-
-describe("markdownOf", () => {
-  test("a prompt becomes a markdown page with its answer", () => {
-    const text = markdownOf({
-      ...base,
-      prompts: { questions: [{ title: "Pick", body: "" }] },
-      answers: { "0": "the first" },
-    })
-    expect(text).toContain("## Prompts")
-    expect(text).toContain("> **Answer:** the first")
-  })
-
-  test("an unanswered question keeps its recommendation hint and shows no answer", () => {
-    const text = markdownOf({
-      ...base,
-      prompts: { questions: [{ title: "Pick", body: "", recommendation: "this" }] },
-    })
-    expect(text).toContain("> ➡️ this")
-    expect(text).toContain("> **Answer:** Not answered")
-  })
-
-  test("a record with no content is just the heading", () => {
-    expect(markdownOf({ ...base })).toBe("## Prompts")
-  })
-
-  test("a sent outcome is shown apart from the question answers", () => {
-    const text = markdownOf({
-      ...base,
-      prompts: { procedures: [{ title: "Run", steps: ["one"] }] },
-      reportedAt: 3,
-      outcome: { comment: "Worked.\nNo issues.", at: 3 },
-    })
-    expect(text).toContain("### 🏁 Outcome")
-    expect(text).toContain("Worked.\nNo issues.")
-    expect(text).not.toContain("> **Answer:**")
-  })
-
-  test("a quick choice and its notes are both shown", () => {
-    const text = markdownOf({
-      ...base,
-      prompts: { procedures: [{ title: "Run", steps: ["one"] }] },
-      reportedAt: 3,
-      outcome: { choice: "issue", comment: "Needed a retry.", at: 3 },
-    })
-    expect(text).toContain("### 🏁 Outcome")
-    expect(text).toContain("**Hit an issue**")
-    expect(text).toContain("Needed a retry.")
-  })
-
-  test("a quick choice with no notes still shows the choice", () => {
-    const text = markdownOf({
-      ...base,
-      prompts: { procedures: [{ title: "Run", steps: ["one"] }] },
-      reportedAt: 3,
-      outcome: { choice: "worked", comment: "", at: 3 },
-    })
-    expect(text).toContain("**Worked as expected**")
-  })
-})
 
 describe("outcome choices", () => {
   test("the three choices have stable values and labels", () => {
@@ -315,67 +207,9 @@ describe("outcomeText", () => {
   })
 })
 
-describe("groupBySession", () => {
-  test("one group per session, oldest prompt first", () => {
-    const groups = groupBySession([
-      { ...base, id: "a2", sessionID: "a", at: 2 },
-      { ...base, id: "b1", sessionID: "b", at: 3 },
-      { ...base, id: "a1", sessionID: "a", at: 1 },
-    ])
-    expect(groups.map((group) => group.sessionID)).toEqual(["a", "b"])
-    expect(groups[0]?.prompts.map((prompt) => prompt.id)).toEqual(["a1", "a2"])
-  })
-})
 
-describe("needsAnswer", () => {
-  test("a question with no answer and no dismissal is waiting", () => {
-    expect(needsAnswer({ ...base, prompts: { questions: [question] } })).toBe(true)
-    expect(needsAnswer({ ...base, prompts: { questions: [question] }, answeredAt: 5 })).toBe(false)
-    expect(needsAnswer({ ...base, prompts: { questions: [question] }, dismissedAt: 5 })).toBe(false)
-    expect(needsAnswer({ ...base })).toBe(false)
-  })
-})
 
-describe("attentionOf", () => {
-  test("keeps only the records still waiting for an answer", () => {
-    const waiting = { ...base, id: "p1", prompts: { questions: [question] } }
-    const answered = { ...waiting, id: "p2", answeredAt: 5 }
-    const dismissed = { ...waiting, id: "p3", dismissedAt: 5 }
-    expect(attentionOf([waiting, answered, dismissed]).map((prompt) => prompt.id)).toEqual(["p1"])
-  })
-})
 
-describe("nextSessionOf", () => {
-  const group = (id: string, prompts: Prompt[]): PromptGroup => ({ sessionID: id, prompts })
-  const waiting = (id: string): Prompt => ({ ...base, id, sessionID: id, prompts: { questions: [question] } })
-  const handled = (id: string): Prompt => ({ ...waiting(id), answeredAt: 5 })
-  const sessions = [
-    group("a", [waiting("p1")]),
-    group("b", [handled("p2")]),
-    group("c", [waiting("p3")]),
-  ]
-
-  test("down goes to the next group and wraps", () => {
-    expect(nextSessionOf(sessions, "a", 1, false)?.sessionID).toBe("b")
-    expect(nextSessionOf(sessions, "c", 1, false)?.sessionID).toBe("a")
-  })
-
-  test("up goes to the previous group and wraps", () => {
-    expect(nextSessionOf(sessions, "a", -1, false)?.sessionID).toBe("c")
-    expect(nextSessionOf(sessions, "b", -1, false)?.sessionID).toBe("a")
-  })
-
-  test("with attention set, a group with nothing waiting is skipped", () => {
-    expect(nextSessionOf(sessions, "a", 1, true)?.sessionID).toBe("c")
-    expect(nextSessionOf(sessions, "c", 1, true)?.sessionID).toBe("a")
-    expect(nextSessionOf(sessions, "a", -1, true)?.sessionID).toBe("c")
-  })
-
-  test("no other group, or an unknown current group, means no move", () => {
-    expect(nextSessionOf([sessions[0]!], "a", 1, false)).toBeUndefined()
-    expect(nextSessionOf(sessions, "gone", 1, false)).toBeUndefined()
-  })
-})
 
 describe("answerText", () => {
   test("mirrors the host question card: a titled block, question, answer", () => {
@@ -574,11 +408,3 @@ describe("answersOfForm", () => {
   })
 })
 
-describe("ago", () => {
-  test("coarse buckets", () => {
-    expect(ago(1000, 1000 + 20_000)).toBe("now")
-    expect(ago(1000, 1000 + 5 * 60_000)).toBe("5m")
-    expect(ago(1000, 1000 + 3 * 3_600_000)).toBe("3h")
-    expect(ago(1000, 1000 + 2 * 86_400_000)).toBe("2d")
-  })
-})

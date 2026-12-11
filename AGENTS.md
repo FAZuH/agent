@@ -18,7 +18,6 @@ OpenCode hot-reloads most components; never tell the user to restart after a cha
   `cargo test --workspace --all-features --no-fail-fast`.
 - Single Rust test: `cargo test --manifest-path scripts/Cargo.toml -p <crate> <name>`.
 - Router tests: `python3 scripts/route_test.py`.
-- Plugin GUI bundles: `./dev.sh gui` (bun, only dirs with `vite.config.ts`).
 - Skill reference graph: `cd skills/meta/skill-doctor && python3 scripts/build_graph.py`.
 - `./dev.sh docs` compiles Mermaid diagrams and may `npm install -g
   @mermaid-js/mermaid-cli` when `mmdc` is missing.
