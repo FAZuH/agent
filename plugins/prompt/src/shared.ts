@@ -85,6 +85,12 @@ export interface Prompt {
   /** When the user dismissed the prompts without answering them. */
   dismissedAt?: number
   deferredAt?: number
+  /** Seconds until expiry, or null for no timer. Absent on pre-timer records, which also mean no timer. */
+  timer?: number | null
+  /** Epoch milliseconds when the current timer expires. Absent when there is no timer. */
+  timerExpiresAt?: number
+  /** Epoch milliseconds when the timer expired with the prompt still unanswered. Cleared on reopen. */
+  expiredAt?: number
   /** Set while one report is being delivered, so parallel reports cannot send twice. */
   reportingAt?: number
   /** Identifies one delivery claim, so a late result cannot overwrite a newer attempt. */
@@ -194,6 +200,19 @@ export function kindLabel(kind: PromptKind): string {
   return "Question"
 }
 
+/** The default timer for a new prompt, in seconds. Applied at creation only. */
+export const DEFAULT_TIMER_SECONDS = 3600
+
+/**
+ * The prompt's timer in seconds, or null for no timer. A record from before
+ * timers existed has no stored value and reads as null here, never as the
+ * creation default: loading a prompt never arms a retroactive timer.
+ */
+export function timerOf(prompt: Prompt): number | null {
+  const value = prompt.timer
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null
+}
+
 /** The record's status, with a sent outcome counted apart from an answer. */
 export function statusOf(prompt: Prompt): PromptStatus {
   if (prompt.reportedAt != null) return "reported"
@@ -265,6 +284,22 @@ export function dismissalText(
   lines.push(`Kind: ${kindLabel(kindOf(prompt))}`, ...dismissalTitles(prompt))
   lines.push(
     `Dismissed: ${minuteStamp(dismissedAt)}. The user dismissed this prompt without answering it. A dismissal grants no approval and is not an answer.`,
+  )
+  return lines.join("\n")
+}
+
+/** What the agent reads when a prompt's timer expires with the prompt still unanswered. */
+export function expiryText(
+  prompt: Prompt,
+  expiredAt: number = prompt.expiredAt ?? Date.now(),
+): string {
+  const title = titleOf(prompt)
+  const lines = [`# Prompt expired unanswered: ${title}`, "", `Prompt ${prompt.id}: ${title}`]
+  const description = prompt.description?.trim()
+  if (description && description !== title) lines.push(`Description: ${description}`)
+  lines.push(`Kind: ${kindLabel(kindOf(prompt))}`, ...dismissalTitles(prompt))
+  lines.push(
+    `Expired: ${minuteStamp(expiredAt)}. The timer expired with this prompt still unanswered. Expiry is not an answer and grants no approval: the prompt is still open and can be answered, dismissed, or deferred.`,
   )
   return lines.join("\n")
 }
