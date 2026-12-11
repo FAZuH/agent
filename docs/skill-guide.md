@@ -164,6 +164,7 @@ flowchart LR
 - **pr-creator**: the pull request, using the repository's own template and checks.
 - **pr-watchmerge**: watch the checks, merge when they pass, then close out the issues the PR resolved.
 - **pr-to-close**: the whole worktree lifecycle: create, merge, close issues, clean up.
+- **ship-issue**: the front half — plan to GitHub issue(s) to worktree(s) — then hands off to pr-to-close. Pick a start and a stop point.
 - **resolving-merge-conflicts**: the mechanics of an in-progress merge or rebase.
 - **issue-closeout**: link the merge back to the issues it fixed, and close them.
 
