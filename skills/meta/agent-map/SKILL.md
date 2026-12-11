@@ -114,8 +114,8 @@ silently changing scope.
 Agent-facing plugins only; user-only plugins and user-invoked commands are not
 agent tools and are omitted.
 
-- **prompt**: the `prompt_user` tool; a prompt renders in the TUI sidebar and
-  the Desktop Prompts panel, not in the reply.
+- **prompt**: the `prompt_user` tool; a prompt renders in the Rune Prompts
+  panel, not in the reply.
 - **desktop-ask**: `desktop_ask_arm` and `desktop_ask_disarm` pick the session
   that receives the screenshot keybind.
 

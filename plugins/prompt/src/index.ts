@@ -1,6 +1,6 @@
 // fazuh.prompt — user prompts as records, not as plain text at the
 // end of a reply. The server owns the tool, the record store, and the native
-// question card; the TUI and Desktop halves only read and answer through RPC.
+// question card; the Rune Prompts panel only reads and answers through RPC.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
@@ -222,7 +222,6 @@ function shortDescription(value: unknown): string | undefined {
 
 export default {
   id: "fazuh.prompt",
-  tui: true,
   setup: async (ctx: any) => {
     function emitChanged(prompt: Prompt): void {
       if (!runtime.emit) return

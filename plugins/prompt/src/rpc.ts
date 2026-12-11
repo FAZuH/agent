@@ -1,10 +1,10 @@
 /**
- * The RPC contract the TUI reads prompts through. Rpc.define is an identity
+ * The RPC contract the Rune Prompts panel reads prompts through. Rpc.define is an identity
  * function, so a plain JSON-Schema object works without the host package.
  */
 import { OUTCOME_CHOICES } from "./shared.ts"
 
-/** The two visibility toggles the TUI and Desktop panel both expose. */
+/** The two visibility toggles the Rune Prompts panel exposes. */
 export type SettingKey = "sidebar" | "showPrompts"
 export interface SettingsInfo {
   sidebar: boolean

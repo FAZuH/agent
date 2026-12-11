@@ -47,70 +47,11 @@ describe("Prompt settings server handlers", () => {
     )
   })
 
-  test("discord.ts stays server-only: shared and GUI sources never import it", () => {
+  test("discord.ts stays server-only: shared.ts never imports it", () => {
     expect(src("shared.ts"), "shared.ts must not import the server-only discord module").not.toContain(
-      '"./discord.ts"',
-    )
-    expect(src("gui.tsx"), "gui.tsx must not import the server-only discord module").not.toContain('"./discord.ts"')
-    expect(src("gui-controller.ts"), "the controller must not import the server-only discord module").not.toContain(
       '"./discord.ts"',
     )
     expect(src("index.ts"), "only the server entry imports the discord module").toContain('"./discord.ts"')
   })
 })
 
-describe("Prompt settings GUI controller", () => {
-  test("PromptTab includes settings and the view state carries SettingsInfo", () => {
-    const controller = src("gui-controller.ts")
-    expect(controller, "settings must be a panel tab").toMatch(/"dismissed"\s*\|\s*"settings"/)
-    expect(controller, "controller must expose the SettingsInfo type").toMatch(/SettingsInfo/)
-    expect(controller, "view state must expose settings").toMatch(/\bsettings\??\s*:\s*SettingsInfo/)
-  })
-
-  test("the controller RPC surface and mutations forward getSettings/setSetting", () => {
-    const controller = src("gui-controller.ts")
-    expect(controller).toMatch(/\bgetSettings\s*\(\s*\)\s*:\s*Promise<\s*SettingsInfo\s*>/)
-    expect(controller).toMatch(/\bsetSetting\s*\(\s*input\s*:/)
-    expect(controller, "controller must load settings").toMatch(/async\s+(function\s+)?loadSettings/)
-    expect(controller, "controller must expose a settings mutation").toMatch(/async\s+setSetting/)
-    expect(controller, "controller RPC surface must forward the webhook write").toMatch(
-      /\bsetDiscordWebhook\s*\(\s*input\s*:/,
-    )
-    expect(controller, "controller RPC surface must forward the webhook test").toMatch(/\btestDiscordWebhook\s*\(/)
-    expect(controller, "controller must expose a webhook mutation").toMatch(/async\s+setDiscordWebhook/)
-    expect(controller, "controller must expose a webhook test").toMatch(/async\s+testDiscordWebhook/)
-  })
-})
-
-describe("Prompt settings GUI panel", () => {
-  test("gui.tsx initialises settings, shows a Settings tab, and wires both toggles", () => {
-    const gui = src("gui.tsx")
-    expect(gui, "initial signal must declare settings").toMatch(/settings:\s*DEFAULT_SETTINGS/)
-    expect(gui, "tab bar must contain a Settings tab").toMatch(/key:\s*"settings",\s*label:\s*"Settings"/)
-    expect(gui, "wrapper must forward getSettings").toMatch(/getSettings:\s*\(\)\s*=>\s*rpc\.getSettings\(\{\}\)/)
-    expect(gui, "wrapper must forward setSetting").toMatch(/setSetting:\s*\(input\)\s*=>\s*rpc\.setSetting\(input\)/)
-    expect(gui, "settings view must load on mount").toMatch(/view\.loadSettings\(\)/)
-    expect(gui, "toggles must call the controller mutation").toMatch(/view\.setSetting\(/)
-    expect(gui, "toggles must use switch controls").toContain('role="switch"')
-    expect(gui, "wrapper must forward setDiscordWebhook").toMatch(
-      /setDiscordWebhook:\s*\(input\)\s*=>\s*rpc\.setDiscordWebhook\(input\)/,
-    )
-    expect(gui, "wrapper must forward testDiscordWebhook").toMatch(
-      /testDiscordWebhook:\s*\(\)\s*=>\s*rpc\.testDiscordWebhook\(\{\}\)/,
-    )
-    expect(gui, "settings must have a Notifications section").toContain("Notifications")
-    expect(gui, "the webhook field must be password-style").toContain('type="password"')
-    expect(gui, "the webhook field must name the expected Discord shape").toContain(
-      "https://discord.com/api/webhooks/...",
-    )
-    expect(gui, "the section must offer save, clear, and send test").toContain("Send test")
-  })
-})
-
-describe("Prompt settings TUI alignment", () => {
-  test("tui.tsx openSettings reads and writes the shared RPC settings store", () => {
-    const tui = src("tui.tsx")
-    expect(tui, "TUI settings must read the shared store").toMatch(/rpc\.getSettings\(\)/)
-    expect(tui, "TUI settings must write the shared store").toMatch(/rpc\.setSetting\(/)
-  })
-})

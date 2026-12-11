@@ -1,10 +1,8 @@
 // fazuh.tell — server half. `/tell <session id> <message>` sends the message
-// to a subagent of the session that asked. The TUI half (./tui.ts) fills the
-// session id in from a list of subagent titles; the message is sent here, so
-// the command works in every host, including the ones that load no TUI module.
+// to a subagent of the session that asked. The session id is typed by hand;
+// the server checks it sits in the caller's own tree before sending.
 //
-// One name, one owner: the server owns `/tell`, so the TUI half only fills
-// text in and never registers a second copy of the name.
+// One name, one owner: the server plugin registers `/tell` once.
 import { COMMAND, isDescendant, parseTarget } from "./shared.ts"
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -16,7 +14,6 @@ function info(result: any): any {
 
 export default {
   id: "fazuh.tell",
-  tui: true,
   setup: async (ctx: any) => {
     /** The parent of a session, or nothing when the session is gone. */
     async function parentOf(sessionID: string): Promise<string | undefined> {

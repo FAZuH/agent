@@ -205,9 +205,6 @@ during migration:
 rm -rf ~/.config/opencode/commands/imagescan
 ```
 
-`plugins/prompt/src/settings-wiring.test.ts` needs no removal. It is tracked and
-byte-identical, so deploy adopts it by hash match.
-
 The config directory keeps a `.agent-repo` pointer to this editable checkout for
 update tooling. The tool records the clone path under the XDG data directory.
 
