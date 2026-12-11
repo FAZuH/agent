@@ -34,7 +34,8 @@ assumes a full install: `install.sh -b` plus every `configs/tags.conf` tag.
 skills here), `session`
 (spec, context packet, checkpoints in `.scratch/`), `finish`, `scratch-finish`,
 `self-improve` (retro and sweep), `long-horizon` (overnight runs), `offload`
-(remote machines), `worktree` (branch work), `pr-to-close`.
+(remote machines), `worktree` (branch work), `pr-to-close`,
+`ship-issue` (idea/issue to merged PR).
 
 **Workflow** — repeatable procedures:
 `branch-flow` (main/release lines), `commit` (grouping and messages),
