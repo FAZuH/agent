@@ -153,7 +153,7 @@ completion marker when the handoff starts detached work.
 
 The router reads anywhere, runs the route CLI plus read-only filters (`head`,
 `tail`, `jq`, `wc`, `echo`), asks with `question`, loads only the `routing`
-skill, and reaches Hindsight through Code Mode for signal proposals. It cannot
+skill, and reaches papercuts through Code Mode for signal proposals. It cannot
 edit outside `/tmp/opencode`. Shell rules match each command in a pipeline or
 list, so the procedure invokes `route.py` as one command and redirects its
 dossier to a file.
@@ -170,13 +170,13 @@ Keep it outside the repo and pass its path explicitly.
 
 ## Signal proposals
 
-The router files a Hindsight entry after a user override or a misroute:
+The router files a papercuts entry after a user override or a misroute:
 
-- `document_id: router-signal-<slug>`
-- tags `type:friction`, `scope:router`, `status:proposed`, `machine:<host>`
+- `papercuts_add` with tags `type:friction`, `scope:router`
 - the prompt, the wrong candidate, the missing signal, and the suggested fix
 
-Update `route-projects.json` only from confirmed proposals. This keeps the
+Update `route-projects.json` only from confirmed proposals, then resolve the
+entry (`papercuts_resolve` with the returned `pc_…` ID). This keeps the
 signal config current without hard-coding one-off guesses.
 
 ## Commands

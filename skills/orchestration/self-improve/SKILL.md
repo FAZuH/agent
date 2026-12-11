@@ -32,8 +32,8 @@ Follow the *Rules* section below.
    friction loop is additional work offered, never auto-run. In auto mode
    this gate skips, so just report the backlog line instead of asking. If
    §4 filed any friction entries, or @skill-doctor reported
-   `broken`/`drift`, or a `recall` (query "friction open backlog") surfaces
-   `type:friction` + `status:open` + `scope:` entries, tell the user:
+   `broken`/`drift`, or a `papercuts_list` (`status=open`, `tag=type:friction`)
+   surfaces `scope:` entries, tell the user:
 
    > Self-improvement backlog ready: `N` friction entries filed this session, `M`
    > open total, doctor `broken X / drift Y`. Run the friction loop now? [y/N]
@@ -73,13 +73,12 @@ is a no-op finding; a missing one is the cheapest proposal.
 
 ## 2. Propose (do not file yet)
 
-For each finding, **draft** one entry but do not `retain` yet: one entry = one
-`retain` with the friction tags the global instructions define:
+For each finding, **draft** one entry but do not file it yet: one entry = one
+`papercuts_add` with the friction tags the global instructions define:
 
 - Content: `<friction observed > proposed fix>`, one or two sentences.
-- `document_id: "friction-<short-slug>"` (stable; the resolve handle).
-- Tags: `type:friction`, `severity:minor|major|blocker`, `status:open`,
-  `machine:<hostname>`; scope tag by fix location:
+- Severity (native papercuts field): `minor|major|blocker`.
+- Tags: `type:friction`; scope tag by fix location:
   `scope:skill|agent-def|tool|process|new-skill` when the fix outlives one
   repo, `project:<repo>` when it lands in this repo only.
 - The text must carry a proposal seed: what was tried, what got in the way,
@@ -96,11 +95,11 @@ For each finding, **draft** one entry but do not `retain` yet: one entry = one
 
 ## 3. Gate, ask before filing
 
-**GATE friction-file (normal → retain all drafted proposals):** filing to
-Hindsight requires user approval (filing is cheap and reversible; *applying*
-what was filed is a separate, still-gated decision owned by the friction
-loop). (Vocabulary: the @gate skill.) Do not file immediately. Present the
-drafts and gate with the user:
+**GATE friction-file (normal → file all drafted proposals):** filing to
+papercuts requires user approval (filing is cheap and reversible via
+`papercuts_resolve`; *applying* what was filed is a separate, still-gated
+decision owned by the friction loop). (Vocabulary: the @gate skill.) Do not
+file immediately. Present the drafts and gate with the user:
 
 1. Render a compact **proposal** table (nothing filed yet):
 
@@ -116,7 +115,7 @@ drafts and gate with the user:
    ```
    default.question [{
      header: "File friction entries?",
-     question: "Found N proposals. Which should be retained to Hindsight?",
+     question: "Found N proposals. Which should be filed to papercuts?",
      options: [
        {label: "File all", description: "File every proposal above"},
        {label: "Pick individually", description: "Choose #s to file"},
@@ -128,23 +127,23 @@ drafts and gate with the user:
    If the user picks "Pick individually", follow up with a multi-select
    question listing each # + proposal summary.
 
-3. Only after an explicit answer, retain the approved subset and nothing else.
+3. Only after an explicit answer, file the approved subset and nothing else.
    If the user says "none" or does not approve, file nothing and report that.
 
 ## 4. File only approved and present
 
-For each approved proposal, `retain` it with its tags and `document_id` (the
-operation is async: poll `get_operation` to confirm before reporting filed).
-Then report a compact **filed** table:
+For each approved proposal, `papercuts_add` it with its tags and severity,
+and capture the returned `pc_…` ID (adds are synchronous; a duplicate warning
+returns the existing record). Then report a compact **filed** table:
 
-| # | document_id | scope | proposal | actionable now? |
+| # | papercut ID | scope | proposal | actionable now? |
 
 - `#` is the same number from the proposal table, keep it stable.
-- Keep the `document_id` column: the store handle for the `status:resolved`
-  upsert once the user approves application via the friction loop.
+- Keep the papercut ID column: the store handle for `papercuts_resolve` once
+  the user approves application via the friction loop.
 - Mark which entries look immediately actionable versus needing thought.
 - When the user later says "apply friction <N>" or "fix <N>", map N back to
-  that row's `document_id` before touching the store.
+  that row's papercut ID before touching the store.
 - If nothing was approved, state "No friction entries filed, proposals remain
   as discussion only."
 
@@ -154,9 +153,9 @@ Capture problems while working, then improve skills, agent definitions, tooling
 and process. Proposals come from §1–§4 or direct capture (the global friction
 contract); this section curates and applies them.
 
-One Hindsight store, tag-filtered (`type:friction`, `status:open`). One bank
-serves every project and node; entries carry `machine:`/`project:` tags, not
-per-repo files.
+One global papercuts log, filtered by tag (`type:friction`, open status). One
+store serves every project and node; entries carry `scope:`/`project:` tags,
+not per-repo files. Records store cwd, repo root, agent, and timestamp.
 
 ### Capture rules
 
@@ -174,12 +173,10 @@ per-repo files.
 
 Run top to bottom when invoked. Do not skip the user gates.
 
-1. **Sweep**: `recall` with a broad query ("friction open backlog"), then keep
-   only results whose `tags` include `type:friction`, `status:open`, and a
-   `scope:` tag (the server-side tag filter is unreliable, measured
-   2026-10-13; tags ride on every result, so filter client-side). Group by
-   target artifact (one skill / one agent def / one theme per group). Dedup
-   overlapping entries; their `document_id` (`friction-<slug>`) is the handle.
+1. **Sweep**: `papercuts_list` with `status=open`, `tag=type:friction`, then
+   keep only entries carrying a `scope:` tag (filter client-side; `list`
+   takes one tag). Group by target artifact (one skill / one agent def / one
+   theme per group). Dedup overlapping entries; their `pc_…` ID is the handle.
 2. **Propose**: per group, draft the concrete change (exact edit or diff).
    Check the target is user-owned before drafting: skills in
    `~/Projects/agent/` (source) or `~/.config/opencode/skills/`
@@ -212,14 +209,11 @@ Run top to bottom when invoked. Do not skip the user gates.
    ticket instead of a direct edit; adopt or reject from the Outcome block
    afterwards. For non-repo friction the session lives under
    `~/.local/share/fazuh-agent/.scratch/<date>_<slug>/`.
-6. **Close the loop**: for each applied or rejected proposal, `retain` the
-   entry again with the same `document_id` and a `status:resolved` tag
-   (`update_mode: "upsert"`). An upsert REPLACES the stored text, never
-   appends. Exact recipe: when the entry predates the current sweep, read
-   `get_document(<id>)` and use its `original_text` verbatim, then
-   `content = <original_text> + " | " + ("adopted: <what landed>" or
-   "rejected: <why>")`. Never send an outcome-only sentence — it erases the
-   proposal detail. Rejections must record the reason.
+6. **Close the loop**: for each applied or rejected proposal, `papercuts_resolve`
+   the entry's `pc_…` ID with a note: `"adopted: <what landed>"` or
+   `"rejected: <why>"`. The log is append-only, so the original proposal text
+   stays intact beside the resolution — no upsert dance, no `original_text`
+   recipe. Rejections must record the reason.
 7. **Validate**: load the @skill-doctor skill and run it over every affected
    skill root; require a clean report (no broken links, stale refs,
    collisions, drift) before reporting done.
@@ -240,8 +234,8 @@ Run top to bottom when invoked. Do not skip the user gates.
   in working notes, run diagnostics without persistence (skip the `tee -a`
   append), defer filing to a write-capable mode, and state all of it in the
   run report.
-- One store, one bank: every entry carries the friction tags; scope decides
-  what the sweep does with it, not where it lives.
+- One global log: every entry carries `type:friction`; scope decides what
+  the sweep does with it, not where it lives.
 - Capture is cheap and immediate; curation happens at sweep time.
 - Never widen a narrow agent surface (docs-only, git-only, read-only) so it can
   file friction: attribution-through-report exists for that.
@@ -249,7 +243,7 @@ Run top to bottom when invoked. Do not skip the user gates.
   both are fine, silence is not.
 - Not for repo-local code sanding (fix it in normal work) or for fixing the
   user's project source.
-- Proposes friction entries but retains them only after explicit user
+- Proposes friction entries but files them only after explicit user
   approval; it never applies fixes without a separate, still-gated decision.
 
 ## Dependency graph

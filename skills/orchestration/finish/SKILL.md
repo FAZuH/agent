@@ -26,11 +26,11 @@ Nothing needs a change: say so and skip.
 
 ## 2. File session friction
 
-File all unfiled session friction in Hindsight now, per the global friction
+File all unfiled session friction in papercuts now, per the global friction
 contract and @self-improve format. Nothing carries past this step unfiled;
 this is not a bug tracker: one or two sentences each.
 
-The `/finish` invocation is the approval to file: retain these directly, with
+The `/finish` invocation is the approval to file: `papercuts_add` these directly, with
 no further gate. GATE `friction-file` in @self-improve covers only a
 standalone retro, where no `/finish` preceded it.
 
@@ -56,8 +56,7 @@ workspace in place and note it in the summary.
 ## 5. Summarize the session
 
 Review the conversation. Summarize files changed or created, problems solved
-or features added, decisions made. If hindsight MCP tools are present, `retain`
-the summary; absent → skip.
+or features added, decisions made.
 
 ## 6. Suggest next steps
 

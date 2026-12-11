@@ -54,7 +54,7 @@ A missing catalog entry does not mean pstack is absent.
 | `Grep`, `Glob` | `grep`, `glob` |
 | Built-in PR tool | `gh` via @pr-creator |
 | `/deslop` (cursor-team-kit) | @antislop-code on the diff |
-| `control-ui`, `control-cli` (cursor-team-kit), "the control skill" | The repo's verification skill if one exists; else @gui-test-guidelines for web UI, @opencode-plugin-gui-verify for OpenCode plugin panels, @rune-ui-verify for Rune plugin UI, the real CLI for CLIs |
+| `control-ui`, `control-cli` (cursor-team-kit), "the control skill" | The repo's project-local verification skill `verify-<app>` in `.opencode/skills/verify-<app>/` (load by ID; its `scripts/control-<app>` helper is the control surface). `control-cli` = CLI/TUI/MCP/service surface, `control-ui` = web/Electron UI surface. If the repo has none, generate one with `create-verification-skill` (see Verification & control skills) before falling back to @gui-test-guidelines (web UI), @opencode-plugin-gui-verify (OpenCode plugin panels), @rune-ui-verify (Rune plugin UI), or the real CLI invoked ad hoc |
 
 ### AskQuestion → `prompt_user`
 
@@ -86,6 +86,30 @@ the canonical shape is what every client renders.
 Procedures (steps the user must run) are the other kind:
 `procedures: [{title, steps, description?}]` — never mix both kinds in one
 call. Omit `block` unless the user explicitly asks to wait in this turn.
+
+## Verification & control skills
+
+`setup-pstack` is skipped only for its model-rule file (see Models). Its
+step 7–8 offers still apply, translated:
+
+- Live lane: load `create-verification-skill` by ID. Where it says
+  `.cursor/skills/verify-<app>/`, write `.opencode/skills/verify-<app>/`
+  (Paths table): `SKILL.md`, `features/` map, and usually a
+  `scripts/control-<app>` helper. That skill is what `control-cli` /
+  `control-ui` resolve to after generation.
+- Formal lane: load `create-formal-verification-skill` by ID; same path
+  translation (`.opencode/skills/verify-<app>-formal/`, or the name the
+  generator chooses for the verified area).
+- Upkeep loads by ID too: `maintain-verification-skill` locates
+  `.opencode/skills/verify-*/` (not `.cursor/skills/verify-*/`);
+  `maintain-formal-verification-skill` finds the formal check by what it
+  does, sync commit first.
+
+A repo that already has a `verify-<app>` skill (e.g. papercuts:
+`.opencode/skills/verify-papercuts/`, with `verify-papercuts-formal` as its
+formal lane) needs no generation: load it and drive. A playbook step that
+says "verify via the control skill" is never satisfied by `cargo test`
+alone, and never by a markdown record of someone having verified once.
 
 ## Subagents
 
@@ -119,7 +143,7 @@ Never pass `model`. Ignore every `claude-*`, `gemini-*`, and
 | `.cursor/skills/`, `~/.cursor/skills/` | `.opencode/skills/`, `~/.config/opencode/skills/` (repo-owned: this repo's `skills/`, deployed by `sync.sh`) |
 | `.cursor/rules/*.mdc`, always-applied rules | `AGENTS.md` |
 | `.cursor/mcp.json`, `.cursor/hooks.json` | `opencode.json` `mcp`; hooks are plugins (`plugins/`) |
-| `~/.cursor/projects/<slug>/agent-transcripts/` | Session history via the OpenCode API (@opencode-guideline) and Hindsight `recall` |
+| `~/.cursor/projects/<slug>/agent-transcripts/` | Session history via the OpenCode API (@opencode-guideline) |
 | `https://github.com/cursor/plugins/blob/main/pstack/<path>` | Link only; `docs/` is not vendored |
 
 ## Automations and wakes
