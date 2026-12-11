@@ -34,6 +34,7 @@ path-derived, so the category directory never reaches the installed name.
 - **[best-of-n](../skills/orchestration/best-of-n/SKILL.md)**: N isolated parallel tries; a deterministic test or eval keeps the winner.
 - **[pr-to-close](../skills/orchestration/pr-to-close/SKILL.md)**: Take a finished worktree branch through PR creation, merge, issue closeout, and cleanup.
 - **[ship-issue](../skills/orchestration/ship-issue/SKILL.md)**: Take an idea or GitHub issue(s) from plan through merged PR, with a chosen start and stop point.
+- **[verify-change](../skills/orchestration/verify-change/SKILL.md)**: Prove a change works before it ships — verify-<app>, tear, GUI, or isolated /tmp lane — with evidence.
 
 ## Workflow
 
