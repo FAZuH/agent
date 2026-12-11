@@ -401,6 +401,24 @@ describe("tools", () => {
     expect(stored[0]?.prompts?.procedures).toBeUndefined()
   })
 
+  test("prompt_user marks only the creation emit created", async () => {
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    emits.length = 0
+    const result = await prompt.execute(
+      { description: "Mark", questions: [{ title: "mark", body: "why" }] },
+      { sessionID: "ses_created_flag" },
+    )
+    expect(result.content).toContain("Saved as prompt")
+    const created = emits.filter((event) => event.topic === "changed" && event.payload?.created === true)
+    expect(created).toHaveLength(1)
+    expect(created[0]?.payload?.topic).toBe("prompt")
+    const promptID = created[0]?.payload?.prompt?.id
+    emits.length = 0
+    await handlers.dismiss({ sessionID: "ses_created_flag", promptID })
+    expect(emits.length).toBeGreaterThan(0)
+    expect(emits.some((event) => event.payload?.created === true)).toBe(false)
+  })
+
   test("prompt_user accepts question-tool fields and names the expected shape when empty", async () => {
     const prompt = tools.find((tool) => tool.name === "prompt_user")
     const saved = await prompt.execute(
@@ -1747,10 +1765,12 @@ describe("settings RPC", () => {
   // Each test owns the settings file: the store is one JSON in the state home.
   beforeEach(() => rmSync(file(), { force: true }))
 
-  test("getSettings returns both visibility defaults when no file exists", async () => {
+  test("getSettings returns the shipped defaults when no file exists", async () => {
     expect(await handlers.getSettings({})).toEqual({
       sidebar: true,
       showPrompts: true,
+      openOnNewPrompt: false,
+      narrowNoAutoOpen: true,
       discordWebhookConfigured: false,
       discordWebhookHint: "",
     })
@@ -1761,10 +1781,12 @@ describe("settings RPC", () => {
     expect(await handlers.getSettings({})).toEqual({
       sidebar: true,
       showPrompts: false,
+      openOnNewPrompt: false,
+      narrowNoAutoOpen: true,
       discordWebhookConfigured: false,
       discordWebhookHint: "",
     })
-    expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({ sidebar: true, showPrompts: false })
+    expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({ sidebar: true, showPrompts: false, openOnNewPrompt: false, narrowNoAutoOpen: true })
   })
 
   test("settings follow the state home at call time, not the one captured at import", async () => {
@@ -1777,10 +1799,14 @@ describe("settings RPC", () => {
       expect(JSON.parse(readFileSync(join(second, "settings.json"), "utf8"))).toEqual({
         sidebar: false,
         showPrompts: true,
+        openOnNewPrompt: false,
+        narrowNoAutoOpen: true,
       })
       expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"))).toEqual({
         sidebar: false,
         showPrompts: true,
+        openOnNewPrompt: false,
+        narrowNoAutoOpen: true,
       })
     } finally {
       if (prior === undefined) delete process.env.OPENCODE_PROMPT_STATE_HOME
@@ -1789,7 +1815,7 @@ describe("settings RPC", () => {
     }
   })
 
-  test("setSetting refuses a key outside the two real settings", async () => {
+  test("setSetting refuses a key outside the real settings", async () => {
     const result = await handlers.setSetting({ key: "theme", value: true })
     expect(result.ok).toBe(false)
     expect(result.error).toContain("key")
@@ -1800,6 +1826,28 @@ describe("settings RPC", () => {
     const result = await handlers.setSetting({ key: "sidebar", value: "yes" })
     expect(result.ok).toBe(false)
     expect(result.error).toContain("boolean")
+  })
+
+  test("openOnNewPrompt defaults off in a partial file and survives other toggles", async () => {
+    writeFileSync(file(), `${JSON.stringify({ sidebar: false })}\n`)
+    expect(await handlers.getSettings({})).toEqual({
+      sidebar: false,
+      showPrompts: true,
+      openOnNewPrompt: false,
+      narrowNoAutoOpen: true,
+      discordWebhookConfigured: false,
+      discordWebhookHint: "",
+    })
+    expect(await handlers.setSetting({ key: "openOnNewPrompt", value: true })).toEqual({ ok: true })
+    expect(await handlers.setSetting({ key: "sidebar", value: true })).toEqual({ ok: true })
+    expect(await handlers.getSettings({})).toEqual({
+      sidebar: true,
+      showPrompts: true,
+      openOnNewPrompt: true,
+      narrowNoAutoOpen: true,
+      discordWebhookConfigured: false,
+      discordWebhookHint: "",
+    })
   })
 
   test("a successful mutation emits changed with the settings topic", async () => {
@@ -1946,6 +1994,8 @@ describe("discord webhook notifications", () => {
     expect(settings).toEqual({
       sidebar: true,
       showPrompts: true,
+      openOnNewPrompt: false,
+      narrowNoAutoOpen: true,
       discordWebhookConfigured: true,
       discordWebhookHint: "wxyz",
     })

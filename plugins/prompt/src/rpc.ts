@@ -4,21 +4,27 @@
  */
 import { OUTCOME_CHOICES } from "./shared.ts"
 
-/** The two visibility toggles the Rune Prompts panel exposes. */
-export type SettingKey = "sidebar" | "showPrompts"
+/** The boolean settings stored beside the prompt records. */
+export type SettingKey = "sidebar" | "showPrompts" | "openOnNewPrompt" | "narrowNoAutoOpen"
 export interface SettingsInfo {
   sidebar: boolean
   showPrompts: boolean
+  /** Open the Prompts panel when a new prompt is created. Off by default. */
+  openOnNewPrompt: boolean
+  /** Do not auto-open the Prompts panel on narrow windows. On by default. */
+  narrowNoAutoOpen: boolean
   /** Whether a Discord webhook URL is stored. The URL itself is write-only. */
   discordWebhookConfigured: boolean
   /** The last 4 characters of the webhook token, or "" when unset. */
   discordWebhookHint: string
 }
 
-export const SETTING_KEYS: readonly SettingKey[] = ["sidebar", "showPrompts"]
+export const SETTING_KEYS: readonly SettingKey[] = ["sidebar", "showPrompts", "openOnNewPrompt", "narrowNoAutoOpen"]
 export const DEFAULT_SETTINGS: SettingsInfo = {
   sidebar: true,
   showPrompts: true,
+  openOnNewPrompt: false,
+  narrowNoAutoOpen: true,
   discordWebhookConfigured: false,
   discordWebhookHint: "",
 }
@@ -218,10 +224,12 @@ export const Contract = {
         properties: {
           sidebar: { type: "boolean" },
           showPrompts: { type: "boolean" },
+          openOnNewPrompt: { type: "boolean" },
+          narrowNoAutoOpen: { type: "boolean" },
           discordWebhookConfigured: { type: "boolean" },
           discordWebhookHint: { type: "string" },
         },
-        required: ["sidebar", "showPrompts", "discordWebhookConfigured", "discordWebhookHint"],
+        required: ["sidebar", "showPrompts", "openOnNewPrompt", "narrowNoAutoOpen", "discordWebhookConfigured", "discordWebhookHint"],
         additionalProperties: false,
       },
     },
@@ -260,7 +268,7 @@ export const Contract = {
       input: {
         type: "object",
         properties: {
-          key: { type: "string", enum: ["sidebar", "showPrompts"] },
+          key: { type: "string", enum: ["sidebar", "showPrompts", "openOnNewPrompt", "narrowNoAutoOpen"] },
           value: { type: "boolean" },
         },
         required: ["key", "value"],
@@ -283,6 +291,8 @@ export const Contract = {
         type: "object",
         properties: {
           topic: { type: "string", enum: ["prompt", "settings"] },
+          /** True only on the emit for a newly created prompt record. */
+          created: { type: "boolean" },
           sessionID: { type: "string" },
           prompt: { type: "object", additionalProperties: true },
         },

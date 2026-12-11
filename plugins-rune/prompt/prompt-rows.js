@@ -128,4 +128,17 @@ function showDismissAll(pendingPrompts, decks, filter) {
     return pendingPrompts > 0 || dismissAllDeckTargets(decks, filter).length > 0;
 }
 
-module.exports = { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, kindOfEntry, tabOfEntry, matchesKindFilter, emptyTextOf, rowAt, mergeRows, sortSessionGroups, dismissAllDeckTargets, showDismissAll };
+// A creation emit from the prompt RPC: the server flags a newly created
+// record with created: true; an update to an existing record carries no flag.
+function isNewPromptEvent(event) {
+    return !!event && event.created === true && event.topic !== "settings" && !!event.sessionID;
+}
+
+// A setting as the switch shows it: the stored value, else the shipped
+// default (everything on except open-on-new-prompt).
+function settingOn(settings, key) {
+    if (settings && settings[key] !== undefined) return settings[key] === true;
+    return key !== "openOnNewPrompt";
+}
+
+module.exports = { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, kindOfEntry, tabOfEntry, matchesKindFilter, emptyTextOf, rowAt, mergeRows, sortSessionGroups, dismissAllDeckTargets, showDismissAll, isNewPromptEvent, settingOn };

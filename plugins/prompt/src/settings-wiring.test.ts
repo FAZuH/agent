@@ -10,12 +10,12 @@ import { readFileSync } from "node:fs"
 const src = (name: string) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8")
 
 describe("Prompt settings RPC contract", () => {
-  test("rpc.ts declares getSettings, setSetting, a sidebar|showPrompts key enum, and a topic on changed", () => {
+  test("rpc.ts declares getSettings, setSetting, the four-key enum, and a topic and created flag on changed", () => {
     const rpc = src("rpc.ts")
     expect(rpc).toMatch(/\bgetSettings\s*:\s*\{/)
     expect(rpc).toMatch(/\bsetSetting\s*:\s*\{/)
-    expect(rpc, "key enum must be exactly the two real settings").toMatch(
-      /\bkey\s*:\s*\{[\s\S]*?enum\s*:\s*\[\s*"sidebar"\s*,\s*"showPrompts"\s*\]/,
+    expect(rpc, "key enum must be exactly the four real settings").toMatch(
+      /\bkey\s*:\s*\{[\s\S]*?enum\s*:\s*\[\s*"sidebar"\s*,\s*"showPrompts"\s*,\s*"openOnNewPrompt"\s*,\s*"narrowNoAutoOpen"\s*\]/,
     )
     expect(rpc, "changed event must carry a topic so settings emit is distinguishable").toMatch(
       /required:\s*\[\s*"topic"\s*\]/,
@@ -34,13 +34,16 @@ describe("Prompt settings server handlers", () => {
     expect(index).toMatch(/\bsetSetting\s*:\s*async/)
     expect(index, "server must use a persisted settings store").toMatch(/\breadSettings\b/)
     expect(index, "server must use a persisted settings store").toMatch(/\bwriteSetting\b/)
+    expect(index, "server must default openOnNewPrompt off unless stored true").toMatch(/openOnNewPrompt:\s*row\?\.openOnNewPrompt === true/)
+    expect(index, "creation must emit changed with the created flag").toMatch(/emitChanged\(prompt,\s*true\)/)
+    expect(index, "server must default narrowNoAutoOpen on unless stored false").toMatch(/narrowNoAutoOpen:\s*row\?\.narrowNoAutoOpen !== false/)
     expect(index, "mutation must emit the changed event with topic settings").toMatch(
       /emit\(\s*["']changed["']\s*,\s*\{\s*topic\s*:\s*["']settings["']/,
     )
     expect(index, "the server must register the webhook write").toMatch(/\bsetDiscordWebhook\s*:\s*async/)
     expect(index, "the server must register the webhook test").toMatch(/\btestDiscordWebhook\s*:\s*async/)
     expect(index, "new prompts must notify fire-and-forget after the changed emit").toMatch(
-      /emitChanged\(prompt\)\s*\n\s*void notifyNewPrompt\(prompt\)/,
+      /emitChanged\(prompt, true\)\s*\n\s*void notifyNewPrompt\(prompt\)/,
     )
     expect(index, "the boolean writer must spread the raw stored settings so a toggle flip keeps the URL").toMatch(
       /writeStoredSettings\(\{ \.\.\.readStoredSettings\(\), \[key as SettingKey\]: value \}\)/,
@@ -55,3 +58,9 @@ describe("Prompt settings server handlers", () => {
   })
 })
 
+describe("Prompt open-on-new-prompt wiring", () => {
+  test("rpc.ts changed schema declares the created flag", () => {
+    const rpc = src("rpc.ts")
+    expect(rpc, "changed event must carry created").toMatch(/created:\s*\{\s*type:\s*"boolean"\s*\}/)
+  })
+})
