@@ -6,7 +6,7 @@ description: Move the pinned versions in install.sh, uninstall.sh, and scripts/u
 # Update pins
 
 Pins live with the tool that fetches each item. `scripts/update-external-skills`
-pins the `skills` CLI. `install.sh` pins REA by npm version and bgrun and
+pins the `skills` CLI. `install.sh` pins REA by npm version and bgrun, papercuts, and
 ffmpeg-skill by commit. This skill moves a pin to a new upstream version. It
 never moves one silently.
 
@@ -17,6 +17,7 @@ never moves one silently.
 | `SKILLS_CLI_VERSION` | `scripts/update-external-skills`, `uninstall.sh` | npm `skills` | `npm view skills version` |
 | `REA_AGENTS_VERSION` | `install.sh`, `uninstall.sh` | npm `rea-agents` | `npm view rea-agents version` |
 | `BGRUN_REV` | `install.sh` | `github.com/FAZuH/bgrun` | `git ls-remote https://github.com/FAZuH/bgrun HEAD` |
+| `PAPERCUTS_REV` | `install.sh` | `github.com/FAZuH/papercuts` | `git ls-remote https://github.com/FAZuH/papercuts HEAD` |
 | `FFMPEG_SKILL_REV` | `install.sh` | `github.com/kajisho5/ffmpeg-skill` | `git ls-remote https://github.com/kajisho5/ffmpeg-skill HEAD` |
 
 `SKILLS_CLI_VERSION` sits in the helper and is mirrored in `uninstall.sh`.
@@ -85,7 +86,7 @@ list, `docs/skills.md`, and the committed lock after a refresh. `uninstall.sh`
 
 8. **Tell the user when a pin takes effect.** A moved `SKILLS_CLI_VERSION`
    applies on the next `scripts/update-external-skills refresh`. A moved
-   `REA_AGENTS_VERSION`, `BGRUN_REV`, or `FFMPEG_SKILL_REV` applies on the next
+   `REA_AGENTS_VERSION`, `BGRUN_REV`, `PAPERCUTS_REV`, or `FFMPEG_SKILL_REV` applies on the next
    `./install.sh` run (`./install.sh -b` for the bonus pins). Never run the
    installer to "apply" an update unless asked. It also promotes the whole
    config.

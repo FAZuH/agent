@@ -22,7 +22,6 @@ EXTERNAL_SKILLS=(
   triage wayfinder wizard
   grill-me grilling handoff teach to-questionnaire wait-what writing-for-agents
   simple-english
-  hindsight-docs
   bgrun
   board
   antislop antislop-code antislop-copywriting antislop-human antislop-layoutmobile antislop-ui
@@ -44,11 +43,12 @@ Default:
   - Remove sync-managed skills, agents, plugins, commands, and scripts,
     including the vendored skills.
   - Uninstall the local Cargo package 'agent'.
-  - Keep OpenCode, bgrun, OS packages, and this checkout.
+  - Keep OpenCode, bgrun, papercuts, OS packages, and this checkout.
 
 Options:
   --dry-run              Show what would be removed without changing files.
-  --external-packages    Also uninstall bgrun from this installer.
+  --external-packages    Also uninstall bgrun and papercuts from this installer,
+                         and remove the papercuts MCP entry.
   --external-skills      Also remove legacy global skill copies an older
                          install.sh left in ~/.agents/skills, including the REA
                          registration and skill.
@@ -116,13 +116,28 @@ remove_agent_package() {
   fi
 }
 
+remove_papercuts_mcp() {
+  local helper="$ROOT/scripts/opencode-mcp.py"
+  [[ -f "$GLOBAL_CONFIG" && -f "$helper" ]] || return 0
+  if ((DRY_RUN)); then
+    info "would remove the papercuts MCP entry from $GLOBAL_CONFIG"
+    return 0
+  fi
+  if python3 "$helper" remove "$GLOBAL_CONFIG"; then
+    info "removed the papercuts MCP entry from $GLOBAL_CONFIG"
+  else
+    info "could not remove the papercuts MCP entry; it may remain in $GLOBAL_CONFIG"
+  fi
+}
+
 remove_external_packages() {
+  remove_papercuts_mcp
   if ! command -v cargo >/dev/null 2>&1; then
     die 'cargo is required for --external-packages'
   fi
   local name listing
   listing="$(cargo install --list 2>/dev/null || true)"
-  for name in bgrun; do
+  for name in bgrun papercuts; do
     if ! grep -Eq "^$name v[^ ]+ \(https://github\.com/FAZuH/${name}[^)]*\):" <<<"$listing"; then
       info "$name is not installed from FAZuH/$name; kept"
       continue

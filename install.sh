@@ -23,6 +23,7 @@ TMP_DIR=""
 # lives in scripts/update-external-skills. Move a pin with the update-pins
 # skill; it checks the remote and reports the diff before editing.
 BGRUN_REV="2d2c81818a6afeb1091c993b06f630b7727737b1"
+PAPERCUTS_REV="c5b350c46020ee694f6c982365ec5df16311fc22"
 FFMPEG_SKILL_REV="df5d2736b171473742b86789e5179bdfb0976373"
 REA_AGENTS_VERSION="6.4.0"
 
@@ -31,6 +32,7 @@ GLOBAL_CONFIG="$HOME/.config/opencode/opencode.json"
 # file to instructions/ needs no config edit. ~/ resolves from the home dir.
 INSTRUCTIONS_GLOB='~/.config/opencode/instructions/*.md'
 INSTRUCTIONS_HELPER="$ROOT/scripts/opencode-instructions.py"
+MCP_HELPER="$ROOT/scripts/opencode-mcp.py"
 
 usage() {
   cat <<EOF
@@ -93,6 +95,30 @@ ensure_instructions_config() { # [check]
     return 0
   }
   info "$GLOBAL_CONFIG loads every file in $INSTRUCTIONS_GLOB"
+}
+
+# The papercuts MCP entry itself is machine-private (local stdio or a remote
+# server, hand-written into the live config; see scripts/opencode-mcp.py),
+# so install never writes it. What install owns: the hindsight entry goes
+# away, and --check verifies a papercuts entry is registered.
+ensure_papercuts_mcp() { # [check]
+  if [[ ! -f "$GLOBAL_CONFIG" ]]; then
+    info "note: $GLOBAL_CONFIG does not exist, so no MCP entries were checked"
+    return 0
+  fi
+  if [[ "${1:-}" == check ]]; then
+    if python3 "$MCP_HELPER" check "$GLOBAL_CONFIG"; then
+      info "$GLOBAL_CONFIG registers papercuts and has no hindsight MCP entry"
+      return 0
+    fi
+    info "note: $GLOBAL_CONFIG papercuts/hindsight MCP state is not clean (see above)"
+    return 1
+  fi
+  python3 "$MCP_HELPER" ensure "$GLOBAL_CONFIG" || {
+    info "note: could not remove the hindsight MCP entry from $GLOBAL_CONFIG"
+    return 0
+  }
+  info "$GLOBAL_CONFIG has no hindsight MCP entry"
 }
 
 # Opt-in instructions: every file listed in the config is linked into
@@ -264,6 +290,7 @@ installed_items() {
   cat <<ITEMS
 octask:scheduled-task
 bgrun:the bgrun skill and CLI
+papercuts:the friction log CLI and MCP server
 skills:$HOME/.config/opencode/skills
 agents:$HOME/.config/opencode/agents
 plugins:$HOME/.config/opencode/plugins
@@ -312,6 +339,7 @@ checklist() {
 
   printf '\nHost configuration\n'
   ensure_instructions_config check
+  ensure_papercuts_mcp check || missing=1
 
   printf '\nInstalled by this script\n'
   while IFS=: read -r name path; do
@@ -386,6 +414,7 @@ check_mmdc
 
 step "Installing required tools"
 cargo install --git https://github.com/FAZuH/bgrun --rev "$BGRUN_REV"
+cargo install --git https://github.com/FAZuH/papercuts --rev "$PAPERCUTS_REV"
 
 step "Installing repository packages"
 git -C "$ROOT" submodule update --init
@@ -398,6 +427,7 @@ else
   "$ROOT/sync.sh" deploy -x bonus
 fi
 ensure_instructions_config
+ensure_papercuts_mcp
 
 if ((BONUS == 1)); then
   step "Installing bonus skills"
