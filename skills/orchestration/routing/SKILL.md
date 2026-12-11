@@ -133,11 +133,13 @@ and end the turn. Do not redispatch; the watcher never starts work itself.
 Report the project, session ID, and `opencode <dir> -s <id>`. If the user chose
 report only, report the candidates and pending work; do not dispatch.
 
-After a user override or a misroute, file a Hindsight proposal:
+After a user override or a misroute, file a papercuts proposal:
 
-- `retain` with `document_id: router-signal-<slug>`
-- tags `type:friction`, `scope:router`, `status:proposed`, `machine:<host>`
-- include the prompt, the wrong candidate, the missing signal, and the suggested fix
+- `papercuts_add` (text: the prompt, the wrong candidate, the missing signal,
+  and the suggested fix)
+- tags `type:friction`, `scope:router`; severity sized to the misroute cost
+- keep the returned `pc_…` ID; resolve it once `route-projects.json` absorbs
+  the confirmed signal
 
 The registry is `~/.config/fazuh-agent/route-projects.json`:
 

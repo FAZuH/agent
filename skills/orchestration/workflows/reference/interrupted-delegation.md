@@ -39,8 +39,8 @@ dispatch. Never re-spawn blindly; apply signatures only after inspection.
    - Original gates + concise-report requirements.
 4. **Two consecutive kills without progress** → stop re-spawning; report.
    Direct execution is user's call, never default.
-5. **Log:** one deviation-log line per kill + recovery path; retain infra
-   errors to Hindsight friction store.
+5. **Log:** one deviation-log line per kill + recovery path; file infra
+   errors as papercuts friction.
 
 ## Rules
 

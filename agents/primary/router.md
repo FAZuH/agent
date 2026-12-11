@@ -29,10 +29,10 @@ permissions:
   - action: execute
     resource: "*"
     effect: allow
-  - action: hindsight_retain
+  - action: papercuts_add
     resource: "*"
     effect: allow
-  - action: hindsight_recall
+  - action: papercuts_list
     resource: "*"
     effect: allow
   - action: edit

@@ -131,7 +131,3 @@ fixed at start.
 ## Writing one instead
 
 For authoring, read `references/plugins.md`.
-
-## Memory
-
-The Hindsight memory contract lives in the umbrella SKILL.md, Shared facts.

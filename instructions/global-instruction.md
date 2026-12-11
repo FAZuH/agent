@@ -11,11 +11,6 @@ Rules for every session. Host AGENTS.md holds host-only facts (paths, credential
   - `block: true` only when the user explicitly asks to wait for the answer in the same turn (needs at least one question).
   - One kind per call: `questions` or `procedures`, never both. `description` is required, at most 35 characters. After interruption or compaction, recover stored prompts with `prompt_list` before asking again; pending, deferred, dismissed, or missing answers grant no approval.
 - Publishing: anything leaving the machine (commit, PR, issue, doc, comment, report, screenshot, log) → load @report-hygiene and pass its gate first.
-- Hindsight (@hindsight-docs) is the default memory.
-  - `recall` before planning, diagnosing, or answering about prior work, tool behavior, or user setup.
-  - `retain` verified, likely-reasked facts: decisions/outcomes after review, tool quirks after live check, research answers, user corrections/preferences.
-  - Skip one-off trivia.
-  - Tools absent → continue without.
 
 ### End of turn (EOT)
 
@@ -45,10 +40,9 @@ Before declaring a code/UI change complete:
 
 ## Friction
 
-File friction immediately (dead-end tool call, broken link, confusing setup, flaky command, misleading error); defer environment fixes to session end.
+File friction immediately (dead-end tool call, broken link, confusing setup, flaky command, misleading error); defer environment fixes to session end. Papercuts is the friction log — CLI and MCP (`papercuts_add`/`papercuts_list`/`papercuts_resolve`); `papercuts schema` is the contract. Tools absent → note it, keep working.
 
-- File via `retain`: 1–2 sentences (`"<doing> > <blocked-by>"`), `document_id: "friction-<slug>"`, tags `type:friction`, `severity:minor|major|blocker`, `machine:<hostname>`, `status:open`, plus `project:<repo>` (repo friction) or `scope:skill|agent-def|tool|process` (fixes outliving one repo).
-- Severity: `minor`; `major` = time sinks; `blocker` = walls.
-- List open: `recall` by query, filter client-side for tags `type:friction` + `status:open` (server tag filter unreliable, measured 2026-10-13).
-- Resolve: `retain` with same `document_id`, tag `status:resolved`, `update_mode: "upsert"`. No duplicates.
+- File via `papercuts_add` (or `papercuts add`): 1–2 sentences (`"<doing> > <blocked-by>"`), native `severity` (`minor` default; `major` = time sinks; `blocker` = walls), tags `type:friction` plus `project:<repo>` (repo friction) or `scope:skill|agent-def|tool|process` (fixes outliving one repo). Keep the returned `pc_…` ID — it is the only handle; there is no slug or edit.
+- List open: `papercuts_list` with `status=open`, `tag=type:friction` (CLI: `papercuts list --tag type:friction`), then filter client-side for a `scope:` tag when sweeping.
+- Resolve: `papercuts_resolve` with the `pc_…` ID and a note naming what landed or why rejected. History is append-only; never file a second cut to edit the first.
 - Keep working; not a bug tracker. @self-improve acts on open entries; repo code friction is fixed in normal work.

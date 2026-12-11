@@ -211,7 +211,7 @@ flowchart LR
 - **long-horizon**: supervisors and heartbeats that keep overnight work alive.
 - **skill-doctor**: audit skill links, name collisions, and drift from the source.
 - **external-skills**: install, update, or remove upstream-owned skills.
-- **hindsight-docs**: the memory system's documentation; the recall/retain habit lives in the global instructions (`instructions/global-instruction.md`).
+- **papercuts** (not a skill): the friction log — CLI + MCP, pinned in `install.sh`; the filing contract lives in the global instructions (`instructions/global-instruction.md`).
 - **scheduled-task**, **scheduled-agent**: systemd user timers and the restricted agents they run.
 - **omarchy-plugin-install**: install an Omarchy shell plugin end to end.
 - **simple-english**: plain, layman-readable prose for readers outside the field.

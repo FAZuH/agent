@@ -99,7 +99,3 @@ Gotchas 1 to 3 (service vs plain serve, project discovery and location, the plug
 
 - `references/sessions.md`: full fork→switch→verify→talk→wait flow
 - `references/pluginhealth.md`: `GET /api/plugin` diagnosis
-
-## Memory
-
-The Hindsight memory contract lives in the umbrella SKILL.md, Shared facts.

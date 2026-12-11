@@ -208,7 +208,3 @@ dialog lifecycle without a TUI. It cannot check pixels, and any
    hot reload; an interval or slot claim from the old generation survives and
    doubles the section or polls twice. Return a cleanup from `setup()` that
    clears the interval and disposes the claim.
-
-## Memory
-
-The Hindsight memory contract lives in the umbrella SKILL.md, Shared facts.
