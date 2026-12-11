@@ -123,15 +123,47 @@ function procedures(value: unknown): Procedure[] {
   })
 }
 
+/**
+ * The `question` tool's fields are aliases here: `header` for `title`,
+ * `question` for `body`, and `options` listed in the body. An options label
+ * ending "(Recommended)" also becomes the recommendation, which the card
+ * shows as its first option. A caller who copies a `question` call verbatim
+ * lands here, so the alias keeps their text instead of dropping the row as
+ * empty.
+ */
 function questions(value: unknown): Question[] {
   if (!Array.isArray(value)) return []
   return value.flatMap((item) => {
     if (!item || typeof item !== "object") return []
     const row = item as Record<string, unknown>
-    const title = text(row.title)
-    const body = text(row.body)
+    const title = text(row.title) || text(row.header)
+    const options = (Array.isArray(row.options) ? row.options : []).flatMap((option) => {
+      if (typeof option === "string") return option.trim() ? [{ label: option.trim() }] : []
+      if (!option || typeof option !== "object") return []
+      const label = text((option as Record<string, unknown>).label)
+      if (!label) return []
+      const description = text((option as Record<string, unknown>).description)
+      return [{ label, ...(description ? { description } : {}) }]
+    })
+    const listed = options.map(
+      (option) => `- ${option.label}${option.description ? `: ${option.description}` : ""}`,
+    )
+    const base = text(row.body) || text(row.question)
+    const body = [base, ...(listed.length ? [`Options:\n${listed.join("\n")}`] : [])]
+      .filter(Boolean)
+      .join("\n\n")
     if (!title && !body) return []
-    return [{ title, body, recommendation: text(row.recommendation) || undefined }]
+    const recommended = options
+      .find((option) => /\(recommended\)$/i.test(option.label))
+      ?.label.replace(/\s*\(recommended\)$/i, "")
+      .trim()
+    return [
+      {
+        title,
+        body,
+        recommendation: text(row.recommendation) || (recommended || undefined),
+      },
+    ]
   })
 }
 

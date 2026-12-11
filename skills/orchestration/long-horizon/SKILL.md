@@ -13,8 +13,6 @@ Keep work moving for hours through orchestrator idle, network drops, or service
 restarts. An idle LLM session does not run; goal auto-continue is untrustworthy
 for long runs. Move liveness **outside** the session.
 
-> **Load @following-procedures skill first.** It owns deviation logging and the post-run report.
-
 Follow the *Rules* section below.
 
 ## The rig: four pieces

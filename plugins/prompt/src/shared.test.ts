@@ -51,6 +51,28 @@ describe("promptsOf", () => {
     expect(prompts.procedures).toEqual([{ title: "run", description: "one step", steps: ["a", "b"] }])
     expect(prompts.questions).toEqual([{ title: "pick", body: "why", recommendation: "this" }])
   })
+
+  test("maps question-tool fields onto title, body and recommendation", () => {
+    const prompts = promptsOf({
+      questions: [
+        {
+          header: "PR base",
+          question: "How should the PR be based?",
+          options: [
+            { label: "Rebase onto origin/main (Recommended)", description: "clean history" },
+            { label: "Stop", description: "halt" },
+          ],
+        },
+      ],
+    })
+    expect(prompts.questions).toEqual([
+      {
+        title: "PR base",
+        body: "How should the PR be based?\n\nOptions:\n- Rebase onto origin/main (Recommended): clean history\n- Stop: halt",
+        recommendation: "Rebase onto origin/main",
+      },
+    ])
+  })
 })
 
 describe("isEmpty", () => {

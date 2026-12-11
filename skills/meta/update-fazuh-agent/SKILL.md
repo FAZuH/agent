@@ -8,7 +8,7 @@ description: >-
 
 # Update fazuh agent
 
-> **Load @following-procedures first.** Follow the *Rules* section below.
+> Always follow the *Rules* section below.
 
 ## Find the repository
 

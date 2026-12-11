@@ -128,18 +128,34 @@ const promptInput = {
           title: { type: "string" },
           body: { type: "string" },
           recommendation: { type: "string" },
+          // Aliases from the `question` tool, mapped in promptsOf: header is
+          // title, question is body, options are listed in the body.
+          header: { type: "string" },
+          question: { type: "string" },
+          options: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                label: { type: "string" },
+                description: { type: "string" },
+              },
+              required: ["label"],
+              additionalProperties: false,
+            },
+          },
+          multiple: { type: "boolean" },
+          custom: { type: "boolean" },
         },
-        required: ["title"],
         additionalProperties: false,
       },
     },
   },
   required: ["description"],
-  // One kind per call: both properties are refused even when one array is empty.
-  oneOf: [
-    { required: ["procedures"], not: { required: ["questions"] } },
-    { required: ["questions"], not: { required: ["procedures"] } },
-  ],
+  // No top-level oneOf: execute() enforces one kind per call and refuses both
+  // properties even when one array is empty. The Code Mode catalog rendered
+  // this tool's signature as `unknown` (2026-12-11), so the tool description
+  // carries the shape and an example either way.
   additionalProperties: false,
 } as const
 
@@ -859,7 +875,7 @@ export default {
       tools.add({
         name: "prompt_user",
         description:
-          "Call this instead of printing a prompt block in your reply. Prefer this over the `question` tool for follow-ups. Send exactly one kind per call: procedures or questions, never both. Questions open as a native question card on every client; procedures are listed in the Prompts view on Desktop, where the user reports the outcome. `description` is required: the short slot label, at most 35 characters. Do not repeat them in the reply. Calls are non-blocking by default: the tool returns immediately, the answer arrives as a new message, and the task waiting on it resumes then — continue other independent work instead of idling. Set `block: true` only when the user explicitly asks to wait for the answer in this turn; blocking needs at least one question. Use when the user must decide something or run steps.",
+          "Call this instead of printing a prompt block in your reply. Prefer this over the `question` tool for follow-ups. Send exactly one kind per call: procedures or questions, never both. Each question is {title, body?, recommendation?}; each procedure is {title, steps, description?}. Example: {\"description\":\"PR base\",\"questions\":[{\"title\":\"PR base\",\"body\":\"How should the PR be based?\",\"recommendation\":\"Rebase onto origin/main\"}]}. The `question` tool's {header, question, options} fields are accepted as aliases: header maps to title, question to body, options are listed in the body, and an options label ending \"(Recommended)\" becomes the recommendation. Questions open as a native question card on every client; procedures are listed in the Prompts view on Desktop, where the user reports the outcome. `description` is required: the short slot label, at most 35 characters. Do not repeat them in the reply. Calls are non-blocking by default: the tool returns immediately, the answer arrives as a new message, and the task waiting on it resumes then — continue other independent work instead of idling. Set `block: true` only when the user explicitly asks to wait for the answer in this turn; blocking needs at least one question. Use when the user must decide something or run steps.",
         input: promptInput,
         execute: async (input: any, tctx: any) => {
           const sessionID = typeof tctx?.sessionID === "string" ? tctx.sessionID : ""
@@ -873,7 +889,12 @@ export default {
             return { content: "prompt_user failed: send either procedures or questions, not both." }
           }
           const prompts = promptsOf(input)
-          if (isEmpty(prompts)) return { content: "prompt_user failed: no procedures or questions." }
+          if (isEmpty(prompts)) {
+            return {
+              content:
+                "prompt_user failed: no procedures or questions. Expected `description` (required, at most 35 characters) plus exactly one of `questions: [{title, body?, recommendation?}]` or `procedures: [{title, steps, description?}]`. The `question` tool's `header`/`question`/`options` fields are also accepted as aliases.",
+            }
+          }
           const block = input?.block === true
           if (block && !(prompts.questions?.length ?? 0)) {
             return { content: "prompt_user failed: block requires at least one question." }

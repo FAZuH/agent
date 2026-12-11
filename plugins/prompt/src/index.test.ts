@@ -374,6 +374,44 @@ describe("tools", () => {
     expect(stored[0]?.prompts?.procedures).toBeUndefined()
   })
 
+  test("prompt_user accepts question-tool fields and names the expected shape when empty", async () => {
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    const saved = await prompt.execute(
+      {
+        description: "PR branch base decision",
+        questions: [
+          {
+            header: "PR base",
+            question: "How should the PR be based?",
+            options: [
+              { label: "Rebase onto origin/main (Recommended)", description: "clean history" },
+              { label: "Stop", description: "halt" },
+            ],
+          },
+        ],
+      },
+      { sessionID: "ses_alias" },
+    )
+    expect(saved.content).toContain("Saved as prompt")
+    const stored = store.readPrompts("ses_alias")
+    expect(stored).toHaveLength(1)
+    expect(stored[0]?.prompts?.questions).toEqual([
+      {
+        title: "PR base",
+        body: "How should the PR be based?\n\nOptions:\n- Rebase onto origin/main (Recommended): clean history\n- Stop: halt",
+        recommendation: "Rebase onto origin/main",
+      },
+    ])
+    const empty = await prompt.execute(
+      { description: "Nope", questions: [{}] },
+      { sessionID: "ses_alias_empty" },
+    )
+    expect(empty.content).toContain("no procedures or questions")
+    expect(empty.content).toContain("questions: [{title, body?, recommendation?}]")
+    expect(empty.content).toContain("procedures: [{title, steps")
+    expect(store.readPrompts("ses_alias_empty")).toHaveLength(0)
+  })
+
   test.each([
     ["both kinds", { procedures: [{ title: "run", steps: ["one"] }], questions: [{ title: "pick", body: "" }] }],
     ["both with one empty", { procedures: [], questions: [{ title: "pick", body: "" }] }],
