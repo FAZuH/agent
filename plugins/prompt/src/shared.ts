@@ -368,6 +368,64 @@ export function answerText(prompt: Prompt, answers: Record<string, string>): str
   return [`# Prompt: ${descriptionOf(prompt)}`, ...pairs].join("\n\n").trimEnd()
 }
 
+function minuteStamp(at: number): string {
+  return `${new Date(at).toISOString().slice(0, 16)}Z`
+}
+
+function dismissalTitles(prompt: Prompt): string[] {
+  const lines: string[] = []
+  const questions = (prompt.prompts?.questions ?? [])
+    .map((question) => question.title?.trim())
+    .filter(Boolean)
+  if (questions.length) lines.push(`Questions: ${questions.join("; ")}`)
+  const procedures = (prompt.prompts?.procedures ?? [])
+    .map((procedure) => procedure.title?.trim())
+    .filter(Boolean)
+  if (procedures.length) lines.push(`Procedures: ${procedures.join("; ")}`)
+  return lines
+}
+
+/** What the agent reads when the user dismisses one prompt without answering it. */
+export function dismissalText(
+  prompt: Prompt,
+  dismissedAt: number = prompt.dismissedAt ?? Date.now(),
+): string {
+  const title = titleOf(prompt)
+  const lines = [`# Prompt dismissed: ${title}`, "", `Prompt ${prompt.id}: ${title}`]
+  const description = prompt.description?.trim()
+  if (description && description !== title) lines.push(`Description: ${description}`)
+  lines.push(`Kind: ${kindLabel(kindOf(prompt))}`, ...dismissalTitles(prompt))
+  lines.push(
+    `Dismissed: ${minuteStamp(dismissedAt)}. The user dismissed this prompt without answering it. A dismissal grants no approval and is not an answer.`,
+  )
+  return lines.join("\n")
+}
+
+/** How many dismissed prompts one batch notice lists; the rest point at prompt_list. */
+const DISMISSALS_LISTED_MAX = 10
+
+/** What the agent reads when the user dismisses prompts in bulk in one session: one notice, earliest first. */
+export function dismissalsText(prompts: readonly Prompt[]): string {
+  const sorted = prompts.slice().sort((a, b) => a.at - b.at)
+  const listed = sorted.slice(-DISMISSALS_LISTED_MAX)
+  const omitted = sorted.length - listed.length
+  // The header counts the prompts this notice names; dismissAll passes only non-blocking ones.
+  const lines = [
+    `# Prompts dismissed: ${sorted.length}`,
+    "",
+    `The user dismissed ${sorted.length} prompt${sorted.length === 1 ? "" : "s"} in this session without answering them. A dismissal grants no approval and is not an answer.`,
+    "",
+    ...listed.map((prompt) => `- ${minuteStamp(prompt.at)} ${titleOf(prompt)} (${prompt.id})`),
+  ]
+  if (omitted > 0) {
+    lines.push(`[and ${omitted} more older than ${minuteStamp(listed[0]!.at)}]`)
+  }
+  lines.push(
+    'Use prompt_list with status "dismissed" to recover every dismissed prompt in this session.',
+  )
+  return lines.join("\n")
+}
+
 /** Our form ids carry the prompt id behind this prefix; other forms do not. */
 const FORM_PREFIX = "frm_prompt_"
 

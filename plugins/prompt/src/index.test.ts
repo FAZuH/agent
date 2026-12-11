@@ -21,6 +21,8 @@ let prompts: string[]
 let deliveries: string[]
 let deliveredTo: string[]
 let failNextPrompt: Error | undefined
+let synthetics: { sessionID: string; text: string; resume: unknown; delivery: unknown }[]
+let failNextSynthetic: Error | undefined
 let failAfterEnqueue: Error | undefined
 let duringDelivery: (() => void | Promise<void>) | undefined
 let store: typeof import("./store.ts")
@@ -66,6 +68,19 @@ async function setupHost() {
           throw error
         }
       },
+      synthetic: async (input: any) => {
+        if (failNextSynthetic) {
+          const error = failNextSynthetic
+          failNextSynthetic = undefined
+          throw error
+        }
+        synthetics.push({
+          sessionID: String(input?.sessionID ?? ""),
+          text: String(input?.text ?? ""),
+          resume: input?.resume,
+          delivery: input?.delivery,
+        })
+      },
     },
     rpc: {
       register: async (_contract: any, registered: Record<string, any>) => {
@@ -97,6 +112,8 @@ beforeAll(async () => {
   failAfterEnqueue = undefined
   duringDelivery = undefined
   emits = []
+  synthetics = []
+  failNextSynthetic = undefined
   plugin = (await import("./index.ts")).default
   store = await import("./store.ts")
   const host = await setupHost()
@@ -111,6 +128,8 @@ afterAll(() => {
 })
 
 beforeEach(() => {
+  synthetics.length = 0
+  failNextSynthetic = undefined
   failNextPrompt = undefined
   failAfterEnqueue = undefined
   duringDelivery = undefined
@@ -1472,6 +1491,223 @@ describe("tools", () => {
     expect(store.readPrompts("ses_bulk_a")[0]?.dismissedAt).toBeGreaterThan(0)
     expect(store.readPrompts("ses_bulk_b")[0]?.dismissedAt).toBeGreaterThan(0)
   })
+
+describe("dismissal notices", () => {
+  const noticesFor = (sessionID: string) => synthetics.filter((notice) => notice.sessionID === sessionID)
+
+  const stored = (sessionID: string, id: string, index: number, extra: Record<string, unknown> = {}) =>
+    store.appendPrompt({
+      id,
+      sessionID,
+      at: Date.UTC(2026, 11, 10, 21, index),
+      title: `Title ${index}`,
+      description: `Title ${index}`,
+      prompts: { questions: [{ title: `Title ${index}`, body: "" }] },
+      ...extra,
+    } as any)
+
+  test("a single dismissal sends one non-waking notice naming the title to the owning session", async () => {
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    const created = await prompt.execute(
+      { description: "Notice me", questions: [{ title: "Notice title", body: "?" }] },
+      { sessionID: "ses_notice_single" },
+    )
+    const id = String(created.content).match(/([a-z0-9-]+);/)?.[1]
+
+    const result = await handlers.dismiss({ sessionID: "ses_notice_single", promptID: id })
+
+    expect(result.ok).toBe(true)
+    const notices = noticesFor("ses_notice_single")
+    expect(notices).toHaveLength(1)
+    expect(notices[0]?.resume).toBe(false)
+    expect(notices[0]?.delivery).toBeUndefined()
+    expect(notices[0]?.text).toContain("# Prompt dismissed: Notice title")
+    expect(notices[0]?.text).toContain(`Prompt ${id}:`)
+  })
+
+  test("a second dismissal sends no further notice and leaves the record unchanged", async () => {
+    stored("ses_notice_twice", "twice-1", 0)
+    await handlers.dismiss({ sessionID: "ses_notice_twice", promptID: "twice-1" })
+    const first = store.readPrompts("ses_notice_twice")[0]!
+
+    const second = await handlers.dismiss({ sessionID: "ses_notice_twice", promptID: "twice-1" })
+
+    expect(second.ok).toBe(true)
+    expect(store.readPrompts("ses_notice_twice")[0]).toEqual(first)
+    expect(noticesFor("ses_notice_twice")).toHaveLength(1)
+  })
+
+  test("a blocking dismissal sends no synthetic and the tool result still reports it", async () => {
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    const pending = prompt.execute(
+      { description: "Block notice", block: true, questions: [{ title: "blocked q", body: "?" }] },
+      { sessionID: "ses_notice_block" },
+    )
+    const id = store.readPrompts("ses_notice_block")[0]!.id
+    await handlers.dismiss({ sessionID: "ses_notice_block", promptID: id })
+    const toolResult = await pending
+    expect(toolResult.content).toContain("dismissed")
+    expect(noticesFor("ses_notice_block")).toHaveLength(0)
+  })
+
+  test("a deferral sends no notice and is not marked dismissed", async () => {
+    stored("ses_notice_defer", "defer-1", 0)
+    const result = await handlers.defer({ sessionID: "ses_notice_defer", promptID: "defer-1" })
+    expect(result.ok).toBe(true)
+    expect(store.readPrompts("ses_notice_defer")[0]?.dismissedAt).toBeUndefined()
+    expect(noticesFor("ses_notice_defer")).toHaveLength(0)
+  })
+
+  test("dismissing an answered prompt sends no notice and does not mark it dismissed", async () => {
+    stored("ses_notice_answered", "answered-1", 0, { answeredAt: 5, answers: { "0": "yes" } })
+    await handlers.dismiss({ sessionID: "ses_notice_answered", promptID: "answered-1" })
+    expect(store.readPrompts("ses_notice_answered")[0]?.dismissedAt).toBeUndefined()
+    expect(noticesFor("ses_notice_answered")).toHaveLength(0)
+  })
+
+  test("dismissAll with 3 prompts in one session sends one notice listing all 3 titles", async () => {
+    for (let index = 0; index < 3; index++) stored("ses_notice_all3", `all3-${index}`, index)
+    const result = await handlers.dismissAll({ sessionIDs: ["ses_notice_all3"] })
+    expect(result).toEqual({ ok: true, count: 3 })
+    const notices = noticesFor("ses_notice_all3")
+    expect(notices).toHaveLength(1)
+    expect(notices[0]?.resume).toBe(false)
+    expect(notices[0]?.text).toContain("Title 0 (all3-0)")
+    expect(notices[0]?.text).toContain("Title 1 (all3-1)")
+    expect(notices[0]?.text).toContain("Title 2 (all3-2)")
+  })
+
+  test("dismissAll sends one notice per session, each routed to its owning session", async () => {
+    stored("ses_notice_route_a", "route-a", 0)
+    stored("ses_notice_route_b", "route-b", 0)
+    await handlers.dismissAll({ sessionIDs: ["ses_notice_route_a", "ses_notice_route_b"] })
+    expect(noticesFor("ses_notice_route_a")).toHaveLength(1)
+    expect(noticesFor("ses_notice_route_a")[0]?.resume).toBe(false)
+    expect(noticesFor("ses_notice_route_a")[0]?.delivery).toBeUndefined()
+    expect(noticesFor("ses_notice_route_a")[0]?.text).toContain("Title 0 (route-a)")
+    expect(noticesFor("ses_notice_route_b")).toHaveLength(1)
+    expect(noticesFor("ses_notice_route_b")[0]?.resume).toBe(false)
+    expect(noticesFor("ses_notice_route_b")[0]?.delivery).toBeUndefined()
+    expect(noticesFor("ses_notice_route_b")[0]?.text).toContain("Title 0 (route-b)")
+  })
+
+  test("dismissAll over 10 prompts sends one notice with 10 entries and the older-than suffix", async () => {
+    for (let index = 0; index < 12; index++) stored("ses_notice_bulk", `bulk12-${index}`, index)
+    const result = await handlers.dismissAll({ sessionIDs: ["ses_notice_bulk"] })
+    expect(result).toEqual({ ok: true, count: 12 })
+    const notices = noticesFor("ses_notice_bulk")
+    expect(notices).toHaveLength(1)
+    const entries = (notices[0]?.text ?? "").split("\n").filter((line) => line.startsWith("- "))
+    expect(entries).toHaveLength(10)
+    expect(entries[0]).toContain("Title 2 (bulk12-2)")
+    expect(notices[0]?.text).toContain("[and 2 more older than 2026-12-10T21:02Z]")
+    expect(notices[0]?.text).not.toContain("bulk12-0")
+  })
+
+  test("dismissAll skips answered, reported and already-dismissed prompts with no notice", async () => {
+    stored("ses_notice_skip", "skip-answered", 0, { answeredAt: 5 })
+    stored("ses_notice_skip", "skip-reported", 1, { reportedAt: 5 })
+    stored("ses_notice_skip", "skip-dismissed", 2, { dismissedAt: 5 })
+    const result = await handlers.dismissAll({ sessionIDs: ["ses_notice_skip"] })
+    expect(result).toEqual({ ok: true, count: 0 })
+    expect(noticesFor("ses_notice_skip")).toHaveLength(0)
+  })
+
+  test("a failing synthetic leaves the dismissal standing, logs, and still returns success", async () => {
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      stored("ses_notice_fail", "fail-1", 0)
+      failNextSynthetic = new Error("synthetic down")
+      const result = await handlers.dismiss({ sessionID: "ses_notice_fail", promptID: "fail-1" })
+      expect(result.ok).toBe(true)
+      expect(store.readPrompts("ses_notice_fail")[0]?.dismissedAt).toBeGreaterThan(0)
+      expect(logged.mock.calls.flat().join(" ")).toContain("dismissal notice")
+    } finally {
+      logged.mockRestore()
+    }
+  })
+
+  test("dismissAll with a blocking and a normal prompt resolves the waiter and notices only the normal one", async () => {
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    const pending = prompt.execute(
+      { description: "Batch block", block: true, questions: [{ title: "blocked batch q", body: "?" }] },
+      { sessionID: "ses_notice_mixed" },
+    )
+    const blockedID = store.readPrompts("ses_notice_mixed")[0]!.id
+    stored("ses_notice_mixed", "mixed-normal", 0)
+
+    const result = await handlers.dismissAll({ sessionIDs: ["ses_notice_mixed"] })
+    const toolResult = await pending
+
+    expect(result).toEqual({ ok: true, count: 2 })
+    expect(toolResult.content).toContain("dismissed")
+    const notices = noticesFor("ses_notice_mixed")
+    expect(notices).toHaveLength(1)
+    expect(notices[0]?.text).toContain("# Prompts dismissed: 1")
+    expect(notices[0]?.text).toContain("Title 0 (mixed-normal)")
+    expect(notices[0]?.text).not.toContain("blocked batch q")
+    expect(notices[0]?.text).not.toContain(blockedID)
+  })
+
+  test("dismissing a reported prompt sends no notice and leaves the record unchanged", async () => {
+    stored("ses_notice_reported", "reported-1", 0, { reportedAt: 5, outcome: { comment: "done", at: 5 } })
+    const before = store.readPrompts("ses_notice_reported")[0]
+
+    await handlers.dismiss({ sessionID: "ses_notice_reported", promptID: "reported-1" })
+
+    expect(store.readPrompts("ses_notice_reported")[0]).toEqual(before)
+    expect(noticesFor("ses_notice_reported")).toHaveLength(0)
+  })
+
+  test("concurrent double dismissal sends exactly one notice and stamps the record once", async () => {
+    stored("ses_notice_concurrent", "conc-1", 0)
+
+    const [first, second] = await Promise.all([
+      handlers.dismiss({ sessionID: "ses_notice_concurrent", promptID: "conc-1" }),
+      handlers.dismiss({ sessionID: "ses_notice_concurrent", promptID: "conc-1" }),
+    ])
+
+    expect(first.ok).toBe(true)
+    expect(second.ok).toBe(true)
+    const record = store.readPrompts("ses_notice_concurrent")[0]!
+    expect(record.dismissedAt).toBeGreaterThan(0)
+    expect(record.revision).toBe(1)
+    expect(noticesFor("ses_notice_concurrent")).toHaveLength(1)
+  })
+
+  test("cancelling the native card defers with no notice and no dismissal stamp", async () => {
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    const pending = prompt.execute(
+      { description: "Card cancel", block: true, questions: [{ title: "cancel q", body: "?" }] },
+      { sessionID: "ses_notice_cancel" },
+    )
+    const id = store.readPrompts("ses_notice_cancel")[0]!.id
+    formEmit({ type: "form.cancelled", data: { id: `frm_prompt_${id}`, sessionID: "ses_notice_cancel" } })
+    const toolResult = await pending
+    expect(toolResult.content).toContain("deferred")
+    const record = store.readPrompts("ses_notice_cancel")[0]!
+    expect(record.deferredAt).toBeGreaterThan(0)
+    expect(record.dismissedAt).toBeUndefined()
+    expect(noticesFor("ses_notice_cancel")).toHaveLength(0)
+  })
+
+  test("a failing batch synthetic leaves every dismissal standing and still returns success", async () => {
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      stored("ses_notice_batchfail", "bf-1", 0)
+      stored("ses_notice_batchfail", "bf-2", 1)
+      failNextSynthetic = new Error("synthetic down")
+      const result = await handlers.dismissAll({ sessionIDs: ["ses_notice_batchfail"] })
+      expect(result).toEqual({ ok: true, count: 2 })
+      expect(
+        store.readPrompts("ses_notice_batchfail").every((record) => record.dismissedAt != null),
+      ).toBe(true)
+      expect(logged.mock.calls.flat().join(" ")).toContain("dismissal notice")
+    } finally {
+      logged.mockRestore()
+    }
+  })
+})
 
   test("an empty native-card answer stays unanswered", async () => {
     const prompt = tools.find((tool) => tool.name === "prompt_user")

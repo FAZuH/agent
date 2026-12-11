@@ -852,39 +852,31 @@ export default {
       await deliver(prompt.sessionID, prompt.id, answers, mode)
     }
 
-    /** Dismiss every prompt still awaiting an answer in the routed family. */
+    /** Dismiss every unresolved prompt in the routed family, in one RPC. */
     async function dismissAll() {
       const sessionID = routedID()
       if (!sessionID) {
         ctx.ui.toast.show({ message: "Open a session first.", variant: "info" })
         return
       }
-      let records: Prompt[] = []
+      // One dismissAll call (#28): the server claims every unresolved record
+      // in the family — questions and procedure-only prompts alike — and
+      // coalesces the notice to one synthetic per session.
+      let done = 0
       try {
-        const result: any = await rpc.list({ sessionIDs: familyOf(ctx, sessionID) })
-        records = Array.isArray(result?.prompts) ? result.prompts : []
+        const result: any = await rpc.dismissAll({ sessionIDs: familyOf(ctx, sessionID) })
+        done = typeof result?.count === "number" ? result.count : 0
       } catch (error: any) {
         ctx.ui.toast.show({
-          message: `Could not load prompts: ${error?.message ?? error}`,
+          message: `Could not dismiss prompts: ${error?.message ?? error}`,
           variant: "error",
         })
+        reload(sessionID)
         return
-      }
-      const targets = records.filter(needsAnswer)
-      if (!targets.length) {
-        ctx.ui.toast.show({ message: "No prompts to dismiss.", variant: "info" })
-        return
-      }
-      let done = 0
-      for (const prompt of targets) {
-        try {
-          await rpc.dismiss({ sessionID: prompt.sessionID, promptID: prompt.id })
-          done++
-        } catch {}
       }
       ctx.ui.toast.show({
-        message: `Dismissed ${done} prompt${done === 1 ? "" : "s"}.`,
-        variant: done === targets.length ? "success" : "warning",
+        message: done ? `Dismissed ${done} prompt${done === 1 ? "" : "s"}.` : "No prompts to dismiss.",
+        variant: done ? "success" : "info",
       })
       reload(sessionID)
     }
