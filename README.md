@@ -132,7 +132,7 @@ JavaScript, Electron, and .NET inspection need none of them.
 
 Pins live with the tool that fetches each item. `SKILLS_CLI_VERSION` sits at the
 top of `scripts/update-external-skills`. `uninstall.sh` mirrors it to remove
-legacy global copies. `REA_AGENTS_VERSION`, `BGRUN_REV`, `PAPERCUTS_REV`, and `FFMPEG_SKILL_REV`
+legacy global copies. `REA_AGENTS_VERSION`, `BGRUN_VERSION`/`BGRUN_SHA256`, `PAPERCUTS_VERSION`/`PAPERCUTS_SHA256`, and `FFMPEG_SKILL_REV`
 sit in the pin block at the top of `install.sh`. `uninstall.sh` mirrors
 `REA_AGENTS_VERSION`. Load the `update-pins` skill to move one. It checks each
 remote, shows the diff, and edits only after you approve. `uninstall.sh` mirrors

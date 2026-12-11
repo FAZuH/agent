@@ -115,21 +115,21 @@ remove_agent_package() {
   fi
 }
 
+# bgrun and papercuts are release binaries install.sh put in
+# ~/.cargo/bin; uninstall owns that path and does not ask cargo about it.
 remove_external_packages() {
-  if ! command -v cargo >/dev/null 2>&1; then
-    die 'cargo is required for --external-packages'
-  fi
-  local name listing
-  listing="$(cargo install --list 2>/dev/null || true)"
+  local name path
   for name in bgrun papercuts; do
-    if ! grep -Eq "^$name v[^ ]+ \(https://github\.com/FAZuH/${name}[^)]*\):" <<<"$listing"; then
-      info "$name is not installed from FAZuH/$name; kept"
+    path="$HOME/.cargo/bin/$name"
+    if [[ ! -e "$path" ]]; then
+      info "$name is not installed at $path; kept"
       continue
     fi
     if ((DRY_RUN)); then
-      info "would uninstall Cargo package $name from FAZuH/$name"
+      info "would remove $name binary at $path"
     else
-      cargo uninstall "$name"
+      rm -f -- "$path"
+      info "removed $name binary at $path"
     fi
   done
 }
