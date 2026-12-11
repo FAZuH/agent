@@ -1,3 +1,16 @@
+## [0.16.13](https://github.com/FAZuH/agent/compare/v0.16.12...v0.16.13) (2026-12-11)
+
+
+### Features
+
+* **skill:** vendor tear external skill ([574e904](https://github.com/FAZuH/agent/commit/574e9047b8a253cb0e5a8f6c87f8fbb0ef8c22e9))
+
+
+### Bug Fixes
+
+* **plugin:** accept question-tool fields in prompt_user ([f067a77](https://github.com/FAZuH/agent/commit/f067a773612e14fd846ffe54278f61fad0e8b398))
+* **skill:** add AskQuestion-to-prompt_user translation to pstack-opencode ([d1ef887](https://github.com/FAZuH/agent/commit/d1ef887ba3ce74655b9b86872259b17f08d029bc))
+
 ## [0.16.12](https://github.com/FAZuH/agent/compare/v0.16.11...v0.16.12) (2026-12-11)
 
 
@@ -54,14 +67,4 @@
 ### Bug Fixes
 
 * **skill:** verify session lane before resuming a subagent ([216f03b](https://github.com/FAZuH/agent/commit/216f03b7f9a961a18297c07082219731f90a2819))
-
-## [0.16.8](https://github.com/FAZuH/agent/compare/v0.16.7...v0.16.8) (2026-12-09)
-
-
-### Features
-
-* **agent:** point implement and review at pstack skills ([7f503b5](https://github.com/FAZuH/agent/commit/7f503b591c67e5c03f6f0da533f6dcf595d01d1c))
-* **skill:** add pstack-opencode wrapper skill ([ab1bf82](https://github.com/FAZuH/agent/commit/ab1bf82cef2c8b7c732d90a0f16f92d9da88c833))
-* **skill:** route workflows through poteto-mode playbooks ([7066261](https://github.com/FAZuH/agent/commit/70662615a9ec1382cc6951e82aea97f4e0387bee))
-* **skill:** vendor pstack and prune unused external skills ([7052052](https://github.com/FAZuH/agent/commit/70520528e907f0de2709e361010c970dbef09c72))
 
