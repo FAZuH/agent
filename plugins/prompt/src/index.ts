@@ -14,8 +14,10 @@ import {
 import {
   answerText,
   answersOfForm,
+  DEFAULT_TIMER_SECONDS,
   dismissalText,
   dismissalsText,
+  expiryText,
   isEmpty,
   isOutcomeChoice,
   kindOf,
@@ -24,6 +26,7 @@ import {
   promptID,
   promptIDOfForm,
   statusOf,
+  timerOf,
   type OutcomeChoice,
   type Prompt,
   type PromptOutcome,
@@ -148,6 +151,7 @@ type ChangedEvent =
 interface PromptRuntime {
   blocked: Map<string, (outcome: BlockOutcome) => void>
   forms: Map<string, string>
+  timers: Map<string, ReturnType<typeof setTimeout>>
   emit?: (event: ChangedEvent) => Promise<void>
 }
 
@@ -158,6 +162,7 @@ const previous: Partial<PromptRuntime> = (globalThis as any)[runtimeKey] ?? {}
 const runtime: PromptRuntime = ((globalThis as any)[runtimeKey] = {
   blocked: previous.blocked ?? new Map(),
   forms: previous.forms ?? new Map(),
+  timers: previous.timers ?? new Map(),
   emit: previous.emit,
 })
 
@@ -170,6 +175,12 @@ const promptInput = {
       default: false,
       description:
         "Wait for the answer in this turn. Off by default: omit it so the call returns immediately and the answer arrives as a new message. Set it only when the user explicitly asks to wait. Requires at least one question; the tool result then carries the answer, dismissal, or deferral.",
+    },
+    timer: {
+      type: ["number", "null"],
+      minimum: 0,
+      description:
+        "Seconds until an expiry notice if the prompt is still unanswered. Omit for the 3600-second default; null disables the timer. Expiry only notifies the owning session: it never answers, closes, dismisses, or approves the prompt, which stays answerable afterwards.",
     },
     procedures: {
       type: "array",
@@ -229,6 +240,14 @@ const promptInput = {
 function shortDescription(value: unknown): string | undefined {
   const text = typeof value === "string" ? value.trim() : ""
   return text && text.length <= 35 ? text : undefined
+}
+
+/** The timer a call asks for: omitted means the default, null means none, otherwise non-negative seconds. */
+function timerInput(value: unknown): { ok: true; timer: number | null } | { ok: false } {
+  if (value === undefined) return { ok: true, timer: DEFAULT_TIMER_SECONDS }
+  if (value === null) return { ok: true, timer: null }
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return { ok: true, timer: value }
+  return { ok: false }
 }
 
 export default {
@@ -299,6 +318,81 @@ export default {
       await Promise.all(pending)
     }
 
+    /** Stop a prompt's pending expiry wakeup, if this process holds one. */
+    function cancelTimer(promptID: string): void {
+      const handle = runtime.timers.get(promptID)
+      if (handle !== undefined) clearTimeout(handle)
+      runtime.timers.delete(promptID)
+    }
+
+    /**
+     * Arm one prompt's expiry wakeup from its stored deadline. The deadline,
+     * not this handle, is the authority: a settle in another process, or a
+     * reopen that replaced the deadline, makes the wakeup a no-op or a re-arm.
+     */
+    function armTimer(prompt: Prompt): void {
+      cancelTimer(prompt.id)
+      const deadline = prompt.timerExpiresAt
+      if (timerOf(prompt) == null || deadline == null || prompt.expiredAt != null) return
+      const delay = Math.max(0, deadline - Date.now())
+      // setTimeout overflows past ~24.8 days; wake at the cap and re-arm.
+      const handle = setTimeout(
+        () => void expireTimer(prompt.sessionID, prompt.id, deadline, handle),
+        Math.min(delay, 2_147_483_647),
+      )
+      runtime.timers.set(prompt.id, handle)
+      const unref = (handle as { unref?: unknown }).unref
+      if (typeof unref === "function") unref.call(handle)
+    }
+
+    /**
+     * The timer fired: claim the expiry once, under the session lock, only
+     * while the prompt is still pending at this deadline, then notify the
+     * owning session with a non-waking synthetic, like a dismissal notice.
+     * Expiry changes no status semantics: the record stays pending and
+     * answerable, and the notice carries no answer or approval.
+     */
+    async function expireTimer(
+      sessionID: string,
+      promptID: string,
+      deadline: number,
+      handle: ReturnType<typeof setTimeout>,
+    ): Promise<void> {
+      const current = readPrompts(sessionID).find((item) => item.id === promptID)
+      if (!current || timerOf(current) == null || current.timerExpiresAt !== deadline) return
+      if (current.expiredAt != null || statusOf(current) !== "pending") return
+      if (Date.now() < deadline) {
+        armTimer(current)
+        return
+      }
+      let expired: Prompt | undefined
+      try {
+        expired = await withSessionLock(sessionID, () =>
+          claimPrompt(
+            sessionID,
+            promptID,
+            (item) =>
+              timerOf(item) == null ||
+              item.timerExpiresAt !== deadline ||
+              item.expiredAt != null ||
+              statusOf(item) !== "pending",
+            (item) => ({ ...item, expiredAt: Date.now(), revision: (item.revision ?? 0) + 1 }),
+          ),
+        )
+      } catch (error) {
+        console.error(`[prompt] timer expiry failed: ${message(error)}`)
+        return
+      }
+      if (!expired) return
+      if (runtime.timers.get(promptID) === handle) runtime.timers.delete(promptID)
+      emitChanged(expired)
+      try {
+        await ctx.session.synthetic({ sessionID, text: expiryText(expired), resume: false })
+      } catch (error) {
+        console.error(`[prompt] expiry notice failed: ${message(error)}`)
+      }
+    }
+
     /** One answer per record, then either the waiter or the reporting session. */
     async function settleAnswer(
       sessionID: string,
@@ -342,6 +436,7 @@ export default {
         return { ok: true, delivered: false, duplicate: true }
       }
       runtime.forms.delete(promptID)
+      cancelTimer(promptID)
       emitChanged(claimed)
       const waiter = runtime.blocked.get(promptID)
       if (waiter) {
@@ -365,7 +460,10 @@ export default {
             revision: (current.revision ?? 0) + 1,
           })),
         ).catch(() => undefined)
-        if (released) emitChanged(released)
+        if (released) {
+          emitChanged(released)
+          armTimer(released)
+        }
       }
       return { ok: true, delivered, ...(error ? { error } : {}) }
     }
@@ -475,6 +573,7 @@ export default {
         return refusalNow ?? { ok: false, error: "Could not start the report." }
       }
 
+      cancelTimer(promptID)
       try {
         // The claim is stored but not announced: a mid-send reload must not
         // offer a release for a send that is still running. A settled throw is
@@ -657,6 +756,7 @@ export default {
       )
       if (!released) return { ok: false, error: "The claim changed before it could be released." }
       emitChanged(released)
+      armTimer(released)
       return { ok: true }
     }
 
@@ -719,6 +819,7 @@ export default {
       const waiter = runtime.blocked.get(promptID)
       runtime.blocked.delete(promptID)
       dropForm(sessionID, promptID)
+      cancelTimer(promptID)
       emitChanged(updated)
       waiter?.({ type: "dismissed" })
       // A blocking prompt already reports the dismissal as its tool result;
@@ -755,6 +856,7 @@ export default {
       const waiter = runtime.blocked.get(promptID)
       runtime.blocked.delete(promptID)
       dropForm(sessionID, promptID)
+      cancelTimer(promptID)
       emitChanged(updated)
       waiter?.({ type: "deferred" })
       return { ok: true }
@@ -788,7 +890,10 @@ export default {
       const opened = await openNativeForm(target, true)
       if (!opened?.created) return { ok: false, reason: "Could not reopen the prompt as a question card." }
       runtime.forms.set(target.id, opened.id)
-      if (target.deferredAt) {
+      // A successful reopen clears a deferral and any expiry, and starts
+      // the prompt's timer fresh from now. A null timer stays null.
+      const seconds = timerOf(target)
+      if (target.deferredAt || target.expiredAt != null || seconds != null) {
         const updated = await withSessionLock(sessionID, () =>
           claimPrompt(
             sessionID,
@@ -797,11 +902,16 @@ export default {
             (current) => ({
               ...current,
               deferredAt: undefined,
+              expiredAt: undefined,
+              timerExpiresAt: seconds == null ? undefined : Date.now() + seconds * 1000,
               revision: (current.revision ?? 0) + 1,
             }),
           ),
         ).catch(() => undefined)
-        if (updated) emitChanged(updated)
+        if (updated) {
+          emitChanged(updated)
+          armTimer(updated)
+        }
       }
       return { ok: true }
     }
@@ -945,14 +1055,17 @@ export default {
       console.error(`[prompt] form event subscription failed: ${message(error)}`)
     }
 
-    function save(sessionID: string, description: string, prompts: Prompts): Prompt {
+    function save(sessionID: string, description: string, prompts: Prompts, timer: number | null): Prompt {
+      const at = Date.now()
       const prompt: Prompt = {
         id: promptID(),
         sessionID,
-        at: Date.now(),
+        at,
         title: "",
         description,
         prompts,
+        timer,
+        ...(timer == null ? {} : { timerExpiresAt: at + timer * 1000 }),
       }
       prompt.title = prompts.questions?.[0]?.title ?? prompts.procedures?.[0]?.title ?? "Prompts"
       withSessionLockSync(sessionID, () => appendPrompt(prompt))
@@ -1006,7 +1119,7 @@ export default {
             .filter((prompt) => prompt.sessionID === sessionID)
             .reverse()
             .map((prompt) => {
-              const listed = { ...prompt, kind: kindOf(prompt), status: statusOf(prompt) }
+              const listed = { ...prompt, kind: kindOf(prompt), status: statusOf(prompt), timer: timerOf(prompt) }
               // The token is server bookkeeping; the draft is only meaningful
               // while the claim is unresolved.
               delete listed.reportToken
@@ -1043,7 +1156,7 @@ export default {
       tools.add({
         name: "prompt_user",
         description:
-          "Call this instead of printing a prompt block in your reply. Prefer this over the `question` tool for follow-ups. Send exactly one kind per call: procedures or questions, never both. Each question is {title, body?, recommendation?}; each procedure is {title, steps, description?}. Example: {\"description\":\"PR base\",\"questions\":[{\"title\":\"PR base\",\"body\":\"How should the PR be based?\",\"recommendation\":\"Rebase onto origin/main\"}]}. The `question` tool's {header, question, options} fields are accepted as aliases: header maps to title, question to body, options are listed in the body, and an options label ending \"(Recommended)\" becomes the recommendation. Questions open as a native question card on every client; procedures are listed in the Prompts view on Desktop, where the user reports the outcome. `description` is required: the short slot label, at most 35 characters. Do not repeat them in the reply. Calls are non-blocking by default: the tool returns immediately, the answer arrives as a new message, and the task waiting on it resumes then — continue other independent work instead of idling. Set `block: true` only when the user explicitly asks to wait for the answer in this turn; blocking needs at least one question. Use when the user must decide something or run steps.",
+          "Call this instead of printing a prompt block in your reply. Prefer this over the `question` tool for follow-ups. Send exactly one kind per call: procedures or questions, never both. Each question is {title, body?, recommendation?}; each procedure is {title, steps, description?}. Example: {\"description\":\"PR base\",\"questions\":[{\"title\":\"PR base\",\"body\":\"How should the PR be based?\",\"recommendation\":\"Rebase onto origin/main\"}]}. The `question` tool's {header, question, options} fields are accepted as aliases: header maps to title, question to body, options are listed in the body, and an options label ending \"(Recommended)\" becomes the recommendation. Questions open as a native question card on every client; procedures are listed in the Prompts view on Desktop, where the user reports the outcome. `description` is required: the short slot label, at most 35 characters. Do not repeat them in the reply. Calls are non-blocking by default: the tool returns immediately, the answer arrives as a new message, and the task waiting on it resumes then — continue other independent work instead of idling. Set `block: true` only when the user explicitly asks to wait for the answer in this turn; blocking needs at least one question. `timer` is the seconds until an expiry notice if still unanswered (omit for 3600, null for no timer); expiry never answers, closes, or approves the prompt, which stays answerable afterwards. Use when the user must decide something or run steps.",
         input: promptInput,
         execute: async (input: any, tctx: any) => {
           const sessionID = typeof tctx?.sessionID === "string" ? tctx.sessionID : ""
@@ -1067,8 +1180,15 @@ export default {
           if (block && !(prompts.questions?.length ?? 0)) {
             return { content: "prompt_user failed: block requires at least one question." }
           }
+          const parsedTimer = timerInput(input?.timer)
+          if (!parsedTimer.ok) {
+            return {
+              content: "prompt_user failed: timer must be a non-negative number of seconds, or null for no timer.",
+            }
+          }
           try {
-            const prompt = save(sessionID, description, prompts)
+            const prompt = save(sessionID, description, prompts, parsedTimer.timer)
+            armTimer(prompt)
             // Register the waiter before any await: an answer can land the
             // moment the record reaches the store.
             const waiting = block

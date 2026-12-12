@@ -7,7 +7,7 @@ continues with independent work, and resumes the waiting task when the answer
 arrives as a new message. Hosts without the plugin fall back to printing the
 prompt in the reply.
 
-- **`prompt_user`** (`description`, `procedures?`, `questions?`, `block?`): the
+- **`prompt_user`** (`description`, `procedures?`, `questions?`, `block?`, `timer?`): the
   prompt for a standalone ask. `description` is required and at
   most 35 characters. Send exactly one kind: `procedures` or `questions`, never
   both, even when one array is empty. Several items of the same kind are fine.
@@ -56,6 +56,26 @@ changes nothing and sends nothing, a blocking `prompt_user` prompt is excluded
 because it resolves as a dismissed tool result instead, and a deferral or
 native-card cancellation stays silent. If the notice cannot be sent, the
 failure is logged and the dismissal stands.
+
+Each prompt carries a timer: `prompt_user` accepts an optional `timer` in
+seconds. Omitting it defaults to 3600 seconds (1 hour); a number sets that
+many seconds; `null` disables the timer. The choice is stored as `timer`
+with its `timerExpiresAt` deadline, and `prompt_list` always reports
+`timer` through that rule: a record created before timers existed has no
+stored value and loads as `null`, so no historical or restored record gets
+a retroactive timer. When the deadline passes with the record still pending,
+the server stamps `expiredAt` once, under the session lock, and sends the
+owning session one synthetic notice (`resume: false`, no steer delivery)
+naming the prompt and stating that it expired unanswered, grants no approval,
+and stays open. Expiry never answers, dismisses, or closes the prompt: it
+can still be answered, dismissed, or deferred afterwards, and its status
+stays `pending` throughout. Answering, dismissing, deferring, or reporting
+an outcome before the deadline cancels the timer, so none of them produces
+an expiry notice. Reopening a prompt clears any expiry and starts a fresh
+timer from the reopen; a `null` timer stays `null`. If the notice cannot
+be sent, the failure is logged and the expiry stamp stands. Expiry does not
+settle the synchronous `block: true` wait, which still resolves only on an
+answer, a dismissal, a deferral, or an abort.
 
 `prompt.dismissAll` coalesces to one notice per affected session, including
 subagent sessions, listing each dismissed prompt's title, id and creation

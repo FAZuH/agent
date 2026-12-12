@@ -354,7 +354,7 @@ describe("tools", () => {
     const result = JSON.parse((await list.execute({}, { sessionID: "ses_recovery" })).content)
 
     expect(result).toEqual({
-      prompts: [{ ...record, kind: "mixed", status: "pending" }],
+      prompts: [{ ...record, kind: "mixed", status: "pending", timer: null }],
       nextOffset: null,
     })
     expect(readFileSync(file, "utf8")).toBe(before)
@@ -1756,6 +1756,258 @@ describe("dismissal notices", () => {
     const answered = store.readPrompts("ses_card")[0]
     expect(answered?.answers?.["0"]).toBeUndefined()
     expect(answered?.answeredAt).toBeGreaterThan(0)
+  })
+})
+
+describe("prompt timers (#27)", () => {
+  const expiryNoticesFor = (sessionID: string) =>
+    synthetics.filter(
+      (notice) => notice.sessionID === sessionID && notice.text.includes("expired unanswered"),
+    )
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+  const waitFor = async (ready: () => boolean): Promise<boolean> => {
+    const deadline = Date.now() + 3000
+    while (Date.now() < deadline) {
+      if (ready()) return true
+      await sleep(10)
+    }
+    return ready()
+  }
+  const createPrompt = async (sessionID: string, extra: Record<string, unknown> = {}) => {
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    return prompt.execute(
+      { description: "Timer prompt", questions: [{ title: "Timer title", body: "?" }], ...extra },
+      { sessionID },
+    )
+  }
+  const listedPrompt = async (sessionID: string) => {
+    const list = tools.find((tool) => tool.name === "prompt_list")
+    const parsed = JSON.parse((await list.execute({}, { sessionID })).content)
+    return parsed.prompts[0]
+  }
+  /** Run with a mock native-form host reachable, as the reopen tests do. */
+  async function withFormHost(run: () => Promise<void>): Promise<void> {
+    const priorState = process.env.XDG_STATE_HOME
+    const priorOff = process.env.OPENCODE_PROMPT_NO_NATIVE_FORM
+    const originalFetch = globalThis.fetch
+    const tmp = mkdtempSync(join(tmpdir(), "prompt-timer-reopen-"))
+    mkdirSync(join(tmp, "opencode"), { recursive: true })
+    writeFileSync(
+      join(tmp, "opencode", "service.json"),
+      JSON.stringify({ url: "http://127.0.0.1:4199", password: "x" }),
+    )
+    process.env.XDG_STATE_HOME = tmp
+    delete process.env.OPENCODE_PROMPT_NO_NATIVE_FORM
+    globalThis.fetch = (async () => new Response("", { status: 200 })) as typeof fetch
+    try {
+      await run()
+    } finally {
+      globalThis.fetch = originalFetch
+      if (priorState === undefined) delete process.env.XDG_STATE_HOME
+      else process.env.XDG_STATE_HOME = priorState
+      if (priorOff === undefined) delete process.env.OPENCODE_PROMPT_NO_NATIVE_FORM
+      else process.env.OPENCODE_PROMPT_NO_NATIVE_FORM = priorOff
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  }
+
+  test("a new prompt without a timer gets the 3600-second default deadline", async () => {
+    await createPrompt("ses_timer_default")
+    const stored = store.readPrompts("ses_timer_default")[0]!
+    expect(stored.timer).toBe(3600)
+    expect(stored.timerExpiresAt).toBe(stored.at + 3600 * 1000)
+    expect(stored.expiredAt).toBeUndefined()
+    expect(expiryNoticesFor("ses_timer_default")).toHaveLength(0)
+  })
+
+  test("expiry notifies the owning session once, keeps the prompt pending, and it can still be answered", async () => {
+    const sessionID = "ses_timer_expiry"
+    await createPrompt(sessionID, { timer: 0.05 })
+    expect(await waitFor(() => expiryNoticesFor(sessionID).length === 1)).toBe(true)
+
+    const notice = expiryNoticesFor(sessionID)[0]!
+    expect(notice.resume).toBe(false)
+    expect(notice.delivery).toBeUndefined()
+    expect(notice.text).toContain("# Prompt expired unanswered: Timer title")
+    expect(notice.text).toContain("grants no approval")
+
+    const expired = store.readPrompts(sessionID)[0]!
+    expect(expired.expiredAt).toBeGreaterThan(0)
+    const listed = await listedPrompt(sessionID)
+    expect(listed.status).toBe("pending")
+    expect(listed.timer).toBe(0.05)
+
+    const answered = await handlers.answer({
+      sessionID,
+      promptID: expired.id,
+      answers: { "0": "yes" },
+    })
+    expect(answered.ok).toBe(true)
+    expect(answered.delivered).toBe(true)
+    expect(store.readPrompts(sessionID)[0]?.answeredAt).toBeGreaterThan(0)
+
+    await sleep(120)
+    expect(expiryNoticesFor(sessionID)).toHaveLength(1)
+  })
+
+  test("a prompt created with timer null never expires and never notifies", async () => {
+    const sessionID = "ses_timer_null"
+    await createPrompt(sessionID, { timer: null })
+    const stored = store.readPrompts(sessionID)[0]!
+    expect(stored.timer).toBeNull()
+    expect(stored.timerExpiresAt).toBeUndefined()
+
+    await sleep(150)
+    expect(expiryNoticesFor(sessionID)).toHaveLength(0)
+    expect(store.readPrompts(sessionID)[0]?.expiredAt).toBeUndefined()
+  })
+
+  test("a pre-existing record without a timer loads with timer null and never expires", async () => {
+    const sessionID = "ses_timer_historical"
+    store.appendPrompt({
+      id: "historical-1",
+      sessionID,
+      at: 1,
+      title: "Old prompt",
+      prompts: { questions: [{ title: "Old prompt", body: "?" }] },
+    } as any)
+
+    const listed = await listedPrompt(sessionID)
+    expect(listed.timer).toBeNull()
+    expect(listed.expiredAt).toBeUndefined()
+
+    await sleep(150)
+    expect(expiryNoticesFor(sessionID)).toHaveLength(0)
+    expect(store.readPrompts(sessionID)[0]?.expiredAt).toBeUndefined()
+  })
+
+  test("answering before expiry produces no expiry notice", async () => {
+    const sessionID = "ses_timer_answered"
+    await createPrompt(sessionID, { timer: 0.05 })
+    const id = store.readPrompts(sessionID)[0]!.id
+    await handlers.answer({ sessionID, promptID: id, answers: { "0": "yes" } })
+
+    await sleep(150)
+    expect(expiryNoticesFor(sessionID)).toHaveLength(0)
+    expect(store.readPrompts(sessionID)[0]?.expiredAt).toBeUndefined()
+  })
+
+  test("dismissing before expiry sends only the dismissal notice, no expiry notice", async () => {
+    const sessionID = "ses_timer_dismissed"
+    await createPrompt(sessionID, { timer: 0.05 })
+    const id = store.readPrompts(sessionID)[0]!.id
+    await handlers.dismiss({ sessionID, promptID: id })
+
+    await sleep(150)
+    expect(expiryNoticesFor(sessionID)).toHaveLength(0)
+    expect(
+      synthetics.filter(
+        (notice) => notice.sessionID === sessionID && notice.text.includes("# Prompt dismissed"),
+      ),
+    ).toHaveLength(1)
+    expect(store.readPrompts(sessionID)[0]?.expiredAt).toBeUndefined()
+  })
+
+  test("deferring before expiry produces no expiry notice", async () => {
+    const sessionID = "ses_timer_deferred"
+    await createPrompt(sessionID, { timer: 0.05 })
+    const id = store.readPrompts(sessionID)[0]!.id
+    await handlers.defer({ sessionID, promptID: id })
+
+    await sleep(150)
+    expect(synthetics.filter((notice) => notice.sessionID === sessionID)).toHaveLength(0)
+    const stored = store.readPrompts(sessionID)[0]!
+    expect(stored.expiredAt).toBeUndefined()
+    expect(stored.deferredAt).toBeGreaterThan(0)
+  })
+
+  test("an expired prompt can still be dismissed", async () => {
+    const sessionID = "ses_timer_expired_dismiss"
+    await createPrompt(sessionID, { timer: 0.05 })
+    expect(await waitFor(() => expiryNoticesFor(sessionID).length === 1)).toBe(true)
+    const id = store.readPrompts(sessionID)[0]!.id
+
+    const result = await handlers.dismiss({ sessionID, promptID: id })
+    expect(result.ok).toBe(true)
+    expect(store.readPrompts(sessionID)[0]?.dismissedAt).toBeGreaterThan(0)
+
+    await sleep(120)
+    expect(expiryNoticesFor(sessionID)).toHaveLength(1)
+  })
+
+  test("reopening an expired prompt clears expiry and starts a fresh timer", async () => {
+    const sessionID = "ses_timer_reopen"
+    await createPrompt(sessionID, { timer: 0.05 })
+    expect(await waitFor(() => expiryNoticesFor(sessionID).length === 1)).toBe(true)
+    const before = store.readPrompts(sessionID)[0]!
+
+    await withFormHost(async () => {
+      expect((await handlers.reopen({ sessionID, promptID: before.id })).ok).toBe(true)
+      const reopened = store.readPrompts(sessionID)[0]!
+      expect(reopened.expiredAt).toBeUndefined()
+      expect(reopened.timerExpiresAt).toBeGreaterThan(before.timerExpiresAt!)
+      expect(await waitFor(() => expiryNoticesFor(sessionID).length === 2)).toBe(true)
+    })
+  })
+
+  test("reopening a prompt with no timer keeps it timerless", async () => {
+    const sessionID = "ses_timer_reopen_null"
+    store.appendPrompt({
+      id: "null-reopen-1",
+      sessionID,
+      at: 1,
+      title: "Old prompt",
+      prompts: { questions: [{ title: "Old prompt", body: "?" }] },
+    } as any)
+    await handlers.defer({ sessionID, promptID: "null-reopen-1" })
+
+    await withFormHost(async () => {
+      expect((await handlers.reopen({ sessionID, promptID: "null-reopen-1" })).ok).toBe(true)
+      const reopened = store.readPrompts(sessionID)[0]!
+      expect(reopened.deferredAt).toBeUndefined()
+      expect(reopened.timerExpiresAt).toBeUndefined()
+      expect(reopened.expiredAt).toBeUndefined()
+      expect((await listedPrompt(sessionID)).timer).toBeNull()
+    })
+
+    await sleep(150)
+    expect(expiryNoticesFor(sessionID)).toHaveLength(0)
+  })
+
+  test("expiry does not settle a blocking prompt_user wait", async () => {
+    const sessionID = "ses_timer_block"
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    const pending = prompt.execute(
+      {
+        description: "Block timer",
+        block: true,
+        timer: 0.05,
+        questions: [{ title: "Blocked timer q", body: "?" }],
+      },
+      { sessionID },
+    )
+    let settled = false
+    void pending.then(() => {
+      settled = true
+    })
+
+    expect(await waitFor(() => expiryNoticesFor(sessionID).length === 1)).toBe(true)
+    await sleep(50)
+    expect(settled).toBe(false)
+
+    const id = store.readPrompts(sessionID)[0]!.id
+    await handlers.answer({ sessionID, promptID: id, answers: { "0": "eventually" } })
+    const result = await pending
+    expect(result.content).toContain("eventually")
+  })
+
+  test("an invalid timer is refused and stores nothing", async () => {
+    for (const [index, timer] of [-1, "soon"].entries()) {
+      const sessionID = "ses_timer_invalid_" + index
+      const result = await createPrompt(sessionID, { timer })
+      expect(result.content).toContain("timer must be")
+      expect(store.readPrompts(sessionID)).toHaveLength(0)
+    }
   })
 })
 

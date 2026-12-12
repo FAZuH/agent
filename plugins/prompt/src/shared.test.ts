@@ -13,6 +13,7 @@ import {
   descriptionOf,
   dismissalText,
   dismissalsText,
+  expiryText,
   formDescription,
   formFieldsOf,
   formIDOf,
@@ -27,6 +28,7 @@ import {
   promptIDOfForm,
   reopenFormIDOf,
   statusOf,
+  timerOf,
   titleOf,
   type Prompt,
 } from "./shared.ts"
@@ -104,6 +106,8 @@ describe("statusOf", () => {
     expect(statusOf({ ...base, dismissedAt: 1 })).toBe("dismissed")
     expect(statusOf({ ...base, deferredAt: 1 })).toBe("deferred")
     expect(statusOf({ ...base, reportedAt: 1 })).toBe("reported")
+    // Expiry is a stamp on a still-open prompt, not a settlement.
+    expect(statusOf({ ...base, expiredAt: 1 })).toBe("pending")
   })
 
   test("an in-flight claim outranks deferral but loses to a settled outcome", () => {
@@ -306,6 +310,41 @@ describe("dismissalsText", () => {
     const text = dismissalsText(Array.from({ length: 10 }, (_, index) => bulk(index)))
     expect(text.split("\n").filter((line) => line.startsWith("- "))).toHaveLength(10)
     expect(text).not.toContain("more older than")
+  })
+})
+
+describe("timerOf", () => {
+  test("a record without a stored timer reads as null, never the creation default", () => {
+    expect(timerOf({ ...base })).toBeNull()
+    expect(timerOf({ ...base, timer: null })).toBeNull()
+  })
+
+  test("keeps a stored duration", () => {
+    expect(timerOf({ ...base, timer: 3600 })).toBe(3600)
+    expect(timerOf({ ...base, timer: 0 })).toBe(0)
+  })
+
+  test("an invalid stored timer reads as null", () => {
+    expect(timerOf({ ...base, timer: -1 })).toBeNull()
+    expect(timerOf({ ...base, timer: "soon" as any })).toBeNull()
+    expect(timerOf({ ...base, timer: Number.NaN })).toBeNull()
+  })
+})
+
+describe("expiryText", () => {
+  test("names the title, id, kind and expiry minute, and denies approval", () => {
+    const text = expiryText(
+      {
+        ...base,
+        id: "prompt-9",
+        description: "Choose base",
+        prompts: { questions: [{ title: "PR base", body: "How?" }] },
+      },
+      Date.UTC(2026, 11, 12, 22, 5, 9),
+    )
+    expect(text).toBe(
+      "# Prompt expired unanswered: PR base\n\nPrompt prompt-9: PR base\nDescription: Choose base\nKind: Question\nQuestions: PR base\nExpired: 2026-12-12T22:05Z. The timer expired with this prompt still unanswered. Expiry is not an answer and grants no approval: the prompt is still open and can be answered, dismissed, or deferred.",
+    )
   })
 })
 

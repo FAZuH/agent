@@ -49,6 +49,16 @@ describe("appendPrompt / readPrompts", () => {
     expect(store.readPrompts("ses_mixed").map((item) => item.id)).toEqual(["ok"])
   })
 
+  test("timer fields round-trip, and a null timer stays null", () => {
+    store.appendPrompt({ ...prompt("t1", "ses_t", 1), timer: 30, timerExpiresAt: 31000 } as any)
+    store.appendPrompt({ ...prompt("t2", "ses_t", 2), timer: null } as any)
+    const [timed, untimed] = store.readPrompts("ses_t")
+    expect(timed?.timer).toBe(30)
+    expect(timed?.timerExpiresAt).toBe(31000)
+    expect(untimed?.timer).toBeNull()
+    expect(untimed?.timerExpiresAt).toBeUndefined()
+  })
+
   test("updatePrompt patches one record in place", () => {
     store.appendPrompt(prompt("u1", "ses_u", 1))
     store.appendPrompt(prompt("u2", "ses_u", 2))
