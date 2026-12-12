@@ -19,6 +19,11 @@ Confirm each step before the next.
 
 ### 1. Create the PR
 
+Verify gate first: if this branch has no @verify-change evidence on
+record (@worktree finishing or ship-issue step 5 usually made it), run
+@verify-change now and record its evidence. No PR until evidence
+exists or its lane records why repo checks alone suffice.
+
 @pr-creator: open current worktree branch PR; owns branch safety, commits,
 checks, push, `gh` call; returns PR URL/number. No PR → no next step.
 
@@ -41,6 +46,7 @@ merge-satisfied steps), remove local worktree/branch, verify untracked main-tree
 ## Safety rules
 
 - Three skills strictly in order; never merge before PR open, never close before merge.
+- Never open the PR before the step-1 @verify-change gate passes.
 - Unmerged PR/failing checks → never close worktree; stop and report.
 - Never close while merged PR's issues need closeout.
 - Sub-skill safety rules bind; no additions beyond ordering.

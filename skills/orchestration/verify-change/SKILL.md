@@ -5,7 +5,8 @@ description: >-
   skill, @tear property/model test, GUI/plugin verification, or an
   isolated /tmp fallback run), drive the real thing with isolated
   data, return evidence. Triggers: "verify this", "prove it works",
-  finishing a worktree branch (@worktree calls this). Repo checks
+  finishing a worktree branch (@worktree calls this), a local stop
+  before reporting done, and the @ship-issue/@pr-to-close gates. Repo checks
   alone (@pr-creator preflight) are the floor, not proof.
 ---
 

@@ -53,7 +53,7 @@ Use these branch-name, sibling-location and `git worktree add` conventions.
 
 ## Finishing the branch
 
-1. **Verify the change.** Load and follow @verify-change: pick its lane for this diff and drive the real thing with isolated data. No PR until evidence exists — or @verify-change records why repo checks alone suffice. Skip when arriving from @pr-to-close (already merged; verification ran before the PR). Re-run after any later change (conflict resolution included) before step 8.
+1. **Verify the change.** Load and follow @verify-change: pick its lane for this diff and drive the real thing with isolated data. No PR until evidence exists — or @verify-change records why repo checks alone suffice. Skip when arriving from @pr-to-close (already merged; its step-1 verify gate ran before the PR — re-run here only if the diff changed after that evidence). Re-run after any later change (conflict resolution included) before step 8.
 2. **Run the session finish workflow.** Read and follow the @finish skill first. Keep its proposed commit groups for the orchestrator.
 3. **Load the PR workflow.** Read and follow the @pr-creator skill before creating, updating, or pushing the PR. Its branch-safety, template, checks, and push rules are authoritative.
 4. **Identify the worktree and PR.** Read-only checks for the current worktree, branch, remote, and PR:
