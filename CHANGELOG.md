@@ -1,3 +1,32 @@
+## [0.16.17](https://github.com/FAZuH/agent/compare/v0.16.16...v0.16.17) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* **plugin:** the TUI prompt sidebar and /tell picker, the Desktop
+gui-experimental panels, and the TUI-only /prompts, /prompt-settings, and
+/dismiss-prompts commands are removed. Rune panels under `plugins-rune/` are
+the only plugin UI.
+
+### Features
+
+* **command:** add /rw [no ci] ([98c038c](https://github.com/FAZuH/agent/commit/98c038c59d7d464acdb4c30c8aaf9753c4a9e293))
+* **plugin:** drop TUI and gui-experimental UIs, Rune-only ([4b703dd](https://github.com/FAZuH/agent/commit/4b703dd74790102bca96703730faaadc71af0858))
+* **plugin:** move Prompts settings to the native Settings page ([5b8829e](https://github.com/FAZuH/agent/commit/5b8829e1276d826ead87659964dcbeee6dc99631))
+* **plugin:** notify agent when a prompt timer expires ([9384a20](https://github.com/FAZuH/agent/commit/9384a207358c1953f9398a5beee5cd63953afd95))
+* **plugin:** notify agent when prompts are dismissed ([f7891d1](https://github.com/FAZuH/agent/commit/f7891d1d03e6263afe857272d781ee041623461a))
+* **plugin:** open Rune Prompts panel on new prompts behind a setting ([4989c46](https://github.com/FAZuH/agent/commit/4989c464846ed8b5b288aa7a3e67eabfa76ef7d9))
+* **plugin:** send Discord webhook on new prompt ([a2acebc](https://github.com/FAZuH/agent/commit/a2acebc937cce147e3b0c861aa2e2410006680da))
+* **skill:** add claim-issue skill to own the in-progress label ([48bfc4f](https://github.com/FAZuH/agent/commit/48bfc4fac88740a5177b287de3d15cf25e250a8a))
+* **skill:** add ship-issue skill ([df5132e](https://github.com/FAZuH/agent/commit/df5132e43bfcf25dab46f631e29b7169f6e5b9c2))
+* **skill:** add verify-change skill ([20271e4](https://github.com/FAZuH/agent/commit/20271e4f6386388f8f4e093a5377394a7246295d))
+
+
+### Bug Fixes
+
+* **instruction:** point completion checklist at [@verify-change](https://github.com/verify-change) ([269db42](https://github.com/FAZuH/agent/commit/269db42b754a3b68b97839030e7646e6574e2909))
+* **skill:** wire [@verify-change](https://github.com/verify-change) into ship-issue and pr-to-close gates ([55065bf](https://github.com/FAZuH/agent/commit/55065bfee89750dcb524791ec29e5a62ca9f5126))
+
 ## [0.16.16](https://github.com/FAZuH/agent/compare/v0.16.15...v0.16.16) (2026-12-11)
 
 
@@ -42,17 +71,4 @@
 
 * **plugin:** accept question-tool fields in prompt_user ([f067a77](https://github.com/FAZuH/agent/commit/f067a773612e14fd846ffe54278f61fad0e8b398))
 * **skill:** add AskQuestion-to-prompt_user translation to pstack-opencode ([d1ef887](https://github.com/FAZuH/agent/commit/d1ef887ba3ce74655b9b86872259b17f08d029bc))
-
-## [0.16.12](https://github.com/FAZuH/agent/compare/v0.16.11...v0.16.12) (2026-12-11)
-
-
-### Features
-
-* **plugin:** add copy mermaid code action to diagram-copy ([ea33c87](https://github.com/FAZuH/agent/commit/ea33c876175c0fd01ee03302a4143e213577658d))
-* **plugin:** add save-as dialog action to diagram-copy ([e1c47a7](https://github.com/FAZuH/agent/commit/e1c47a7425d55944d781bf7c6768b906f9e6d8de))
-
-
-### Bug Fixes
-
-* **plugin:** grow the diagram snap canvas for tall diagrams ([7792da2](https://github.com/FAZuH/agent/commit/7792da273d54899fcc348e9461163585969519c8))
 
