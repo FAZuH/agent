@@ -26,6 +26,7 @@ Deduplicate. For each issue, decide the intent:
 - **Resolved** by the merged work → comment AND close.
 - **Referenced only** (partial progress, context, follow-up host) → comment,
   do not close.
+- `in-progress` on referenced-only issues: keep, per @claim-issue Keep.
 
 A `Closes #N` line means resolved intent, even off the default branch where
 GitHub auto-close silently fails.
@@ -49,8 +50,11 @@ criteria mention verification: include gate/test evidence.
 gh issue close <n>
 ```
 
-Skip any issue that already carries an equivalent closeout comment or is
-already closed; never double-post.
+For each resolved issue, also remove `in-progress` via @claim-issue.
+
+Skip comment/close for any issue already carrying an equivalent closeout
+comment or already closed; never double-post. Still remove `in-progress`
+for every resolved issue, already-closed included.
 
 ## Rules
 
