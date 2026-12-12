@@ -1,18 +1,33 @@
 /**
- * The RPC contract the TUI reads prompts through. Rpc.define is an identity
+ * The RPC contract the Rune Prompts panel reads prompts through. Rpc.define is an identity
  * function, so a plain JSON-Schema object works without the host package.
  */
 import { OUTCOME_CHOICES } from "./shared.ts"
 
-/** The two visibility toggles the TUI and Desktop panel both expose. */
-export type SettingKey = "sidebar" | "showPrompts"
+/** The boolean settings stored beside the prompt records. */
+export type SettingKey = "sidebar" | "showPrompts" | "openOnNewPrompt" | "narrowNoAutoOpen"
 export interface SettingsInfo {
   sidebar: boolean
   showPrompts: boolean
+  /** Open the Prompts panel when a new prompt is created. Off by default. */
+  openOnNewPrompt: boolean
+  /** Do not auto-open the Prompts panel on narrow windows. On by default. */
+  narrowNoAutoOpen: boolean
+  /** Whether a Discord webhook URL is stored. The URL itself is write-only. */
+  discordWebhookConfigured: boolean
+  /** The last 4 characters of the webhook token, or "" when unset. */
+  discordWebhookHint: string
 }
 
-export const SETTING_KEYS: readonly SettingKey[] = ["sidebar", "showPrompts"]
-export const DEFAULT_SETTINGS: SettingsInfo = { sidebar: true, showPrompts: true }
+export const SETTING_KEYS: readonly SettingKey[] = ["sidebar", "showPrompts", "openOnNewPrompt", "narrowNoAutoOpen"]
+export const DEFAULT_SETTINGS: SettingsInfo = {
+  sidebar: true,
+  showPrompts: true,
+  openOnNewPrompt: false,
+  narrowNoAutoOpen: true,
+  discordWebhookConfigured: false,
+  discordWebhookHint: "",
+}
 
 export const Contract = {
   id: "prompt",
@@ -209,8 +224,43 @@ export const Contract = {
         properties: {
           sidebar: { type: "boolean" },
           showPrompts: { type: "boolean" },
+          openOnNewPrompt: { type: "boolean" },
+          narrowNoAutoOpen: { type: "boolean" },
+          discordWebhookConfigured: { type: "boolean" },
+          discordWebhookHint: { type: "string" },
         },
-        required: ["sidebar", "showPrompts"],
+        required: ["sidebar", "showPrompts", "openOnNewPrompt", "narrowNoAutoOpen", "discordWebhookConfigured", "discordWebhookHint"],
+        additionalProperties: false,
+      },
+    },
+    setDiscordWebhook: {
+      input: {
+        type: "object",
+        properties: {
+          value: { type: "string" },
+        },
+        required: ["value"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          ok: { type: "boolean" },
+          error: { type: "string" },
+        },
+        required: ["ok"],
+        additionalProperties: false,
+      },
+    },
+    testDiscordWebhook: {
+      input: { type: "object", properties: {}, additionalProperties: false },
+      output: {
+        type: "object",
+        properties: {
+          ok: { type: "boolean" },
+          error: { type: "string" },
+        },
+        required: ["ok"],
         additionalProperties: false,
       },
     },
@@ -218,7 +268,7 @@ export const Contract = {
       input: {
         type: "object",
         properties: {
-          key: { type: "string", enum: ["sidebar", "showPrompts"] },
+          key: { type: "string", enum: ["sidebar", "showPrompts", "openOnNewPrompt", "narrowNoAutoOpen"] },
           value: { type: "boolean" },
         },
         required: ["key", "value"],
@@ -241,6 +291,8 @@ export const Contract = {
         type: "object",
         properties: {
           topic: { type: "string", enum: ["prompt", "settings"] },
+          /** True only on the emit for a newly created prompt record. */
+          created: { type: "boolean" },
           sessionID: { type: "string" },
           prompt: { type: "object", additionalProperties: true },
         },

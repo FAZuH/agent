@@ -35,7 +35,7 @@ START (user request: feature / ticket / bug fix)
 
 | # | State | Owner | Action |
 |---|---|---|---|
-| 1 | RECALL | you | `papercuts_list` open `type:friction` entries relevant to the request before planning. Tools absent → note, continue. |
+| 1 | RECALL | you | At START, explicit GitHub `#N` ticket → @claim-issue once per request; generic tickets skip it. Then `papercuts_list` open `type:friction` entries relevant to the request before planning. Tools absent → note, continue. |
 | 2 | PLAN | you | Plan in Plan mode. Playbook steps 1–3: trace the subsystem, @architect for the shape, write the throughput checkpoint. A fork a run can settle → `playbooks/prototype.md`, not a question. |
 | 3 | GRILL | you | Gaps: @grilling. Plan too large for one session → `playbooks/multi-phase-plan.md`. |
 | 4 | PERSIST | you | @domain-modeling keeps `GLOSSARY.md` + `docs/adr/`; read before implementation for domain names. @session persists plan and logs plan deviations as they surface. |

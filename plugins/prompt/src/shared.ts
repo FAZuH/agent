@@ -1,7 +1,6 @@
 /**
- * Shared rules for the prompt plugin: the record a `prompt_user` call writes,
- * how it reads as Markdown, and the fields the host's inline form shows. Pure
- * data and formatting only.
+ * Shared rules for the prompt plugin: the record a `prompt_user` call writes
+ * and the fields the host's inline form shows. Pure data and formatting only.
  *
  * A prompt used to be plain text at the end of a reply. Here it is a record:
  * the agent calls the tool, the user answers in the Prompts view, and the
@@ -28,9 +27,6 @@ export interface Prompts {
 
 /** A new prompt carries one kind. Records from before the split can carry both. */
 export type PromptKind = "question" | "procedure" | "mixed"
-
-/** The list filter: mixed legacy records appear only under All. */
-export type PromptKindFilter = "all" | "question" | "procedure"
 
 export type PromptStatus = "pending" | "answered" | "dismissed" | "deferred" | "reported" | "unconfirmed"
 
@@ -89,6 +85,12 @@ export interface Prompt {
   /** When the user dismissed the prompts without answering them. */
   dismissedAt?: number
   deferredAt?: number
+  /** Seconds until expiry, or null for no timer. Absent on pre-timer records, which also mean no timer. */
+  timer?: number | null
+  /** Epoch milliseconds when the current timer expires. Absent when there is no timer. */
+  timerExpiresAt?: number
+  /** Epoch milliseconds when the timer expired with the prompt still unanswered. Cleared on reopen. */
+  expiredAt?: number
   /** Set while one report is being delivered, so parallel reports cannot send twice. */
   reportingAt?: number
   /** Identifies one delivery claim, so a late result cannot overwrite a newer attempt. */
@@ -198,9 +200,17 @@ export function kindLabel(kind: PromptKind): string {
   return "Question"
 }
 
-/** Whether a prompt belongs under the selected kind filter. Mixed legacy records belong only to All. */
-export function matchesKindFilter(prompt: Prompt, filter: PromptKindFilter): boolean {
-  return filter === "all" || kindOf(prompt) === filter
+/** The default timer for a new prompt, in seconds. Applied at creation only. */
+export const DEFAULT_TIMER_SECONDS = 3600
+
+/**
+ * The prompt's timer in seconds, or null for no timer. A record from before
+ * timers existed has no stored value and reads as null here, never as the
+ * creation default: loading a prompt never arms a retroactive timer.
+ */
+export function timerOf(prompt: Prompt): number | null {
+  const value = prompt.timer
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null
 }
 
 /** The record's status, with a sent outcome counted apart from an answer. */
@@ -213,84 +223,9 @@ export function statusOf(prompt: Prompt): PromptStatus {
   return "pending"
 }
 
-export function statusLabel(status: PromptStatus): string {
-  if (status === "answered") return "Answered"
-  if (status === "reported") return "Outcome sent"
-  if (status === "unconfirmed") return "Outcome unconfirmed"
-  if (status === "dismissed") return "Dismissed"
-  if (status === "deferred") return "Deferred"
-  return "Awaiting"
-}
-
 /** The short label a slot shows: the required description, else the title. */
 export function descriptionOf(prompt: Prompt): string {
   return prompt.description?.trim() || titleOf(prompt)
-}
-
-/** Questions and procedures as prose and lists, not bullets of bullets. */
-export function promptMarkdown(
-  prompts: Prompts | undefined,
-  answers: Record<string, string> = {},
-  outcome?: PromptOutcome,
-): string {
-  if (!prompts) return ""
-  const parts: string[] = []
-  const procedureList = prompts.procedures ?? []
-  if (procedureList.length) {
-    parts.push("### 🏁 Procedures")
-    for (const [index, procedure] of procedureList.entries()) {
-      parts.push(`**P${index + 1}: ${procedure.title}**`)
-      if (procedure.description) parts.push(procedure.description)
-      if (procedure.steps.length) parts.push(procedure.steps.map((step, at) => `${at + 1}. ${step}`).join("\n"))
-      parts.push("")
-    }
-  }
-  const questionList = prompts.questions ?? []
-  if (questionList.length) {
-    parts.push("### ❓ Questions")
-    for (const [index, question] of questionList.entries()) {
-      parts.push(`**Q${index + 1}: ${question.title}**`)
-      if (question.body) parts.push(question.body)
-      if (question.recommendation) parts.push(`> ➡️ ${question.recommendation}`)
-      const answer = answers[String(index)]?.trim()
-      parts.push(`> **Answer:** ${answer || NOT_ANSWERED}`)
-      parts.push("")
-    }
-  }
-  const outcomeParts = outcomeSection(outcome)
-  if (outcomeParts.length) {
-    parts.push("### 🏁 Outcome", ...outcomeParts, "")
-  }
-  return parts.join("\n").trim()
-}
-
-/** A choice label and/or notes, with no heading. */
-function outcomeSection(outcome: PromptOutcome | undefined): string[] {
-  const comment = outcome?.comment?.trim()
-  const label = outcome?.choice ? outcomeChoiceLabel(outcome.choice) : undefined
-  const parts: string[] = []
-  if (label) parts.push(`**${label}**`)
-  if (comment) parts.push(comment)
-  return parts
-}
-
-/** The record as Markdown, for a view's Markdown renderer. */
-export function markdownOf(prompt: Prompt): string {
-  const parts = ["## Prompts", "", promptMarkdown(prompt.prompts, prompt.answers ?? {}, prompt.outcome)]
-  if (prompt.reportingAt != null && prompt.pendingOutcome) {
-    const pending = outcomeSection(prompt.pendingOutcome)
-    if (pending.length) parts.push("", "### 🏁 Outcome (unconfirmed)", ...pending)
-  }
-  return parts.join("\n").trim()
-}
-
-/** The record has questions and no answer or dismissal yet. */
-export function needsAnswer(prompt: Prompt): boolean {
-  return (
-    (prompt.prompts?.questions?.length ?? 0) > 0 &&
-    !prompt.answeredAt &&
-    !prompt.dismissedAt
-  )
 }
 
 /** What the agent reads when the user reports a procedure outcome. */
@@ -307,54 +242,6 @@ export function outcomeText(prompt: Prompt, comment: string, choice?: OutcomeCho
   return lines.join("\n").trimEnd()
 }
 
-/** One group per session, oldest prompt first. */
-export interface PromptGroup {
-  sessionID: string
-  prompts: Prompt[]
-}
-
-/** The records still waiting for the user. */
-export function attentionOf(prompts: readonly Prompt[]): Prompt[] {
-  return prompts.filter(needsAnswer)
-}
-
-/**
- * The next session group in a list, wrapping at the ends. With `attention`
- * set, a group with nothing needing it is skipped. Used by the history's
- * Ctrl+Up/Down, over the list the history was opened from.
- */
-export function nextSessionOf(
-  sessions: readonly PromptGroup[],
-  currentID: string,
-  delta: 1 | -1,
-  attention: boolean,
-): PromptGroup | undefined {
-  if (sessions.length < 2) return undefined
-  const from = sessions.findIndex((group) => group.sessionID === currentID)
-  if (from < 0) return undefined
-  for (let step = 1; step <= sessions.length; step++) {
-    const at = (((from + delta * step) % sessions.length) + sessions.length) % sessions.length
-    const group = sessions[at]
-    if (!group || group.sessionID === currentID) continue
-    if (attention && attentionOf(group.prompts).length === 0) continue
-    return group
-  }
-  return undefined
-}
-
-export function groupBySession(prompts: readonly Prompt[]): PromptGroup[] {
-  const map = new Map<string, Prompt[]>()
-  for (const prompt of prompts) {
-    const list = map.get(prompt.sessionID)
-    if (list) list.push(prompt)
-    else map.set(prompt.sessionID, [prompt])
-  }
-  return [...map.entries()].map(([sessionID, list]) => ({
-    sessionID,
-    prompts: list.slice().sort((a, b) => a.at - b.at),
-  }))
-}
-
 /**
  * What the agent reads after the user answers. It mirrors the host's question
  * card: a titled block, then one question with its answer under it.
@@ -366,6 +253,80 @@ export function answerText(prompt: Prompt, answers: Record<string, string>): str
     pairs.push(`${question.title.trim()}\n${answer}`)
   }
   return [`# Prompt: ${descriptionOf(prompt)}`, ...pairs].join("\n\n").trimEnd()
+}
+
+function minuteStamp(at: number): string {
+  return `${new Date(at).toISOString().slice(0, 16)}Z`
+}
+
+function dismissalTitles(prompt: Prompt): string[] {
+  const lines: string[] = []
+  const questions = (prompt.prompts?.questions ?? [])
+    .map((question) => question.title?.trim())
+    .filter(Boolean)
+  if (questions.length) lines.push(`Questions: ${questions.join("; ")}`)
+  const procedures = (prompt.prompts?.procedures ?? [])
+    .map((procedure) => procedure.title?.trim())
+    .filter(Boolean)
+  if (procedures.length) lines.push(`Procedures: ${procedures.join("; ")}`)
+  return lines
+}
+
+/** What the agent reads when the user dismisses one prompt without answering it. */
+export function dismissalText(
+  prompt: Prompt,
+  dismissedAt: number = prompt.dismissedAt ?? Date.now(),
+): string {
+  const title = titleOf(prompt)
+  const lines = [`# Prompt dismissed: ${title}`, "", `Prompt ${prompt.id}: ${title}`]
+  const description = prompt.description?.trim()
+  if (description && description !== title) lines.push(`Description: ${description}`)
+  lines.push(`Kind: ${kindLabel(kindOf(prompt))}`, ...dismissalTitles(prompt))
+  lines.push(
+    `Dismissed: ${minuteStamp(dismissedAt)}. The user dismissed this prompt without answering it. A dismissal grants no approval and is not an answer.`,
+  )
+  return lines.join("\n")
+}
+
+/** What the agent reads when a prompt's timer expires with the prompt still unanswered. */
+export function expiryText(
+  prompt: Prompt,
+  expiredAt: number = prompt.expiredAt ?? Date.now(),
+): string {
+  const title = titleOf(prompt)
+  const lines = [`# Prompt expired unanswered: ${title}`, "", `Prompt ${prompt.id}: ${title}`]
+  const description = prompt.description?.trim()
+  if (description && description !== title) lines.push(`Description: ${description}`)
+  lines.push(`Kind: ${kindLabel(kindOf(prompt))}`, ...dismissalTitles(prompt))
+  lines.push(
+    `Expired: ${minuteStamp(expiredAt)}. The timer expired with this prompt still unanswered. Expiry is not an answer and grants no approval: the prompt is still open and can be answered, dismissed, or deferred.`,
+  )
+  return lines.join("\n")
+}
+
+/** How many dismissed prompts one batch notice lists; the rest point at prompt_list. */
+const DISMISSALS_LISTED_MAX = 10
+
+/** What the agent reads when the user dismisses prompts in bulk in one session: one notice, earliest first. */
+export function dismissalsText(prompts: readonly Prompt[]): string {
+  const sorted = prompts.slice().sort((a, b) => a.at - b.at)
+  const listed = sorted.slice(-DISMISSALS_LISTED_MAX)
+  const omitted = sorted.length - listed.length
+  // The header counts the prompts this notice names; dismissAll passes only non-blocking ones.
+  const lines = [
+    `# Prompts dismissed: ${sorted.length}`,
+    "",
+    `The user dismissed ${sorted.length} prompt${sorted.length === 1 ? "" : "s"} in this session without answering them. A dismissal grants no approval and is not an answer.`,
+    "",
+    ...listed.map((prompt) => `- ${minuteStamp(prompt.at)} ${titleOf(prompt)} (${prompt.id})`),
+  ]
+  if (omitted > 0) {
+    lines.push(`[and ${omitted} more older than ${minuteStamp(listed[0]!.at)}]`)
+  }
+  lines.push(
+    'Use prompt_list with status "dismissed" to recover every dismissed prompt in this session.',
+  )
+  return lines.join("\n")
 }
 
 /** Our form ids carry the prompt id behind this prefix; other forms do not. */
@@ -475,17 +436,6 @@ export function answersOfForm(answer: Record<string, unknown> | undefined): Reco
 export function titleOf(prompt: Prompt): string {
   const title = prompt.prompts?.questions?.[0]?.title ?? prompt.prompts?.procedures?.[0]?.title
   return title || "Prompts"
-}
-
-/** Coarse age for lists: now, 5m, 3h, 2d. */
-export function ago(at: number, now = Date.now()): string {
-  const seconds = Math.max(0, Math.round((now - at) / 1000))
-  if (seconds < 60) return "now"
-  const minutes = Math.round(seconds / 60)
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.round(minutes / 60)
-  if (hours < 48) return `${hours}h`
-  return `${Math.round(hours / 24)}d`
 }
 
 /** A stable id for one record: time plus a short random suffix. */

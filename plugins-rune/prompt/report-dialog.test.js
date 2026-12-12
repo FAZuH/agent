@@ -178,6 +178,7 @@ function setupHost() {
         AddPanel: (spec) => { ctx.panel = spec; },
         AddDialog: (spec) => { ctx.dialog = spec; },
         AddCommand: () => {},
+        AddSettingsPage: () => {},
     };
     return { ctx, session, prompt, opened };
 }

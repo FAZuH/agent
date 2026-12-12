@@ -2,9 +2,9 @@
 // session (parentID) and returns immediately. The child runs in the
 // background, same as ctrl+b: same agent, same model as the parent.
 //
-// The child is marked in its session metadata, so the desktop GUI can list
-// the dispatches of whatever session is on screen and switch the view to
-// them, the same way branch's fork markers connect a parent to its forks.
+// The child is marked in its session metadata — the only link between a
+// parent and its dispatches, the same way branch's fork markers connect a
+// parent to its forks.
 import { DISPATCH_KEY } from "./shared.ts"
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))

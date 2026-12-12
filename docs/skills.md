@@ -33,11 +33,14 @@ path-derived, so the category directory never reaches the installed name.
 - **[review-team](../skills/orchestration/review-team/SKILL.md)**: Parallel read-only reviewers, one aspect each; the main thread collects findings.
 - **[best-of-n](../skills/orchestration/best-of-n/SKILL.md)**: N isolated parallel tries; a deterministic test or eval keeps the winner.
 - **[pr-to-close](../skills/orchestration/pr-to-close/SKILL.md)**: Take a finished worktree branch through PR creation, merge, issue closeout, and cleanup.
+- **[ship-issue](../skills/orchestration/ship-issue/SKILL.md)**: Take an idea or GitHub issue(s) from plan through merged PR, with a chosen start and stop point.
+- **[verify-change](../skills/orchestration/verify-change/SKILL.md)**: Prove a change works before it ships — verify-<app>, tear, GUI, or isolated /tmp lane — with evidence.
 
 ## Workflow
 
 - **[branch-flow](../skills/workflow/branch-flow/SKILL.md)**: Route work between the unstable `main` and the stable `release`, using the `[no ci]` gate and the release trigger commit.
 - **[changelog](../skills/workflow/changelog/SKILL.md)**: Create or update the changelog for the next version.
+- **[claim-issue](../skills/workflow/claim-issue/SKILL.md)**: Claim or release a GitHub issue's `in-progress` label when work takes over, closes, pauses, or is handed off.
 - **[codebase-audit](../skills/workflow/codebase-audit/SKILL.md)**: Sweep a repository for broken, inconsistent, inefficient, or dead material and report findings by severity.
 - **[commit](../skills/workflow/commit/SKILL.md)**: Plan commit grouping and propose conventional commit messages.
 - **[deep-research](../skills/workflow/deep-research/SKILL.md)**: Investigate a narrow external question and capture one cited findings file.

@@ -6,7 +6,7 @@
  *   bun test src/index.test.ts
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -21,8 +21,12 @@ let prompts: string[]
 let deliveries: string[]
 let deliveredTo: string[]
 let failNextPrompt: Error | undefined
+let synthetics: { sessionID: string; text: string; resume: unknown; delivery: unknown }[]
+let failNextSynthetic: Error | undefined
 let failAfterEnqueue: Error | undefined
 let duringDelivery: (() => void | Promise<void>) | undefined
+let fakeSessionTitle: string | undefined
+let failSessionGet = false
 let store: typeof import("./store.ts")
 let formEmit: (event: any) => void
 let emits: { topic: string; payload: any }[]
@@ -50,6 +54,10 @@ async function setupHost() {
     command: { transform: async (fn: any) => fn({ add: (_command: any) => {} }) },
     event: { subscribe: () => stream },
     session: {
+      get: async () => {
+        if (failSessionGet) throw new Error("session lookup failed")
+        return fakeSessionTitle ? { data: { title: fakeSessionTitle } } : undefined
+      },
       prompt: async (input: any) => {
         if (failNextPrompt) {
           const error = failNextPrompt
@@ -65,6 +73,19 @@ async function setupHost() {
           failAfterEnqueue = undefined
           throw error
         }
+      },
+      synthetic: async (input: any) => {
+        if (failNextSynthetic) {
+          const error = failNextSynthetic
+          failNextSynthetic = undefined
+          throw error
+        }
+        synthetics.push({
+          sessionID: String(input?.sessionID ?? ""),
+          text: String(input?.text ?? ""),
+          resume: input?.resume,
+          delivery: input?.delivery,
+        })
       },
     },
     rpc: {
@@ -97,6 +118,8 @@ beforeAll(async () => {
   failAfterEnqueue = undefined
   duringDelivery = undefined
   emits = []
+  synthetics = []
+  failNextSynthetic = undefined
   plugin = (await import("./index.ts")).default
   store = await import("./store.ts")
   const host = await setupHost()
@@ -111,9 +134,13 @@ afterAll(() => {
 })
 
 beforeEach(() => {
+  synthetics.length = 0
+  failNextSynthetic = undefined
   failNextPrompt = undefined
   failAfterEnqueue = undefined
   duringDelivery = undefined
+  fakeSessionTitle = undefined
+  failSessionGet = false
 })
 
 test("the merged plugin registers both RPC contracts and each tool once", async () => {
@@ -327,7 +354,7 @@ describe("tools", () => {
     const result = JSON.parse((await list.execute({}, { sessionID: "ses_recovery" })).content)
 
     expect(result).toEqual({
-      prompts: [{ ...record, kind: "mixed", status: "pending" }],
+      prompts: [{ ...record, kind: "mixed", status: "pending", timer: null }],
       nextOffset: null,
     })
     expect(readFileSync(file, "utf8")).toBe(before)
@@ -372,6 +399,24 @@ describe("tools", () => {
     expect(stored).toHaveLength(1)
     expect(stored[0]?.prompts?.questions?.[0]?.title).toBe("pick")
     expect(stored[0]?.prompts?.procedures).toBeUndefined()
+  })
+
+  test("prompt_user marks only the creation emit created", async () => {
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    emits.length = 0
+    const result = await prompt.execute(
+      { description: "Mark", questions: [{ title: "mark", body: "why" }] },
+      { sessionID: "ses_created_flag" },
+    )
+    expect(result.content).toContain("Saved as prompt")
+    const created = emits.filter((event) => event.topic === "changed" && event.payload?.created === true)
+    expect(created).toHaveLength(1)
+    expect(created[0]?.payload?.topic).toBe("prompt")
+    const promptID = created[0]?.payload?.prompt?.id
+    emits.length = 0
+    await handlers.dismiss({ sessionID: "ses_created_flag", promptID })
+    expect(emits.length).toBeGreaterThan(0)
+    expect(emits.some((event) => event.payload?.created === true)).toBe(false)
   })
 
   test("prompt_user accepts question-tool fields and names the expected shape when empty", async () => {
@@ -1473,6 +1518,223 @@ describe("tools", () => {
     expect(store.readPrompts("ses_bulk_b")[0]?.dismissedAt).toBeGreaterThan(0)
   })
 
+describe("dismissal notices", () => {
+  const noticesFor = (sessionID: string) => synthetics.filter((notice) => notice.sessionID === sessionID)
+
+  const stored = (sessionID: string, id: string, index: number, extra: Record<string, unknown> = {}) =>
+    store.appendPrompt({
+      id,
+      sessionID,
+      at: Date.UTC(2026, 11, 10, 21, index),
+      title: `Title ${index}`,
+      description: `Title ${index}`,
+      prompts: { questions: [{ title: `Title ${index}`, body: "" }] },
+      ...extra,
+    } as any)
+
+  test("a single dismissal sends one non-waking notice naming the title to the owning session", async () => {
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    const created = await prompt.execute(
+      { description: "Notice me", questions: [{ title: "Notice title", body: "?" }] },
+      { sessionID: "ses_notice_single" },
+    )
+    const id = String(created.content).match(/([a-z0-9-]+);/)?.[1]
+
+    const result = await handlers.dismiss({ sessionID: "ses_notice_single", promptID: id })
+
+    expect(result.ok).toBe(true)
+    const notices = noticesFor("ses_notice_single")
+    expect(notices).toHaveLength(1)
+    expect(notices[0]?.resume).toBe(false)
+    expect(notices[0]?.delivery).toBeUndefined()
+    expect(notices[0]?.text).toContain("# Prompt dismissed: Notice title")
+    expect(notices[0]?.text).toContain(`Prompt ${id}:`)
+  })
+
+  test("a second dismissal sends no further notice and leaves the record unchanged", async () => {
+    stored("ses_notice_twice", "twice-1", 0)
+    await handlers.dismiss({ sessionID: "ses_notice_twice", promptID: "twice-1" })
+    const first = store.readPrompts("ses_notice_twice")[0]!
+
+    const second = await handlers.dismiss({ sessionID: "ses_notice_twice", promptID: "twice-1" })
+
+    expect(second.ok).toBe(true)
+    expect(store.readPrompts("ses_notice_twice")[0]).toEqual(first)
+    expect(noticesFor("ses_notice_twice")).toHaveLength(1)
+  })
+
+  test("a blocking dismissal sends no synthetic and the tool result still reports it", async () => {
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    const pending = prompt.execute(
+      { description: "Block notice", block: true, questions: [{ title: "blocked q", body: "?" }] },
+      { sessionID: "ses_notice_block" },
+    )
+    const id = store.readPrompts("ses_notice_block")[0]!.id
+    await handlers.dismiss({ sessionID: "ses_notice_block", promptID: id })
+    const toolResult = await pending
+    expect(toolResult.content).toContain("dismissed")
+    expect(noticesFor("ses_notice_block")).toHaveLength(0)
+  })
+
+  test("a deferral sends no notice and is not marked dismissed", async () => {
+    stored("ses_notice_defer", "defer-1", 0)
+    const result = await handlers.defer({ sessionID: "ses_notice_defer", promptID: "defer-1" })
+    expect(result.ok).toBe(true)
+    expect(store.readPrompts("ses_notice_defer")[0]?.dismissedAt).toBeUndefined()
+    expect(noticesFor("ses_notice_defer")).toHaveLength(0)
+  })
+
+  test("dismissing an answered prompt sends no notice and does not mark it dismissed", async () => {
+    stored("ses_notice_answered", "answered-1", 0, { answeredAt: 5, answers: { "0": "yes" } })
+    await handlers.dismiss({ sessionID: "ses_notice_answered", promptID: "answered-1" })
+    expect(store.readPrompts("ses_notice_answered")[0]?.dismissedAt).toBeUndefined()
+    expect(noticesFor("ses_notice_answered")).toHaveLength(0)
+  })
+
+  test("dismissAll with 3 prompts in one session sends one notice listing all 3 titles", async () => {
+    for (let index = 0; index < 3; index++) stored("ses_notice_all3", `all3-${index}`, index)
+    const result = await handlers.dismissAll({ sessionIDs: ["ses_notice_all3"] })
+    expect(result).toEqual({ ok: true, count: 3 })
+    const notices = noticesFor("ses_notice_all3")
+    expect(notices).toHaveLength(1)
+    expect(notices[0]?.resume).toBe(false)
+    expect(notices[0]?.text).toContain("Title 0 (all3-0)")
+    expect(notices[0]?.text).toContain("Title 1 (all3-1)")
+    expect(notices[0]?.text).toContain("Title 2 (all3-2)")
+  })
+
+  test("dismissAll sends one notice per session, each routed to its owning session", async () => {
+    stored("ses_notice_route_a", "route-a", 0)
+    stored("ses_notice_route_b", "route-b", 0)
+    await handlers.dismissAll({ sessionIDs: ["ses_notice_route_a", "ses_notice_route_b"] })
+    expect(noticesFor("ses_notice_route_a")).toHaveLength(1)
+    expect(noticesFor("ses_notice_route_a")[0]?.resume).toBe(false)
+    expect(noticesFor("ses_notice_route_a")[0]?.delivery).toBeUndefined()
+    expect(noticesFor("ses_notice_route_a")[0]?.text).toContain("Title 0 (route-a)")
+    expect(noticesFor("ses_notice_route_b")).toHaveLength(1)
+    expect(noticesFor("ses_notice_route_b")[0]?.resume).toBe(false)
+    expect(noticesFor("ses_notice_route_b")[0]?.delivery).toBeUndefined()
+    expect(noticesFor("ses_notice_route_b")[0]?.text).toContain("Title 0 (route-b)")
+  })
+
+  test("dismissAll over 10 prompts sends one notice with 10 entries and the older-than suffix", async () => {
+    for (let index = 0; index < 12; index++) stored("ses_notice_bulk", `bulk12-${index}`, index)
+    const result = await handlers.dismissAll({ sessionIDs: ["ses_notice_bulk"] })
+    expect(result).toEqual({ ok: true, count: 12 })
+    const notices = noticesFor("ses_notice_bulk")
+    expect(notices).toHaveLength(1)
+    const entries = (notices[0]?.text ?? "").split("\n").filter((line) => line.startsWith("- "))
+    expect(entries).toHaveLength(10)
+    expect(entries[0]).toContain("Title 2 (bulk12-2)")
+    expect(notices[0]?.text).toContain("[and 2 more older than 2026-12-10T21:02Z]")
+    expect(notices[0]?.text).not.toContain("bulk12-0")
+  })
+
+  test("dismissAll skips answered, reported and already-dismissed prompts with no notice", async () => {
+    stored("ses_notice_skip", "skip-answered", 0, { answeredAt: 5 })
+    stored("ses_notice_skip", "skip-reported", 1, { reportedAt: 5 })
+    stored("ses_notice_skip", "skip-dismissed", 2, { dismissedAt: 5 })
+    const result = await handlers.dismissAll({ sessionIDs: ["ses_notice_skip"] })
+    expect(result).toEqual({ ok: true, count: 0 })
+    expect(noticesFor("ses_notice_skip")).toHaveLength(0)
+  })
+
+  test("a failing synthetic leaves the dismissal standing, logs, and still returns success", async () => {
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      stored("ses_notice_fail", "fail-1", 0)
+      failNextSynthetic = new Error("synthetic down")
+      const result = await handlers.dismiss({ sessionID: "ses_notice_fail", promptID: "fail-1" })
+      expect(result.ok).toBe(true)
+      expect(store.readPrompts("ses_notice_fail")[0]?.dismissedAt).toBeGreaterThan(0)
+      expect(logged.mock.calls.flat().join(" ")).toContain("dismissal notice")
+    } finally {
+      logged.mockRestore()
+    }
+  })
+
+  test("dismissAll with a blocking and a normal prompt resolves the waiter and notices only the normal one", async () => {
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    const pending = prompt.execute(
+      { description: "Batch block", block: true, questions: [{ title: "blocked batch q", body: "?" }] },
+      { sessionID: "ses_notice_mixed" },
+    )
+    const blockedID = store.readPrompts("ses_notice_mixed")[0]!.id
+    stored("ses_notice_mixed", "mixed-normal", 0)
+
+    const result = await handlers.dismissAll({ sessionIDs: ["ses_notice_mixed"] })
+    const toolResult = await pending
+
+    expect(result).toEqual({ ok: true, count: 2 })
+    expect(toolResult.content).toContain("dismissed")
+    const notices = noticesFor("ses_notice_mixed")
+    expect(notices).toHaveLength(1)
+    expect(notices[0]?.text).toContain("# Prompts dismissed: 1")
+    expect(notices[0]?.text).toContain("Title 0 (mixed-normal)")
+    expect(notices[0]?.text).not.toContain("blocked batch q")
+    expect(notices[0]?.text).not.toContain(blockedID)
+  })
+
+  test("dismissing a reported prompt sends no notice and leaves the record unchanged", async () => {
+    stored("ses_notice_reported", "reported-1", 0, { reportedAt: 5, outcome: { comment: "done", at: 5 } })
+    const before = store.readPrompts("ses_notice_reported")[0]
+
+    await handlers.dismiss({ sessionID: "ses_notice_reported", promptID: "reported-1" })
+
+    expect(store.readPrompts("ses_notice_reported")[0]).toEqual(before)
+    expect(noticesFor("ses_notice_reported")).toHaveLength(0)
+  })
+
+  test("concurrent double dismissal sends exactly one notice and stamps the record once", async () => {
+    stored("ses_notice_concurrent", "conc-1", 0)
+
+    const [first, second] = await Promise.all([
+      handlers.dismiss({ sessionID: "ses_notice_concurrent", promptID: "conc-1" }),
+      handlers.dismiss({ sessionID: "ses_notice_concurrent", promptID: "conc-1" }),
+    ])
+
+    expect(first.ok).toBe(true)
+    expect(second.ok).toBe(true)
+    const record = store.readPrompts("ses_notice_concurrent")[0]!
+    expect(record.dismissedAt).toBeGreaterThan(0)
+    expect(record.revision).toBe(1)
+    expect(noticesFor("ses_notice_concurrent")).toHaveLength(1)
+  })
+
+  test("cancelling the native card defers with no notice and no dismissal stamp", async () => {
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    const pending = prompt.execute(
+      { description: "Card cancel", block: true, questions: [{ title: "cancel q", body: "?" }] },
+      { sessionID: "ses_notice_cancel" },
+    )
+    const id = store.readPrompts("ses_notice_cancel")[0]!.id
+    formEmit({ type: "form.cancelled", data: { id: `frm_prompt_${id}`, sessionID: "ses_notice_cancel" } })
+    const toolResult = await pending
+    expect(toolResult.content).toContain("deferred")
+    const record = store.readPrompts("ses_notice_cancel")[0]!
+    expect(record.deferredAt).toBeGreaterThan(0)
+    expect(record.dismissedAt).toBeUndefined()
+    expect(noticesFor("ses_notice_cancel")).toHaveLength(0)
+  })
+
+  test("a failing batch synthetic leaves every dismissal standing and still returns success", async () => {
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      stored("ses_notice_batchfail", "bf-1", 0)
+      stored("ses_notice_batchfail", "bf-2", 1)
+      failNextSynthetic = new Error("synthetic down")
+      const result = await handlers.dismissAll({ sessionIDs: ["ses_notice_batchfail"] })
+      expect(result).toEqual({ ok: true, count: 2 })
+      expect(
+        store.readPrompts("ses_notice_batchfail").every((record) => record.dismissedAt != null),
+      ).toBe(true)
+      expect(logged.mock.calls.flat().join(" ")).toContain("dismissal notice")
+    } finally {
+      logged.mockRestore()
+    }
+  })
+})
+
   test("an empty native-card answer stays unanswered", async () => {
     const prompt = tools.find((tool) => tool.name === "prompt_user")
     const pending = prompt.execute(
@@ -1497,20 +1759,286 @@ describe("tools", () => {
   })
 })
 
+describe("prompt timers (#27)", () => {
+  const expiryNoticesFor = (sessionID: string) =>
+    synthetics.filter(
+      (notice) => notice.sessionID === sessionID && notice.text.includes("expired unanswered"),
+    )
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+  const waitFor = async (ready: () => boolean): Promise<boolean> => {
+    const deadline = Date.now() + 3000
+    while (Date.now() < deadline) {
+      if (ready()) return true
+      await sleep(10)
+    }
+    return ready()
+  }
+  const createPrompt = async (sessionID: string, extra: Record<string, unknown> = {}) => {
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    return prompt.execute(
+      { description: "Timer prompt", questions: [{ title: "Timer title", body: "?" }], ...extra },
+      { sessionID },
+    )
+  }
+  const listedPrompt = async (sessionID: string) => {
+    const list = tools.find((tool) => tool.name === "prompt_list")
+    const parsed = JSON.parse((await list.execute({}, { sessionID })).content)
+    return parsed.prompts[0]
+  }
+  /** Run with a mock native-form host reachable, as the reopen tests do. */
+  async function withFormHost(run: () => Promise<void>): Promise<void> {
+    const priorState = process.env.XDG_STATE_HOME
+    const priorOff = process.env.OPENCODE_PROMPT_NO_NATIVE_FORM
+    const originalFetch = globalThis.fetch
+    const tmp = mkdtempSync(join(tmpdir(), "prompt-timer-reopen-"))
+    mkdirSync(join(tmp, "opencode"), { recursive: true })
+    writeFileSync(
+      join(tmp, "opencode", "service.json"),
+      JSON.stringify({ url: "http://127.0.0.1:4199", password: "x" }),
+    )
+    process.env.XDG_STATE_HOME = tmp
+    delete process.env.OPENCODE_PROMPT_NO_NATIVE_FORM
+    globalThis.fetch = (async () => new Response("", { status: 200 })) as typeof fetch
+    try {
+      await run()
+    } finally {
+      globalThis.fetch = originalFetch
+      if (priorState === undefined) delete process.env.XDG_STATE_HOME
+      else process.env.XDG_STATE_HOME = priorState
+      if (priorOff === undefined) delete process.env.OPENCODE_PROMPT_NO_NATIVE_FORM
+      else process.env.OPENCODE_PROMPT_NO_NATIVE_FORM = priorOff
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  }
+
+  test("a new prompt without a timer gets the 3600-second default deadline", async () => {
+    await createPrompt("ses_timer_default")
+    const stored = store.readPrompts("ses_timer_default")[0]!
+    expect(stored.timer).toBe(3600)
+    expect(stored.timerExpiresAt).toBe(stored.at + 3600 * 1000)
+    expect(stored.expiredAt).toBeUndefined()
+    expect(expiryNoticesFor("ses_timer_default")).toHaveLength(0)
+  })
+
+  test("expiry notifies the owning session once, keeps the prompt pending, and it can still be answered", async () => {
+    const sessionID = "ses_timer_expiry"
+    await createPrompt(sessionID, { timer: 0.05 })
+    expect(await waitFor(() => expiryNoticesFor(sessionID).length === 1)).toBe(true)
+
+    const notice = expiryNoticesFor(sessionID)[0]!
+    expect(notice.resume).toBe(false)
+    expect(notice.delivery).toBeUndefined()
+    expect(notice.text).toContain("# Prompt expired unanswered: Timer title")
+    expect(notice.text).toContain("grants no approval")
+
+    const expired = store.readPrompts(sessionID)[0]!
+    expect(expired.expiredAt).toBeGreaterThan(0)
+    const listed = await listedPrompt(sessionID)
+    expect(listed.status).toBe("pending")
+    expect(listed.timer).toBe(0.05)
+
+    const answered = await handlers.answer({
+      sessionID,
+      promptID: expired.id,
+      answers: { "0": "yes" },
+    })
+    expect(answered.ok).toBe(true)
+    expect(answered.delivered).toBe(true)
+    expect(store.readPrompts(sessionID)[0]?.answeredAt).toBeGreaterThan(0)
+
+    await sleep(120)
+    expect(expiryNoticesFor(sessionID)).toHaveLength(1)
+  })
+
+  test("a prompt created with timer null never expires and never notifies", async () => {
+    const sessionID = "ses_timer_null"
+    await createPrompt(sessionID, { timer: null })
+    const stored = store.readPrompts(sessionID)[0]!
+    expect(stored.timer).toBeNull()
+    expect(stored.timerExpiresAt).toBeUndefined()
+
+    await sleep(150)
+    expect(expiryNoticesFor(sessionID)).toHaveLength(0)
+    expect(store.readPrompts(sessionID)[0]?.expiredAt).toBeUndefined()
+  })
+
+  test("a pre-existing record without a timer loads with timer null and never expires", async () => {
+    const sessionID = "ses_timer_historical"
+    store.appendPrompt({
+      id: "historical-1",
+      sessionID,
+      at: 1,
+      title: "Old prompt",
+      prompts: { questions: [{ title: "Old prompt", body: "?" }] },
+    } as any)
+
+    const listed = await listedPrompt(sessionID)
+    expect(listed.timer).toBeNull()
+    expect(listed.expiredAt).toBeUndefined()
+
+    await sleep(150)
+    expect(expiryNoticesFor(sessionID)).toHaveLength(0)
+    expect(store.readPrompts(sessionID)[0]?.expiredAt).toBeUndefined()
+  })
+
+  test("answering before expiry produces no expiry notice", async () => {
+    const sessionID = "ses_timer_answered"
+    await createPrompt(sessionID, { timer: 0.05 })
+    const id = store.readPrompts(sessionID)[0]!.id
+    await handlers.answer({ sessionID, promptID: id, answers: { "0": "yes" } })
+
+    await sleep(150)
+    expect(expiryNoticesFor(sessionID)).toHaveLength(0)
+    expect(store.readPrompts(sessionID)[0]?.expiredAt).toBeUndefined()
+  })
+
+  test("dismissing before expiry sends only the dismissal notice, no expiry notice", async () => {
+    const sessionID = "ses_timer_dismissed"
+    await createPrompt(sessionID, { timer: 0.05 })
+    const id = store.readPrompts(sessionID)[0]!.id
+    await handlers.dismiss({ sessionID, promptID: id })
+
+    await sleep(150)
+    expect(expiryNoticesFor(sessionID)).toHaveLength(0)
+    expect(
+      synthetics.filter(
+        (notice) => notice.sessionID === sessionID && notice.text.includes("# Prompt dismissed"),
+      ),
+    ).toHaveLength(1)
+    expect(store.readPrompts(sessionID)[0]?.expiredAt).toBeUndefined()
+  })
+
+  test("deferring before expiry produces no expiry notice", async () => {
+    const sessionID = "ses_timer_deferred"
+    await createPrompt(sessionID, { timer: 0.05 })
+    const id = store.readPrompts(sessionID)[0]!.id
+    await handlers.defer({ sessionID, promptID: id })
+
+    await sleep(150)
+    expect(synthetics.filter((notice) => notice.sessionID === sessionID)).toHaveLength(0)
+    const stored = store.readPrompts(sessionID)[0]!
+    expect(stored.expiredAt).toBeUndefined()
+    expect(stored.deferredAt).toBeGreaterThan(0)
+  })
+
+  test("an expired prompt can still be dismissed", async () => {
+    const sessionID = "ses_timer_expired_dismiss"
+    await createPrompt(sessionID, { timer: 0.05 })
+    expect(await waitFor(() => expiryNoticesFor(sessionID).length === 1)).toBe(true)
+    const id = store.readPrompts(sessionID)[0]!.id
+
+    const result = await handlers.dismiss({ sessionID, promptID: id })
+    expect(result.ok).toBe(true)
+    expect(store.readPrompts(sessionID)[0]?.dismissedAt).toBeGreaterThan(0)
+
+    await sleep(120)
+    expect(expiryNoticesFor(sessionID)).toHaveLength(1)
+  })
+
+  test("reopening an expired prompt clears expiry and starts a fresh timer", async () => {
+    const sessionID = "ses_timer_reopen"
+    await createPrompt(sessionID, { timer: 0.05 })
+    expect(await waitFor(() => expiryNoticesFor(sessionID).length === 1)).toBe(true)
+    const before = store.readPrompts(sessionID)[0]!
+
+    await withFormHost(async () => {
+      expect((await handlers.reopen({ sessionID, promptID: before.id })).ok).toBe(true)
+      const reopened = store.readPrompts(sessionID)[0]!
+      expect(reopened.expiredAt).toBeUndefined()
+      expect(reopened.timerExpiresAt).toBeGreaterThan(before.timerExpiresAt!)
+      expect(await waitFor(() => expiryNoticesFor(sessionID).length === 2)).toBe(true)
+    })
+  })
+
+  test("reopening a prompt with no timer keeps it timerless", async () => {
+    const sessionID = "ses_timer_reopen_null"
+    store.appendPrompt({
+      id: "null-reopen-1",
+      sessionID,
+      at: 1,
+      title: "Old prompt",
+      prompts: { questions: [{ title: "Old prompt", body: "?" }] },
+    } as any)
+    await handlers.defer({ sessionID, promptID: "null-reopen-1" })
+
+    await withFormHost(async () => {
+      expect((await handlers.reopen({ sessionID, promptID: "null-reopen-1" })).ok).toBe(true)
+      const reopened = store.readPrompts(sessionID)[0]!
+      expect(reopened.deferredAt).toBeUndefined()
+      expect(reopened.timerExpiresAt).toBeUndefined()
+      expect(reopened.expiredAt).toBeUndefined()
+      expect((await listedPrompt(sessionID)).timer).toBeNull()
+    })
+
+    await sleep(150)
+    expect(expiryNoticesFor(sessionID)).toHaveLength(0)
+  })
+
+  test("expiry does not settle a blocking prompt_user wait", async () => {
+    const sessionID = "ses_timer_block"
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    const pending = prompt.execute(
+      {
+        description: "Block timer",
+        block: true,
+        timer: 0.05,
+        questions: [{ title: "Blocked timer q", body: "?" }],
+      },
+      { sessionID },
+    )
+    let settled = false
+    void pending.then(() => {
+      settled = true
+    })
+
+    expect(await waitFor(() => expiryNoticesFor(sessionID).length === 1)).toBe(true)
+    await sleep(50)
+    expect(settled).toBe(false)
+
+    const id = store.readPrompts(sessionID)[0]!.id
+    await handlers.answer({ sessionID, promptID: id, answers: { "0": "eventually" } })
+    const result = await pending
+    expect(result.content).toContain("eventually")
+  })
+
+  test("an invalid timer is refused and stores nothing", async () => {
+    for (const [index, timer] of [-1, "soon"].entries()) {
+      const sessionID = "ses_timer_invalid_" + index
+      const result = await createPrompt(sessionID, { timer })
+      expect(result.content).toContain("timer must be")
+      expect(store.readPrompts(sessionID)).toHaveLength(0)
+    }
+  })
+})
+
 describe("settings RPC", () => {
   const file = () => join(dir, "settings.json")
 
   // Each test owns the settings file: the store is one JSON in the state home.
   beforeEach(() => rmSync(file(), { force: true }))
 
-  test("getSettings returns both visibility defaults when no file exists", async () => {
-    expect(await handlers.getSettings({})).toEqual({ sidebar: true, showPrompts: true })
+  test("getSettings returns the shipped defaults when no file exists", async () => {
+    expect(await handlers.getSettings({})).toEqual({
+      sidebar: true,
+      showPrompts: true,
+      openOnNewPrompt: false,
+      narrowNoAutoOpen: true,
+      discordWebhookConfigured: false,
+      discordWebhookHint: "",
+    })
   })
 
   test("setSetting persists one toggle and getSettings reads it back", async () => {
     expect(await handlers.setSetting({ key: "showPrompts", value: false })).toEqual({ ok: true })
-    expect(await handlers.getSettings({})).toEqual({ sidebar: true, showPrompts: false })
-    expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({ sidebar: true, showPrompts: false })
+    expect(await handlers.getSettings({})).toEqual({
+      sidebar: true,
+      showPrompts: false,
+      openOnNewPrompt: false,
+      narrowNoAutoOpen: true,
+      discordWebhookConfigured: false,
+      discordWebhookHint: "",
+    })
+    expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({ sidebar: true, showPrompts: false, openOnNewPrompt: false, narrowNoAutoOpen: true })
   })
 
   test("settings follow the state home at call time, not the one captured at import", async () => {
@@ -1523,10 +2051,14 @@ describe("settings RPC", () => {
       expect(JSON.parse(readFileSync(join(second, "settings.json"), "utf8"))).toEqual({
         sidebar: false,
         showPrompts: true,
+        openOnNewPrompt: false,
+        narrowNoAutoOpen: true,
       })
       expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"))).toEqual({
         sidebar: false,
         showPrompts: true,
+        openOnNewPrompt: false,
+        narrowNoAutoOpen: true,
       })
     } finally {
       if (prior === undefined) delete process.env.OPENCODE_PROMPT_STATE_HOME
@@ -1535,7 +2067,7 @@ describe("settings RPC", () => {
     }
   })
 
-  test("setSetting refuses a key outside the two real settings", async () => {
+  test("setSetting refuses a key outside the real settings", async () => {
     const result = await handlers.setSetting({ key: "theme", value: true })
     expect(result.ok).toBe(false)
     expect(result.error).toContain("key")
@@ -1548,6 +2080,28 @@ describe("settings RPC", () => {
     expect(result.error).toContain("boolean")
   })
 
+  test("openOnNewPrompt defaults off in a partial file and survives other toggles", async () => {
+    writeFileSync(file(), `${JSON.stringify({ sidebar: false })}\n`)
+    expect(await handlers.getSettings({})).toEqual({
+      sidebar: false,
+      showPrompts: true,
+      openOnNewPrompt: false,
+      narrowNoAutoOpen: true,
+      discordWebhookConfigured: false,
+      discordWebhookHint: "",
+    })
+    expect(await handlers.setSetting({ key: "openOnNewPrompt", value: true })).toEqual({ ok: true })
+    expect(await handlers.setSetting({ key: "sidebar", value: true })).toEqual({ ok: true })
+    expect(await handlers.getSettings({})).toEqual({
+      sidebar: true,
+      showPrompts: true,
+      openOnNewPrompt: true,
+      narrowNoAutoOpen: true,
+      discordWebhookConfigured: false,
+      discordWebhookHint: "",
+    })
+  })
+
   test("a successful mutation emits changed with the settings topic", async () => {
     emits.length = 0
     await handlers.setSetting({ key: "sidebar", value: false })
@@ -1558,5 +2112,343 @@ describe("settings RPC", () => {
     emits.length = 0
     await handlers.setSetting({ key: "sidebar", value: 1 })
     expect(emits).toEqual([])
+  })
+})
+
+describe("discord webhook notifications", () => {
+  const settingsFile = () => join(dir, "settings.json")
+  const webhookUrl = "https://discord.com/api/webhooks/1234567890/FAKEtokenwxyz"
+  const realFetch = globalThis.fetch
+  let fetchCalls: { url: string; init: any }[]
+  let fetchImpl: (url: string, init: any) => Promise<any>
+
+  const flush = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+
+  const createQuestion = async (sessionID: string, description = "Pick lane") => {
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    return prompt.execute(
+      { description, questions: [{ title: "Which lane?", body: "BODY_SECRET_MARKER_index" }] },
+      { sessionID },
+    )
+  }
+
+  const sentEmbed = (at: number) => JSON.parse(fetchCalls[at]!.init.body)
+
+  beforeEach(() => {
+    rmSync(settingsFile(), { force: true })
+    fetchCalls = []
+    fetchImpl = async () => ({ ok: true, status: 204 })
+    globalThis.fetch = (async (url: unknown, init: unknown) => {
+      fetchCalls.push({ url: String(url), init })
+      return fetchImpl(String(url), init)
+    }) as typeof fetch
+  })
+
+  afterEach(() => {
+    globalThis.fetch = realFetch
+    fakeSessionTitle = undefined
+    failSessionGet = false
+    rmSync(settingsFile(), { force: true })
+  })
+
+  test("with no webhook configured, creating a prompt sends nothing", async () => {
+    const result = await createQuestion("ses_discord_unset")
+    await flush()
+
+    expect(result.content).toContain("Saved as prompt")
+    expect(fetchCalls).toEqual([])
+  })
+
+  test("a configured webhook receives exactly one POST per new question prompt", async () => {
+    fakeSessionTitle = "Main session title"
+    expect(await handlers.setDiscordWebhook({ value: webhookUrl })).toEqual({ ok: true })
+
+    const result = await createQuestion("ses_discord_question", "lane pick")
+    await flush()
+
+    expect(result.content).toContain("Saved as prompt")
+    expect(fetchCalls).toHaveLength(1)
+    expect(fetchCalls[0]!.url).toBe(webhookUrl)
+    expect(fetchCalls[0]!.init.method).toBe("POST")
+    const payload = sentEmbed(0)
+    expect(payload.embeds[0].title).toBe("lane pick")
+    expect(payload.embeds[0].description).toContain("Which lane?")
+    expect(payload.embeds[0].fields).toContainEqual({ name: "Title", value: "Which lane?" })
+    expect(payload.embeds[0].fields).toContainEqual({ name: "Kind", value: "Question" })
+    expect(payload.embeds[0].fields).toContainEqual({ name: "Session", value: "Main session title", inline: true })
+    expect(payload.allowed_mentions).toEqual({ parse: [] })
+    expect(JSON.stringify(payload)).not.toContain("BODY_SECRET_MARKER_index")
+  })
+
+  test("a procedure prompt posts its titles and step counts, never the step text", async () => {
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+
+    await prompt.execute(
+      {
+        description: "deploy",
+        procedures: [{ title: "Ship release", steps: ["STEP_SECRET_MARKER_index_one", "second"] }],
+      },
+      { sessionID: "ses_discord_procedure" },
+    )
+    await flush()
+
+    expect(fetchCalls).toHaveLength(1)
+    const payload = sentEmbed(0)
+    expect(payload.embeds[0].description).toContain("Ship release (2 steps)")
+    expect(payload.embeds[0].fields).toContainEqual({ name: "Kind", value: "Procedure" })
+    expect(JSON.stringify(payload)).not.toContain("STEP_SECRET_MARKER_index_one")
+  })
+
+  test("a failed session lookup still sends, without the Session field", async () => {
+    failSessionGet = true
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+
+    await createQuestion("ses_discord_nosession")
+    await flush()
+
+    expect(fetchCalls).toHaveLength(1)
+    expect(sentEmbed(0).embeds[0].fields.map((field: any) => field.name)).not.toContain("Session")
+  })
+
+  test("a rejected webhook never changes the prompt_user result, and nothing logged carries the URL", async () => {
+    fetchImpl = async () => {
+      throw new Error(`dial failed for ${webhookUrl}`)
+    }
+    const logged: string[] = []
+    const spy = spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(" "))
+    })
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+    try {
+      const result = await createQuestion("ses_discord_fails")
+      await flush()
+      expect(result.content).toContain("Saved as prompt")
+      expect(store.readPrompts("ses_discord_fails")).toHaveLength(1)
+    } finally {
+      spy.mockRestore()
+    }
+    expect(fetchCalls).toHaveLength(1)
+    expect(logged.join("\n")).not.toContain(webhookUrl)
+    expect(logged.join("\n")).not.toContain("FAKEtokenwxyz")
+    expect(logged.join("\n")).not.toContain("dial failed")
+  })
+
+  test("getSettings reports only the masked hint, never the URL or its token", async () => {
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+
+    const settings = await handlers.getSettings({})
+    const serialized = JSON.stringify(settings)
+
+    expect(settings).toEqual({
+      sidebar: true,
+      showPrompts: true,
+      openOnNewPrompt: false,
+      narrowNoAutoOpen: true,
+      discordWebhookConfigured: true,
+      discordWebhookHint: "wxyz",
+    })
+    expect(serialized).not.toContain("FAKEtokenwxyz")
+    expect(serialized).not.toContain(webhookUrl)
+    expect(readFileSync(settingsFile(), "utf8")).toContain(webhookUrl)
+  })
+
+  test("an invalid webhook URL is refused without echoing the submitted value", async () => {
+    const invalid = "http://discord.com/api/webhooks/1234567890/FAKEtokenwxyz"
+
+    const result = await handlers.setDiscordWebhook({ value: invalid })
+
+    expect(result.ok).toBe(false)
+    expect(result.error).not.toContain(invalid)
+    expect(result.error).not.toContain("FAKEtokenwxyz")
+    expect((await handlers.getSettings({})).discordWebhookConfigured).toBe(false)
+    expect(existsSync(settingsFile())).toBe(false)
+  })
+
+  test("clearing the webhook stops later sends", async () => {
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+    await createQuestion("ses_discord_clear_one")
+    await flush()
+    expect(fetchCalls).toHaveLength(1)
+
+    expect(await handlers.setDiscordWebhook({ value: "   " })).toEqual({ ok: true })
+    expect(await handlers.getSettings({})).toMatchObject({
+      discordWebhookConfigured: false,
+      discordWebhookHint: "",
+    })
+
+    await createQuestion("ses_discord_clear_two")
+    await flush()
+    expect(fetchCalls).toHaveLength(1)
+  })
+
+  test("flipping a visibility toggle preserves the stored webhook URL", async () => {
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+
+    expect(await handlers.setSetting({ key: "sidebar", value: false })).toEqual({ ok: true })
+
+    expect(await handlers.getSettings({})).toMatchObject({
+      sidebar: false,
+      discordWebhookConfigured: true,
+      discordWebhookHint: "wxyz",
+    })
+    expect(JSON.parse(readFileSync(settingsFile(), "utf8")).discordWebhookUrl).toBe(webhookUrl)
+
+    await createQuestion("ses_discord_preserved")
+    await flush()
+    expect(fetchCalls).toHaveLength(1)
+    expect(fetchCalls[0]!.url).toBe(webhookUrl)
+  })
+
+  test("saving the webhook emits the settings changed event", async () => {
+    emits.length = 0
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+    expect(emits).toContainEqual({ topic: "changed", payload: { topic: "settings" } })
+  })
+
+  test("reopening a prompt sends nothing", async () => {
+    const priorState = process.env.XDG_STATE_HOME
+    const priorOff = process.env.OPENCODE_PROMPT_NO_NATIVE_FORM
+    const tmp = mkdtempSync(join(tmpdir(), "prompt-discord-reopen-"))
+    mkdirSync(join(tmp, "opencode"), { recursive: true })
+    writeFileSync(
+      join(tmp, "opencode", "service.json"),
+      JSON.stringify({ url: "http://127.0.0.1:4199", password: "x" }),
+    )
+    process.env.XDG_STATE_HOME = tmp
+    delete process.env.OPENCODE_PROMPT_NO_NATIVE_FORM
+    const formCalls: string[] = []
+    globalThis.fetch = (async (input: any, init: any) => {
+      const url = String(input)
+      if (url !== webhookUrl) {
+        formCalls.push(`${init?.method ?? ""} ${url}`)
+        return new Response("", { status: 200 })
+      }
+      fetchCalls.push({ url, init })
+      return fetchImpl(url, init)
+    }) as typeof fetch
+    try {
+      await handlers.setDiscordWebhook({ value: webhookUrl })
+      const sessionID = "ses_discord_reopen"
+      store.appendPrompt({
+        id: "discord-reopen-1",
+        sessionID,
+        at: 1,
+        title: "Reopen me",
+        description: "Reopen me",
+        prompts: { questions: [{ title: "Reopen me", body: "" }] },
+      })
+      fetchCalls.length = 0
+
+      const result = await handlers.reopen({ sessionID, promptID: "discord-reopen-1" })
+      await flush()
+
+      expect(result.ok).toBe(true)
+      expect(formCalls.length).toBeGreaterThan(0)
+      expect(fetchCalls.filter((call) => call.url === webhookUrl)).toEqual([])
+    } finally {
+      if (priorState === undefined) delete process.env.XDG_STATE_HOME
+      else process.env.XDG_STATE_HOME = priorState
+      if (priorOff === undefined) delete process.env.OPENCODE_PROMPT_NO_NATIVE_FORM
+      else process.env.OPENCODE_PROMPT_NO_NATIVE_FORM = priorOff
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  test("testDiscordWebhook posts one test embed and reports success", async () => {
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+    fetchCalls.length = 0
+
+    expect(await handlers.testDiscordWebhook({})).toEqual({ ok: true })
+
+    expect(fetchCalls).toHaveLength(1)
+    expect(fetchCalls[0]!.url).toBe(webhookUrl)
+    expect(sentEmbed(0).embeds[0].title).toContain("test")
+    expect(sentEmbed(0).allowed_mentions).toEqual({ parse: [] })
+  })
+
+  test("testDiscordWebhook surfaces an HTTP failure by status only, never the URL", async () => {
+    fetchImpl = async () => ({ ok: false, status: 500 })
+    const logged: string[] = []
+    const spy = spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(" "))
+    })
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+    try {
+      const result = await handlers.testDiscordWebhook({})
+      expect(result.ok).toBe(false)
+      expect(result.error).toContain("500")
+      expect(result.error).not.toContain(webhookUrl)
+      expect(result.error).not.toContain("FAKEtokenwxyz")
+    } finally {
+      spy.mockRestore()
+    }
+    expect(logged.join("\n")).not.toContain("FAKEtokenwxyz")
+  })
+
+  test("a hand-edited http webhook URL in settings.json sends nothing and reports unset", async () => {
+    writeFileSync(
+      settingsFile(),
+      `${JSON.stringify(
+        {
+          sidebar: true,
+          showPrompts: true,
+          discordWebhookUrl: "http://discord.com/api/webhooks/1234567890/FAKEtokenwxyz",
+        },
+        null,
+        2,
+      )}\n`,
+      { encoding: "utf8", mode: 0o600 },
+    )
+
+    const result = await createQuestion("ses_discord_handedit_http")
+    await flush()
+
+    expect(result.content).toContain("Saved as prompt")
+    expect(fetchCalls).toEqual([])
+    expect(await handlers.getSettings({})).toMatchObject({
+      discordWebhookConfigured: false,
+      discordWebhookHint: "",
+    })
+
+    const testResult = await handlers.testDiscordWebhook({})
+    expect(testResult.ok).toBe(false)
+    expect(fetchCalls).toEqual([])
+  })
+
+  test("a hand-edited non-Discord webhook URL in settings.json reports unset and refuses the test post", async () => {
+    writeFileSync(
+      settingsFile(),
+      `${JSON.stringify(
+        {
+          sidebar: true,
+          showPrompts: true,
+          discordWebhookUrl: "https://example.com/api/webhooks/1234567890/FAKEtokenwxyz",
+        },
+        null,
+        2,
+      )}\n`,
+      { encoding: "utf8", mode: 0o600 },
+    )
+
+    expect(await handlers.getSettings({})).toMatchObject({
+      discordWebhookConfigured: false,
+      discordWebhookHint: "",
+    })
+
+    const testResult = await handlers.testDiscordWebhook({})
+    expect(testResult.ok).toBe(false)
+    expect(testResult.error).not.toContain("FAKEtokenwxyz")
+    expect(fetchCalls).toEqual([])
+  })
+  test("testDiscordWebhook without a configured webhook refuses and sends nothing", async () => {
+    const result = await handlers.testDiscordWebhook({})
+
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain("No Discord webhook")
+    expect(fetchCalls).toEqual([])
   })
 })

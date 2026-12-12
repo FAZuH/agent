@@ -34,7 +34,9 @@ assumes a full install: `install.sh -b` plus every `configs/tags.conf` tag.
 skills here), `session`
 (spec, context packet, checkpoints in `.scratch/`), `finish`, `scratch-finish`,
 `self-improve` (retro and sweep), `long-horizon` (overnight runs), `offload`
-(remote machines), `worktree` (branch work), `pr-to-close`.
+(remote machines), `worktree` (branch work), `pr-to-close`,
+`ship-issue` (idea/issue to merged PR), `verify-change`
+(prove a change before shipping).
 
 **Workflow** — repeatable procedures:
 `branch-flow` (main/release lines), `commit` (grouping and messages),
@@ -114,8 +116,8 @@ silently changing scope.
 Agent-facing plugins only; user-only plugins and user-invoked commands are not
 agent tools and are omitted.
 
-- **prompt**: the `prompt_user` tool; a prompt renders in the TUI sidebar and
-  the Desktop Prompts panel, not in the reply.
+- **prompt**: the `prompt_user` tool; a prompt renders in the Rune Prompts
+  panel, not in the reply.
 - **desktop-ask**: `desktop_ask_arm` and `desktop_ask_disarm` pick the session
   that receives the screenshot keybind.
 
