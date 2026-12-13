@@ -1,3 +1,15 @@
+## [0.16.18](https://github.com/FAZuH/agent/compare/v0.16.17...v0.16.18) (2026-12-13)
+
+
+### Features
+
+* **skill:** use writing-pr format for PR bodies ([3386da7](https://github.com/FAZuH/agent/commit/3386da76783d561ba79344969e7b8c869359ae38))
+
+
+### Bug Fixes
+
+* **plugin:** use w full instead of string maxW on the prompt session select ([12a1022](https://github.com/FAZuH/agent/commit/12a10221a074828d7bb4fb2433b59f9565d87fd7))
+
 ## [0.16.17](https://github.com/FAZuH/agent/compare/v0.16.16...v0.16.17) (2026-12-12)
 
 
@@ -58,17 +70,4 @@ the only plugin UI.
 ### Features
 
 * **skill:** add short-simple skill ([164f14a](https://github.com/FAZuH/agent/commit/164f14a90af32762d40486eba512e09beb127128))
-
-## [0.16.13](https://github.com/FAZuH/agent/compare/v0.16.12...v0.16.13) (2026-12-11)
-
-
-### Features
-
-* **skill:** vendor tear external skill ([574e904](https://github.com/FAZuH/agent/commit/574e9047b8a253cb0e5a8f6c87f8fbb0ef8c22e9))
-
-
-### Bug Fixes
-
-* **plugin:** accept question-tool fields in prompt_user ([f067a77](https://github.com/FAZuH/agent/commit/f067a773612e14fd846ffe54278f61fad0e8b398))
-* **skill:** add AskQuestion-to-prompt_user translation to pstack-opencode ([d1ef887](https://github.com/FAZuH/agent/commit/d1ef887ba3ce74655b9b86872259b17f08d029bc))
 
