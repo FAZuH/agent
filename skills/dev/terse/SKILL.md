@@ -3,12 +3,12 @@ name: terse
 description: >-
   Delete any doc or comment sentence lacking a fact, constraint, number, path,
   or safety rule. Triggers: writing, editing, or de-slopping docs, ADRs,
-  runbooks, code comments. Not chat (@simple-english).
+  runbooks, code comments. Not chat (@short-simple).
 ---
 
 # Terse docs and comments
 
-Default to zero words. Every sentence must earn its place. Chat replies are excluded: @simple-english owns replies.
+Default to zero words. Every sentence must earn its place. Chat replies are excluded: @short-simple owns replies.
 
 ## The tests
 

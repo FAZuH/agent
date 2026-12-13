@@ -89,7 +89,7 @@ Never hand-edit a vendored copy. `sync.sh` deploys them flat under
   `domain-modeling` (glossary and ADRs), `writing-for-agents`.
 - **Default, anti-slop (3)**: `antislop`, `antislop-code`,
   `antislop-copywriting`.
-- **Default, other**: `simple-english`, `bgrun` (background systemd jobs).
+- **Default, other**: `short-simple`, `bgrun` (background systemd jobs).
 - **Bonus (`install.sh -b`)**: `security-audit` (vendored under `skills/bonus/`).
 - **Bonus, not vendored**: `ffmpeg-skill` (edit video/audio, pinned manual clone
   with a doctor gate), `reverse-engineer-anything` (REA, binaries, managed code,

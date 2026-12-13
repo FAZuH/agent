@@ -217,7 +217,7 @@ flowchart LR
 - **papercuts** (not a skill): the friction log — CLI + MCP, pinned in `install.sh`; the filing contract lives in the global instructions (`instructions/global-instruction.md`).
 - **scheduled-task**, **scheduled-agent**: systemd user timers and the restricted agents they run.
 - **omarchy-plugin-install**: install an Omarchy shell plugin end to end.
-- **simple-english**: plain, layman-readable prose for readers outside the field.
+- **short-simple**: short, simple words; brief and concise.
 - **writing-for-agents**: structure for skills, agent definitions, and `AGENTS.md`.
 - **antislop** and **antislop-code**, **-copywriting**: the anti-slop filter for generic AI output.
 - **show-me**: one correct visual when a picture carries the idea.
@@ -278,7 +278,7 @@ flowchart LR
 - **writing-for-agents** covers skill and agent document structure; the source
   directory follows the repo layout (`skills/<category>/<name>/`,
   `agents/<role>/<name>.md`, `plugins/<name>/`, `commands/<name>.md`).
-- **simple-english** and **readme** cover the prose and the front door.
+- **short-simple** and **readme** cover the prose and the front door.
 - Never hand-edit a deployed copy in the config dir. Change the repository,
   commit to `deploy`, then run `./sync.sh deploy`.
 

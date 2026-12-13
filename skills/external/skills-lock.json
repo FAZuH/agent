@@ -417,12 +417,6 @@
       "skillPath": "pstack/skills/show-me-your-work/SKILL.md",
       "computedHash": "060aaf5d1bbad7f3bc96635b81084bc23c00af0faea0bd4ee454135675d35573"
     },
-    "simple-english": {
-      "source": "AminBlg/SimpleEnglish",
-      "sourceType": "github",
-      "skillPath": "skills/simple-english/SKILL.md",
-      "computedHash": "b98d937866af35ae4fb6e88750f407d18df8489caac74f2caec0003e8ee058d2"
-    },
     "statechart": {
       "source": "cursor/plugins",
       "ref": "main",

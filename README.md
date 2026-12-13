@@ -89,8 +89,6 @@ vendored. Never hand-edit a vendored copy.
   to OpenCode.
 - [mattpocock/skills](https://github.com/mattpocock/skills): `domain-modeling`,
   `grilling`, `handoff`, `writing-for-agents`.
-- [AminBlg/SimpleEnglish](https://github.com/AminBlg/SimpleEnglish):
-  `simple-english`.
 - [FAZuH/bgrun](https://github.com/FAZuH/bgrun): the `bgrun` skill and the
   `bgrun` CLI, which runs a command as a systemd user unit.
 - [miqdadbadjuber/anti-slop](https://github.com/miqdadbadjuber/anti-slop): 3
