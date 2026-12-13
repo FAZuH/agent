@@ -1296,7 +1296,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     if (groups().length > 1) {
                         children.push(ui.select({
                             key: "session-select",
-                            maxW: "full",
+                            w: "full",
                             shrink: true,
                             value: groupNow ? groupNow.sessionID : undefined,
                             options: groups().map((item) => ({
