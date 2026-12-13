@@ -1,3 +1,10 @@
+## [0.16.19](https://github.com/FAZuH/agent/compare/v0.16.18...v0.16.19) (2026-12-13)
+
+
+### Features
+
+* **skill:** use current Luke PR body format ([67a8b03](https://github.com/FAZuH/agent/commit/67a8b03967ea7cf6a6f81ec085d5da5d121097e0))
+
 ## [0.16.18](https://github.com/FAZuH/agent/compare/v0.16.17...v0.16.18) (2026-12-13)
 
 
@@ -63,11 +70,4 @@ the only plugin UI.
 * **skill:** add best-of-n ([1642d24](https://github.com/FAZuH/agent/commit/1642d2407522493b92625367868075c9c008e530))
 * **skill:** add council skill ([fdacc20](https://github.com/FAZuH/agent/commit/fdacc2075bd54e5ac8abfb0ba21967752b0b7f8a))
 * **skill:** add review-team skill ([abf6d85](https://github.com/FAZuH/agent/commit/abf6d85c8d99bd933ba9681edab5ff1ff1a74f0c))
-
-## [0.16.14](https://github.com/FAZuH/agent/compare/v0.16.13...v0.16.14) (2026-12-11)
-
-
-### Features
-
-* **skill:** add short-simple skill ([164f14a](https://github.com/FAZuH/agent/commit/164f14a90af32762d40486eba512e09beb127128))
 
