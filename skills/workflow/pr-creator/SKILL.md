@@ -2,14 +2,15 @@
 name: pr-creator
 description: >-
   Create a pull request that follows the repo's own template, or Luke
-  Parker's concise writing-pr body format when none exists. Triggers:
+  Parker's PR body format (Summary, What changed, Verification, Before/After)
+  when none exists. Triggers:
   create, open, draft, or submit a PR, make a PR for this. Not for reviewing
   PRs or resolving conflicts.
 license: MIT
 metadata:
   author: >-
     FAZuH (adapted from google-gemini/gemini-cli pr-creator; body format from
-    Luke Parker's writing-pr)
+    Luke Parker's PRs in rune and opencode-rune)
   version: "1.0.0"
   category: git-workflow
 ---
@@ -75,9 +76,9 @@ Read the chosen template; follow its structure.
 
 - **Repo template headings**: keep them all. **Checklists**: `[x]` only what is
   genuinely done, `[ ]` the rest. Never check a box for undone work.
-- **Bundled template (writing-pr)**: no headings, no essay. Bullets, then a
-  mermaid diagram or code snippet when structure or behaviour needs showing,
-  then a before/after table when the change is visual or a benchmark.
+- **Bundled template**: the skeleton in `reference/pr-template.md` — first-line
+  issue link, `## Summary`, `## What changed`, `## Verification`, then
+  `### Before / After` when evidence applies. Omit parts that do not apply.
 - **Related issues**: link them (e.g. `Fixes #123`).
 - **Auto-close**: `Closes #N`, one per line, only for issues the PR genuinely resolves (`Closes`, not `Fixes`; never merely-related or tracking issues).
 
@@ -85,11 +86,21 @@ Non-applicable sections: follow the template's own guidance. The bundled templat
 
 Content rules, applied inside whatever sections the template has:
 
-- **Show, don't assert.** No "Validation" / "I ran the tests" section in the
-  bundled format: checks still run in step 6, and their proof is CI or
-  attached output, not body prose. A repo template with a validation heading
-  holds the output there, never "ran lint and tests".
-- **Visual change** (direct or indirect, incl. CLI output, layout, generated artifacts): a before/after table with uploaded images or videos.
+- **Show, don't assert.** Verification holds evidence, not claims: one bullet
+  per check giving the command, its PASS result, and the counts, plus new
+  tests/scenes by name.
+  Never a bare "ran lint and tests". If real-app capture is pending, say where
+  it will run.
+- **Visual change** (direct or indirect, incl. CLI output, layout, generated
+  artifacts): `### Before / After` with uploaded media, one of:
+  - **Static UI**: stacked captioned screenshots from the real app — a
+    `**Before** — ...` image, then `**After** — ...` image. Or numbered
+    annotation boxes/pins drawn on the pair, legend mapping each number below.
+  - **Animation, timing, layout jump**: annotated keyframes — a contact sheet
+    from the same scene/crop, each frame labelled timestamp + state/verdict
+    (`BEFORE +130ms (BUG - yanked back to 0px!)`), framing identical
+    before/after.
+- **No visual change**: a text `| Area | Before | After |` table instead.
 - **Benchmark**: a before/after table, baseline from the base branch, candidate from this PR branch.
 - **No intermediate archaeology**: line-count deltas, "refactored across N commits", WIP history. Describe only the final result that lands.
 - **Risky, wide, or hard change**: the body may expand into a short technical
@@ -163,5 +174,5 @@ rm "$body"
 
 ## References
 
-- `reference/pr-template.md`: bundled writing-pr template (Luke Parker's
-  concise format), used only when the repository has no template of its own.
+- `reference/pr-template.md`: bundled template after Luke Parker's PRs in
+  rune and opencode-rune, used only when the repository has no template.
