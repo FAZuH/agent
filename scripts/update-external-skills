@@ -30,6 +30,7 @@ EXTERNAL_SOURCES=(
   'bgrun|FAZuH/bgrun|0|bgrun'
   'anti-slop|miqdadbadjuber/anti-slop|0|antislop antislop-code antislop-copywriting'
   'tear|https://github.com/anomalyco/tear|0|tear'
+  'gsimone|https://github.com/gsimone/skills/tree/main/skills|0|contact-sheet'
 )
 
 BONUS_SOURCES=(
