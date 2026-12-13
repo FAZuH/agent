@@ -99,7 +99,9 @@ Content rules, applied inside whatever sections the template has:
   - **Animation, timing, layout jump**: annotated keyframes — a contact sheet
     from the same scene/crop, each frame labelled timestamp + state/verdict
     (`BEFORE +130ms (BUG - yanked back to 0px!)`), framing identical
-    before/after.
+    before/after. Produce it from the before/after recordings with
+    @contact-sheet (run its `scripts/contact_sheet.mjs`, read `report.md`,
+    attach `diff-contact-sheet.png` or the triptychs) instead of hand-tiling frames.
 - **No visual change**: a text `| Area | Before | After |` table instead.
 - **Benchmark**: a before/after table, baseline from the base branch, candidate from this PR branch.
 - **No intermediate archaeology**: line-count deltas, "refactored across N commits", WIP history. Describe only the final result that lands.

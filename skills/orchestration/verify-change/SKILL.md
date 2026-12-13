@@ -34,7 +34,9 @@ target=<what the diff changes>`. First match wins:
    pass 1 and report; grow only when asked.
 3. **gui.** The change touches a UI or plugin panel →
    @opencode-plugin-gui-verify or @rune-ui-verify; new E2E test
-   code → @gui-test-guidelines.
+   code → @gui-test-guidelines. Evidence is a recording (animation, layout
+   shift, flash, reload behaviour) → @contact-sheet on it; its report and
+   sheets are the evidence.
 4. **fallback.** No lane fits → isolated run (step 2). A playbook
    names a control skill the repo lacks → file a follow-up issue
    to generate `verify-<app>` (`create-verification-skill`); do not
@@ -67,7 +69,7 @@ Done when: every child of the run inherits only tmp-scoped paths.
 1. Repo checks per the repo's own commands.
 2. Drive the lane against the real app/build from the worktree.
 3. Save evidence in `<tmp>/evidence/`: stdout/stderr, exit codes,
-   tear tokens, screenshots. Summarize it in the report; commit
+   tear tokens, screenshots, contact-sheet artifacts. Summarize it in the report; commit
    nothing from tmp. Remove the tmp dir after reporting, unless
    the user asks to keep it.
 

@@ -44,7 +44,10 @@ Animation, timing, or layout-jump changes: annotated keyframes. Use a
 contact sheet of frames from the same scene and crop, each frame labelled
 with its timestamp and state, e.g. "BEFORE +130ms (BUG - yanked back to
 0px!)" and "AFTER +80ms (no 0px dip)". Keep the framing identical
-before/after so only the motion differs.
+before/after so only the motion differs. Produce the sheet with
+@contact-sheet (run scripts/contact_sheet.mjs on the before/after
+recordings, read report.md first, attach diff-contact-sheet.png or the
+difference triptychs).
 Example: https://github.com/anomalyco/opencode-rune/pull/3998
 
 Static UI alternative: numbered annotation boxes or pins drawn on the

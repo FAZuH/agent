@@ -162,6 +162,7 @@ flowchart LR
 
 - **report-hygiene**: the gate before any artifact here goes out: PR body, issue comment, merge text.
 - **pr-creator**: the pull request, using the repository's own template and checks.
+- **contact-sheet** (external): turn a before/after screen recording into annotated keyframe sheets and diff triptychs — the evidence a PR's Before/After section attaches.
 - **pr-watchmerge**: watch the checks, merge when they pass, then close out the issues the PR resolved.
 - **pr-to-close**: the whole worktree lifecycle: create, merge, close issues, clean up.
 - **ship-issue**: the front half — plan to GitHub issue(s) to worktree(s) — then hands off to pr-to-close. Pick a start and a stop point.

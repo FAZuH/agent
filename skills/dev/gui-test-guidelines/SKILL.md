@@ -94,7 +94,11 @@ Timing flakiness: the driver outruns async transitions and re-render.
 
 ### Visual regression determinism
 
-Non-determinism: font anti-aliasing, GPU vs CPU rasterization, dynamic image decoding, volatile content (timestamps, avatars, ads). Mitigate with deterministic Linux containers, fixed fonts and `--disable-gpu`; perceptual diff (SSIM/pixelmatch) at **0.05–0.1** color-delta tolerance (never exact match); mask volatile regions (`page.screenshot({ mask: [...] })`).
+Non-determinism: font anti-aliasing, GPU vs CPU rasterization, dynamic image decoding, volatile content (timestamps, avatars, ads). Mitigate with deterministic Linux containers, fixed fonts and `--disable-gpu`; perceptual diff (SSIM/pixelmatch) at **0.05–0.1** color-delta tolerance (never exact match); mask volatile regions (`page.screenshot({ mask: [...] })`). Recorded
+interaction flows are what snapshots cannot cover: analyze the recording
+with @contact-sheet — its per-frame diff timeline and MOVED/BOUNCE boxes in
+native pixels catch layout thrash and 1-frame flashes between settled
+states.
 
 ### GUI-specific race conditions
 

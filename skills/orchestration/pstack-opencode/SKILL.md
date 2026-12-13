@@ -105,6 +105,11 @@ step 7–8 offers still apply, translated:
   `maintain-formal-verification-skill` finds the formal check by what it
   does, sync commit first.
 
+- Video evidence: a playbook step that screenshots variants or verifies on
+  the matching surface (prototype, visual-parity) over a recording →
+  @contact-sheet: run its script, read `report.md`, and attach
+  `diff-contact-sheet.png` or the triptychs as the visual evidence.
+
 A repo that already has a `verify-<app>` skill (e.g. papercuts:
 `.opencode/skills/verify-papercuts/`, with `verify-papercuts-formal` as its
 formal lane) needs no generation: load it and drive. A playbook step that
