@@ -1,12 +1,15 @@
 ---
 name: pr-creator
 description: >-
-  Create a pull request that follows the repo's own template. Triggers:
+  Create a pull request that follows the repo's own template, or Luke
+  Parker's concise writing-pr body format when none exists. Triggers:
   create, open, draft, or submit a PR, make a PR for this. Not for reviewing
   PRs or resolving conflicts.
 license: MIT
 metadata:
-  author: FAZuH (adapted from google-gemini/gemini-cli pr-creator)
+  author: >-
+    FAZuH (adapted from google-gemini/gemini-cli pr-creator; body format from
+    Luke Parker's writing-pr)
   version: "1.0.0"
   category: git-workflow
 ---
@@ -70,9 +73,11 @@ Read the chosen template; follow its structure.
 
 ### 5. Draft Description
 
-- **Headings**: keep them all.
-- **Checklists**: `[x]` only what is genuinely done, `[ ]` the rest. Never check a box for undone work.
-- **Content**: clear, concise summaries per section.
+- **Repo template headings**: keep them all. **Checklists**: `[x]` only what is
+  genuinely done, `[ ]` the rest. Never check a box for undone work.
+- **Bundled template (writing-pr)**: no headings, no essay. Bullets, then a
+  mermaid diagram or code snippet when structure or behaviour needs showing,
+  then a before/after table when the change is visual or a benchmark.
 - **Related issues**: link them (e.g. `Fixes #123`).
 - **Auto-close**: `Closes #N`, one per line, only for issues the PR genuinely resolves (`Closes`, not `Fixes`; never merely-related or tracking issues).
 
@@ -80,12 +85,16 @@ Non-applicable sections: follow the template's own guidance. The bundled templat
 
 Content rules, applied inside whatever sections the template has:
 
-- **Show, don't assert.** A validation section holds the output (test run, failing-to-passing diff, command result), not "ran lint and tests".
-- **Visual change** (direct or indirect, incl. CLI output, layout, generated artifacts): a before/after table with attached media.
-- **Benchmark**: a before/after table, baseline measured on the base branch.
-- **No intermediate archaeology**: line-count deltas, "refactored across N commits", WIP history. Describe only the squashed result that lands.
-- **Risky, wide, or hard change**: a longer body with context and rationale, not a bullet list.
-- Diagrams and code snippets beat prose for structure and behavior.
+- **Show, don't assert.** No "Validation" / "I ran the tests" section in the
+  bundled format: checks still run in step 6, and their proof is CI or
+  attached output, not body prose. A repo template with a validation heading
+  holds the output there, never "ran lint and tests".
+- **Visual change** (direct or indirect, incl. CLI output, layout, generated artifacts): a before/after table with uploaded images or videos.
+- **Benchmark**: a before/after table, baseline from the base branch, candidate from this PR branch.
+- **No intermediate archaeology**: line-count deltas, "refactored across N commits", WIP history. Describe only the final result that lands.
+- **Risky, wide, or hard change**: the body may expand into a short technical
+  post: context, code samples, before/after diagrams or media. Not a bullet list.
+- Diagrams and code snippets beat prose for structure and behavior. Code refs welcome.
 
 Before you finish the body, load @report-hygiene and run its gate on the body
 and the diff. The body states behavior and evidence, not the session or the
@@ -154,5 +163,5 @@ rm "$body"
 
 ## References
 
-- `reference/pr-template.md`: bundled generic PR template, used only when the
-  repository has no template of its own.
+- `reference/pr-template.md`: bundled writing-pr template (Luke Parker's
+  concise format), used only when the repository has no template of its own.

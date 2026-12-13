@@ -1,44 +1,36 @@
 <!--
-Fill applicable sections in order; omit others, never write "N/A".
+Body format: Luke Parker's writing-pr (https://x.com/LukeParkerDev/status/2096769160021979571).
+Concise, no essay. Omit every part that does not apply; never write "N/A".
+Do not add a Validation / "I ran the tests" section.
 -->
 
-## Summary
-
-<!-- One or two sentences: what and why. -->
-
-## Changes
+- One bullet per real change
+- Second change, same way
 
 <!--
-Concrete reviewer-friendly user-visible/structural changes, one bullet/line.
+Optional, when structure or behaviour needs showing: a mermaid diagram or a
+short code sample. Diagrams and snippets beat prose.
+
+```mermaid
+flowchart LR
+  A["before"] --> B["after"]
+```
 -->
-
-- 
-
-## Related Issues
 
 <!--
-Fixed/related issues: links (e.g. "Fixes #123"); omit if none.
+Visual change (direct or indirect): before/after table with uploaded images
+or videos. Benchmark: before/after table, baseline from the base branch,
+candidate from this PR. Omit this table when neither applies.
 -->
 
-## Validation
+| Before | After |
+|---|---|
+|  |  |
+
+<!-- Issue genuinely resolved by this PR, one per line. Omit if none. -->
+Closes #
 
 <!--
-Verification, e.g. "Ran `npm run lint` and `npm test`",
-"Manual check on staging", "No tests touched".
+Hard, risky, or wide-scoped change only: you may expand this body into a
+short technical post: context, code samples, before/after diagrams or media.
 -->
-
-- 
-
-## Screenshots
-
-<!--
-UI changes: screenshots; otherwise omit section.
--->
-
-## Checklist
-
-- [ ] Changes are limited to a single logical unit
-- [ ] Code follows the repo's style and lint rules
-- [ ] Tests updated/added where relevant
-- [ ] Docs updated where relevant
-- [ ] I ran the repo's checks (lint/test/typecheck) before submitting
