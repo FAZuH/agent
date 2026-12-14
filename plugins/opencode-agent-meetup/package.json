@@ -10,6 +10,9 @@
     "./rpc": "./plugin/src/rpc.ts"
   },
   "license": "MIT",
+  "dependencies": {
+    "@opentunnel/client": "0.5.2"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/vimtor/opencode-plugins.git",
