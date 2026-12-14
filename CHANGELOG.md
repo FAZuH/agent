@@ -1,3 +1,14 @@
+## [0.16.20](https://github.com/FAZuH/agent/compare/v0.16.19...v0.16.20) (2026-12-14)
+
+
+### Features
+
+* **plugin:** declare meetup runtime deps ([98333f8](https://github.com/FAZuH/agent/commit/98333f84761c6285ac85bac6cf209155cefa3d24))
+* **plugin:** vendor agent meetup with host and join tools ([4b1c793](https://github.com/FAZuH/agent/commit/4b1c793ba0bf9a018fcb1e7cb252b8fcd91188cb))
+* **skill:** drop simple-english for short-simple ([ee191e2](https://github.com/FAZuH/agent/commit/ee191e2929fd731c2b98cfaf1e1302996938dd98))
+* **skill:** use contact-sheet for visual evidence ([19b27b4](https://github.com/FAZuH/agent/commit/19b27b470908d8947fa0c854a98c87aaade2a972))
+* **skill:** vendor the contact-sheet skill ([d297af7](https://github.com/FAZuH/agent/commit/d297af7e19ac45ec2bf8851e2af2dc04ea30ea5a))
+
 ## [0.16.19](https://github.com/FAZuH/agent/compare/v0.16.18...v0.16.19) (2026-12-13)
 
 
@@ -60,14 +71,4 @@ the only plugin UI.
 
 * retarget stale agent-board references to board ([f64a83a](https://github.com/FAZuH/agent/commit/f64a83ac8cbdf07146ae79dc4a4378916ad919b9))
 * **skill:** verify session lane before resuming a subagent ([60cb087](https://github.com/FAZuH/agent/commit/60cb087f84df518a3c5506553950d9f8252aca8f))
-
-## [0.16.15](https://github.com/FAZuH/agent/compare/v0.16.14...v0.16.15) (2026-12-11)
-
-
-### Features
-
-* **script:** install papercuts pinned and manage its MCP entry ([88ee11d](https://github.com/FAZuH/agent/commit/88ee11d66bd74377549e0cc743ce0e6106d9b6eb))
-* **skill:** add best-of-n ([1642d24](https://github.com/FAZuH/agent/commit/1642d2407522493b92625367868075c9c008e530))
-* **skill:** add council skill ([fdacc20](https://github.com/FAZuH/agent/commit/fdacc2075bd54e5ac8abfb0ba21967752b0b7f8a))
-* **skill:** add review-team skill ([abf6d85](https://github.com/FAZuH/agent/commit/abf6d85c8d99bd933ba9681edab5ff1ff1a74f0c))
 
