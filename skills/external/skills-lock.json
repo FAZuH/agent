@@ -60,6 +60,12 @@
       "skillPath": "pstack/skills/blast-radius/SKILL.md",
       "computedHash": "2d3a5300788bfd4e4dd2ffde5b2904e97cfa0d350e67f4e3a632f5920221dcc1"
     },
+    "break-ui": {
+      "source": "emilkowalski/skills",
+      "sourceType": "github",
+      "skillPath": "skills/break-ui/SKILL.md",
+      "computedHash": "746dec1dd42f05da952fee0b11f80728b4006c51e789cd22f38d4a02968ac2ff"
+    },
     "bro": {
       "source": "cursor/plugins",
       "ref": "main",
