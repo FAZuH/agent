@@ -1,9 +1,23 @@
-import { afterEach, expect, test } from "bun:test"
+import { afterAll, afterEach, expect, mock, test } from "bun:test"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import type { AddressInfo } from "node:net"
 import type { Plugin } from "@opencode/plugin"
 import mailPlugin from "../index.ts"
+
+// homedir() boundary stub: Bun caches the passwd home, so in-process HOME
+// changes do not move it. Point it at a per-test tmp home instead.
+const initialFakeHome = mkdtempSync(join(tmpdir(), "agent-mail-home-"))
+let fakeHome = initialFakeHome
+mock.module("node:os", async () => {
+  const actual = await import("node:os")
+  return { ...actual, homedir: () => fakeHome }
+})
+afterAll(() => rmSync(initialFakeHome, { recursive: true, force: true }))
 import { McpMailClient, type MailClientLike } from "../plugin/src/mailclient.ts"
+import { discoveredConfig } from "../plugin/src/server.ts"
 
 type Synthetic = {
   sessionID: string
@@ -15,6 +29,7 @@ type Synthetic = {
 
 interface FakeShared {
   createCount: number
+  configs: Array<{ url: string; token?: string }>
   tail: number
   eventsByAgent: Map<string, Array<Record<string, unknown>>>
   inboxByAgent: Map<string, Array<Record<string, unknown>>>
@@ -26,6 +41,7 @@ interface FakeShared {
 function makeShared(): FakeShared {
   return {
     createCount: 0,
+    configs: [],
     tail: 100,
     eventsByAgent: new Map(),
     inboxByAgent: new Map(),
@@ -129,7 +145,7 @@ async function setupMail(
     options: {
       projectKey: "/repo",
       pollIntervalMs: 20,
-      _mailClientFactory: () => new FakeClient(shared, ++shared.clientSeq),
+      _mailClientFactory: (config: { url: string; token?: string }) => { shared.configs.push({ url: config.url, token: config.token }); return new FakeClient(shared, ++shared.clientSeq) },
       ...options,
     },
     location: { directory: "/repo" },
@@ -405,4 +421,152 @@ test("McpMailClient parses SSE tool results and sends the session id header", as
     httpServer.closeAllConnections?.()
     await new Promise<void>((resolveClose) => httpServer.close(() => resolveClose()))
   }
+})
+
+// Discovery tests: one concept per test, fake tokens only, HOME and env
+// isolated per test and restored through the cleanups hook.
+function tempEnv(vars: Record<string, string | undefined>): void {
+  const saved = new Map<string, string | undefined>()
+  for (const key of Object.keys(vars)) {
+    saved.set(key, process.env[key])
+    if (vars[key] === undefined) delete process.env[key]
+    else process.env[key] = vars[key]
+  }
+  cleanups.push(async () => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+}
+
+function isolatedDiscovery(httpToken?: string, extra: Record<string, string | undefined> = {}): void {
+  const home = mkdtempSync(join(tmpdir(), "agent-mail-discovery-"))
+  fakeHome = home
+  cleanups.push(async () => void rmSync(home, { recursive: true, force: true }))
+  if (httpToken !== undefined) {
+    const dir = join(home, ".config", "mcp-agent-mail")
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, "http-token"), httpToken)
+  }
+  tempEnv({
+    AGENT_MAIL_URL: undefined,
+    AGENT_MAIL_BEARER_TOKEN: undefined,
+    AGENT_MAIL_BEARER_TOKEN_FILE: undefined,
+    AGENT_MAIL_PLUGIN_CONFIG: undefined,
+    AGENT_MAIL_CONFIG: undefined,
+    ...extra,
+  })
+}
+
+async function capturedConfig(shared: FakeShared, sessionID: string, options: Record<string, unknown> = {}) {
+  const harness = await setupMail(shared, options)
+  await harness.prompt(sessionID)
+  return until(() => shared.configs[0])
+}
+
+test("discovery defaults to the prod URL when nothing is configured", async () => {
+  isolatedDiscovery()
+  const shared = makeShared()
+  const config = await capturedConfig(shared, "ses_disc_default")
+  expect(config.url).toBe("http://100.64.0.29:8765/mcp/")
+})
+
+test("discovery reads the default token file when no other token source is configured", async () => {
+  isolatedDiscovery("  fake-token-from-default-file  ")
+  const shared = makeShared()
+  const config = await capturedConfig(shared, "ses_disc_token_file")
+  expect(config.token).toBe("fake-token-from-default-file")
+})
+
+test("discovery yields no token when the default token file is missing", async () => {
+  isolatedDiscovery()
+  const shared = makeShared()
+  const config = await capturedConfig(shared, "ses_disc_no_token")
+  expect(config.token).toBeUndefined()
+})
+
+test("discovery yields no token when the default token file is whitespace only", async () => {
+  isolatedDiscovery("   ")
+  const shared = makeShared()
+  const config = await capturedConfig(shared, "ses_disc_blank_token")
+  expect(config.token).toBeUndefined()
+})
+
+test("env URL overrides the prod default URL", async () => {
+  isolatedDiscovery(undefined, { AGENT_MAIL_URL: "http://mail.example.test:9999/mcp/" })
+  const shared = makeShared()
+  const config = await capturedConfig(shared, "ses_disc_env_url")
+  expect(config.url).toBe("http://mail.example.test:9999/mcp/")
+})
+
+test("env token overrides the default token file", async () => {
+  isolatedDiscovery("fake-token-from-default-file", { AGENT_MAIL_BEARER_TOKEN: "fake-env-token" })
+  const shared = makeShared()
+  const config = await capturedConfig(shared, "ses_disc_env_token")
+  expect(config.token).toBe("fake-env-token")
+})
+
+test("option url and token override env and the default token file", async () => {
+  isolatedDiscovery("fake-token-from-default-file", {
+    AGENT_MAIL_URL: "http://mail.example.test:9999/mcp/",
+    AGENT_MAIL_BEARER_TOKEN: "fake-env-token",
+  })
+  const shared = makeShared()
+  const config = await capturedConfig(shared, "ses_disc_options", {
+    url: "http://option.example.test:7777/mcp/",
+    token: "fake-option-token",
+  })
+  expect(config.url).toBe("http://option.example.test:7777/mcp/")
+  expect(config.token).toBe("fake-option-token")
+})
+
+function discoveryFiles(files: { configEnv?: string; pluginJson?: string }): void {
+  const home = mkdtempSync(join(tmpdir(), "agent-mail-config-"))
+  fakeHome = home
+  cleanups.push(async () => void rmSync(home, { recursive: true, force: true }))
+  const dir = join(home, ".config", "mcp-agent-mail")
+  mkdirSync(dir, { recursive: true })
+  if (files.configEnv !== undefined) writeFileSync(join(dir, "config.env"), files.configEnv)
+  if (files.pluginJson !== undefined) writeFileSync(join(dir, "plugin.json"), files.pluginJson)
+  tempEnv({
+    AGENT_MAIL_URL: undefined,
+    AGENT_MAIL_BEARER_TOKEN: undefined,
+    AGENT_MAIL_BEARER_TOKEN_FILE: undefined,
+    AGENT_MAIL_PLUGIN_CONFIG: undefined,
+    AGENT_MAIL_CONFIG: undefined,
+  })
+}
+
+test("discovered config defaults host to prod when config.env has no HTTP_HOST", () => {
+  discoveryFiles({ configEnv: "HTTP_PORT=9999" })
+  expect(discoveredConfig().url).toBe("http://100.64.0.29:9999/mcp/")
+})
+
+test("discovered config uses config.env HTTP_HOST when present", () => {
+  discoveryFiles({ configEnv: "HTTP_HOST=mail.example.test" })
+  expect(discoveredConfig().url).toBe("http://mail.example.test:8765/mcp/")
+})
+
+test("discovered config prefers plugin.json url over config.env", () => {
+  discoveryFiles({
+    configEnv: "HTTP_HOST=mail.example.test",
+    pluginJson: JSON.stringify({ url: "http://plugin.example.test:7777/mcp/" }),
+  })
+  expect(discoveredConfig().url).toBe("http://plugin.example.test:7777/mcp/")
+})
+
+test("discovered config prefers plugin.json token over config.env token", () => {
+  discoveryFiles({
+    configEnv: "HTTP_BEARER_TOKEN=fake-config-token",
+    pluginJson: JSON.stringify({ token: "fake-plugin-token" }),
+  })
+  expect(discoveredConfig().token).toBe("fake-plugin-token")
+})
+
+test("discovered config has no url or token when nothing is configured", () => {
+  discoveryFiles({})
+  const discovered = discoveredConfig()
+  expect(discovered.url).toBeUndefined()
+  expect(discovered.token).toBeUndefined()
 })
