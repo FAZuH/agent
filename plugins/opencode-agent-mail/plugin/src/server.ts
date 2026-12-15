@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { basename, dirname, isAbsolute, resolve } from "node:path"
+import { homedir } from "node:os"
+import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 import { Plugin } from "@opencode/plugin"
 import {
   errorCode,
@@ -153,15 +154,79 @@ function isNameInUse(error: unknown): boolean {
   )
 }
 
+// Local config discovery: dir-discovered plugins receive no options entry
+// in v2 (a "plugins" entry with a bare package name is treated as npm), so
+// fall back to env, then a machine-local plugin.json, then Agent Mail's own
+// config.env (HTTP_HOST/HTTP_PORT/HTTP_BEARER_TOKEN written by its installer).
+function readConfigEnv(path: string): Map<string, string> {
+  const values = new Map<string, string>()
+  try {
+    for (const line of readFileSync(path, "utf8").split("\n")) {
+      const trimmed = line.trim()
+      if (!trimmed || trimmed.startsWith("#")) continue
+      const eq = trimmed.indexOf("=")
+      if (eq <= 0) continue
+      const key = trimmed.slice(0, eq).trim()
+      const value = trimmed.slice(eq + 1).trim().replace(/^["']|["']$/g, "")
+      values.set(key, value)
+    }
+  } catch {
+    // optional discovery source
+  }
+  return values
+}
+
+function readJsonConfig(path: string): Record<string, unknown> | undefined {
+  try {
+    const record = asRecord(JSON.parse(readFileSync(path, "utf8")) as unknown)
+    return record
+  } catch {
+    return undefined
+  }
+}
+
+function stringField(record: Record<string, unknown> | undefined, field: string): string | undefined {
+  const value = record?.[field]
+  return typeof value === "string" && value.length > 0 ? value : undefined
+}
+
+function discoveredConfig(): { url?: string; token?: string; tokenFile?: string } {
+  const home = homedir()
+  const pluginConfig = readJsonConfig(
+    process.env.AGENT_MAIL_PLUGIN_CONFIG ?? join(home, ".config", "mcp-agent-mail", "plugin.json"),
+  )
+  const amConfig = readConfigEnv(
+    process.env.AGENT_MAIL_CONFIG ?? join(home, ".config", "mcp-agent-mail", "config.env"),
+  )
+  const host = amConfig.get("HTTP_HOST") ?? "127.0.0.1"
+  const port = amConfig.get("HTTP_PORT") ?? "8765"
+  const path = amConfig.get("HTTP_PATH") ?? "/mcp/"
+  const amUrl = `http://${host}:${port}${path.startsWith("/") ? path : `/${path}`}`
+  return {
+    url: stringField(pluginConfig, "url") ?? (amConfig.size > 0 ? amUrl : undefined),
+    token: stringField(pluginConfig, "token") ?? amConfig.get("HTTP_BEARER_TOKEN"),
+    tokenFile: stringField(pluginConfig, "tokenFile"),
+  }
+}
+
 const server = Plugin.define({
   id: "agent-mail",
   async setup(ctx) {
-    const url = parseString("url", ctx.options.url, process.env.AGENT_MAIL_URL ?? "http://127.0.0.1:8765/mcp/")!
-    const tokenOption = parseString("token", ctx.options.token, process.env.AGENT_MAIL_BEARER_TOKEN)
+    const discovered = ctx.options._mailClientFactory ? {} : discoveredConfig()
+    const url = parseString(
+      "url",
+      ctx.options.url,
+      process.env.AGENT_MAIL_URL ?? discovered.url ?? "http://127.0.0.1:8765/mcp/",
+    )!
+    const tokenOption = parseString(
+      "token",
+      ctx.options.token,
+      process.env.AGENT_MAIL_BEARER_TOKEN ?? discovered.token,
+    )
     const tokenFileOption = parseString(
       "tokenFile",
       ctx.options.tokenFile,
-      process.env.AGENT_MAIL_BEARER_TOKEN_FILE,
+      process.env.AGENT_MAIL_BEARER_TOKEN_FILE ?? discovered.tokenFile,
     )
     const projectKeyOption = parseString("projectKey", ctx.options.projectKey)
     if (projectKeyOption !== undefined && projectKeyOption.trim().length === 0)
