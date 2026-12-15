@@ -1,0 +1,700 @@
+import { execFileSync } from "node:child_process"
+import { readFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { basename, dirname, isAbsolute, join, resolve } from "node:path"
+import { Plugin } from "@opencode/plugin"
+import {
+  errorCode,
+  errorMessage,
+  McpMailClient,
+  type MailClientFactory,
+  type MailClientLike,
+} from "./mailclient.js"
+import {
+  descriptionFor,
+  eventMessageID,
+  formatExpiryNotice,
+  formatMailDigest,
+  formatMailNotice,
+  isProjectEvent,
+  toNoticeItem,
+  type MailEventLike,
+  type MailNoticeItem,
+} from "./format.js"
+
+export { errorCode, errorMessage, MailError, McpMailClient, parseMcpResponse } from "./mailclient.js"
+export type { MailClientFactory, MailClientLike } from "./mailclient.js"
+export {
+  descriptionFor,
+  escapePeerText,
+  formatExpiryNotice,
+  formatMailDigest,
+  formatMailNotice,
+} from "./format.js"
+
+const SOURCE = "agent-mail"
+const STATE_KEY = "state.v1"
+const TOOL_ID = "mail_whoami"
+const MAX_WAKES = 10
+const MAX_IDENTITIES_PER_CLIENT = 32
+const DIGEST_THRESHOLD = 3
+const MAX_BACKOFF_MS = 60_000
+
+interface SessionState {
+  name: string
+  projectKey: string
+  cursor: number | null
+  wakes: number
+  legacy?: boolean
+}
+
+interface State {
+  sessions: Record<string, SessionState>
+}
+
+interface Shard {
+  client: MailClientLike
+  held: Set<string>
+  ensuredProjects: Set<string>
+  bound: boolean
+}
+
+function parseBoolean(name: string, value: unknown, fallback: boolean): boolean {
+  if (value === undefined) return fallback
+  if (typeof value !== "boolean") throw new Error(`opencode-agent-mail ${name} option must be a boolean`)
+  return value
+}
+
+function parseString(name: string, value: unknown, fallback?: string): string | undefined {
+  if (value === undefined) return fallback
+  if (typeof value !== "string") throw new Error(`opencode-agent-mail ${name} option must be a string`)
+  return value
+}
+
+function parsePollInterval(value: unknown): number {
+  if (value === undefined) return 5000
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0)
+    throw new Error("opencode-agent-mail pollIntervalMs option must be a positive number")
+  return value
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined
+}
+
+function modelLabel(model: unknown): string | undefined {
+  if (typeof model === "string" && model.length > 0) return model
+  const record = asRecord(model)
+  if (!record) return undefined
+  const providerID = record.providerID
+  const id = record.id
+  if (typeof providerID === "string" && providerID.length > 0 && typeof id === "string" && id.length > 0)
+    return `${providerID}/${id}`
+  if (typeof id === "string" && id.length > 0) return id
+  return undefined
+}
+
+function canonicalProject(dir: string): string {
+  try {
+    const common = execFileSync("git", ["-C", dir, "rev-parse", "--git-common-dir"], {
+      encoding: "utf8",
+      timeout: 2000,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim()
+    if (!common) return dir
+    const gitDir = isAbsolute(common) ? common : resolve(dir, common)
+    return basename(gitDir) === ".git" ? dirname(gitDir) : gitDir
+  } catch {
+    return dir
+  }
+}
+
+function eventsOf(value: unknown): MailEventLike[] {
+  if (Array.isArray(value)) return value.filter((item) => asRecord(item) !== undefined) as MailEventLike[]
+  const record = asRecord(value)
+  const events = record?.events
+  return Array.isArray(events) ? (events.filter((item) => asRecord(item) !== undefined) as MailEventLike[]) : []
+}
+
+function inboxOf(value: unknown): MailEventLike[] {
+  if (Array.isArray(value)) return value.filter((item) => asRecord(item) !== undefined) as MailEventLike[]
+  const record = asRecord(value)
+  const messages = record?.messages
+  return Array.isArray(messages) ? (messages.filter((item) => asRecord(item) !== undefined) as MailEventLike[]) : []
+}
+
+function numberField(value: unknown, field: string): number | undefined {
+  const record = asRecord(value)
+  const fieldValue = record?.[field]
+  return typeof fieldValue === "number" && Number.isFinite(fieldValue) ? fieldValue : undefined
+}
+
+function lastEventCursor(events: MailEventLike[]): number | undefined {
+  for (let index = events.length - 1; index >= 0; index--) {
+    const cursor = events[index].cursor
+    if (typeof cursor === "number" && Number.isFinite(cursor)) return cursor
+  }
+  return undefined
+}
+
+function isCursorExpired(error: unknown): boolean {
+  return errorCode(error) === "CURSOR_EXPIRED" || errorMessage(error).includes("CURSOR_EXPIRED")
+}
+
+function isNameInUse(error: unknown): boolean {
+  const code = errorCode(error) ?? ""
+  const message = errorMessage(error).toLowerCase()
+  return (
+    /already|exists|in[-_ ]use|taken/i.test(code) ||
+    message.includes("already") ||
+    message.includes("in use") ||
+    message.includes("exists")
+  )
+}
+
+// Local config discovery: dir-discovered plugins receive no options entry
+// in v2 (a "plugins" entry with a bare package name is treated as npm), so
+// fall back to env, then a machine-local plugin.json, then Agent Mail's own
+// config.env (HTTP_HOST/HTTP_PORT/HTTP_BEARER_TOKEN written by its installer).
+function readConfigEnv(path: string): Map<string, string> {
+  const values = new Map<string, string>()
+  try {
+    for (const line of readFileSync(path, "utf8").split("\n")) {
+      const trimmed = line.trim()
+      if (!trimmed || trimmed.startsWith("#")) continue
+      const eq = trimmed.indexOf("=")
+      if (eq <= 0) continue
+      const key = trimmed.slice(0, eq).trim()
+      const value = trimmed.slice(eq + 1).trim().replace(/^["']|["']$/g, "")
+      values.set(key, value)
+    }
+  } catch {
+    // optional discovery source
+  }
+  return values
+}
+
+function readJsonConfig(path: string): Record<string, unknown> | undefined {
+  try {
+    const record = asRecord(JSON.parse(readFileSync(path, "utf8")) as unknown)
+    return record
+  } catch {
+    return undefined
+  }
+}
+
+function stringField(record: Record<string, unknown> | undefined, field: string): string | undefined {
+  const value = record?.[field]
+  return typeof value === "string" && value.length > 0 ? value : undefined
+}
+
+function discoveredConfig(): { url?: string; token?: string; tokenFile?: string } {
+  const home = homedir()
+  const pluginConfig = readJsonConfig(
+    process.env.AGENT_MAIL_PLUGIN_CONFIG ?? join(home, ".config", "mcp-agent-mail", "plugin.json"),
+  )
+  const amConfig = readConfigEnv(
+    process.env.AGENT_MAIL_CONFIG ?? join(home, ".config", "mcp-agent-mail", "config.env"),
+  )
+  const host = amConfig.get("HTTP_HOST") ?? "127.0.0.1"
+  const port = amConfig.get("HTTP_PORT") ?? "8765"
+  const path = amConfig.get("HTTP_PATH") ?? "/mcp/"
+  const amUrl = `http://${host}:${port}${path.startsWith("/") ? path : `/${path}`}`
+  return {
+    url: stringField(pluginConfig, "url") ?? (amConfig.size > 0 ? amUrl : undefined),
+    token: stringField(pluginConfig, "token") ?? amConfig.get("HTTP_BEARER_TOKEN"),
+    tokenFile: stringField(pluginConfig, "tokenFile"),
+  }
+}
+
+const server = Plugin.define({
+  id: "agent-mail",
+  async setup(ctx) {
+    const discovered = ctx.options._mailClientFactory ? {} : discoveredConfig()
+    const url = parseString(
+      "url",
+      ctx.options.url,
+      process.env.AGENT_MAIL_URL ?? discovered.url ?? "http://127.0.0.1:8765/mcp/",
+    )!
+    const tokenOption = parseString(
+      "token",
+      ctx.options.token,
+      process.env.AGENT_MAIL_BEARER_TOKEN ?? discovered.token,
+    )
+    const tokenFileOption = parseString(
+      "tokenFile",
+      ctx.options.tokenFile,
+      process.env.AGENT_MAIL_BEARER_TOKEN_FILE ?? discovered.tokenFile,
+    )
+    const projectKeyOption = parseString("projectKey", ctx.options.projectKey)
+    if (projectKeyOption !== undefined && projectKeyOption.trim().length === 0)
+      throw new Error("opencode-agent-mail projectKey option must be a non-empty string")
+    const pollIntervalMs = parsePollInterval(ctx.options.pollIntervalMs)
+    const wake = parseBoolean("wake", ctx.options.wake, true)
+    const factoryOption = ctx.options._mailClientFactory
+    const factory: MailClientFactory =
+      typeof factoryOption === "function"
+        ? (factoryOption as MailClientFactory)
+        : (config) => new McpMailClient(config.url, config.token)
+
+    const resolveToken = (): string | undefined => {
+      if (tokenOption) return tokenOption
+      if (!tokenFileOption) return undefined
+      let text: string
+      try {
+        text = readFileSync(tokenFileOption, "utf8")
+      } catch (error) {
+        throw new Error(`opencode-agent-mail could not read token file ${tokenFileOption}: ${errorMessage(error)}`)
+      }
+      const trimmed = text.trim()
+      return trimmed.length > 0 ? trimmed : undefined
+    }
+
+    let storageAvailable = typeof ctx.storage?.get === "function" && typeof ctx.storage?.set === "function"
+    const state: State = { sessions: {} }
+
+    const saveState = async (): Promise<void> => {
+      if (!storageAvailable) return
+      try {
+        await ctx.storage.set(STATE_KEY, JSON.parse(JSON.stringify(state)) as never)
+      } catch {
+        storageAvailable = false
+      }
+    }
+
+    if (storageAvailable) {
+      try {
+        const raw = asRecord(await ctx.storage.get(STATE_KEY))
+        const sessions = asRecord(raw?.sessions)
+        if (sessions) {
+          for (const [sessionID, value] of Object.entries(sessions)) {
+            const record = asRecord(value)
+            if (!record || typeof record.name !== "string" || typeof record.projectKey !== "string") continue
+            state.sessions[sessionID] = {
+              name: record.name,
+              projectKey: record.projectKey,
+              cursor: typeof record.cursor === "number" && Number.isFinite(record.cursor) ? record.cursor : null,
+              wakes: typeof record.wakes === "number" && Number.isFinite(record.wakes) ? record.wakes : 0,
+              legacy: true,
+            }
+          }
+        }
+      } catch {
+        storageAvailable = false
+      }
+    }
+
+    const shards: Shard[] = []
+    let unboundShard: Shard | undefined
+
+    const makeShard = (bound: boolean): Shard => ({
+      client: factory({ url, token: resolveToken() }),
+      held: new Set<string>(),
+      ensuredProjects: new Set<string>(),
+      bound,
+    })
+
+    const callOn = async <T = unknown>(shard: Shard, tool: string, args: Record<string, unknown>): Promise<T> => {
+      try {
+        return await shard.client.callTool<T>(tool, args)
+      } catch (error) {
+        if (errorCode(error) === "SESSION_EXPIRED") shard.held.clear()
+        throw error
+      }
+    }
+
+    const pickBoundShard = async (): Promise<Shard> => {
+      const existing = shards.find((shard) => shard.held.size < MAX_IDENTITIES_PER_CLIENT)
+      if (existing) {
+        await existing.client.init()
+        return existing
+      }
+      const shard = makeShard(true)
+      await shard.client.init()
+      shards.push(shard)
+      return shard
+    }
+
+    const getUnboundShard = async (): Promise<Shard> => {
+      if (!unboundShard) {
+        unboundShard = makeShard(false)
+        await unboundShard.client.init()
+      } else {
+        await unboundShard.client.init()
+      }
+      return unboundShard
+    }
+
+    const shardHolding = (name: string): Shard | undefined => shards.find((shard) => shard.held.has(name))
+    const holds = (name: string): boolean => shardHolding(name) !== undefined
+
+    const ensureProject = async (shard: Shard, projectKey: string): Promise<void> => {
+      if (shard.ensuredProjects.has(projectKey)) return
+      if (!shard.bound) return
+      await callOn(shard, "ensure_project", { human_key: projectKey })
+      shard.ensuredProjects.add(projectKey)
+    }
+
+    const modelCache = new Map<string, string>()
+    const cacheModel = (sessionID: string, model: unknown): void => {
+      const label = modelLabel(model)
+      if (label) modelCache.set(sessionID, label)
+    }
+
+    const sessionInfo = async (sessionID: string): Promise<Record<string, unknown> | undefined> => {
+      try {
+        const info = await ctx.session.get(sessionID as never)
+        return asRecord(info)
+      } catch {
+        return undefined
+      }
+    }
+
+    const deriveProjectAndModel = async (
+      sessionID: string,
+    ): Promise<{ projectKey: string; model: string }> => {
+      const info = await sessionInfo(sessionID)
+      if (info?.model) cacheModel(sessionID, info.model)
+      let projectKey = projectKeyOption
+      if (!projectKey) {
+        const location = asRecord(info?.location)
+        const dir =
+          (typeof location?.directory === "string" ? location.directory : undefined) ??
+          (typeof info?.directory === "string" ? info.directory : undefined) ??
+          ctx.location?.directory ??
+          process.cwd()
+        projectKey = canonicalProject(dir)
+      }
+      return { projectKey, model: modelCache.get(sessionID) ?? "opencode" }
+    }
+
+    const ensuring = new Map<string, Promise<SessionState>>()
+    const createdThisProcess = new Set<string>()
+    const primed = new Set<string>()
+
+    const ensureIdentity = (sessionID: string): Promise<SessionState> => {
+      const pending = ensuring.get(sessionID)
+      if (pending) return pending
+      const promise = (async (): Promise<SessionState> => {
+        const existing = state.sessions[sessionID]
+        if (existing?.name && existing.projectKey) {
+          if (!existing.legacy && !holds(existing.name)) {
+            existing.legacy = true
+            await saveState()
+          }
+          return existing
+        }
+        const { projectKey, model } = await deriveProjectAndModel(sessionID)
+        const shard = await pickBoundShard()
+        await ensureProject(shard, projectKey)
+        const nameHint = existing?.name
+        let created: unknown
+        try {
+          created = await callOn<unknown>(shard, "create_agent_identity", {
+            project_key: projectKey,
+            program: "opencode",
+            model,
+            return_registration_token: false,
+            ...(nameHint ? { name_hint: nameHint } : {}),
+          })
+        } catch (error) {
+          if (nameHint && isNameInUse(error)) {
+            const legacyState: SessionState = {
+              name: nameHint,
+              projectKey,
+              cursor: existing?.cursor ?? null,
+              wakes: existing?.wakes ?? 0,
+              legacy: true,
+            }
+            state.sessions[sessionID] = legacyState
+            await saveState()
+            return legacyState
+          }
+          throw error
+        }
+        const record = asRecord(created)
+        const name = typeof record?.name === "string" ? record.name : typeof record?.id === "string" ? record.id : undefined
+        if (!name) throw new Error("Agent Mail create_agent_identity returned no agent name")
+        shard.held.add(name)
+        const entry: SessionState = { name, projectKey, cursor: null, wakes: existing?.wakes ?? 0 }
+        state.sessions[sessionID] = entry
+        createdThisProcess.add(sessionID)
+        await saveState()
+        return entry
+      })()
+      ensuring.set(sessionID, promise)
+      void promise
+        .catch(() => undefined)
+        .finally(() => {
+          if (ensuring.get(sessionID) === promise) ensuring.delete(sessionID)
+        })
+      return promise
+    }
+
+    const resumeFor = (entry: SessionState): boolean => wake && entry.wakes < MAX_WAKES
+
+    const injectNotice = async (sessionID: string, entry: SessionState, event: MailEventLike): Promise<void> => {
+      const item = toNoticeItem(event)
+      const resume = resumeFor(entry)
+      const metadata: Record<string, unknown> = { source: SOURCE, peer: item.from }
+      if (item.messageID) metadata.messageID = item.messageID
+      if (item.threadID) metadata.threadID = item.threadID
+      await ctx.session.synthetic({
+        sessionID: sessionID as never,
+        description: descriptionFor(item.from, item.subject),
+        text: formatMailNotice(event),
+        metadata,
+        resume,
+      })
+      if (resume) entry.wakes += 1
+      await saveState()
+    }
+
+    const injectDigest = async (sessionID: string, entry: SessionState, items: MailNoticeItem[]): Promise<void> => {
+      const resume = resumeFor(entry)
+      await ctx.session.synthetic({
+        sessionID: sessionID as never,
+        description: `${items.length} new Agent Mail messages`,
+        text: formatMailDigest(items),
+        metadata: { source: SOURCE, count: items.length },
+        resume,
+      })
+      if (resume) entry.wakes += 1
+      await saveState()
+    }
+
+    const injectText = async (
+      sessionID: string,
+      entry: SessionState,
+      description: string,
+      text: string,
+      metadata: Record<string, unknown>,
+    ): Promise<void> => {
+      const resume = resumeFor(entry)
+      await ctx.session.synthetic({ sessionID: sessionID as never, description, text, metadata, resume })
+      if (resume) entry.wakes += 1
+      await saveState()
+    }
+
+    const processEvents = async (options: {
+      sessionID: string
+      entry: SessionState
+      events: MailEventLike[]
+      nextCursor: number | undefined
+      isFirst: boolean
+      seenProject: Set<string>
+    }): Promise<void> => {
+      const { entry, events, isFirst, seenProject, sessionID } = options
+      const toNotify: MailEventLike[] = []
+      for (const event of events) {
+        if (isProjectEvent(event)) {
+          const messageID = eventMessageID(event)
+          if (messageID) {
+            if (seenProject.has(messageID)) continue
+            seenProject.add(messageID)
+          }
+        }
+        toNotify.push(event)
+      }
+      if (toNotify.length > 0) {
+        if (isFirst ? toNotify.length > 1 : toNotify.length > DIGEST_THRESHOLD) {
+          await injectDigest(sessionID, entry, toNotify.map(toNoticeItem))
+        } else {
+          for (const event of toNotify) await injectNotice(sessionID, entry, event)
+        }
+      }
+      entry.cursor = options.nextCursor ?? lastEventCursor(events) ?? entry.cursor
+      primed.add(sessionID)
+      await saveState()
+    }
+
+    const recoverExpired = async (
+      sessionID: string,
+      entry: SessionState,
+      shard: Shard,
+    ): Promise<void> => {
+      const tailResult = await callOn(shard, "fetch_inbox_events", {
+        project_key: entry.projectKey,
+        agent_name: entry.name,
+        position_now: true,
+      })
+      const tail = numberField(tailResult, "tail_cursor") ?? numberField(tailResult, "next_cursor")
+      const inboxResult = await callOn(shard, "fetch_inbox", {
+        project_key: entry.projectKey,
+        agent_name: entry.name,
+        include_bodies: false,
+        unread_only: true,
+        mark_read: false,
+        limit: 20,
+      })
+      const messages = inboxOf(inboxResult)
+      if (messages.length > 0) {
+        await injectDigest(sessionID, entry, messages.map(toNoticeItem))
+      } else {
+        await injectText(sessionID, entry, "Agent Mail cursor expired", formatExpiryNotice(false), {
+          source: SOURCE,
+          expired: true,
+        })
+      }
+      if (tail !== undefined) entry.cursor = tail
+      primed.add(sessionID)
+      await saveState()
+    }
+
+    const pollIdentity = async (sessionID: string, seenProject: Set<string>): Promise<void> => {
+      const entry = state.sessions[sessionID]
+      if (!entry?.name) return
+      const shard = entry.legacy || !holds(entry.name) ? await getUnboundShard() : shardHolding(entry.name)!
+      const fetchEvents = (args: Record<string, unknown>) =>
+        callOn(shard, "fetch_inbox_events", { project_key: entry.projectKey, agent_name: entry.name, limit: 50, ...args })
+      try {
+        if (entry.cursor === null && !primed.has(sessionID) && createdThisProcess.has(sessionID)) {
+          const result = await fetchEvents({ position_now: true })
+          entry.cursor =
+            numberField(result, "tail_cursor") ?? numberField(result, "next_cursor") ?? entry.cursor
+          primed.add(sessionID)
+          await saveState()
+          return
+        }
+        if (entry.cursor === null && !primed.has(sessionID)) {
+          const result = await fetchEvents({ after: 0 })
+          const events = eventsOf(result)
+          await processEvents({
+            sessionID,
+            entry,
+            events,
+            nextCursor: numberField(result, "next_cursor") ?? numberField(result, "tail_cursor") ?? lastEventCursor(events),
+            isFirst: true,
+            seenProject,
+          })
+          return
+        }
+        if (entry.cursor === null) {
+          const result = await fetchEvents({ position_now: true })
+          entry.cursor =
+            numberField(result, "tail_cursor") ?? numberField(result, "next_cursor") ?? entry.cursor
+          await saveState()
+          return
+        }
+        const isFirst = !primed.has(sessionID)
+        const result = await fetchEvents({ after: entry.cursor })
+        const events = eventsOf(result)
+        await processEvents({
+          sessionID,
+          entry,
+          events,
+          nextCursor: numberField(result, "next_cursor") ?? numberField(result, "tail_cursor") ?? lastEventCursor(events),
+          isFirst,
+          seenProject,
+        })
+      } catch (error) {
+        if (isCursorExpired(error)) {
+          await recoverExpired(sessionID, entry, shard)
+          return
+        }
+        throw error
+      }
+    }
+
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let consecutiveFailures = 0
+
+    const sweep = async (): Promise<void> => {
+      if (stopped) return
+      const seenProject = new Set<string>()
+      let hadFailure = false
+      let hadSuccess = false
+      for (const sessionID of Object.keys(state.sessions)) {
+        if (stopped) break
+        try {
+          await pollIdentity(sessionID, seenProject)
+          hadSuccess = true
+        } catch {
+          hadFailure = true
+        }
+      }
+      if (hadFailure && !hadSuccess) consecutiveFailures += 1
+      else if (!hadFailure) consecutiveFailures = 0
+      else consecutiveFailures += 1
+      if (!stopped) {
+        const delay =
+          consecutiveFailures === 0
+            ? pollIntervalMs
+            : Math.min(pollIntervalMs * 2 ** consecutiveFailures, MAX_BACKOFF_MS)
+        timer = setTimeout(() => void sweep(), delay)
+        timer.unref?.()
+      }
+    }
+
+    await ctx.session.hook("prompt", async (event) => {
+      const sessionID = event.sessionID as string
+      const entry = state.sessions[sessionID]
+      if (entry) {
+        entry.wakes = 0
+        await saveState()
+      }
+      try {
+        await ensureIdentity(sessionID)
+      } catch {
+        // Identity retries on the next prompt or mail_whoami call.
+      }
+    })
+
+    await ctx.session.hook("context", (event) => {
+      const record = event as unknown as { sessionID?: unknown; model?: unknown }
+      if (typeof record.sessionID === "string") cacheModel(record.sessionID, record.model)
+    })
+
+    await ctx.session.hook("model.request", (event) => {
+      const record = event as unknown as { sessionID?: unknown; model?: unknown }
+      if (typeof record.sessionID === "string") cacheModel(record.sessionID, record.model)
+    })
+
+    await ctx.tool.transform((editor) => {
+      editor.add({
+        name: TOOL_ID,
+        description:
+          "Show this session's Agent Mail identity. Use Agent Mail tools (fetch_inbox, send_message, acknowledge_message) directly for mail; acknowledge mail after reading.",
+        input: { type: "object", properties: {}, additionalProperties: false },
+        async execute(_input, context) {
+          let entry: SessionState
+          try {
+            entry = await ensureIdentity(context.sessionID as string)
+          } catch (error) {
+            throw new Error(`Could not reach Agent Mail or create an identity: ${errorMessage(error)}`)
+          }
+          return {
+            content: `You are ${entry.name} in project ${entry.projectKey}. Use Agent Mail tools (fetch_inbox etc.) directly; acknowledge mail after reading.`,
+            metadata: { title: "Agent Mail identity", agent: entry.name, project: entry.projectKey },
+          }
+        },
+      })
+    })
+
+    timer = setTimeout(() => void sweep(), pollIntervalMs)
+    timer.unref?.()
+
+    return async () => {
+      stopped = true
+      if (timer) clearTimeout(timer)
+      const all = [...shards]
+      if (unboundShard) all.push(unboundShard)
+      shards.length = 0
+      unboundShard = undefined
+      await Promise.all(
+        all.map(async (shard) => {
+          try {
+            await shard.client.close?.()
+          } catch {
+            // Cleanup never throws.
+          }
+        }),
+      )
+    }
+  },
+})
+
+export default server
