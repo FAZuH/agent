@@ -41,6 +41,15 @@ codename default breaks that: nobody can tell who is behind it.
 - Registering a name that belongs to another role is impersonation;
   pick your own role name or a suffixed variant.
 
+## Comms channel
+
+- Agent-to-agent traffic goes through mail threads. A session-API prompt
+  to another session is not a delivery channel: replies there do not
+  surface in your session, so the exchange vanishes for the sender.
+- When a coordinator needs you, expect mail and reply on the thread. If
+  the user flags a lost session-API reply, recover it by transcript
+  read-back once, then continue the exchange on mail.
+
 ## Why
 
 Mail addressing by role is what makes coordinator-to-lead traffic routable
