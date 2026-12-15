@@ -1,0 +1,150 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plugin-tests:
+    name: Plugin Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+
+      - name: Cache Bun install cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('plugins/bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Install plugin dependencies
+        working-directory: plugins
+        run: bun install --frozen-lockfile
+
+      - name: Run plugin tests
+        run: |
+          status=0
+          tested=0
+          for dirpath in plugins/*/; do
+            case "$dirpath" in
+              */node_modules/) continue ;;
+            esac
+            dir="${dirpath%/}"
+            count="$(find "$dir" -path '*/node_modules/*' -prune -o -name '*.test.ts' -print -o -name '*.test.js' -print | wc -l)"
+            count="${count//[[:space:]]/}"
+            if [[ "$count" -eq 0 ]]; then
+              echo "== skipping $dir: no test files =="
+              continue
+            fi
+            tested=$((tested + 1))
+            echo "== bun test $dir ($count test files) =="
+            bun test "$dir" || status=1
+          done
+          if [[ "$tested" -eq 0 ]]; then
+            echo "::error::no plugin test directories found"
+            exit 1
+          fi
+          echo "tested $tested plugin directories"
+          exit "$status"
+
+  rune-tests:
+    name: Rune Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run Rune tests
+        run: |
+          mapfile -t files < <(find plugins-rune -name '*.test.js' | sort)
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "::error::no plugins-rune test files found"
+            exit 1
+          fi
+          printf '%s\n' "${files[@]}"
+          node --test "${files[@]}"
+
+  python-tests:
+    name: Python Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run Python tests
+        run: python3 scripts/route_test.py
+
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install ShellCheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+
+      - name: Run ShellCheck
+        run: shellcheck --severity=error dev.sh install.sh sync.sh uninstall.sh
+
+  sync-smoke:
+    name: Sync Smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fresh-home dry run
+        run: |
+          # sync.sh materialises refs/heads/<ref>; point a scratch branch at
+          # HEAD so the plan covers the checked-out tree (the PR), not main.
+          git branch -f sync-smoke-ref HEAD
+          T="$(mktemp -d)"
+          HOME="$T" XDG_DATA_HOME="$T/.local/share" ./sync.sh deploy -n sync-smoke-ref | tee "$T/sync-plan.txt"
+          grep -q "opencode-agent-mail" "$T/sync-plan.txt"
+
+  skill-graph:
+    name: Skill Graph
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build skill graph and check for broken references
+        run: |
+          T="$(mktemp -d)"
+          mkdir -p "$T/Projects/agent" "$T/.config/opencode/agents"
+          ln -s "$GITHUB_WORKSPACE/skills" "$T/Projects/agent/skills"
+          ln -s "$GITHUB_WORKSPACE/AGENTS.md" "$T/.config/opencode/AGENTS.md"
+          for f in agents/*/*.md; do
+            ln -s "$GITHUB_WORKSPACE/$f" "$T/.config/opencode/agents/"
+          done
+          cd skills/meta/skill-doctor
+          HOME="$T" XDG_DATA_HOME="$T/.local/share" python3 scripts/build_graph.py | tee "$T/graph-out.jsonl"
+          test -f "$T/.local/share/skill-doctor/graph.json"
+          head -1 "$T/graph-out.jsonl" | grep -Eq '"skills":[1-9][0-9]*'
+          head -1 "$T/graph-out.jsonl" | grep -Eq '"broken":0[,}]'
