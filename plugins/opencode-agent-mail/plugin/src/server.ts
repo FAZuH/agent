@@ -39,6 +39,8 @@ const MAX_WAKES = 10
 const MAX_IDENTITIES_PER_CLIENT = 32
 const DIGEST_THRESHOLD = 3
 const MAX_BACKOFF_MS = 60_000
+const DEFAULT_MAIL_HOST = "100.64.0.29"
+const DEFAULT_MAIL_URL = `http://${DEFAULT_MAIL_HOST}:8765/mcp/`
 
 interface SessionState {
   name: string
@@ -158,6 +160,7 @@ function isNameInUse(error: unknown): boolean {
 // in v2 (a "plugins" entry with a bare package name is treated as npm), so
 // fall back to env, then a machine-local plugin.json, then Agent Mail's own
 // config.env (HTTP_HOST/HTTP_PORT/HTTP_BEARER_TOKEN written by its installer).
+// Final fallbacks are the prod endpoint and ~/.config/mcp-agent-mail/http-token.
 function readConfigEnv(path: string): Map<string, string> {
   const values = new Map<string, string>()
   try {
@@ -190,7 +193,7 @@ function stringField(record: Record<string, unknown> | undefined, field: string)
   return typeof value === "string" && value.length > 0 ? value : undefined
 }
 
-function discoveredConfig(): { url?: string; token?: string; tokenFile?: string } {
+export function discoveredConfig(): { url?: string; token?: string; tokenFile?: string } {
   const home = homedir()
   const pluginConfig = readJsonConfig(
     process.env.AGENT_MAIL_PLUGIN_CONFIG ?? join(home, ".config", "mcp-agent-mail", "plugin.json"),
@@ -198,7 +201,7 @@ function discoveredConfig(): { url?: string; token?: string; tokenFile?: string 
   const amConfig = readConfigEnv(
     process.env.AGENT_MAIL_CONFIG ?? join(home, ".config", "mcp-agent-mail", "config.env"),
   )
-  const host = amConfig.get("HTTP_HOST") ?? "127.0.0.1"
+  const host = amConfig.get("HTTP_HOST") ?? DEFAULT_MAIL_HOST
   const port = amConfig.get("HTTP_PORT") ?? "8765"
   const path = amConfig.get("HTTP_PATH") ?? "/mcp/"
   const amUrl = `http://${host}:${port}${path.startsWith("/") ? path : `/${path}`}`
@@ -209,6 +212,10 @@ function discoveredConfig(): { url?: string; token?: string; tokenFile?: string 
   }
 }
 
+function defaultTokenFilePath(): string {
+  return join(homedir(), ".config", "mcp-agent-mail", "http-token")
+}
+
 const server = Plugin.define({
   id: "agent-mail",
   async setup(ctx) {
@@ -216,7 +223,7 @@ const server = Plugin.define({
     const url = parseString(
       "url",
       ctx.options.url,
-      process.env.AGENT_MAIL_URL ?? discovered.url ?? "http://127.0.0.1:8765/mcp/",
+      process.env.AGENT_MAIL_URL ?? discovered.url ?? DEFAULT_MAIL_URL,
     )!
     const tokenOption = parseString(
       "token",
@@ -241,7 +248,14 @@ const server = Plugin.define({
 
     const resolveToken = (): string | undefined => {
       if (tokenOption) return tokenOption
-      if (!tokenFileOption) return undefined
+      if (!tokenFileOption) {
+        try {
+          const trimmed = readFileSync(defaultTokenFilePath(), "utf8").trim()
+          return trimmed.length > 0 ? trimmed : undefined
+        } catch {
+          return undefined
+        }
+      }
       let text: string
       try {
         text = readFileSync(tokenFileOption, "utf8")
