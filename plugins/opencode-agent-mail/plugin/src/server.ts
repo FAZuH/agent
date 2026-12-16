@@ -212,6 +212,21 @@ export function discoveredConfig(): { url?: string; token?: string; tokenFile?: 
   }
 }
 
+export function roleNameFor(
+  info: { title?: unknown; parentID?: unknown; fork?: unknown } | undefined,
+): string | undefined {
+  const title = typeof info?.title === "string" ? info.title.trim() : undefined
+  if (!title) return undefined
+  // Eng titles carry a "/" suffix (for example a workspace name), so the eng rule stops at the slash.
+  const lead = /^lead:([a-z0-9][a-z0-9-]*)$/.exec(title)
+  const eng = lead ? null : /^eng:([a-z0-9][a-z0-9-]*)(?:\/.*)?$/.exec(title)
+  const role = lead ? `lead-${lead[1]}` : eng ? `eng-${eng[1]}` : undefined
+  if (!role) return undefined
+  const isChild =
+    (typeof info?.parentID === "string" && info.parentID.length > 0) || asRecord(info?.fork) !== undefined
+  return isChild ? `${role}-2` : role
+}
+
 function defaultTokenFilePath(): string {
   return join(homedir(), ".config", "mcp-agent-mail", "http-token")
 }
@@ -359,8 +374,8 @@ const server = Plugin.define({
 
     const sessionInfo = async (sessionID: string): Promise<Record<string, unknown> | undefined> => {
       try {
-        const info = await ctx.session.get(sessionID as never)
-        return asRecord(info)
+        const resolved: unknown = await ctx.session.get({ sessionID: sessionID as never })
+        return asRecord(asRecord(resolved)?.data ?? resolved)
       } catch {
         return undefined
       }
@@ -368,8 +383,9 @@ const server = Plugin.define({
 
     const deriveProjectAndModel = async (
       sessionID: string,
+      knownInfo?: Record<string, unknown>,
     ): Promise<{ projectKey: string; model: string }> => {
-      const info = await sessionInfo(sessionID)
+      const info = knownInfo ?? (await sessionInfo(sessionID))
       if (info?.model) cacheModel(sessionID, info.model)
       let projectKey = projectKeyOption
       if (!projectKey) {
@@ -393,17 +409,22 @@ const server = Plugin.define({
       if (pending) return pending
       const promise = (async (): Promise<SessionState> => {
         const existing = state.sessions[sessionID]
+        const info = await sessionInfo(sessionID)
+        const roleName = roleNameFor(info)
         if (existing?.name && existing.projectKey) {
-          if (!existing.legacy && !holds(existing.name)) {
-            existing.legacy = true
-            await saveState()
+          // Already minted in this process: settle on the stored name until restart.
+          if (!roleName || existing.name === roleName || createdThisProcess.has(sessionID)) {
+            if (!existing.legacy && !holds(existing.name)) {
+              existing.legacy = true
+              await saveState()
+            }
+            return existing
           }
-          return existing
         }
-        const { projectKey, model } = await deriveProjectAndModel(sessionID)
+        const { projectKey, model } = await deriveProjectAndModel(sessionID, info)
         const shard = await pickBoundShard()
         await ensureProject(shard, projectKey)
-        const nameHint = existing?.name
+        const nameHint = roleName ?? existing?.name
         let created: unknown
         try {
           created = await callOn<unknown>(shard, "create_agent_identity", {
@@ -618,6 +639,14 @@ const server = Plugin.define({
 
     const sweep = async (): Promise<void> => {
       if (stopped) return
+      for (const sessionID of Object.keys(state.sessions)) {
+        if (stopped) break
+        try {
+          await ensureIdentity(sessionID)
+        } catch {
+          // Poll below still tries the stored binding; rebind retries next sweep.
+        }
+      }
       const seenProject = new Set<string>()
       let hadFailure = false
       let hadSuccess = false
@@ -653,7 +682,7 @@ const server = Plugin.define({
       try {
         await ensureIdentity(sessionID)
       } catch {
-        // Identity retries on the next prompt or mail_whoami call.
+        // Identity retries on the next prompt, mail_whoami call, or sweep.
       }
     })
 
