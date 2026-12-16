@@ -15,12 +15,12 @@ TAGS_CONF="$REPO/configs/tags.conf"
 BIN_DIR="$(realpath -m "${AGENT_BIN_DIR:-$HOME/.local/bin}")"
 REPO_POINTER=".agent-repo"
 TOPS=(skills agents plugins commands instructions lib)
-# Rune Luau plugins link from the main worktree, resolved through git's
-# common dir: never a linked worktree (it can be deleted under its links,
-# and its submodules may be uninitialised).
+# Rune plugin links and the repo pointer use the main worktree, resolved through
+# git's common dir: a linked worktree can be deleted under them, and its
+# submodules may be uninitialised.
 COMMON_DIR="$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
 MAIN_ROOT="$(dirname "$COMMON_DIR")"
-[[ -d "$MAIN_ROOT/plugins-rune" ]] || MAIN_ROOT="$REPO"
+[[ -n "$COMMON_DIR" && -d "$MAIN_ROOT/plugins-rune" ]] || MAIN_ROOT="$REPO"
 RUNE_SRC="$MAIN_ROOT/plugins-rune"
 RUNE_DST="$(realpath -m "${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugins")"
 
@@ -497,7 +497,7 @@ bun_install() {
 write_pointers() {
   printf '%s\n' "$CLONE" > "$CLONE_POINTER"
   mkdir -p "$GLOBAL_CFG"
-  printf '%s\n' "$REPO" > "$GLOBAL_CFG/$REPO_POINTER"
+  printf '%s\n' "$MAIN_ROOT" > "$GLOBAL_CFG/$REPO_POINTER"
 }
 
 # Rune plugins link from the main worktree (RUNE_SRC) so submodule sources
@@ -900,7 +900,7 @@ action_remove() {
     ok "removed clone pointer"
   fi
   if [[ $FORCE -eq 1 && $DRY -eq 0 && -f "$GLOBAL_CFG/$REPO_POINTER" ]]; then
-    if [[ "$(cat "$GLOBAL_CFG/$REPO_POINTER")" == "$REPO" ]]; then
+    if [[ "$(cat "$GLOBAL_CFG/$REPO_POINTER")" == "$MAIN_ROOT" ]]; then
       rm -f "$GLOBAL_CFG/$REPO_POINTER"
       ok "removed repo pointer"
     fi
