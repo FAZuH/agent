@@ -6,7 +6,7 @@ description: >-
 
 # review-team
 
-Aspect-specialized reviewers find more than generalists. Aspects follow the artifact's risks (UX, code simplicity, edge cases, security are examples, not a fixed set). Rules: @orchestrate.
+Aspect-specialized reviewers find more than generalists. Aspects follow the artifact's risks (UX, code simplicity, edge cases, security are examples, not a fixed set).
 
 | Input | Default |
 |---|---|

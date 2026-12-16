@@ -94,7 +94,7 @@ only the original guarded scope. Recheck its scope and preconditions before muta
 
 ## Gate log
 
-Dedicated `## Gate log` in the workspace `spec.md`, never the deviation log. A skipped gate in auto is expected behavior, not a deviation. The @session skill owns the section template; this skill owns its format.
+Dedicated `## Gate log` in the workspace `spec.md`, never the deviation log. A skipped gate in auto is expected behavior, not a deviation. This skill owns its format.
 
 Entry format (append `- (none yet)` → entries):
 

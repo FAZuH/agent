@@ -7,7 +7,7 @@ description: >-
 
 # best-of-n
 
-Parallel tries explore different solution spaces; only the eval winner survives. Needs an automatic check (tests, evals, benchmarks, playing engines). No such check: @council. Rules: @orchestrate.
+Parallel tries explore different solution spaces; only the eval winner survives. Needs an automatic check (tests, evals, benchmarks, playing engines). No such check: @council.
 
 | Input | Default |
 |---|---|

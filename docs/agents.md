@@ -8,7 +8,7 @@ orchestrator routes work to.
 ## Primary
 
 - ⭐ **[router](../agents/primary/router.md)**: routes a prompt with no named project to the project and session that should own it, then dispatches an orchestrator.
-- ⭐ **[orchestrator](../agents/primary/orchestrator.md)**: routes work to the subagents below and owns delegation and run mode.
+- ⭐ **[orchestrator](../agents/primary/orchestrator.md)**: routes work to the subagents below.
 - **[autocommit](../agents/primary/autocommit.md)**: commits pending changes, auto-discovering the repository's commit convention.
 - **[chat](../agents/primary/chat.md)**: exploration and general discussion.
 
@@ -33,5 +33,4 @@ orchestrator routes work to.
 
 - ⭐ **[document](../agents/document/document.md)**: writes ADRs, glossaries, runbooks, README sections, and changelogs. Never touches source code.
 
-See [workflows](../skills/orchestration/workflows/SKILL.md) for the full routing
-table and [skills](skills.md) for the skills these agents load.
+See [skills](skills.md) for the skills these agents load.

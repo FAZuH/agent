@@ -27,8 +27,8 @@ wins:
   asking.
 - Questions and sign-offs go through `prompt_user` (prompt plugin). Its
   shape differs from AskQuestion's; translate fields per Tools below.
-- @orchestrate owns delegation, session reuse, and `.scratch/` (@session).
-  @workflows decides which playbook step runs where.
+- The orchestrator agent owns delegation and subagent reuse; follow-up
+  work resumes the same subagent.
 - Branches, PRs, and merges follow @pr-creator, not worker.md's PR rules.
 
 ## Loading pstack skills
@@ -126,7 +126,7 @@ alone, and never by a markdown record of someone having verified once.
 | `comment-sicko` | `agent: "general"`, brief: apply @antislop-code to the scoped files or the diff against `main`, return findings only |
 | `environment: "cloud"`, `cloud_base_branch` | @worktree on the named branch |
 | `run_in_background`, `is_background`, `file_attachments` | Drop; list paths in the brief |
-| `resume` | `sessionID` per @orchestrate session reuse |
+| `resume` | `sessionID` of the same subagent |
 
 Keep poteto-mode's kickoff rule: the first brief line is
 `Read <poteto-mode dir>/worker.md before anything else.`, then the goal, the

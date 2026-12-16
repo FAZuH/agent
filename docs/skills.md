@@ -18,16 +18,12 @@ path-derived, so the category directory never reaches the installed name.
 
 ## Orchestration
 
-- ⭐ **[orchestrate](../skills/orchestration/orchestrate/SKILL.md)**: Manage tasks, delegation, permissions, run mode, and subagent session reuse.
 - ⭐ **[routing](../skills/orchestration/routing/SKILL.md)**: Route a prompt to the project and session that should own it, then dispatch an orchestrator.
-- ⭐ **[workflows](../skills/orchestration/workflows/SKILL.md)**: Select the concrete workflow and subagent route for a task.
 - **[pstack-opencode](../skills/orchestration/pstack-opencode/SKILL.md)**: Map pstack's Cursor tools, subagents, models, and paths to OpenCode; harness rules win.
-- **[session](../skills/orchestration/session/SKILL.md)**: Manage the feature session workspace, spec, tickets, deviations, context packet, and compaction checkpoint.
 - ⭐ **[finish](../skills/orchestration/finish/SKILL.md)**: End a session, archive its workspace, summarize, and route closeout.
 - **[self-improve](../skills/orchestration/self-improve/SKILL.md)**: Run the gated retrospective, then sweep the approved improvement backlog.
 - **[long-horizon](../skills/orchestration/long-horizon/SKILL.md)**: Keep long-running agent work alive with supervisors and heartbeats.
 - **[offload](../skills/orchestration/offload/SKILL.md)**: Move builds, checks, and agent batches to remote machines.
-- **[scratch-finish](../skills/orchestration/scratch-finish/SKILL.md)**: Archive a completed `.scratch/` workspace.
 - **[worktree](../skills/orchestration/worktree/SKILL.md)**: Isolate work on a branch, then finish or close its worktree.
 - **[council](../skills/orchestration/council/SKILL.md)**: Several models propose blind, blind judges vote, one synthesizer merges; unspecified seats use the current model.
 - **[review-team](../skills/orchestration/review-team/SKILL.md)**: Parallel read-only reviewers, one aspect each; the main thread collects findings.
@@ -76,7 +72,6 @@ path-derived, so the category directory never reaches the installed name.
 
 ## Meta
 
-- ⭐ **[agent-map](../skills/meta/agent-map/SKILL.md)**: Pick the installed skill, agent, agent-facing plugin, or CLI for a task; search outward when nothing fits.
 - ⭐ **[update-fazuh-agent](../skills/meta/update-fazuh-agent/SKILL.md)**: Update the installed setup from the agent repository: pull, promote, deploy, verify.
 - **[update-pins](../.agents/skills/update-pins/SKILL.md)**: Move pinned versions forward after checking each remote: the `skills` CLI in `scripts/update-external-skills` and `uninstall.sh`, plus bgrun, ffmpeg, and REA in `install.sh`.
 - **[external-skills](../skills/meta/external-skills/SKILL.md)**: Vendor upstream-owned skills under `skills/external/` and `skills/bonus/` with committed locks. Refresh and check them with the pinned CLI helper.
@@ -88,7 +83,7 @@ These skills are loaded only when another skill or agent references them.
 
 - **[report-hygiene](../skills/shared/report-hygiene/SKILL.md)**: Keep published artifacts clear and free of private device, session, and instruction context.
 - **[gate](../skills/shared/gate/SKILL.md)**: Define approval gates, run modes, and the `GATE` tag format.
-- **[scratch](../skills/shared/scratch/SKILL.md)**: Define the `.scratch/` workspace lifecycle and layout.
+- **[scratch](../skills/shared/scratch/SKILL.md)**: Uncommitted notes and plans in `.scratch/<YYYY-MM-DD>_<name>/` in the main checkout.
 - **[short-simple](../skills/shared/short-simple/SKILL.md)**: Use simple terms and be brief & concise. User-invoked only; hidden from the model by default.
 
 ## OpenCode v2
@@ -121,7 +116,5 @@ them. `install.sh -b` deploys them.
 check both categories with `scripts/update-external-skills`. See
 [external-skills](../skills/meta/external-skills/SKILL.md).
 
-Run `./sync.sh list` to see the deployed skills, and
-[agent-map](../skills/meta/agent-map/SKILL.md) for what is installed and how to
-pick or search for the right one. To know which skill to load at a given point
-in the work, read the [skill guide](skill-guide.md).
+Run `./sync.sh list` to see the deployed skills. To know which skill to load
+at a given point in the work, read the [skill guide](skill-guide.md).

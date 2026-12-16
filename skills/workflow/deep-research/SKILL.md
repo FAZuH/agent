@@ -23,7 +23,7 @@ Tell the subagent:
 
 ## After it returns
 
-The file records facts as of its writing, not a decision. Quote it into @grilling or cite it from the @session `spec.md`. Archive or delete it once its decision is made; stale findings mislead. Never treat it as durable architecture context.
+The file records facts as of its writing, not a decision. Quote it into @grilling or cite it from a `.scratch/` `spec.md`. Archive or delete it once its decision is made; stale findings mislead. Never treat it as durable architecture context.
 
 ## Pitfalls to watch for
 

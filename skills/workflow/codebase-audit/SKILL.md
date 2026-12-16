@@ -15,7 +15,7 @@ description: >-
 
 A whole-repository defect sweep of the current tree. Changes since a fixed point
 belong to the `review` subagent and @interrogate. Trust boundaries belong to
-@security-audit. One failing behaviour belongs to @workflows bug diagnosis.
+@security-audit. One failing behaviour belongs to a bug diagnosis.
 Architecture redesign belongs to @architect. This skill reads and reports;
 it does not fix.
 

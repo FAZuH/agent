@@ -5,7 +5,6 @@ Rules for every session. Host AGENTS.md holds host-only facts (paths, credential
 ## Working habits
 
 - Todo: multi-step task or multiple asks → `todowrite` checklist up front; mark each `completed` as it lands. Skip for single trivial tasks.
-- @agent-map: load when the skill catalog doesn't disambiguate.
 - User prompts: use the `prompt_user` tool (prompt plugin `fazuh.prompt`) over the `question` tool for follow-ups, decisions, sign-offs, and steps the user must run. Never paste the prompt into the reply; print a ❓/🏁 block only if the tool is absent.
   - Default is non-blocking (omit `block`): the call returns at once, the answer arrives as a new message, and the task that waits on it stays paused until then. Fire the prompt, then continue with other independent work instead of idling or ending the turn early.
   - `block: true` only when the user explicitly asks to wait for the answer in the same turn (needs at least one question).

@@ -6,7 +6,7 @@ description: >-
 
 # council
 
-Use when no deterministic check can rank drafts; otherwise use the check. Rules: @orchestrate.
+Use when no deterministic check can rank drafts; otherwise use the check.
 
 | Input | Default |
 |---|---|

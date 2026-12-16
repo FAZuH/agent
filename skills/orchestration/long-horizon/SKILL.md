@@ -67,10 +67,9 @@ Follow the *Rules* section below.
 
 ## Fleet children
 
-Workers (see @workflows, `reference/parallel-lanes.md`) plug into the
-heartbeat through `children.txt`, one session ID per line. Keep task/lane ID,
-attempt ID, agent, dispatch epoch, and state in the session ledger.
-@orchestrate owns attempt changes and session reuse.
+Workers plug into the heartbeat through `children.txt`, one session ID
+per line. Keep task/lane ID, attempt ID, agent, dispatch epoch, and state
+in the session ledger.
 
 The heartbeat keys `.done` markers by session ID, not attempt. After
 integrating a child report and re-dispatching the lane, touch (never rm) the
