@@ -1,4 +1,5 @@
 id = "fazuh-prompts"
 name = "Prompts"
-version = "0.1.0"
+version = "0.1.1"
 contract = "1.15"
+capabilities = ["embeds", "server-write"]
