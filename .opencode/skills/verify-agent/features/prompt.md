@@ -1,0 +1,34 @@
+# Prompts
+
+The `prompt_user` tool stores a question or procedure for the user.
+
+## Sub-features
+
+- `prompt-ask`: the model records a prompt and carries on.
+- `prompt-store`: the record persists per session.
+
+## How to get to it (user POV)
+
+- An agent calls `prompt_user`; the user answers it in the panel.
+
+## Driving it with control-agent
+
+Needs a real model.
+
+```sh
+S=$($C new)
+$C prompt $S 'Call the prompt_user tool once: description "verify run", one question titled "Pick A or B". Do not block. Then reply with exactly: done.'
+$C wait $S
+$C messages $S
+cat "${VERIFY_AGENT_RUN:-$XDG_RUNTIME_DIR/verify-agent}"/server/state/opencode/prompt/prompts/$S.json
+```
+
+Pass: the tool call is `completed` and the JSON file holds "Pick A or B". Copy
+the file into the evidence directory before `stop`.
+
+## Gotchas
+
+- The model reaches the tool through `execute`, so the message shows `execute`.
+- Answering and dismissing happen in the panel, which this harness cannot drive.
+- The sandbox has its own state home, so no Discord webhook is configured. Never
+  add one.

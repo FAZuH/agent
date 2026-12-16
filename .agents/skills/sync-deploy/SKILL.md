@@ -1,0 +1,67 @@
+---
+name: sync-deploy
+description: Deploy this repo with `sync.sh` without breaking the live OpenCode config. Use before any `sync.sh deploy` or `remove`, when promoting `main` into `deploy`, or when skills, agents, or plugins go missing after a deploy.
+---
+
+# Sync deploy
+
+A real `deploy` changes the config that every running agent reads, at once.
+
+It has two inputs from two places:
+
+- **Script**: the `sync.sh` in the checkout you run it from, whatever branch that is.
+- **Content**: the `ref` argument, local `deploy` by default.
+
+A checkout behind `deploy` runs old logic against new content, so deploy with
+`deploy` checked out and `git status` clean. `sync.sh` warns when its own text
+differs from the ref's: treat that as **stop** unless you are testing a change.
+
+## Deploy
+
+1. Plan. This writes nothing:
+
+   ```sh
+   ./sync.sh deploy -n > /tmp/sync-plan.txt
+   grep -vE '^  keep ' /tmp/sync-plan.txt   # includes the "plan:" totals
+   ```
+
+   Done when every row that is not `keep` is explained by the commits being
+   deployed. Read all of them: a count alone hides which links go.
+
+   - `create`: the ref added the item.
+   - `prune`: the ref deleted or renamed the item. Confirm it is gone:
+     `git ls-tree -r --name-only deploy | grep '/<name>'` prints nothing.
+   - `replace`, `collision`: read the detail column.
+
+   An unexplained row means **stop**, report the plan to the user, and deploy
+   nothing. A `prune` of an item that still exists in the ref is a bug in
+   `sync.sh`, however plausible a story about old layouts sounds. `sync.sh`
+   aborts on one form of this (`refusing to prune`): report it, never work
+   around it.
+
+2. `./sync.sh deploy`
+
+3. Verify. Plan again: done when it shows only `keep` (and `skip` under
+   `-t`/`-x`), and this prints nothing:
+
+   ```sh
+   find ~/.config/opencode/{skills,agents,plugins,commands} -maxdepth 1 -xtype l
+   ```
+
+   The second plan is the proof. Checking that a few links resolve misses the
+   ones that are gone.
+
+## Recovery
+
+Links went missing: plan first. A plan of `create` rows with no `prune` is safe
+to apply. Any `prune` row goes back to step 1.
+
+`backups/*.tar.gz` under `~/.local/share/fazuh-agent/` is written by the first
+deploy only, so it is not a rollback point.
+
+`remove` unlinks everything managed: ask the user first.
+
+## Changing `sync.sh`
+
+Run `bash tests/sync-smoke.sh`, which CI also runs. A new plan or prune path
+needs a case there that deploys **twice**: most damage shows on the redeploy.
