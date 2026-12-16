@@ -20,7 +20,15 @@ TOPS=(skills agents plugins commands instructions lib)
 # submodules may be uninitialised.
 COMMON_DIR="$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
 MAIN_ROOT="$(dirname "$COMMON_DIR")"
-[[ -n "$COMMON_DIR" && -d "$MAIN_ROOT/plugins-rune" ]] || MAIN_ROOT="$REPO"
+# In a linked worktree, REPO is not the main checkout: its dirs can be deleted
+# under the links (and its submodules may be uninitialised). Rune sources come
+# from MAIN_ROOT only there; rune_guard skips Rune when that is unavailable.
+IS_WORKTREE=0
+if [[ -n "$COMMON_DIR" && "$COMMON_DIR" != "$REPO/.git" ]]; then
+  IS_WORKTREE=1
+else
+  MAIN_ROOT="$REPO"
+fi
 RUNE_SRC="$MAIN_ROOT/plugins-rune"
 RUNE_DST="$(realpath -m "${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugins")"
 
@@ -40,6 +48,7 @@ PLAN_DETAIL=()
 PLAN_KIND=()
 PLAN_TGT=()
 PLAN_SRC=()
+PLANNED_REL=()
 COLLISIONS=()
 BASE_PLANNED=0
 BACKUP_DIR=""
@@ -276,6 +285,7 @@ enumerate_items() { # <base>
           [[ -d "$cat" ]] || continue
           for child in "$cat"/*; do
             [[ -d "$child" ]] || continue
+            has_tracked_content "$base" "skills/$(basename "$cat")/$(basename "$child")" || continue
             emit_item "skills/$(basename "$cat")/$(basename "$child")" "skills/$(basename "$child")"
           done
         done ;;
@@ -292,12 +302,14 @@ enumerate_items() { # <base>
           name="$(basename "$child")"
           [[ "$name" == "node_modules" || "$name" == "package.json" || "$name" == "bun.lock" ]] && continue
           [[ -e "$child" ]] || continue
+          has_tracked_content "$base" "plugins/$name" || continue
           emit_item "plugins/$name" "plugins/$name"
         done ;;
       lib)
         for child in "$base/lib"/*; do
           [[ -d "$child" ]] || continue
           name="$(basename "$child")"
+          has_tracked_content "$base" "lib/$name" || continue
           emit_item "lib/$name" "lib/$name"
         done ;;
       commands)
@@ -375,6 +387,12 @@ is_managed_bin_link() { # <path> — symlink into the data bin
   [[ "$a" == "$DATA_BIN/"* ]]
 }
 
+rune_guard() { # true (and warns) when Rune linking must be skipped this run
+  [[ $IS_WORKTREE -eq 1 && ! -d "$RUNE_SRC" ]] || return 1
+  warn "running from a linked worktree ($REPO) without plugins-rune in $MAIN_ROOT — skipping Rune plugins; run from the main checkout"
+  return 0
+}
+
 is_managed_rune_link() { # <path> — symlink into a Rune plugin source (main worktree, clone, or the running checkout)
   local a
   [[ -L "$1" ]] || return 1
@@ -394,6 +412,24 @@ planned_target() { # <path> — true when a link row already targets this path
     [[ "${PLAN_TGT[i]}" == "$t" ]] && return 0
   done
   return 1
+}
+
+planned_rel() { # <rel> — true when a config item for this rel was planned this run
+  local r
+  for r in "${PLANNED_REL[@]}"; do
+    [[ "$r" == "$1" ]] && return 0
+  done
+  return 1
+}
+
+has_tracked_content() { # <base> <rel> — false for leftover dirs holding only ignored files
+  local first=""
+  if git -C "$1" rev-parse --git-dir >/dev/null 2>&1; then
+    IFS= read -r -d '' first < <(git -C "$1" ls-files -z -- "$2") || true
+    [[ -n "$first" ]]
+  else
+    return 0
+  fi
 }
 
 guard_prune() { # never prune on an empty planned set (empty/unreadable source)
@@ -510,6 +546,7 @@ write_pointers() {
 # read from plugin.toml. The deployed ref does not choose this source.
 plan_rune() {
   local dir id src tgt a act detail
+  rune_guard && return 0
   [[ -d "$RUNE_SRC" ]] || return 0
   for dir in "$RUNE_SRC"/*; do
     [[ -f "$dir/plugin.toml" ]] || continue
@@ -555,13 +592,16 @@ plan_rune() {
 
 plan_prune_rune() {
   local child dir id deployed=" " incomplete=0
+  rune_guard && return 0
   guard_prune
   [[ -d "$RUNE_DST" ]] || return 0
   [[ -d "$RUNE_SRC" ]] || return 0
   for dir in "$RUNE_SRC"/*; do
     [[ -d "$dir" ]] || continue
     if [[ ! -f "$dir/plugin.toml" ]]; then
-      incomplete=1
+      # An uninitialised submodule is an empty dir. Anything else is a stale
+      # leftover (deleted plugin keeping ignored files) and must not block prune.
+      [[ -z "$(ls -A "$dir")" ]] && incomplete=1
       continue
     fi
     id="$(sed -n 's/^[[:space:]]*id[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$dir/plugin.toml" | head -n 1)"
@@ -597,7 +637,7 @@ plan_prune_cfg() { # <base>
       a="$(link_abs "$child" || true)"
       [[ "$a" == "$CLONE/"* ]] || continue
       rel="${a#"$CLONE"/}"
-      [[ -e "$base/$rel" ]] && continue
+      planned_rel "$rel" && continue
       planned_target "$child" && continue
       item_selected "$rel" || continue
       add_plan prune "$rel" "not in deployed ref" unlink "$child" ""
@@ -643,6 +683,7 @@ plan_config() { # <base>
       a="$(link_abs "$tgt" || true)"
       if [[ "$a" == "$CLONE/$src" ]]; then
         add_plan keep "$rel" "already linked" "" "" ""
+        PLANNED_REL+=("$rel")
         continue
       fi
       if [[ "$a" == "$CLONE/"* ]]; then detail="managed link points elsewhere: $a"
@@ -664,6 +705,7 @@ plan_config() { # <base>
     fi
     if [[ "$act" == "collision" && $FORCE -eq 1 ]]; then detail="$detail (forced)"; fi
     add_plan "$act" "$rel" "$detail" link "$tgt" "$srcpath"
+    PLANNED_REL+=("$rel")
   done < <(enumerate_items "$base")
   return 0
 }

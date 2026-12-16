@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Sync smoke tests for sync.sh: fresh-home dry run, prune convergence after a
+# deleted item keeps ignored files, and the Rune worktree guard.
+#
+# Builds a throwaway fixture repo under a temp dir; never touches the real
+# HOME or config. Run from anywhere: tests/sync-smoke.sh
+# Override the script under test with SYNC_SH=/path/to/sync.sh.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SYNC_SH="${SYNC_SH:-$(cd "$SCRIPT_DIR/.." && pwd)/sync.sh}"
+[[ -f "$SYNC_SH" ]] || { echo "sync.sh not found at $SYNC_SH" >&2; exit 1; }
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/tmp"
+
+fail=0
+pass() { printf 'ok   %s\n' "$1"; }
+bad()  { printf 'FAIL %s\n' "$1"; fail=1; }
+
+run_sync() { # <home> <repo> <tmpdir> <args...>
+  local home="$1" repo="$2" tmpdir="$3"
+  shift 3
+  ( cd "$repo" && env HOME="$home" XDG_DATA_HOME="$home/.local/share" TMPDIR="$tmpdir" ./sync.sh "$@" ) 2>&1
+}
+
+# ── fixture repo ────────────────────────────────────────────────────────────
+FIX="$WORK/repo"
+mkdir -p "$FIX/plugins/opencode-agent-mail" "$FIX/plugins/keeper" \
+         "$FIX/plugins-rune/good" "$FIX/skills/cat/alpha" "$FIX/lib/tool"
+cp "$SYNC_SH" "$FIX/sync.sh"
+chmod +x "$FIX/sync.sh"
+printf 'x\n' > "$FIX/plugins/opencode-agent-mail/plugin.ts"
+printf 'x\n' > "$FIX/plugins/keeper/plugin.ts"
+printf 'id = "good"\n' > "$FIX/plugins-rune/good/plugin.toml"
+printf 'x\n' > "$FIX/skills/cat/alpha/SKILL.md"
+printf 'x\n' > "$FIX/lib/tool/lib.ts"
+git -C "$FIX" init -q -b main
+git -C "$FIX" add -A
+git -C "$FIX" -c user.name=t -c user.email=t@example.invalid commit -qm fixture
+
+# ── case 1: fresh home, TMPDIR parent absent ────────────────────────────────
+H1="$WORK/h1"
+mkdir -p "$H1"
+out="$(run_sync "$H1" "$FIX" "$H1/missing-tmp" deploy -n main)" && rc=0 || rc=$?
+if [[ $rc -eq 0 ]]; then pass "fresh-home dry run exits 0"; else bad "fresh-home dry run exits $rc"; printf '%s\n' "$out"; fi
+if grep -q 'plugins/opencode-agent-mail' <<<"$out"; then pass "fresh-home dry run plans the mail plugin"; else bad "fresh-home dry run missing planned items"; printf '%s\n' "$out"; fi
+
+# ── case 2: deleted plugin keeps ignored files -> must prune ────────────────
+H2="$WORK/h2"
+mkdir -p "$H2"
+out="$(run_sync "$H2" "$FIX" "$WORK/tmp" deploy main)" && rc=0 || rc=$?
+[[ $rc -eq 0 ]] || { bad "first real deploy exits $rc"; printf '%s\n' "$out"; }
+CFG="$H2/.config/opencode"
+CLONE="$H2/.local/share/fazuh-agent/config"
+if [[ -L "$CFG/plugins/opencode-agent-mail" ]]; then pass "mail plugin linked"; else bad "mail plugin not linked"; fi
+# Leftover ignored files in the clone, then delete the plugin upstream.
+mkdir -p "$CLONE/plugins/opencode-agent-mail/node_modules/dep"
+printf 'x\n' > "$CLONE/plugins/opencode-agent-mail/node_modules/dep/index.js"
+git -C "$FIX" rm -rq plugins/opencode-agent-mail
+git -C "$FIX" -c user.name=t -c user.email=t@example.invalid commit -qm drop-plugin
+out="$(run_sync "$H2" "$FIX" "$WORK/tmp" deploy main)" && rc=0 || rc=$?
+if [[ $rc -eq 0 ]]; then pass "redeploy exits 0"; else bad "redeploy exits $rc"; printf '%s\n' "$out"; fi
+if grep -Eq '^  prune +plugins/opencode-agent-mail' <<<"$out"; then pass "deleted plugin planned as prune"; else bad "deleted plugin not pruned (leftover dir treated as live)"; printf '%s\n' "$out"; fi
+if [[ ! -e "$CFG/plugins/opencode-agent-mail" && ! -L "$CFG/plugins/opencode-agent-mail" ]]; then pass "stale link removed"; else bad "stale link still present"; fi
+if [[ -L "$CFG/plugins/keeper" ]]; then pass "kept plugin untouched"; else bad "kept plugin lost"; fi
+
+# ── case 3: deploy from a linked worktree must not link Rune into it ────────
+WT="$WORK/wt"
+git -C "$FIX" worktree add -q "$WT" -b wt-branch
+mv "$FIX/plugins-rune" "$WORK/plugins-rune-hidden"
+H3="$WORK/h3"
+mkdir -p "$H3"
+out="$(run_sync "$H3" "$WT" "$WORK/tmp" deploy main)" && rc=0 || rc=$?
+if [[ $rc -eq 0 ]]; then pass "worktree deploy exits 0"; else bad "worktree deploy exits $rc"; printf '%s\n' "$out"; fi
+if grep -q 'skipping Rune' <<<"$out"; then pass "worktree deploy warns and skips Rune"; else bad "no Rune skip warning in a worktree"; printf '%s\n' "$out"; fi
+dangling=0
+if [[ -d "$H3/.local/share/rune-opencode/plugins" ]]; then
+  for l in "$H3/.local/share/rune-opencode/plugins"/*; do
+    [[ -L "$l" ]] || continue
+    t="$(readlink -f "$l")"
+    [[ "$t" == "$WT/"* ]] && dangling=1
+  done
+fi
+if [[ $dangling -eq 0 ]]; then pass "no Rune link into the worktree"; else bad "Rune link points into the worktree"; fi
+if [[ "$(cat "$H3/.config/opencode/.agent-repo" 2>/dev/null)" == "$FIX" ]]; then pass "repo pointer records the main checkout"; else bad "repo pointer does not record the main checkout"; fi
+
+exit "$fail"
