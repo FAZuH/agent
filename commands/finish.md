@@ -1,19 +1,18 @@
 ---
-description: Commit changes, summarize session, and suggest next steps. Pass an argument beginning with "auto" to commit without asking, or pass text as extra instructions.
+description: Commit changes, summarize session, and suggest next steps. Pass user input beginning with "auto" to commit without asking, or pass text as extra instructions.
 ---
 
 Opencode "/finish" command was invoked.
 
-Arguments:
-<finish_command_arguments>
-$1
-</finish_command_arguments>
+<user_input>
+$ARGUMENTS
+</user_input>
 
 Ask before committing: propose one `type(scope): description` message per
-logical group and wait for confirmation. If the argument begins with
+logical group and wait for confirmation. If the user input begins with
 `auto`, commit without asking for this invocation: infer the best message
-per group and treat any remaining argument text as extra instructions.
-Any other argument text is extra instructions.
+per group and treat any remaining user input text as extra instructions.
+Any other user input text is extra instructions.
 
 1. Update relevant docs if needed (`README.md`, `AGENTS.md`, `docs/`); if nothing needs a change, skip.
 2. Commit per logical group: inspect git read-only, identify the files changed this session, one commit per group.
