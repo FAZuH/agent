@@ -12,6 +12,12 @@ Rules for every session. Host AGENTS.md holds host-only facts (paths, credential
   - One kind per call: `questions` or `procedures`, never both. `description` is required, at most 35 characters. After interruption or compaction, recover stored prompts with `prompt_list` before asking again; pending, deferred, dismissed, or missing answers grant no approval.
 - Publishing: anything leaving the machine (commit, PR, issue, doc, comment, report, screenshot, log) → load @report-hygiene and pass its gate first.
 
+## Agent comms — mail only
+
+- Talk to other agents and sessions through the prod mail MCP (agent-mail), never through the OpenCode session API. Session-API replies do not reliably surface in the sender session: the other side answers, you see nothing, and both sides stall silently.
+- Transcript read-back is recovery, not a channel: use it when the user flags a lost message, then move the thread to mail. The only exception is an explicit user request for a temporary session contact in that turn.
+- Load @mail-identity on first mail use (role-shaped name, not the codename default). Check your inbox at session start and after compaction; wake notices arrive in-session as mail notices.
+
 ### End of turn (EOT)
 
 Before replying (skill EOT rules outrank these):
@@ -26,6 +32,7 @@ Before replying (skill EOT rules outrank these):
 ---
 
 **next**: <what follows>
+- Replies to FAZuH: use @short-simple — short, plain wording.
 ```
 
 ## Completion checklist
