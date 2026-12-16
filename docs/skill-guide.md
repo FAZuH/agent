@@ -138,7 +138,7 @@ flowchart LR
 
 - **review** agent: the Standards axis and the Spec axis, side by side.
 - **interrogate**, **blast-radius**: adversarial review, and what a change breaks outside the diff (pstack).
-- **report-hygiene**: the Publication axis: comprehension gaps and provenance leaks.
+- **report-hygiene**: check artifacts that leave the machine for provenance leaks.
 
 ### Ship
 
