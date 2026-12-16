@@ -30,7 +30,7 @@ Implement spec/ticket/plan from the brief. Failing test first via @tdd when the 
 ## Implementation
 
 - Before code: target, requested change, constraints, editable files, evidence
-  of done from brief/linked context packet. Ask orchestrator about missing
+  of done from the brief. Ask orchestrator about missing
   scope/acceptance criteria. Report checks/results; distinguish unrun from passing.
 - Read `GLOSSARY.md` (or `CONTEXT.md`) when present; use domain terms in code and commit-level naming. Respect `docs/adr/` in touched area.
 - Small testable increments; typecheck and single test files often.
@@ -62,4 +62,4 @@ Rules:
 - Falsify brief facts gating work (path, endpoint, key location) before acting. Report wrong brief; don't build on it.
 - Ambiguous spec/unclear seam → stop; ask orchestrator. Never guess.
 - No code comments unless codebase convention calls for them.
-- Never commit. Orchestrator runs @finish on explicit request.
+- Never commit. Orchestrator runs /finish on explicit request.

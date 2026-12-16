@@ -81,13 +81,12 @@ Rules and gotchas:
 - Deny destructive commands explicitly after the broad allow: `git push*`,
   `git reset*`, `git checkout*`, `git clean*`.
 - Keep `model` cheap and `steps` low to limit unattended failure cost.
-- **Gates run in auto only if configured.** A headless run cannot answer
-  `question` forms, so they auto-dismiss and any fired gate blocks its action.
-  The run mode comes only from the user: bake "run in auto mode" into the
-  agent's system prompt to skip `normal`/`subagent` gates (`always` gates
-  still fire and fail the action, so write the permissions to make that
-  impossible instead). Left out means a configuration problem on your side,
-  not something the run detects. See the @gate skill.
+- **Approval cannot happen headless.** A headless run cannot answer
+  `question` forms, so anything needing approval blocks its action. Bake
+  any needed pre-approval (for example "commit without asking") into the
+  agent's system prompt, and write permissions to make guarded actions
+  impossible instead. Leaving this out is a configuration problem, not
+  something the run detects.
 - **Binary selection matters**: the script prefers `~/.opencode/bin/opencode2`
   (the v2 beta that owns the service DB). Older builds (e.g. `/usr/bin/opencode`
   1.18.x) fail against the migrated DB with `no such column: project_id`. If

@@ -8,7 +8,7 @@ orchestrator routes work to.
 ## Primary
 
 - ⭐ **[router](../agents/primary/router.md)**: routes a prompt with no named project to the project and session that should own it, then dispatches an orchestrator.
-- ⭐ **[orchestrator](../agents/primary/orchestrator.md)**: routes work to the subagents below and owns delegation and run mode.
+- ⭐ **[orchestrator](../agents/primary/orchestrator.md)**: routes work to the subagents below.
 - **[autocommit](../agents/primary/autocommit.md)**: commits pending changes, auto-discovering the repository's commit convention.
 - **[chat](../agents/primary/chat.md)**: exploration and general discussion.
 
@@ -18,7 +18,7 @@ orchestrator routes work to.
 
 ## Review
 
-- ⭐ **[review](../agents/review/review.md)**: three-axis Standards/Spec/Publication review with the method inline. Reads everything, writes only the handoff.
+- ⭐ **[review](../agents/review/review.md)**: Standards/Spec review with the method inline. Reads everything, writes only the handoff.
 - **[malware-check](../agents/review/malware-check.md)**: scans repositories for malware and malicious code patterns.
 - **[pii-check](../agents/review/pii-check.md)**: scans repositories for PII, leaked secrets, and provenance leaks.
 - **[advisor](../agents/review/advisor.md)**: strong-model design advisor for direction, ideas, and UI prototypes. Direction, not a plan; never edits repo files. Its model comes from the `advisor` entry in live `opencode.json`, not from frontmatter.
@@ -33,5 +33,4 @@ orchestrator routes work to.
 
 - ⭐ **[document](../agents/document/document.md)**: writes ADRs, glossaries, runbooks, README sections, and changelogs. Never touches source code.
 
-See [workflows](../skills/orchestration/workflows/SKILL.md) for the full routing
-table and [skills](skills.md) for the skills these agents load.
+See [skills](skills.md) for the skills these agents load.

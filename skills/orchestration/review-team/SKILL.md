@@ -2,11 +2,12 @@
 name: review-team
 description: >-
   Team of specialist reviewers: parallel read-only reviewers, one aspect each, findings collected by the main thread.
+disable-model-invocation: true
 ---
 
 # review-team
 
-Aspect-specialized reviewers find more than generalists. Aspects follow the artifact's risks (UX, code simplicity, edge cases, security are examples, not a fixed set). Rules: @orchestrate.
+Aspect-specialized reviewers find more than generalists. Aspects follow the artifact's risks (UX, code simplicity, edge cases, security are examples, not a fixed set).
 
 | Input | Default |
 |---|---|

@@ -1,5 +1,6 @@
 ---
-description: Say "@finish auto no sweep $1"
+description: Finish and commit without asking. Optional extra instructions: $1
 ---
 
-@finish auto no sweep $1
+Run /finish with `auto`: commit each logical group without asking,
+inferring the best conventional message per group. Extra instructions: $1

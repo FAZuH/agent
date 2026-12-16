@@ -62,7 +62,7 @@ list, `docs/skills.md`, and the committed lock after a refresh. `uninstall.sh`
    the npm pin, `npm view skills@<new> dist-tags time` shows
    the publish date and what else rode along.
 
-4. **GATE pin-approval (normal → the user confirms each pin before it moves).**
+4. **Ask before moving a pin.** The user confirms each pin before it moves.
    Wait for a yes per pin. A bump that only moves CI or docs commits is
    still a bump, and the user may want to skip it — that is their call, not a
    reason to move it silently.

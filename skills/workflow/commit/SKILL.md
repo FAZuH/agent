@@ -13,12 +13,11 @@ description: >-
 
 ## Mode and commit permission
 
-**GATE commit-approval (normal → commit each group with the inferred conventional message):** staging and committing the session's logical groups
-requires user approval. The `/finish` command wrapper grants that approval
-when its argument begins with `auto`: that is `auto` mode for this
-invocation (see the @gate skill). In auto mode, the orchestrator may stage
-and commit each proposed logical group without asking. In all other modes,
-the orchestrator must propose the groups and wait for confirmation.
+Ask before committing: staging and committing the session's logical groups
+requires user approval. `/finish auto` and `/fin` commit without asking for
+that invocation: the orchestrator may stage and commit each proposed
+logical group. In all other modes, propose the groups and wait for
+confirmation.
 
 This skill remains read-only with respect to commits: it never runs
 `git add`, `git commit`, or `git push`. It only proposes groups for the
@@ -26,7 +25,7 @@ orchestrator.
 
 Plan groups and propose one `type(scope): description` message per group to the orchestrator.
 
-Before you propose a group, load @report-hygiene and run its gate on the
+Before you propose a group, load @report-hygiene and check the
 proposed message and the changed files. A message that names the session, the
 device, a stash, or the user's instruction fails the gate.
 
@@ -40,7 +39,7 @@ Not a git repo (`git rev-parse --is-inside-work-tree` fails): skip everything.
 
 Read the project's commit docs first: grep for `CONTRIBUTING.md`, `docs/commits*`, `COMMITTING.md`/`COMMIT*.md`, `docs/dev/commit-scopes.md`, and the commit section of `AGENTS.md`/`CLAUDE.md`. Check `git log --oneline -10`. Base the message on those docs, never invent conventions.
 
-When the repo has a commit-scopes vocabulary (`docs/dev/commit-scopes.md` or equivalent), load the @commit-scopes skill and follow its scope rules: closed vocabulary, singular, real-slice, never colliding with a type, ≤8 chars. Every group picks a scope from that table or takes no scope. If the docs are missing or poor, say so. When no existing scope fits, follow @commit-scopes to propose the new scope: GATE `new-scope` is `always`, so propose name + definition + example subject and wait for explicit approval before committing with it. One example is a new commit scope.
+When the repo has a commit-scopes vocabulary (`docs/dev/commit-scopes.md` or equivalent), load the @commit-scopes skill and follow its scope rules: closed vocabulary, singular, real-slice, never colliding with a type, ≤8 chars. Every group picks a scope from that table or takes no scope. If the docs are missing or poor, say so. When no existing scope fits, follow @commit-scopes to propose the new scope: name + definition + example subject, and wait for explicit approval before committing with it. Ask before adding a commit scope. One example is a new commit scope.
 
 Identify the files changed this session. Only those belong in the groups.
 

@@ -3,8 +3,8 @@
 Issues and published specs live in GitHub Issues for `FAZuH/agent`.
 Use the `gh` CLI from this repository.
 
-This configuration overrides older local-tracker instructions in the
-`session` skill. `.scratch/` holds working records, not tracker issues.
+This configuration overrides older local-tracker instructions.
+`.scratch/` holds working records, not tracker issues.
 
 ## Target
 

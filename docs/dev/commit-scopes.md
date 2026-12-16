@@ -3,12 +3,10 @@
 Closed vocabulary. Every commit picks a scope from this table, or takes no
 scope. Do not invent one on your own.
 
-**GATE new-scope (always → never skipped; propose name + definition + example
-subject and wait for explicit approval):** committing with a scope outside
-this closed vocabulary is a convention change, so the gate fires in every run
-mode, including auto. When nothing fits, propose the new scope to the user
-with a one-line definition and **wait for explicit approval** before
-committing with it. (Vocabulary: the @gate skill.)
+Ask before adding a commit scope: committing with a scope outside this
+closed vocabulary is a convention change. When nothing fits, propose the
+new scope to the user with a one-line definition and **wait for explicit
+approval** before committing with it.
 
 Format: `type(scope): summary` or `type: summary`.
 
@@ -42,7 +40,7 @@ that genuinely spans several components.
 ## Examples
 
 ```
-feat(skill): add issue-closeout skill
+feat(skill): add issue-lifecycle skill
 fix(plugin): branch fork notice fires before the fork starts
 docs(script): document the deploy command set
 fix(plugin): dispatch rejects a subagent target outside the session tree

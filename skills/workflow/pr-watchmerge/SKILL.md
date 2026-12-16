@@ -61,24 +61,17 @@ Check whether the PR can be merged: `gh pr view <pr> --json mergeable` (MERGEABL
 
 If every check/run is green (SUCCESS) and the PR is mergeable, merge immediately.
 
-**First, settle the merge commit message.** Under @branch-flow, a merge into
-`main` carries `[no ci]` and uses a merge commit, never squash (squash loses
-the marker):
+Merge with a merge commit, never squash:
 
 ```bash
-gh pr merge --delete-branch --merge --subject "Merge pull request #N from <owner>/<branch> [no ci]"
+gh pr merge --delete-branch --merge
 ```
-
-Check branch rules first: `gh api repos/{owner}/{repo}/branches/main`, or load
-@branch-flow. Non-integration target: bare `gh pr merge --delete-branch`.
-
-Usable PR title: let GitHub build the message and append the marker.
 
 Any check **failed**: do NOT merge. Report the failing run/check and let the user decide. Red CI merges only on explicit user override.
 
 ### 5. Close out the issues it resolved
 
-A successful merge is not done until issue closeout runs. Load @issue-closeout
+A successful merge is not done until issue closeout runs. Load @issue-lifecycle
 and follow it on this PR: collect `Closes #N` and `Refs #N` from the PR body and
 the session, post one closeout comment per issue, and close only issues fully
 resolved by the merge. Reference-only issues get a comment, not a close.

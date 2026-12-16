@@ -15,8 +15,13 @@ TAGS_CONF="$REPO/configs/tags.conf"
 BIN_DIR="$(realpath -m "${AGENT_BIN_DIR:-$HOME/.local/bin}")"
 REPO_POINTER=".agent-repo"
 TOPS=(skills agents plugins commands instructions lib)
-# Rune Luau plugins: repo source linked into Rune's data dir by normal deploy.
-RUNE_SRC="$REPO/plugins-rune"
+# Rune Luau plugins link from the main worktree, resolved through git's
+# common dir: never a linked worktree (it can be deleted under its links,
+# and its submodules may be uninitialised).
+COMMON_DIR="$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+MAIN_ROOT="$(dirname "$COMMON_DIR")"
+[[ -d "$MAIN_ROOT/plugins-rune" ]] || MAIN_ROOT="$REPO"
+RUNE_SRC="$MAIN_ROOT/plugins-rune"
 RUNE_DST="$(realpath -m "${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugins")"
 
 DRY=0
@@ -36,6 +41,7 @@ PLAN_KIND=()
 PLAN_TGT=()
 PLAN_SRC=()
 COLLISIONS=()
+BASE_PLANNED=0
 BACKUP_DIR=""
 PREVIEW_DIR=""
 
@@ -369,17 +375,29 @@ is_managed_bin_link() { # <path> — symlink into the data bin
   [[ "$a" == "$DATA_BIN/"* ]]
 }
 
-is_managed_rune_link() { # <path> — symlink into the repo's Rune plugin source
+is_managed_rune_link() { # <path> — symlink into a Rune plugin source (main worktree, clone, or the running checkout)
   local a
   [[ -L "$1" ]] || return 1
   a="$(link_abs "$1")" || return 1
-  [[ "$a" == "$RUNE_SRC/"* ]]
+  [[ "$a" == "$CLONE/plugins-rune/"* || "$a" == "$RUNE_SRC/"* || "$a" == "$REPO/plugins-rune/"* ]]
 }
 
 # ── plan/backup/refresh ─────────────────────────────────────────────────────
 add_plan() { # <action> <item> <detail> <kind> <target> <source>
   PLAN_ACTION+=("$1"); PLAN_ITEM+=("$2"); PLAN_DETAIL+=("$3")
   PLAN_KIND+=("$4"); PLAN_TGT+=("$5"); PLAN_SRC+=("$6")
+}
+
+planned_target() { # <path> — true when a link row already targets this path
+  local t="$1" i
+  for i in "${!PLAN_TGT[@]}"; do
+    [[ "${PLAN_TGT[i]}" == "$t" ]] && return 0
+  done
+  return 1
+}
+
+guard_prune() { # never prune on an empty planned set (empty/unreadable source)
+  [[ $BASE_PLANNED -gt 0 ]] || die "planned set is empty for this ref — refusing to prune anything"
 }
 
 print_plan() {
@@ -437,6 +455,7 @@ apply_plan() {
         ok "linked ${PLAN_ITEM[i]}" ;;
       unlink)
         rm -f "$tgt"
+        [[ "${PLAN_ITEM[i]}" == bin/* ]] && rm -f "$DATA_BIN/${PLAN_ITEM[i]#bin/}"
         ok "pruned ${PLAN_ITEM[i]}" ;;
       binlink)
         name="${PLAN_ITEM[i]##*/}"
@@ -481,8 +500,9 @@ write_pointers() {
   printf '%s\n' "$REPO" > "$GLOBAL_CFG/$REPO_POINTER"
 }
 
-# Rune plugins come from the working repo so edits land on reload, like the
-# repo pointer. Managed links point into RUNE_SRC; the id is read from plugin.toml.
+# Rune plugins link from the main worktree (RUNE_SRC) so submodule sources
+# are present and no link ever points into a linked worktree; the id is
+# read from plugin.toml. The deployed ref does not choose this source.
 plan_rune() {
   local dir id src tgt a act detail
   [[ -d "$RUNE_SRC" ]] || return 0
@@ -505,7 +525,7 @@ plan_rune() {
         add_plan keep "rune/$id" "already linked" "" "" ""
         continue
       fi
-      if [[ "$a" == "$RUNE_SRC/"* ]]; then detail="managed link points elsewhere: $a"
+      if [[ "$a" == "$CLONE/plugins-rune/"* || "$a" == "$RUNE_SRC/"* || "$a" == "$REPO/plugins-rune/"* ]]; then detail="managed link points elsewhere: $a"
       else detail="private symlink: $a"; fi
       act=replace
     elif [[ -e "$tgt" ]]; then
@@ -529,49 +549,72 @@ plan_rune() {
 }
 
 plan_prune_rune() {
-  local child id src
+  local child dir id deployed=" " incomplete=0
+  guard_prune
   [[ -d "$RUNE_DST" ]] || return 0
+  [[ -d "$RUNE_SRC" ]] || return 0
+  for dir in "$RUNE_SRC"/*; do
+    [[ -d "$dir" ]] || continue
+    if [[ ! -f "$dir/plugin.toml" ]]; then
+      incomplete=1
+      continue
+    fi
+    id="$(sed -n 's/^[[:space:]]*id[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$dir/plugin.toml" | head -n 1)"
+    [[ -n "$id" ]] && deployed="${deployed}${id} "
+  done
+  # A plugin dir without plugin.toml (uninitialised submodule) hides its id:
+  # pruning could delete its live link, so skip rune pruning this run.
+  if [[ $incomplete -eq 1 ]]; then
+    warn "rune source has a plugin dir without plugin.toml — skipping rune prune"
+    return 0
+  fi
   for child in "$RUNE_DST"/*; do
     [[ -L "$child" ]] || continue
     is_managed_rune_link "$child" || continue
-    src="$(link_abs "$child")"
-    [[ -e "$src" ]] && continue
+    planned_target "$child" && continue
     id="$(basename "$child")"
+    [[ "$deployed" == *" $id "* ]] && continue
     item_selected "rune/$id" || continue
-    add_plan prune "rune/$id" "repo source gone" unlink "$child" ""
+    add_plan prune "rune/$id" "not in deployed ref" unlink "$child" ""
   done
   return 0
 }
 
 # ── actions ──────────────────────────────────────────────────────────────────
-plan_prune_cfg() {
-  local top child a rel
+plan_prune_cfg() { # <base>
+  local base="$1" top child a rel
+  guard_prune
   for top in "${TOP_LIST[@]}"; do
     [[ -d "$GLOBAL_CFG/$top" ]] || continue
+    [[ -d "$base/$top" ]] || continue
     for child in "$GLOBAL_CFG/$top"/*; do
       [[ -L "$child" ]] || continue
       a="$(link_abs "$child" || true)"
       [[ "$a" == "$CLONE/"* ]] || continue
       rel="${a#"$CLONE"/}"
-      [[ -e "$a" ]] && continue
+      [[ -e "$base/$rel" ]] && continue
+      planned_target "$child" && continue
       item_selected "$rel" || continue
-      add_plan prune "$rel" "clone target gone" unlink "$child" ""
+      add_plan prune "$rel" "not in deployed ref" unlink "$child" ""
     done
   done
   return 0
 }
 
-plan_prune_bin() {
-  local child a name
+plan_prune_bin() { # <base>
+  local base="$1" child a name
+  guard_prune
   [[ -d "$BIN_DIR" ]] || return 0
+  [[ -d "$base/scripts" ]] || return 0
   for child in "$BIN_DIR"/*; do
     [[ -L "$child" ]] || continue
     a="$(link_abs "$child" || true)"
     [[ "$a" == "$DATA_BIN/"* ]] || continue
-    [[ -e "$a" ]] && continue
     name="$(basename "$child")"
+    [[ -e "$base/scripts/$name" ]] && continue
+    planned_target "$child" && continue
     item_selected "scripts/$name" || continue
-    add_plan binprune "bin/$name" "data-bin copy gone" unlink "$child" ""
+    add_plan binprune "bin/$name" "not in deployed ref" unlink "$child" ""
   done
   return 0
 }
@@ -589,6 +632,7 @@ plan_config() { # <base>
       add_plan skip "$rel" "no source in checkout" "" "" ""
       continue
     fi
+    BASE_PLANNED=$((BASE_PLANNED+1))
     tgt="$GLOBAL_CFG/$rel"
     if [[ -L "$tgt" ]]; then
       a="$(link_abs "$tgt" || true)"
@@ -631,6 +675,7 @@ plan_bins() { # <base>
       add_plan skip "bin/$name" "tag filter" "" "" ""
       continue
     fi
+    BASE_PLANNED=$((BASE_PLANNED+1))
     tgt="$BIN_DIR/$name"
     if [[ -L "$tgt" ]]; then
       a="$(link_abs "$tgt" || true)"
@@ -675,11 +720,12 @@ action_deploy() { # <ref>
   fi
 
   plan_config "$base"
-  plan_prune_cfg
   plan_bins "$base"
-  plan_prune_bin
-  plan_prune_rune
   plan_rune
+  guard_prune
+  plan_prune_cfg "$base"
+  plan_prune_bin "$base"
+  plan_prune_rune
   print_plan
 
   if [[ ${#COLLISIONS[@]} -gt 0 ]]; then

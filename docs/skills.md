@@ -18,34 +18,24 @@ path-derived, so the category directory never reaches the installed name.
 
 ## Orchestration
 
-- ⭐ **[orchestrate](../skills/orchestration/orchestrate/SKILL.md)**: Manage tasks, delegation, permissions, run mode, and subagent session reuse.
 - ⭐ **[routing](../skills/orchestration/routing/SKILL.md)**: Route a prompt to the project and session that should own it, then dispatch an orchestrator.
-- ⭐ **[workflows](../skills/orchestration/workflows/SKILL.md)**: Select the concrete workflow and subagent route for a task.
 - **[pstack-opencode](../skills/orchestration/pstack-opencode/SKILL.md)**: Map pstack's Cursor tools, subagents, models, and paths to OpenCode; harness rules win.
-- **[session](../skills/orchestration/session/SKILL.md)**: Manage the feature session workspace, spec, tickets, deviations, context packet, and compaction checkpoint.
-- ⭐ **[finish](../skills/orchestration/finish/SKILL.md)**: End a session, archive its workspace, summarize, and route closeout.
-- **[self-improve](../skills/orchestration/self-improve/SKILL.md)**: Run the gated retrospective, then sweep the approved improvement backlog.
-- **[long-horizon](../skills/orchestration/long-horizon/SKILL.md)**: Keep long-running agent work alive with supervisors and heartbeats.
 - **[offload](../skills/orchestration/offload/SKILL.md)**: Move builds, checks, and agent batches to remote machines.
-- **[scratch-finish](../skills/orchestration/scratch-finish/SKILL.md)**: Archive a completed `.scratch/` workspace.
 - **[worktree](../skills/orchestration/worktree/SKILL.md)**: Isolate work on a branch, then finish or close its worktree.
 - **[council](../skills/orchestration/council/SKILL.md)**: Several models propose blind, blind judges vote, one synthesizer merges; unspecified seats use the current model.
 - **[review-team](../skills/orchestration/review-team/SKILL.md)**: Parallel read-only reviewers, one aspect each; the main thread collects findings.
 - **[best-of-n](../skills/orchestration/best-of-n/SKILL.md)**: N isolated parallel tries; a deterministic test or eval keeps the winner.
-- **[pr-to-close](../skills/orchestration/pr-to-close/SKILL.md)**: Take a finished worktree branch through PR creation, merge, issue closeout, and cleanup.
 - **[ship-issue](../skills/orchestration/ship-issue/SKILL.md)**: Take an idea or GitHub issue(s) from plan through merged PR, with a chosen start and stop point.
 - **[verify-change](../skills/orchestration/verify-change/SKILL.md)**: Prove a change works before it ships — verify-<app>, tear, GUI, or isolated /tmp lane — with evidence.
 
 ## Workflow
 
-- **[branch-flow](../skills/workflow/branch-flow/SKILL.md)**: Route work between the unstable `main` and the stable `release`, using the `[no ci]` gate and the release trigger commit.
 - **[changelog](../skills/workflow/changelog/SKILL.md)**: Create or update the changelog for the next version.
-- **[claim-issue](../skills/workflow/claim-issue/SKILL.md)**: Claim or release a GitHub issue's `in-progress` label when work takes over, closes, pauses, or is handed off.
 - **[codebase-audit](../skills/workflow/codebase-audit/SKILL.md)**: Sweep a repository for broken, inconsistent, inefficient, or dead material and report findings by severity.
 - **[commit](../skills/workflow/commit/SKILL.md)**: Plan commit grouping and propose conventional commit messages.
 - **[deep-research](../skills/workflow/deep-research/SKILL.md)**: Investigate a narrow external question and capture one cited findings file.
 - **[gh-fork-setup](../skills/workflow/gh-fork-setup/SKILL.md)**: Fork a GitHub repo from a local path or URL, keep the source as `upstream`, set the fork as `origin`, and make `origin` the default for tracking and pushes.
-- **[issue-closeout](../skills/workflow/issue-closeout/SKILL.md)**: Link merged pull requests to resolved issues and close them where needed.
+- **[issue-lifecycle](../skills/workflow/issue-lifecycle/SKILL.md)**: Own an issue's `in-progress` label and its post-merge closeout comment and close.
 - **[pr-creator](../skills/workflow/pr-creator/SKILL.md)**: Create a pull request using the repository's standards and template.
 - **[pr-watchmerge](../skills/workflow/pr-watchmerge/SKILL.md)**: Watch pull request checks, merge once they pass, then close out the issues the PR resolved.
 - **[setup-dev-docs](../skills/workflow/setup-dev-docs/SKILL.md)**: Bootstrap, audit, or update durable `docs/dev/` documentation.
@@ -65,6 +55,7 @@ path-derived, so the category directory never reaches the installed name.
 - **[rust-tea](../skills/dev/rust-tea/SKILL.md)**: Design Rust UIs with TEA/MVU architecture.
 - **[secrets-argv](../skills/dev/secrets-argv/SKILL.md)**: Keep secrets out of process arguments, history, logs, and transcripts.
 - **[test-guidelines](../skills/dev/test-guidelines/SKILL.md)**: Write focused, deterministic, meaningful tests.
+- **[antislop-copywriting](../skills/dev/antislop-copywriting/SKILL.md)**: Copy and text: headlines, tone, CTAs, and anti-AI-writing patterns.
 
 ## Utils
 
@@ -77,7 +68,6 @@ path-derived, so the category directory never reaches the installed name.
 
 ## Meta
 
-- ⭐ **[agent-map](../skills/meta/agent-map/SKILL.md)**: Pick the installed skill, agent, agent-facing plugin, or CLI for a task; search outward when nothing fits.
 - ⭐ **[update-fazuh-agent](../skills/meta/update-fazuh-agent/SKILL.md)**: Update the installed setup from the agent repository: pull, promote, deploy, verify.
 - **[update-pins](../.agents/skills/update-pins/SKILL.md)**: Move pinned versions forward after checking each remote: the `skills` CLI in `scripts/update-external-skills` and `uninstall.sh`, plus bgrun, ffmpeg, and REA in `install.sh`.
 - **[external-skills](../skills/meta/external-skills/SKILL.md)**: Vendor upstream-owned skills under `skills/external/` and `skills/bonus/` with committed locks. Refresh and check them with the pinned CLI helper.
@@ -88,8 +78,7 @@ path-derived, so the category directory never reaches the installed name.
 These skills are loaded only when another skill or agent references them.
 
 - **[report-hygiene](../skills/shared/report-hygiene/SKILL.md)**: Keep published artifacts clear and free of private device, session, and instruction context.
-- **[gate](../skills/shared/gate/SKILL.md)**: Define approval gates, run modes, and the `GATE` tag format.
-- **[scratch](../skills/shared/scratch/SKILL.md)**: Define the `.scratch/` workspace lifecycle and layout.
+- **[scratch](../skills/shared/scratch/SKILL.md)**: Uncommitted notes and plans in `.scratch/<YYYY-MM-DD>_<name>/` in the main checkout.
 - **[short-simple](../skills/shared/short-simple/SKILL.md)**: Use simple terms and be brief & concise. User-invoked only; hidden from the model by default.
 
 ## OpenCode v2
@@ -106,9 +95,8 @@ default. Refresh with `scripts/update-external-skills refresh external`.
 
 - **[cursor/plugins pstack (60)](https://github.com/cursor/plugins/tree/main/pstack)** (MIT, Lauren Tan): [poteto-mode](../skills/external/poteto-mode/SKILL.md) with its `playbooks/`, plus every skill under `pstack/skills/` (`architect`, `interrogate`, `blast-radius`, `swarm`, `arena`, `tdd`, `teach`, `how`, `why`, `statechart`, `create-verification-skill`, `create-formal-verification-skill`, the `principle-*` set, ...). Hidden from the skill list; load by ID after [pstack-opencode](../skills/orchestration/pstack-opencode/SKILL.md).
 - **[mattpocock/skills (4)](https://github.com/mattpocock/skills)**: [domain-modeling](../skills/external/domain-modeling/SKILL.md), [grilling](../skills/external/grilling/SKILL.md), [handoff](../skills/external/handoff/SKILL.md), [writing-for-agents](../skills/external/writing-for-agents/SKILL.md).
-- **[miqdadbadjuber/anti-slop (3)](https://github.com/miqdadbadjuber/anti-slop)**: [antislop](../skills/external/antislop/SKILL.md), [antislop-code](../skills/external/antislop-code/SKILL.md), [antislop-copywriting](../skills/external/antislop-copywriting/SKILL.md).
 - **Other**: [bgrun](../skills/external/bgrun/SKILL.md) ([FAZuH/bgrun](https://github.com/FAZuH/bgrun)), [tear](../skills/external/tear/SKILL.md) ([anomalyco/tear](https://github.com/anomalyco/tear)), [contact-sheet](../skills/external/contact-sheet/SKILL.md) ([gsimone/skills](https://github.com/gsimone/skills)), [break-ui](../skills/external/break-ui/SKILL.md) ([emilkowalski/skills](https://github.com/emilkowalski/skills)).
-- **Lock**: [skills/external/skills-lock.json](../skills/external/skills-lock.json). Records the 71 vendored skills.
+- **Lock**: [skills/external/skills-lock.json](../skills/external/skills-lock.json). Records the 68 vendored skills.
 
 ## Bonus
 
@@ -122,7 +110,5 @@ them. `install.sh -b` deploys them.
 check both categories with `scripts/update-external-skills`. See
 [external-skills](../skills/meta/external-skills/SKILL.md).
 
-Run `./sync.sh list` to see the deployed skills, and
-[agent-map](../skills/meta/agent-map/SKILL.md) for what is installed and how to
-pick or search for the right one. To know which skill to load at a given point
-in the work, read the [skill guide](skill-guide.md).
+Run `./sync.sh list` to see the deployed skills. To know which skill to load
+at a given point in the work, read the [skill guide](skill-guide.md).

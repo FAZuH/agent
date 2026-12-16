@@ -70,11 +70,10 @@ command so their tooling rewrites the copy. Owned roots you may edit directly:
    roots), `drift` (repo source differs from installed copy).
 3. Fix by class, in owned roots only.
 
-   **GATE fix-approval (normal → apply the proposed edit in owned roots
-   only, then reinstall):** each fix class proposes the exact edit first
+   Each fix class proposes the exact edit first
    and applies it only after the user approves that specific change. Nothing
    under `~/.config/opencode/` or any skill file is edited without an
-   explicit OK. (Vocabulary: the @gate skill.)
+   explicit OK.
 
    - **Stale-name retarget**: propose retargeting the reference in OWNED
      roots; apply after OK; then reinstall.

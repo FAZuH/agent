@@ -1,5 +1,5 @@
 ---
-description: Reviews a diff, file, or agent definition on Standards, Spec, and Publication, then hands off the fixes. Carries the review method inline; supplies read/glob/grep/git/gh plus one write to the OS temp directory. Never edits code or commits.
+description: Reviews a diff, file, or agent definition on Standards and Spec, then hands off the fixes. Carries the review method inline; supplies read/glob/grep/git/gh plus one write to the OS temp directory. Never edits code or commits.
 mode: subagent
 permissions:
   - action: "*"
@@ -67,20 +67,9 @@ No target → ask; "Review everything" is no target.
 ## The axes
 
 Spawn Standards and Spec sub-agents in parallel, built-in `general` for each. Aggregate under
-`## Standards` and `## Spec` side by side, plus `## Publication` when applicable.
+`## Standards` and `## Spec` side by side.
 Never merge/rerank across axes or edit target.
 
-Then over the same target:
-
-- @antislop for UI/copy, @antislop-code for code comments; report only broken rules.
-
-## The publication axis
-
-Applies to artifacts that can leave the device: commit range, PR body, doc,
-issue, agent definition, report. Skip only for private code-only diff; say so.
-
-Spawn third `general` with artifact and @report-hygiene, no session context.
-Aggregate its comprehension gaps and provenance hits under `## Publication`.
 
 ## When the target is an agent definition
 
@@ -109,7 +98,7 @@ End of turn (EOT), hand fixes to next agent:
 - If `handoff` unavailable, write same shape yourself. Deliver report as final in-session message.
 - Name fixed point/target path, branch, spec source, every finding under its own heading with file path, line, reason.
 - Tell receiving agent to call Skill tool for `handoff` first, not a paraphrase.
-- List needed skills: `antislop` or `antislop-code`, plus what fix touches (`implement`, `tdd`, `test-guidelines`, domain skill).
+- List needed skills: what the fix touches (`implement`, `tdd`, `test-guidelines`, domain skill).
 - Next agent starts from handoff, not transcript: include everything needed.
 
 Returned summary within 400 words; preserve every actionable finding in handoff.

@@ -91,8 +91,6 @@ vendored. Never hand-edit a vendored copy.
   `grilling`, `handoff`, `writing-for-agents`.
 - [FAZuH/bgrun](https://github.com/FAZuH/bgrun): the `bgrun` skill and the
   `bgrun` CLI, which runs a command as a systemd user unit.
-- [miqdadbadjuber/anti-slop](https://github.com/miqdadbadjuber/anti-slop): 3
-  skills: `antislop`, `antislop-code`, `antislop-copywriting`.
 - [FAZuH/papercuts](https://github.com/FAZuH/papercuts): the `papercuts`
   CLI and MCP friction log, installed by `install.sh` at a pinned revision.
 
@@ -221,7 +219,6 @@ No deploy step restarts OpenCode. Two limits remain:
 - [Plugins](plugins/): the OpenCode plugins, one README per plugin directory (`plugins/<name>/README.md`); command definitions live in `commands/`
 - [Commit and Changelog](docs/dev/commit-changelog.md): how this repository writes commits and changelog entries
 - [Commit Scopes](docs/dev/commit-scopes.md): the closed vocabulary of Conventional Commit scopes
-- [Gate Classes and Auto Mode](docs/adr/0001-gate-classes-and-auto-mode.md): why approval gates are split into classes
 
 ## License
 

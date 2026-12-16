@@ -3,15 +3,15 @@ name: ship-issue
 description: >-
   Ship work from an idea or GitHub issue(s) to a merged PR: plan, file
   issue(s), open worktree(s), implement, PR closing the issue(s), merge on
-  green CI with [no ci]. Start and stop points vary; see body. Triggers:
+  green CI. Start and stop points vary; see body. Triggers:
   "ship #N", "do A end to end", "make issues for A". Not for a finished
-  worktree with no issue at the front (@pr-to-close).
+  worktree with no issue at the front.
 ---
 
 # Ship issue
 
 One pipeline, four starts, four stops. This skill owns the front — plan,
-issues, worktrees — and routes the tail to @pr-to-close.
+issues, worktrees — and names the tail steps directly.
 
 > Always follow *Safety rules* below.
 
@@ -26,7 +26,7 @@ stop=<issues|local|pr|merged>`.
   step 1 decides from artifacts that exist.
 - Full run (the repeat): `start=plan stop=merged` — plan → issue(s) →
   worktree(s) → implement → PR closing the issue(s) → merge on green CI
-  with `[no ci]` → issue closeout → worktree removed.
+  → issue closeout → worktree removed.
 
 ## Workflow
 
@@ -37,10 +37,9 @@ Confirm each step before the next, and stop at the stop point.
 Check what already exists before creating anything: `gh issue view` per
 issue, `git worktree list`, `gh pr view` for the branch. Resume at the
 first missing step; never duplicate an issue, worktree, or PR. For any
-pre-existing issue, claim catch-up via @claim-issue after `gh issue view`
+pre-existing issue, claim catch-up via @issue-lifecycle after `gh issue view`
 (idempotent; skip when `stop=issues`). Read the target repo's flow first
-(its AGENTS.md, @branch-flow where it applies):
-base branch, `[no ci]` rule, whether CI exists.
+(its AGENTS.md): base branch, whether CI exists.
 
 Done when: every artifact is located or proven absent, start/stop stated.
 
@@ -62,7 +61,7 @@ Done when: the issue list stands confirmed.
 
 `stop=issues` ends here: report the numbers, nothing else.
 
-Before step 4, when `stop != issues`: claim each issue via @claim-issue.
+Before step 4, when `stop != issues`: label each issue via @issue-lifecycle.
 
 ### 4. Worktrees (`stop=local|pr|merged`)
 
@@ -85,17 +84,19 @@ report, never a silent expansion.
 
 ### 6. Ship the tail (`stop=pr|merged`)
 
-Delegate — this skill adds ordering only:
-@pr-creator (with `Closes #N` per resolved issue) → @pr-watchmerge →
-@worktree close, i.e. @pr-to-close. `start=worktree|pr` enters here
-directly (skipping step 5's verify); step 1 says at which sub-step,
-and @pr-to-close's verify gate catches the skip.
+Name each step directly — this skill adds ordering only:
+
+1. @pr-creator (with `Closes #N` per resolved issue)
+2. @pr-watchmerge (watches CI, merges on green, runs @issue-lifecycle)
+3. @worktree close
+
+`start=worktree|pr` enters here directly, skipping step 5's verify;
+step 1 says at which sub-step.
 
 - `stop=pr`: PR open and CI watched; stop before merge, worktree stays.
-- `stop=merged`: full @pr-to-close. Merge carries `[no ci]` and a merge
-  commit per the repo flow from step 1 — no-CI repo: skip the watch;
-  non-`main` base (release, version, hotfix): that flow's rule, never a
-  hardcoded `main` + `[no ci]`.
+- `stop=merged`: merge uses a merge commit per the repo flow from
+  step 1 — no-CI repo: skip the watch; non-`main` base: that flow's
+  rule, never a hardcoded `main`.
 
 ## Dependency graph
 
@@ -113,8 +114,8 @@ and @pr-to-close's verify gate catches the skip.
 - Report the stop point actually reached. Failing CI → stop at `pr`,
   surface the failure, no merge, no worktree close.
 - No @verify-change evidence, no step 6 and no `stop=local` report:
-  run it in step 5 (lane per that skill); @pr-to-close re-checks at
-  its gate when step 5 was skipped.
+  run it in step 5 (lane per that skill); when step 5 was skipped, run
+  @verify-change here first.
 - @report-hygiene before any issue or PR is published; sub-skill safety
   rules bind at every delegation.
 - Never close a worktree whose issues still need closeout, and never
