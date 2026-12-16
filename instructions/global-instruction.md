@@ -16,7 +16,7 @@ Talk to other agents and sessions through the prod mail MCP (agent-mail), never 
 
 ## Publishing
 
-Anything leaving the machine (commit, PR, issue, doc, comment, report, screenshot, log) → load @report-hygiene and pass its check first.
+Anything leaving the machine (commit, PR, issue, doc, comment, report, screenshot, log) → load @report-hygiene and pass its check first; internal mail is cited publicly by identifier only (`<mail-name> / thread_id <id> / <subject>`), never contents, addresses, or topology.
 
 Something broke or confused you? File a papercut.
 
