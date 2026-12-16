@@ -80,11 +80,6 @@ OpenCode hot-reloads most components; never tell the user to restart after a cha
 - `main` is unstable. PRs target `main`; merge commits, never squash.
 - Bump the versions pinned in `install.sh` with the `update-pins` skill, never
   by hand.
-- Any artifact leaving the machine (commit, PR, issue, doc, comment, report,
-  screenshot, log) passes the @report-hygiene gate first. Docs and comments
-  follow @terse; published prose gets the @antislop-copywriting pass.
-- New skills need frontmatter `name` plus a trigger-rich `description`;
-  `skill-doctor` flags broken references and source drift.
 - Do not commit another session's in-progress files. Check `git status` and
   stage only the files you changed.
 
