@@ -1,6 +1,6 @@
 # opencode-agent-mail
 
-OpenCode v2 plugin that binds each session to a persistent Agent Mail identity and wakes the session when new mail arrives. It calls the Agent Mail MCP server over Streamable HTTP; agents use the full Agent Mail MCP tools directly for reading, sending, and acknowledging mail.
+OpenCode v2 plugin that registers a session under an Agent Mail identity and wakes it when new mail arrives. Registration is explicit: nothing is created at a prompt. It calls the Agent Mail MCP server over Streamable HTTP; agents use the full Agent Mail MCP tools directly for reading, sending, and acknowledging mail.
 
 ## One poller per server process
 
@@ -23,10 +23,12 @@ All options are optional plugin options:
 - At most 3 wakes until the session next reaches idle. Failed and interrupted runs do not re-arm the budget; a server restart does.
 - A notice sent without resume to an idle session stays queued and is delivered with its next run.
 
-State (session → agent name, project key, event cursor, wake count, and a bounded ring of already-notified message ids) is stored via `ctx.storage` under `state.v1`. Identities created before a plugin restart have no live MCP session binding, so they are polled through a dedicated unbound client; new identities are created on bound shard clients (up to 32 identities per MCP session).
+State (session → agent name, project key, event cursor, watched identities with their cursors, wake count, and a bounded ring of already-notified message ids) is stored via `ctx.storage` under `state.v1`. Identities created before a plugin restart have no live MCP session binding, so they are polled through a dedicated unbound client; new identities are created on bound shard clients (up to 32 identities per MCP session).
 
 ## Tools
 
-- `mail_whoami` — shows the session's Agent Mail identity and project. Creates the identity on first use.
+- `mail_register` (`{ name? }`) — creates an identity (random adjective+noun by default, or `name` when it is free) and watches its inbox. Safe to repeat; an existing registration is kept. A name that exists on the server but is held by no live session is adopted. Starts at the current tail, then digests up to 20 unread messages from the inbox, so mail already waiting is surfaced once.
+- `mail_watch` (`{ identities: string[] }`) — also wakes this session for mail sent to those identities. Replaces the list; `[]` clears it. Refuses a name another live session holds or watches. Each new watch starts at its tail and digests unread mail once.
+- `mail_whoami` — shows the session's identity and project. Creates nothing; without an identity it points at `mail_register`.
 
 Wake notices are short and fenced: sender, subject, importance, message ID, and thread ID only. The plugin never reads mail bodies into context and never acknowledges mail on the agent's behalf — use `fetch_inbox` to read and acknowledge mail after reading.

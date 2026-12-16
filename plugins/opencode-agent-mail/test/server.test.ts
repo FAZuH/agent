@@ -36,6 +36,9 @@ interface FakeShared {
   eventsByAgent: Map<string, Array<Record<string, unknown>>>
   inboxByAgent: Map<string, Array<Record<string, unknown>>>
   expiredOnce: Set<string>
+  existingNames: Set<string>
+  unreachable: Set<string>
+  goneSessions: Set<string>
   calls: Array<{ tool: string; args: Record<string, unknown>; client: number }>
   clientSeq: number
   bus: ReturnType<typeof eventBus>
@@ -50,6 +53,9 @@ function makeShared(): FakeShared {
     eventsByAgent: new Map(),
     inboxByAgent: new Map(),
     expiredOnce: new Set(),
+    existingNames: new Set(),
+    unreachable: new Set(),
+    goneSessions: new Set(),
     calls: [],
     clientSeq: 0,
     bus: eventBus(),
@@ -70,12 +76,16 @@ class FakeClient implements MailClientLike {
     this.shared.calls.push({ tool: name, args, client: this.id })
     if (name === "ensure_project") return { project_key: args.human_key } as T
     if (name === "create_agent_identity") {
+      const hint = args.name_hint
+      if (typeof hint === "string" && this.shared.existingNames.has(hint))
+        throw new Error(`agent name '${hint}' is already in use`)
       this.shared.createCount += 1
-      const agentName = `Agent${this.shared.createCount}`
+      const agentName = typeof hint === "string" ? hint : `Agent${this.shared.createCount}`
       return { id: agentName, name: agentName, program: args.program, model: args.model } as T
     }
     if (name === "fetch_inbox_events") {
       const agentName = String(args.agent_name)
+      if (this.shared.unreachable.has(agentName)) throw new Error(`agent '${agentName}' not found`)
       if (this.shared.expiredOnce.has(agentName) && args.after !== undefined) {
         this.shared.expiredOnce.delete(agentName)
         const error = new Error("CURSOR_EXPIRED") as Error & { code?: string }
@@ -150,8 +160,7 @@ async function setupMail(
   onSynthetic?: (input: Synthetic) => void | Promise<void>,
 ) {
   const synthetics: Synthetic[] = []
-  const handlers = new Map<string, (event: { sessionID: string }) => Promise<void> | void>()
-  const tools = new Map<string, { execute: (input: unknown, context: unknown) => Promise<unknown> }>()
+   const tools = new Map<string, { execute: (input: unknown, context: unknown) => Promise<unknown> }>()
   const ctx = {
     options: {
       projectKey: "/repo",
@@ -176,6 +185,8 @@ async function setupMail(
           typeof (input as { sessionID?: unknown }).sessionID !== "string"
         )
           throw new Error("session.get expects { sessionID }")
+        if (shared.goneSessions.has((input as { sessionID: string }).sessionID))
+          throw new Error(`Session not found: ${(input as { sessionID: string }).sessionID}`)
         return {
           data: {
             directory: "/repo",
@@ -184,10 +195,7 @@ async function setupMail(
           },
         }
       },
-      hook: async (name: string, hook: (event: { sessionID: string }) => Promise<void> | void) => {
-        handlers.set(name, hook)
-        return { dispose: async () => {} }
-      },
+      hook: async () => ({ dispose: async () => {} }),
       synthetic: async (input: Synthetic) => {
         synthetics.push(input)
         await onSynthetic?.(input)
@@ -215,7 +223,14 @@ async function setupMail(
   const stateInStorage = () =>
     storageData.get("state.v1") as
       | {
-          sessions?: Record<string, { cursor: number | null; notified?: string[] }>
+          sessions?: Record<
+            string,
+            {
+              cursor: number | null
+              notified?: string[]
+              watches?: Array<{ name: string; projectKey: string; cursor: number | null }>
+            }
+          >
         }
       | undefined
   const callTool = async (name: string, sessionID: string, input: Record<string, unknown> = {}) =>
@@ -232,19 +247,26 @@ async function setupMail(
     tools,
     stateInStorage,
     stop,
-    prompt: async (sessionID: string) => void (await handlers.get("prompt")!({ sessionID })),
+    register: async (sessionID: string, input: Record<string, unknown> = {}) =>
+      void (await tools.get("mail_register")!.execute(input, {
+        sessionID,
+        agent: "build",
+        messageID: "msg_test",
+        id: "call_test",
+        progress: async () => {},
+      })),
     callTool,
     waitCursor: async (sessionID: string, cursor: number) =>
       until(() => (stateInStorage()?.sessions?.[sessionID]?.cursor === cursor ? true : undefined)),
   }
 }
 
-test("first prompt creates identity once and mail_whoami returns it", async () => {
+test("mail_register creates identity once and mail_whoami returns it", async () => {
   const shared = makeShared()
   const harness = await setupMail(shared)
 
-  await harness.prompt("ses_a")
-  await harness.prompt("ses_a")
+  await harness.register("ses_a")
+  await harness.register("ses_a")
   const whoami = await harness.callTool("mail_whoami", "ses_a")
   await Bun.sleep(60)
 
@@ -253,10 +275,190 @@ test("first prompt creates identity once and mail_whoami returns it", async () =
   expect(whoami.metadata).toMatchObject({ agent: "Agent1", project: "/repo" })
 })
 
+test("mail_whoami creates nothing without an identity", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared)
+
+  const whoami = await harness.callTool("mail_whoami", "ses_a")
+  await Bun.sleep(60)
+
+  expect(shared.createCount).toBe(0)
+  expect(whoami.content).toContain("mail_register")
+})
+
+test("mail_register starts at the tail and digests unread mail", async () => {
+  const shared = makeShared()
+  shared.existingNames.add("Taken")
+  shared.eventsByAgent.set("Taken", [makeEvent(99, "Old event")])
+  shared.inboxByAgent.set("Taken", [makeEvent(98, "Old unread")])
+  const harness = await setupMail(shared)
+
+  await harness.callTool("mail_register", "ses_a", { name: "Taken" })
+  await Bun.sleep(120)
+
+  expect(harness.synthetics).toHaveLength(1)
+  expect(harness.synthetics[0].text).toContain("Old unread")
+  expect(harness.synthetics[0].text).not.toContain("Old event")
+  expect(harness.stateInStorage()?.sessions?.ses_a?.cursor).toBe(100)
+})
+
+test("mail_register refuses a name another session holds", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared)
+  await harness.register("ses_a")
+
+  await expect(harness.callTool("mail_register", "ses_b", { name: "Agent1" })).rejects.toThrow(/already used/)
+})
+
+test("mail_register on a registered session keeps its identity", async () => {
+  const harness = await setupMail(makeShared())
+  await harness.register("ses_a")
+
+  await expect(harness.callTool("mail_register", "ses_a", { name: "Other" })).rejects.toThrow(/already registered/)
+  expect((await harness.callTool("mail_whoami", "ses_a")).content).toContain("Agent1")
+})
+
+test("mail_watch needs a registration first", async () => {
+  const harness = await setupMail(makeShared())
+
+  await expect(harness.callTool("mail_watch", "ses_a", { identities: ["X"] })).rejects.toThrow(/mail_register first/)
+})
+
+test("mail_watch refuses an identity the server cannot reach", async () => {
+  const shared = makeShared()
+  shared.unreachable.add("Gone")
+  const harness = await setupMail(shared)
+  await harness.register("ses_a")
+
+  await expect(harness.callTool("mail_watch", "ses_a", { identities: ["Gone"] })).rejects.toThrow()
+  expect(harness.stateInStorage()?.sessions?.ses_a?.watches ?? []).toEqual([])
+})
+
+test("a watch that keeps failing is dropped", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared)
+  await harness.register("ses_a")
+  await harness.callTool("mail_watch", "ses_a", { identities: ["Flaky"] })
+  shared.unreachable.add("Flaky")
+
+  await until(
+    () => (harness.stateInStorage()?.sessions?.ses_a?.watches?.length === 0 ? true : undefined),
+  )
+})
+
+test("a stale session entry is pruned and its name can be adopted", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared)
+  await harness.register("ses_a", { name: "Foo" })
+  shared.existingNames.add("Foo") // the identity now exists on the server
+  shared.goneSessions.add("ses_a") // and its session record is deleted
+
+  const result = await harness.callTool("mail_register", "ses_b", { name: "Foo" })
+
+  expect(result.content).toContain("You are Foo")
+  expect(Object.keys(harness.stateInStorage()?.sessions ?? {})).toEqual(["ses_b"])
+})
+
+test("a new watch does not replay events from before it started", async () => {
+  const shared = makeShared()
+  shared.eventsByAgent.set("Ghost", [makeEvent(99, "Before watch")])
+  const harness = await setupMail(shared)
+  await harness.register("ses_a")
+  await harness.callTool("mail_watch", "ses_a", { identities: ["Ghost"] })
+
+  shared.eventsByAgent.set("Ghost", [makeEvent(99, "Before watch"), makeEvent(101, "After watch")])
+  await until(() => harness.synthetics.find((item) => item.text.includes("After watch")))
+  await Bun.sleep(120)
+
+  expect(harness.synthetics.map((item) => item.text).join("\n")).not.toContain("Before watch")
+})
+
+test("clearing the watches stops their notices", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared)
+  await harness.register("ses_a")
+  await harness.callTool("mail_watch", "ses_a", { identities: ["Ghost"] })
+  shared.eventsByAgent.set("Ghost", [makeEvent(101, "While watched")])
+  await until(() => harness.synthetics.find((item) => item.text.includes("While watched")))
+
+  await harness.callTool("mail_watch", "ses_a", { identities: [] })
+  shared.eventsByAgent.set("Ghost", [makeEvent(101, "While watched"), makeEvent(102, "After clear")])
+  await Bun.sleep(150)
+
+  expect(harness.synthetics.map((item) => item.text).join("\n")).not.toContain("After clear")
+})
+
+test("mail_watch delivers new mail for the watched identity", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared)
+  await harness.register("ses_a")
+  await harness.callTool("mail_watch", "ses_a", { identities: ["QuietSeal"] })
+
+  shared.eventsByAgent.set("QuietSeal", [makeEvent(101, "For quiet")])
+  const notice = await until(() => harness.synthetics.find((item) => item.text.includes("Mail for QuietSeal")))
+
+  expect(notice.metadata).toMatchObject({ identity: "QuietSeal" })
+  expect(notice.text).toContain("For quiet")
+})
+
+test("mail_watch refuses a name another session holds or watches", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared)
+  await harness.register("ses_a")
+  await harness.register("ses_b")
+  await harness.register("ses_c")
+  await harness.callTool("mail_watch", "ses_b", { identities: ["FreeName"] })
+
+  await expect(harness.callTool("mail_watch", "ses_b", { identities: ["Agent1"] })).rejects.toThrow(/already used/)
+  await expect(harness.callTool("mail_watch", "ses_c", { identities: ["FreeName"] })).rejects.toThrow(
+    /already used/,
+  )
+})
+
+test("mail_watch replaces the list and an empty list clears it", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared)
+  await harness.register("ses_a")
+  const watchNames = () => harness.stateInStorage()?.sessions?.ses_a?.watches?.map((watch) => watch.name)
+
+  await harness.callTool("mail_watch", "ses_a", { identities: ["One", "Two"] })
+  expect(watchNames()).toEqual(["One", "Two"])
+  await harness.callTool("mail_watch", "ses_a", { identities: ["Two"] })
+  expect(watchNames()).toEqual(["Two"])
+  await harness.callTool("mail_watch", "ses_a", { identities: [] })
+  expect(watchNames()).toEqual([])
+})
+
+test("mail_register adopts an existing unclaimed identity", async () => {
+  const shared = makeShared()
+  shared.existingNames.add("Taken")
+  const harness = await setupMail(shared)
+
+  const result = await harness.callTool("mail_register", "ses_a", { name: "Taken" })
+
+  expect(shared.createCount).toBe(0)
+  expect(result.content).toContain("You are Taken in project /repo.")
+})
+
+test("watches survive a full reload", async () => {
+  const shared = makeShared()
+  const storage = new Map<string, unknown>()
+  const first = await setupMail(shared, {}, storage)
+  await first.register("ses_a")
+  await first.callTool("mail_watch", "ses_a", { identities: ["QuietSeal"] })
+  await first.stop()
+
+  const reloaded = await setupMail(shared, {}, storage)
+  shared.eventsByAgent.set("QuietSeal", [makeEvent(101, "After reload")])
+  const notice = await until(() => reloaded.synthetics.find((item) => item.text.includes("After reload")))
+
+  expect(notice.metadata).toMatchObject({ identity: "QuietSeal" })
+})
+
 test("live event after priming injects one resume notice and persists cursor without duplicates", async () => {
   const shared = makeShared()
   const harness = await setupMail(shared)
-  await harness.prompt("ses_a")
+  await harness.register("ses_a")
   await harness.waitCursor("ses_a", 100)
 
   shared.eventsByAgent.set("Agent1", [makeEvent(101, "Hello there")])
@@ -337,7 +539,7 @@ test("an aborted digest is attempted once and the cursor still advances past the
 test("replayed event with an already-notified numeric message id injects no second notice", async () => {
   const shared = makeShared()
   const harness = await setupMail(shared)
-  await harness.prompt("ses_a")
+  await harness.register("ses_a")
   await harness.waitCursor("ses_a", 100)
 
   shared.eventsByAgent.set("Agent1", [makeEvent(101, "Hello there", { message_id: 101 })])
@@ -358,7 +560,7 @@ test("replayed event with an already-notified numeric message id injects no seco
 test("duplicate events with the same numeric message id in one poll inject one notice", async () => {
   const shared = makeShared()
   const harness = await setupMail(shared)
-  await harness.prompt("ses_a")
+  await harness.register("ses_a")
   await harness.waitCursor("ses_a", 100)
 
   shared.eventsByAgent.set("Agent1", [
@@ -377,7 +579,7 @@ test("persisted notified ids suppress a numeric-id replay in a fresh plugin inst
   const shared = makeShared()
   const storageData = new Map<string, unknown>()
   const first = await setupMail(shared, {}, storageData)
-  await first.prompt("ses_a")
+  await first.register("ses_a")
   await first.waitCursor("ses_a", 100)
 
   shared.eventsByAgent.set("Agent1", [makeEvent(101, "Hello there", { message_id: 101 })])
@@ -481,7 +683,7 @@ test("digest lists and counts only message ids not yet notified", async () => {
 test("a different message id still injects a notice", async () => {
   const shared = makeShared()
   const harness = await setupMail(shared)
-  await harness.prompt("ses_a")
+  await harness.register("ses_a")
   await harness.waitCursor("ses_a", 100)
 
   shared.eventsByAgent.set("Agent1", [makeEvent(101, "First message")])
@@ -499,7 +701,7 @@ test("a different message id still injects a notice", async () => {
 test("live burst of four events in one poll injects one digest", async () => {
   const shared = makeShared()
   const harness = await setupMail(shared)
-  await harness.prompt("ses_a")
+  await harness.register("ses_a")
   await harness.waitCursor("ses_a", 100)
 
   shared.eventsByAgent.set("Agent1", [
@@ -521,7 +723,7 @@ test("live burst of four events in one poll injects one digest", async () => {
 const mailer = async () => {
   const shared = makeShared()
   const harness = await setupMail(shared)
-  await harness.prompt("ses_a")
+  await harness.register("ses_a")
   await harness.waitCursor("ses_a", 100)
   let cursor = 100
   const events: Array<Record<string, unknown>> = []
@@ -542,7 +744,7 @@ test("wake cap allows three resumes and re-arms only when the session goes idle"
   for (let index = 0; index < 3; index++) expect((await mail()).resume).toBe(true)
   expect((await mail()).resume).toBe(false)
 
-  await harness.prompt("ses_a")
+  await harness.register("ses_a")
   expect((await mail()).resume).toBe(false)
   await shared.bus.emit("failed", "ses_a")
   expect((await mail()).resume).toBe(false)
@@ -579,7 +781,7 @@ test("a restart re-arms a spent wake budget", async () => {
 test("cursor expired recovers to tail and digests unread inbox subjects", async () => {
   const shared = makeShared()
   const harness = await setupMail(shared)
-  await harness.prompt("ses_a")
+  await harness.register("ses_a")
   await harness.waitCursor("ses_a", 100)
 
   shared.tail = 200
@@ -625,8 +827,8 @@ test("an aborted expiry notice still persists the recovered tail once", async ()
 test("project-kind event is injected once across two sessions in the same project", async () => {
   const shared = makeShared()
   const harness = await setupMail(shared)
-  await harness.prompt("ses_a")
-  await harness.prompt("ses_b")
+  await harness.register("ses_a")
+  await harness.register("ses_b")
   await harness.waitCursor("ses_a", 100)
   await harness.waitCursor("ses_b", 100)
 
@@ -745,7 +947,7 @@ function isolatedDiscovery(httpToken?: string, extra: Record<string, string | un
 
 async function capturedConfig(shared: FakeShared, sessionID: string, options: Record<string, unknown> = {}) {
   const harness = await setupMail(shared, options)
-  await harness.prompt(sessionID)
+  await harness.register(sessionID)
   return until(() => shared.configs[0])
 }
 
@@ -896,8 +1098,8 @@ test("another instance takes over when the polling one is disposed", async () =>
 test("sessions registered through different instances are all kept and polled", async () => {
   const shared = makeShared()
   const [first, second, third] = await threeSetups(shared, new Map())
-  await first.prompt("ses_a")
-  await second.prompt("ses_b")
+  await first.register("ses_a")
+  await second.register("ses_b")
   await first.waitCursor("ses_a", 100)
   await first.waitCursor("ses_b", 100)
 
@@ -915,8 +1117,8 @@ test("sessions registered through different instances survive a full reload", as
   const shared = makeShared()
   const storage = new Map<string, unknown>()
   const instances = await threeSetups(shared, storage)
-  await instances[0].prompt("ses_a")
-  await instances[1].prompt("ses_b")
+  await instances[0].register("ses_a")
+  await instances[1].register("ses_b")
   await instances[0].waitCursor("ses_a", 100)
   await instances[0].waitCursor("ses_b", 100)
   for (const instance of instances) await instance.stop()

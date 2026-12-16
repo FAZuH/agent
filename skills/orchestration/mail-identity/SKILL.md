@@ -17,11 +17,15 @@ codename default breaks that: nobody can tell who is behind it.
 ## Steps
 
 1. **Check who you are.** Run the mail identity lookup (whoami) for this
-   project. Done when you can state your current mail name and project.
-2. **Take the role name if the current name is a codename default.**
-   Register with a role-shaped name hint and a description in this shape:
-   `role=<role> session=<session title> project=<project key>`.
-   Done when whoami returns the role name in this project.
+   project. Nothing is registered automatically, so a fresh session reports
+   no identity and points at `mail_register`. Done when you can state your
+   current mail name and project, or that you have none.
+2. **Register with the role name on first mail use.**
+   `mail_register({ name: "<role>" })` when the role is known, otherwise
+   `mail_register({})` for the random default. If the session is already
+   registered under another name it is refused: keep that identity and call
+   `mail_watch({ identities: ["<role>"] })` so role mail still wakes you.
+   Done when whoami returns the name you answer as.
 3. **Record the mapping.** Add one line to the project agent doc:
    mail name -> role. No secrets, no tokens, ever.
    Done when the line exists and matches whoami output.

@@ -43,16 +43,24 @@ const MAX_BACKOFF_MS = 60_000
 const DEFAULT_MAIL_HOST = "100.64.0.29"
 const DEFAULT_MAIL_URL = `http://${DEFAULT_MAIL_HOST}:8765/mcp/`
 
+interface WatchState {
+  name: string
+  projectKey: string
+  cursor: number | null
+}
+
 interface SessionState {
   name: string
   projectKey: string
   cursor: number | null
   wakes: number
-  legacy?: boolean
   // Bounded ring of message ids already notified to this session: one mail
   // notifies once per session even across reconnects/restarts. The cursor
   // covers the normal path; the ring covers replays after a cursor reset.
   notified?: string[]
+  // Other identities this session reads mail for, e.g. an old name after its
+  // state entry was lost. Each watch keeps its own cursor.
+  watches?: WatchState[]
 }
 
 interface State {
@@ -350,9 +358,22 @@ const server = Plugin.define({
               // A restart re-arms the budget: an idle session that had spent
               // it would otherwise never wake, so it could never reset it.
               wakes: 0,
-              legacy: true,
               notified: Array.isArray(record.notified)
                 ? record.notified.filter((id): id is string => typeof id === "string").slice(-MAX_NOTIFIED_IDS)
+                : [],
+              watches: Array.isArray(record.watches)
+                ? record.watches.flatMap((value): WatchState[] => {
+                    const watch = asRecord(value)
+                    if (!watch || typeof watch.name !== "string" || typeof watch.projectKey !== "string") return []
+                    const cursor = watch.cursor
+                    return [
+                      {
+                        name: watch.name,
+                        projectKey: watch.projectKey,
+                        cursor: typeof cursor === "number" && Number.isFinite(cursor) ? cursor : null,
+                      },
+                    ]
+                  })
                 : [],
             }
           }
@@ -439,22 +460,22 @@ const server = Plugin.define({
       return { projectKey, model: modelCache.get(sessionID) ?? "opencode" }
     }
 
-    const ensureIdentity = (sessionID: string): Promise<SessionState> => {
+    // Only mail_register creates an identity. hint names it when given;
+    // otherwise the server picks a random adjective+noun name.
+    const ensureIdentity = (sessionID: string, hint?: string): Promise<SessionState> => {
       const pending = ensuring.get(sessionID)
       if (pending) return pending
       const promise = (async (): Promise<SessionState> => {
         const existing = state.sessions[sessionID]
         if (existing?.name && existing.projectKey) {
-          if (!existing.legacy && !holds(existing.name)) {
-            existing.legacy = true
-            await saveState()
-          }
+          if (hint && hint !== existing.name)
+            throw new Error(`This session is already registered as ${existing.name}; use mail_watch to read ${hint}'s mail`)
           return existing
         }
         const { projectKey, model } = await deriveProjectAndModel(sessionID)
         const shard = await pickBoundShard()
         await ensureProject(shard, projectKey)
-        const nameHint = existing?.name
+        const nameHint = hint ?? existing?.name
         let created: unknown
         try {
           created = await callOn<unknown>(shard, "create_agent_identity", {
@@ -466,12 +487,14 @@ const server = Plugin.define({
           })
         } catch (error) {
           if (nameHint && isNameInUse(error)) {
+            // Another session may have bound the name while this one awaited.
+            if (holds(nameHint) || (await takenElsewhere(sessionID, nameHint)))
+              throw new Error(`Identity ${nameHint} is already used by another session`)
             const legacyState: SessionState = {
               name: nameHint,
               projectKey,
               cursor: existing?.cursor ?? null,
               wakes: existing?.wakes ?? 0,
-              legacy: true,
               notified: existing?.notified,
             }
             state.sessions[sessionID] = legacyState
@@ -531,18 +554,29 @@ const server = Plugin.define({
       }
     }
 
-    const injectNotice = async (sessionID: string, entry: SessionState, event: MailEventLike): Promise<void> => {
+    // forName: the identity the mail was addressed to, when it is not this
+    // session's own. The session reads it with fetch_inbox for that name.
+    const injectNotice = async (
+      sessionID: string,
+      entry: SessionState,
+      event: MailEventLike,
+      forName?: string,
+    ): Promise<void> => {
       const item = toNoticeItem(event)
       if (hasNotified(entry, item.messageID)) return
       const resume = resumeFor(sessionID, entry)
       const metadata: Record<string, unknown> = { source: SOURCE, peer: item.from }
       if (item.messageID) metadata.messageID = item.messageID
       if (item.threadID) metadata.threadID = item.threadID
+      const own = !forName || forName === entry.name
+      if (!own) metadata.identity = forName
       try {
         await ctx.session.synthetic({
           sessionID: sessionID as never,
           description: descriptionFor(item.from, item.subject),
-          text: formatMailNotice(event),
+          text: own
+            ? formatMailNotice(event)
+            : `Mail for ${forName}; fetch_inbox with agent_name ${forName} reads it.\n\n${formatMailNotice(event)}`,
           metadata,
           resume,
         })
@@ -551,16 +585,24 @@ const server = Plugin.define({
       }
     }
 
-    const injectDigest = async (sessionID: string, entry: SessionState, items: MailNoticeItem[]): Promise<void> => {
+    const injectDigest = async (
+      sessionID: string,
+      entry: SessionState,
+      items: MailNoticeItem[],
+      forName?: string,
+    ): Promise<void> => {
       const fresh = items.filter((item) => !hasNotified(entry, item.messageID))
       if (fresh.length === 0) return
       const resume = resumeFor(sessionID, entry)
+      const own = !forName || forName === entry.name
       try {
         await ctx.session.synthetic({
           sessionID: sessionID as never,
           description: `${fresh.length} new Agent Mail messages`,
-          text: formatMailDigest(fresh),
-          metadata: { source: SOURCE, count: fresh.length },
+          text: own
+            ? formatMailDigest(fresh)
+            : `Unread mail for ${forName}; fetch_inbox with agent_name ${forName} reads it.\n\n${formatMailDigest(fresh)}`,
+          metadata: { source: SOURCE, count: fresh.length, ...(own ? {} : { identity: forName }) },
           resume,
         })
       } finally {
@@ -586,12 +628,17 @@ const server = Plugin.define({
     const processEvents = async (options: {
       sessionID: string
       entry: SessionState
+      // The mailbox the events belong to: the session's own entry, or a watch.
+      target: { cursor: number | null }
       events: MailEventLike[]
       nextCursor: number | undefined
       isFirst: boolean
       seenProject: Set<string>
+      // Only the session's own mailbox batches into a digest; a watch names
+      // its identity on every notice.
+      forName?: string
     }): Promise<void> => {
-      const { entry, events, isFirst, seenProject, sessionID } = options
+      const { entry, events, isFirst, seenProject, sessionID, target, forName } = options
       const toNotify: MailEventLike[] = []
       const queued = new Set<string>()
       for (const event of events) {
@@ -606,38 +653,38 @@ const server = Plugin.define({
       }
       const advanceCursor = (cursor: number | undefined): void => {
         if (cursor === undefined) return
-        if (entry.cursor === null || cursor > entry.cursor) entry.cursor = cursor
+        if (target.cursor === null || cursor > target.cursor) target.cursor = cursor
       }
       if (toNotify.length > 0) {
-        if (isFirst ? toNotify.length > 1 : toNotify.length > DIGEST_THRESHOLD) {
+        if (!forName && (isFirst ? toNotify.length > 1 : toNotify.length > DIGEST_THRESHOLD)) {
           try {
             await injectDigest(sessionID, entry, toNotify.map(toNoticeItem))
           } catch (error) {
             // The whole batch was attempted; move past it so it is not fetched again.
             advanceCursor(options.nextCursor ?? lastEventCursor(events))
-            primed.add(sessionID)
+            if (!forName) primed.add(sessionID)
             await saveState()
             throw error
           }
         } else {
           for (const event of toNotify) {
             try {
-              await injectNotice(sessionID, entry, event)
+              await injectNotice(sessionID, entry, event, forName)
             } catch (error) {
               // Stop at the failed event: later events stay fetchable and the
               // ring keeps this one from being injected again.
               advanceCursor(
                 typeof event.cursor === "number" && Number.isFinite(event.cursor) ? event.cursor : undefined,
               )
-              primed.add(sessionID)
+              if (!forName) primed.add(sessionID)
               await saveState()
               throw error
             }
           }
         }
       }
-      entry.cursor = options.nextCursor ?? lastEventCursor(events) ?? entry.cursor
-      primed.add(sessionID)
+      target.cursor = options.nextCursor ?? lastEventCursor(events) ?? target.cursor
+      if (!forName) primed.add(sessionID)
       await saveState()
     }
 
@@ -645,16 +692,18 @@ const server = Plugin.define({
       sessionID: string,
       entry: SessionState,
       shard: Shard,
+      target: { name: string; projectKey: string; cursor: number | null },
+      forName?: string,
     ): Promise<void> => {
       const tailResult = await callOn(shard, "fetch_inbox_events", {
-        project_key: entry.projectKey,
-        agent_name: entry.name,
+        project_key: target.projectKey,
+        agent_name: target.name,
         position_now: true,
       })
       const tail = numberField(tailResult, "tail_cursor") ?? numberField(tailResult, "next_cursor")
       const inboxResult = await callOn(shard, "fetch_inbox", {
-        project_key: entry.projectKey,
-        agent_name: entry.name,
+        project_key: target.projectKey,
+        agent_name: target.name,
         include_bodies: false,
         unread_only: true,
         mark_read: false,
@@ -663,44 +712,58 @@ const server = Plugin.define({
       const messages = inboxOf(inboxResult)
       try {
         if (messages.length > 0) {
-          await injectDigest(sessionID, entry, messages.map(toNoticeItem))
+          await injectDigest(sessionID, entry, messages.map(toNoticeItem), forName)
         } else {
-          await injectText(sessionID, entry, "Agent Mail cursor expired", formatExpiryNotice(false), {
-            source: SOURCE,
-            expired: true,
-          })
+          await injectText(
+            sessionID,
+            entry,
+            "Agent Mail cursor expired",
+            forName ? `Mail for ${forName}.\n\n${formatExpiryNotice(false)}` : formatExpiryNotice(false),
+            { source: SOURCE, expired: true, ...(forName ? { identity: forName } : {}) },
+          )
         }
       } finally {
         // A rejected injection must not leave the expired cursor in place, or
         // every sweep recovers and re-notifies again (the expiry notice has no
         // message id for the ring to dedupe). The mail stays in the inbox.
-        if (tail !== undefined) entry.cursor = tail
-        primed.add(sessionID)
+        if (tail !== undefined) target.cursor = tail
+        if (!forName) primed.add(sessionID)
         await saveState()
       }
     }
 
-    const pollIdentity = async (sessionID: string, seenProject: Set<string>): Promise<void> => {
-      const entry = state.sessions[sessionID]
-      if (!entry?.name) return
-      const shard = entry.legacy || !holds(entry.name) ? await getUnboundShard() : shardHolding(entry.name)!
+    const shardFor = async (name: string): Promise<Shard> =>
+      holds(name) ? shardHolding(name)! : await getUnboundShard()
+
+    // primary: the session's own mailbox. A watch always primes to the tail
+    // first, so subscribing never replays the whole history.
+    const pollMailbox = async (
+      sessionID: string,
+      entry: SessionState,
+      target: WatchState,
+      seenProject: Set<string>,
+      primary: boolean,
+    ): Promise<void> => {
+      const shard = await shardFor(target.name)
       const fetchEvents = (args: Record<string, unknown>) =>
-        callOn(shard, "fetch_inbox_events", { project_key: entry.projectKey, agent_name: entry.name, limit: 50, ...args })
+        callOn(shard, "fetch_inbox_events", { project_key: target.projectKey, agent_name: target.name, limit: 50, ...args })
+      const forName = primary ? undefined : target.name
       try {
-        if (entry.cursor === null && !primed.has(sessionID) && createdThisProcess.has(sessionID)) {
+        if (target.cursor === null && primary && !primed.has(sessionID) && createdThisProcess.has(sessionID)) {
           const result = await fetchEvents({ position_now: true })
-          entry.cursor =
-            numberField(result, "tail_cursor") ?? numberField(result, "next_cursor") ?? entry.cursor
+          target.cursor =
+            numberField(result, "tail_cursor") ?? numberField(result, "next_cursor") ?? target.cursor
           primed.add(sessionID)
           await saveState()
           return
         }
-        if (entry.cursor === null && !primed.has(sessionID)) {
+        if (target.cursor === null && primary && !primed.has(sessionID)) {
           const result = await fetchEvents({ after: 0 })
           const events = eventsOf(result)
           await processEvents({
             sessionID,
             entry,
+            target,
             events,
             nextCursor: numberField(result, "next_cursor") ?? numberField(result, "tail_cursor") ?? lastEventCursor(events),
             isFirst: true,
@@ -708,30 +771,66 @@ const server = Plugin.define({
           })
           return
         }
-        if (entry.cursor === null) {
+        if (target.cursor === null) {
           const result = await fetchEvents({ position_now: true })
-          entry.cursor =
-            numberField(result, "tail_cursor") ?? numberField(result, "next_cursor") ?? entry.cursor
+          target.cursor =
+            numberField(result, "tail_cursor") ?? numberField(result, "next_cursor") ?? target.cursor
           await saveState()
           return
         }
-        const isFirst = !primed.has(sessionID)
-        const result = await fetchEvents({ after: entry.cursor })
+        const isFirst = primary && !primed.has(sessionID)
+        const result = await fetchEvents({ after: target.cursor })
         const events = eventsOf(result)
         await processEvents({
           sessionID,
           entry,
+          target,
           events,
           nextCursor: numberField(result, "next_cursor") ?? numberField(result, "tail_cursor") ?? lastEventCursor(events),
           isFirst,
           seenProject,
+          forName,
         })
       } catch (error) {
         if (isCursorExpired(error)) {
-          await recoverExpired(sessionID, entry, shard)
+          await recoverExpired(sessionID, entry, shard, target, forName)
           return
         }
         throw error
+      }
+    }
+
+    // A watch that keeps failing (a retired identity, say) is dropped after
+    // this many sweeps instead of backing every mailbox off forever.
+    const watchFailures = new Map<string, number>()
+    const MAX_WATCH_FAILURES = 5
+
+    const pollIdentity = async (sessionID: string, seenProject: Set<string>): Promise<void> => {
+      const entry = state.sessions[sessionID]
+      if (!entry?.name) return
+      await pollMailbox(sessionID, entry, entry, seenProject, true)
+      for (const watch of [...(entry.watches ?? [])]) {
+        if (watch.name === entry.name) continue
+        const key = `${sessionID}:${watch.name}`
+        try {
+          await pollMailbox(sessionID, entry, watch, seenProject, false)
+          watchFailures.delete(key)
+        } catch (error) {
+          const count = (watchFailures.get(key) ?? 0) + 1
+          watchFailures.set(key, count)
+          if (count < MAX_WATCH_FAILURES) throw error
+          watchFailures.delete(key)
+          entry.watches = (entry.watches ?? []).filter((other) => other.name !== watch.name)
+          await saveState()
+          try {
+            await injectText(sessionID, entry, `Stopped watching ${watch.name}`, `Stopped watching ${watch.name} after repeated errors; register or watch it again if it comes back.`, {
+              source: SOURCE,
+              identity: watch.name,
+            })
+          } catch {
+            // The drop itself is the point; the notice is best effort.
+          }
+        }
       }
     }
 
@@ -815,15 +914,6 @@ const server = Plugin.define({
       }
     }
 
-    await ctx.session.hook("prompt", async (event) => {
-      const sessionID = event.sessionID as string
-      try {
-        await ensureIdentity(sessionID)
-      } catch {
-        // Identity retries on the next prompt or mail_whoami call.
-      }
-    })
-
     await ctx.session.hook("context", (event) => {
       const record = event as unknown as { sessionID?: unknown; model?: unknown }
       if (typeof record.sessionID === "string") cacheModel(record.sessionID, record.model)
@@ -834,6 +924,83 @@ const server = Plugin.define({
       if (typeof record.sessionID === "string") cacheModel(record.sessionID, record.model)
     })
 
+    const normalizeIdentity = (value: unknown): string | undefined => {
+      if (typeof value !== "string") return undefined
+      const trimmed = value.trim()
+      return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(trimmed) ? trimmed : undefined
+    }
+
+    // undefined: the call failed. false: the server says the session is gone.
+    const sessionAlive = async (sessionID: string): Promise<boolean | undefined> => {
+      try {
+        await ctx.session.get({ sessionID: sessionID as never })
+        return true
+      } catch (error) {
+        return /not found/i.test(errorMessage(error)) ? false : undefined
+      }
+    }
+
+    // A name belongs to one session: two sessions polling one inbox would each
+    // get every notice. A session the server no longer has is dropped first, so
+    // a closed session never blocks its name forever.
+    const takenElsewhere = async (sessionID: string, name: string): Promise<boolean> => {
+      let taken = false
+      let pruned = false
+      for (const [id, other] of Object.entries(state.sessions)) {
+        if (id === sessionID) continue
+        if (other.name !== name && !(other.watches ?? []).some((watch) => watch.name === name)) continue
+        const alive = await sessionAlive(id)
+        if (alive === false) {
+          // Its holds would otherwise keep the name unadoptable: the shard set
+          // outlives the entry.
+          for (const shard of shards) shard.held.delete(other.name)
+          delete state.sessions[id]
+          pruned = true
+          continue
+        }
+        taken = true
+      }
+      if (pruned) await saveState()
+      return taken
+    }
+
+    // Start a mailbox at "now": subscribing must not replay its history.
+    const primeToTail = async (name: string, projectKey: string): Promise<number | null> => {
+      const shard = await shardFor(name)
+      const result = await callOn(shard, "fetch_inbox_events", {
+        project_key: projectKey,
+        agent_name: name,
+        position_now: true,
+      })
+      return numberField(result, "tail_cursor") ?? numberField(result, "next_cursor") ?? null
+    }
+
+    // Mail that arrived before the subscription sits before the tail cursor,
+    // so surface it once from the inbox instead of dropping it.
+    const digestUnread = async (
+      sessionID: string,
+      entry: SessionState,
+      name: string,
+      projectKey: string,
+      forName?: string,
+    ): Promise<void> => {
+      try {
+        const shard = await shardFor(name)
+        const result = await callOn(shard, "fetch_inbox", {
+          project_key: projectKey,
+          agent_name: name,
+          include_bodies: false,
+          unread_only: true,
+          mark_read: false,
+          limit: 20,
+        })
+        const messages = inboxOf(result)
+        if (messages.length > 0) await injectDigest(sessionID, entry, messages.map(toNoticeItem), forName)
+      } catch {
+        // Best effort: new mail is still delivered by the event cursor.
+      }
+    }
+
     await ctx.tool.transform((editor) => {
       editor.add({
         name: TOOL_ID,
@@ -841,15 +1008,87 @@ const server = Plugin.define({
           "Show this session's Agent Mail identity. Use Agent Mail tools (fetch_inbox, send_message, acknowledge_message) directly for mail; acknowledge mail after reading.",
         input: { type: "object", properties: {}, additionalProperties: false },
         async execute(_input, context) {
-          let entry: SessionState
-          try {
-            entry = await ensureIdentity(context.sessionID as string)
-          } catch (error) {
-            throw new Error(`Could not reach Agent Mail or create an identity: ${errorMessage(error)}`)
-          }
+          const entry = state.sessions[context.sessionID as string]
+          if (!entry?.name)
+            return {
+              content: "No mail identity for this session. Call mail_register to create one.",
+              metadata: { title: "Agent Mail identity" },
+            }
           return {
             content: `You are ${entry.name} in project ${entry.projectKey}. Use Agent Mail tools (fetch_inbox etc.) directly; acknowledge mail after reading.`,
             metadata: { title: "Agent Mail identity", agent: entry.name, project: entry.projectKey },
+          }
+        },
+      })
+      editor.add({
+        name: "mail_register",
+        description:
+          "Register this session for mail: create an identity (random name by default) and watch its inbox, so new mail wakes the session. Safe to call again; an existing registration is kept.",
+        input: { type: "object", properties: { name: { type: "string" } }, additionalProperties: false },
+        async execute(input, context) {
+          const sessionID = context.sessionID as string
+          const raw = asRecord(input)?.name
+          const hint = raw === undefined ? undefined : normalizeIdentity(raw)
+          if (raw !== undefined && !hint) throw new Error(`Invalid identity name: ${String(raw)}`)
+          if (hint && (await takenElsewhere(sessionID, hint)))
+            throw new Error(`Identity ${hint} is already used by another session`)
+          const entry = await ensureIdentity(sessionID, hint)
+          if (entry.cursor === null) {
+            try {
+              entry.cursor = await primeToTail(entry.name, entry.projectKey)
+            } catch {
+              // The first sweep primes it instead.
+            }
+            await saveState()
+          }
+          await digestUnread(sessionID, entry, entry.name, entry.projectKey)
+          return {
+            content: `You are ${entry.name} in project ${entry.projectKey}. New mail wakes this session; acknowledge mail after reading.`,
+            metadata: { title: "Agent Mail identity", agent: entry.name, project: entry.projectKey },
+          }
+        },
+      })
+      editor.add({
+        name: "mail_watch",
+        description:
+          "Also watch other mail identities: wake this session when mail is sent to them. Replaces the current list; an empty list clears it. Register first with mail_register.",
+        input: {
+          type: "object",
+          properties: { identities: { type: "array", items: { type: "string" } } },
+          required: ["identities"],
+          additionalProperties: false,
+        },
+        async execute(input, context) {
+          const sessionID = context.sessionID as string
+          const entry = state.sessions[sessionID]
+          if (!entry?.name) throw new Error("No mail identity for this session: call mail_register first")
+          const raw = asRecord(input)?.identities
+          if (!Array.isArray(raw)) throw new Error("mail_watch expects identities: string[]")
+          const wanted: string[] = []
+          for (const value of raw) {
+            const name = normalizeIdentity(value)
+            if (!name) throw new Error(`Invalid identity name: ${String(value)}`)
+            if (name === entry.name) continue
+            if (await takenElsewhere(sessionID, name))
+              throw new Error(`Identity ${name} is already used by another session`)
+            if (!wanted.includes(name)) wanted.push(name)
+          }
+          const previous = new Map((entry.watches ?? []).map((watch) => [watch.name, watch]))
+          const next: WatchState[] = []
+          for (const name of wanted) {
+            const old = previous.get(name)
+            // A reachable identity or nothing: a bad name would fail every sweep.
+            next.push(old ?? { name, projectKey: entry.projectKey, cursor: await primeToTail(name, entry.projectKey) })
+          }
+          entry.watches = next
+          for (const name of previous.keys()) if (!next.some((watch) => watch.name === name)) watchFailures.delete(`${sessionID}:${name}`)
+          await saveState()
+          for (const watch of next) {
+            if (!previous.has(watch.name)) await digestUnread(sessionID, entry, watch.name, entry.projectKey, watch.name)
+          }
+          return {
+            content: next.length > 0 ? `Watching: ${next.map((watch) => watch.name).join(", ")}` : "No extra watches.",
+            metadata: { title: "Agent Mail watches", watching: next.map((watch) => watch.name).join(",") },
           }
         },
       })

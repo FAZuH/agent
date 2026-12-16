@@ -8,8 +8,14 @@ Bun.serve({
   hostname: "127.0.0.1",
   async fetch(req) {
     if (new URL(req.url).pathname === "/push") {
+      // ?only=Name delivers to one identity, so a watched inbox's mail can be
+      // told apart from the session's own.
+      const only = new URL(req.url).searchParams.get("only")
       cursor += 1
-      for (const list of events.values())
+      // An identity can hold mail with no live session (an orphaned name).
+      if (only && !events.has(only)) events.set(only, [])
+      const targets = only ? [events.get(only)] : [...events.values()]
+      for (const list of targets as Array<Array<Record<string, unknown>>>)
         list.push({ cursor, message_id: `m${cursor}`, kind: "message", subject: `verify ${cursor}`, from: "Fake" })
       return Response.json({ cursor, subject: `verify ${cursor}`, identities: [...events.keys()] })
     }
