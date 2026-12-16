@@ -438,7 +438,12 @@ materialise_ref() { # <ref> — sets PREVIEW_DIR in the main shell
   local ref="$1"
   git -C "$REPO" rev-parse --verify --quiet "refs/heads/$ref" >/dev/null \
     || die "ref '$ref' not found in $REPO — create the promotion branch first"
-  PREVIEW_DIR="$(mktemp -d "${TMPDIR:-/tmp/opencode}/sync-preview.XXXXXX")"
+  local preview_parent="${TMPDIR:-/tmp/opencode}"
+  if ! mkdir -p "$preview_parent" 2>/dev/null; then
+    preview_parent="/tmp"
+  fi
+  PREVIEW_DIR="$(mktemp -d "$preview_parent/sync-preview.XXXXXX")" \
+    || die "cannot create preview temp dir under '$preview_parent'"
   git -C "$REPO" archive "$ref" | tar -x -C "$PREVIEW_DIR" || die "cannot materialise ref '$ref' for preview"
 }
 
