@@ -1,4 +1,5 @@
 id = "diagram-copy"
 name = "Diagram Copy"
-version = "0.1.0"
+version = "0.1.1"
 contract = "1.15"
+capabilities = ["process", "workspace-write"]
