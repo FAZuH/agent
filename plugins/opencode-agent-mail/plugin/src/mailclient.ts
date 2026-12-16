@@ -58,6 +58,9 @@ function parseToolText(text: string): unknown {
   }
 }
 
+// One instance polls for the whole process, so a hung request would stop all mail.
+const RPC_TIMEOUT_MS = 15_000
+
 export class McpMailClient implements MailClientLike {
   private sessionID: string | undefined
   private nextID = 1
@@ -130,6 +133,7 @@ export class McpMailClient implements MailClientLike {
     if (this.sessionID) headers["Mcp-Session-Id"] = this.sessionID
     const response = await fetch(this.url, {
       method: "POST",
+      signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
       headers,
       body: JSON.stringify({
         jsonrpc: "2.0",

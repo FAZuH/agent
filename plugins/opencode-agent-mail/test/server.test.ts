@@ -18,6 +18,7 @@ mock.module("node:os", async () => {
 afterAll(() => rmSync(initialFakeHome, { recursive: true, force: true }))
 import { McpMailClient, type MailClientLike } from "../plugin/src/mailclient.ts"
 import { discoveredConfig } from "../plugin/src/server.ts"
+import { eventBus } from "./events.ts"
 
 type Synthetic = {
   sessionID: string
@@ -37,6 +38,7 @@ interface FakeShared {
   expiredOnce: Set<string>
   calls: Array<{ tool: string; args: Record<string, unknown>; client: number }>
   clientSeq: number
+  bus: ReturnType<typeof eventBus>
 }
 
 function makeShared(): FakeShared {
@@ -50,6 +52,7 @@ function makeShared(): FakeShared {
     expiredOnce: new Set(),
     calls: [],
     clientSeq: 0,
+    bus: eventBus(),
   }
 }
 
@@ -157,6 +160,7 @@ async function setupMail(
       ...options,
     },
     location: { directory: "/repo" },
+    event: { subscribe: shared.bus.subscribe },
     storage: {
       get: async (key: string) =>
         storageData.get(key) === undefined ? undefined : JSON.parse(JSON.stringify(storageData.get(key))),
@@ -514,28 +518,62 @@ test("live burst of four events in one poll injects one digest", async () => {
   await harness.waitCursor("ses_a", 104)
 })
 
-test("wake cap allows ten resumes, pauses the eleventh, and prompt resets it", async () => {
+const mailer = async () => {
   const shared = makeShared()
   const harness = await setupMail(shared)
   await harness.prompt("ses_a")
   await harness.waitCursor("ses_a", 100)
-
+  let cursor = 100
   const events: Array<Record<string, unknown>> = []
-  for (let index = 1; index <= 11; index++) {
-    events.push(makeEvent(100 + index, `Wake ${index}`))
+  // Deliver one mail and return the notice it produced.
+  const mail = async () => {
+    const seen = harness.synthetics.length
+    events.push(makeEvent(++cursor, `Mail ${cursor}`))
     shared.eventsByAgent.set("Agent1", [...events])
-    await until(() => (harness.synthetics.length === index ? true : undefined))
+    const notice = await until(() => harness.synthetics[seen])
+    await harness.waitCursor("ses_a", cursor)
+    return notice
   }
-  expect(harness.synthetics.map((synthetic) => synthetic.resume)).toEqual([
-    ...Array(10).fill(true),
-    false,
-  ])
+  return { shared, harness, mail }
+}
+
+test("wake cap allows three resumes and re-arms only when the session goes idle", async () => {
+  const { shared, harness, mail } = await mailer()
+  for (let index = 0; index < 3; index++) expect((await mail()).resume).toBe(true)
+  expect((await mail()).resume).toBe(false)
 
   await harness.prompt("ses_a")
-  events.push(makeEvent(112, "Wake after prompt"))
-  shared.eventsByAgent.set("Agent1", [...events])
-  const next = await until(() => harness.synthetics[11])
-  expect(next.resume).toBe(true)
+  expect((await mail()).resume).toBe(false)
+  await shared.bus.emit("failed", "ses_a")
+  expect((await mail()).resume).toBe(false)
+  await shared.bus.emit("interrupted", "ses_a")
+  expect((await mail()).resume).toBe(false)
+
+  await shared.bus.emit("succeeded", "ses_a")
+  expect((await mail()).resume).toBe(true)
+})
+
+test("a busy session gets the notice without resume", async () => {
+  const { shared, mail } = await mailer()
+  await shared.bus.emit("started", "ses_a")
+  expect((await mail()).resume).toBe(false)
+  await shared.bus.emit("succeeded", "ses_a")
+  expect((await mail()).resume).toBe(true)
+  await shared.bus.emit("started", "ses_b")
+  expect((await mail()).resume).toBe(true)
+})
+
+test("a restart re-arms a spent wake budget", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(
+    shared,
+    {},
+    new Map<string, unknown>([
+      ["state.v1", { sessions: { ses_a: { name: "Legacy1", projectKey: "/repo", cursor: 100, wakes: 10 } } }],
+    ]),
+  )
+  shared.eventsByAgent.set("Legacy1", [makeEvent(101, "Re: earlier mail")])
+  expect((await until(() => harness.synthetics[0])).resume).toBe(true)
 })
 
 test("cursor expired recovers to tail and digests unread inbox subjects", async () => {
@@ -815,4 +853,79 @@ test("discovered config has no url or token when nothing is configured", () => {
   const discovered = discoveredConfig()
   expect(discovered.url).toBeUndefined()
   expect(discovered.token).toBeUndefined()
+})
+
+// The server loads the plugin once per open location; all loads share storage.
+const threeSetups = async (shared: FakeShared, storageData: Map<string, unknown>) => [
+  await setupMail(shared, {}, storageData),
+  await setupMail(shared, {}, storageData),
+  await setupMail(shared, {}, storageData),
+]
+
+const oneSession = () =>
+  new Map<string, unknown>([
+    ["state.v1", { sessions: { ses_a: { name: "Legacy1", projectKey: "/repo", cursor: 100, wakes: 0 } } }],
+  ])
+
+test("several plugin instances inject one mail once", async () => {
+  const shared = makeShared()
+  const instances = await threeSetups(shared, oneSession())
+  await Bun.sleep(60)
+
+  shared.eventsByAgent.set("Legacy1", [makeEvent(101, "Only once")])
+  await until(() => instances.find((instance) => instance.synthetics.length > 0))
+  await Bun.sleep(120)
+
+  expect(instances.flatMap((instance) => instance.synthetics)).toHaveLength(1)
+})
+
+test("another instance takes over when the polling one is disposed", async () => {
+  const shared = makeShared()
+  const [first, second, third] = await threeSetups(shared, oneSession())
+  await Bun.sleep(60)
+  await first.stop()
+
+  shared.eventsByAgent.set("Legacy1", [makeEvent(101, "After handoff")])
+  await until(() => second.synthetics[0] ?? third.synthetics[0])
+  await Bun.sleep(120)
+
+  expect(first.synthetics).toHaveLength(0)
+  expect([...second.synthetics, ...third.synthetics]).toHaveLength(1)
+})
+
+test("sessions registered through different instances are all kept and polled", async () => {
+  const shared = makeShared()
+  const [first, second, third] = await threeSetups(shared, new Map())
+  await first.prompt("ses_a")
+  await second.prompt("ses_b")
+  await first.waitCursor("ses_a", 100)
+  await first.waitCursor("ses_b", 100)
+
+  shared.eventsByAgent.set("Agent1", [makeEvent(101, "For a")])
+  shared.eventsByAgent.set("Agent2", [makeEvent(101, "For b")])
+  const all = () => [...first.synthetics, ...second.synthetics, ...third.synthetics]
+  await until(() => (all().length >= 2 ? true : undefined))
+  await Bun.sleep(120)
+
+  expect(all().map((input) => input.sessionID).sort()).toEqual(["ses_a", "ses_b"])
+  expect(Object.keys(first.stateInStorage()?.sessions ?? {}).sort()).toEqual(["ses_a", "ses_b"])
+})
+
+test("sessions registered through different instances survive a full reload", async () => {
+  const shared = makeShared()
+  const storage = new Map<string, unknown>()
+  const instances = await threeSetups(shared, storage)
+  await instances[0].prompt("ses_a")
+  await instances[1].prompt("ses_b")
+  await instances[0].waitCursor("ses_a", 100)
+  await instances[0].waitCursor("ses_b", 100)
+  for (const instance of instances) await instance.stop()
+
+  const reloaded = await setupMail(shared, {}, storage)
+  shared.eventsByAgent.set("Agent1", [makeEvent(101, "For a")])
+  shared.eventsByAgent.set("Agent2", [makeEvent(101, "For b")])
+  await until(() => (reloaded.synthetics.length >= 2 ? true : undefined))
+  await Bun.sleep(120)
+
+  expect(reloaded.synthetics.map((input) => input.sessionID).sort()).toEqual(["ses_a", "ses_b"])
 })

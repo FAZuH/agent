@@ -13,17 +13,15 @@
  *   cursor-advances-on-abort   an aborted injection still moves the cursor
  *                              past the event it was for
  *   resume-cap                 at most MAX_WAKES resuming injections per
- *                              prompt epoch (wakes counts attempts, so the
- *                              cap actually bounds a failing loop)
- *
- * Known bug (escalated, not fixed here):
- *   resume-while-session-busy  a resume:true injection while the session is
- *                              busy - needs a session busy-state API decision
+ *                              idle epoch (a successful run or a restart starts
+ *                              a new one; prompts and failures do not)
+ *   no-resume-while-busy       no resume:true injection while the session runs
  */
-import { assert, choice, host, knownBug, test, type Choice } from "@anomaly/tear/mbt"
+import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt"
 import type { Plugin } from "@opencode/plugin"
 import mailPlugin, { MAX_WAKES } from "../index.ts"
 import type { MailClientLike } from "../plugin/src/mailclient.ts"
+import { eventBus } from "./events.ts"
 
 const SESSION_ID = "ses_1"
 const POLL_MS = 1000
@@ -51,7 +49,8 @@ interface Shared {
   oldest: number
   synthetics: SyntheticRecord[]
   fetches: Array<{ after: number; ids: string[] }>
-  prompts: number
+  epoch: number
+  bus: ReturnType<typeof eventBus>
   busy: boolean
   abort: boolean
   stores: Map<string, unknown>
@@ -81,13 +80,13 @@ type Act =
   | { op: "allow-injects" }
   | { op: "busy" }
   | { op: "idle" }
+  | { op: "fail" }
   | { op: "prompt" }
   | { op: "restart" }
   | { op: "expire" }
 
 interface Snapshot {
   synthetics: SyntheticRecord[]
-  prompts: number
   cursor: number | null
   wakes: number
   notified: string[]
@@ -102,7 +101,8 @@ function makeShared(): Shared {
     oldest: 0,
     synthetics: [],
     fetches: [],
-    prompts: 0,
+    epoch: 0,
+    bus: eventBus(),
     busy: false,
     abort: false,
     stores: new Map(),
@@ -164,6 +164,7 @@ function makePluginCtx(shared: Shared): Record<string, unknown> {
       _mailClientFactory: () => new FakeMail(shared),
     },
     location: { directory: "/repo" },
+    event: { subscribe: shared.bus.subscribe },
     storage: {
       get: async (key: string) =>
         shared.stores.get(key) === undefined ? undefined : JSON.parse(JSON.stringify(shared.stores.get(key))),
@@ -196,7 +197,7 @@ function makePluginCtx(shared: Shared): Record<string, unknown> {
           resume: input.resume === true,
           aborted: false,
           busy: shared.busy,
-          epoch: shared.prompts,
+          epoch: shared.epoch,
           cursor: messageID === undefined ? undefined : shared.events.find((event) => event.message_id === messageID)?.cursor,
         }
         shared.synthetics.push(record)
@@ -252,19 +253,29 @@ async function runAction(app: App, action: Act): Promise<{ op: string }> {
     case "allow-injects":
       shared.abort = false
       break
+    // The flag flips only once the plugin has seen the event, or before it
+    // hears the run ended, so a concurrent sweep cannot fail a correct gate.
     case "busy":
+      await shared.bus.emit("started", SESSION_ID)
       shared.busy = true
       break
     case "idle":
       shared.busy = false
+      await shared.bus.emit("succeeded", SESSION_ID)
+      shared.epoch += 1
+      break
+    case "fail":
+      shared.busy = false
+      await shared.bus.emit("failed", SESSION_ID)
       break
     case "prompt":
-      shared.prompts += 1
       await shared.handlers.get("prompt")!({ sessionID: SESSION_ID })
       break
     case "restart": {
       await app.stop()
+      shared.busy = false
       await app.start()
+      shared.epoch += 1
       break
     }
     case "expire": {
@@ -301,9 +312,9 @@ const watcher = host<App, Act, { op: string }, Snapshot>({
   },
   act: runAction,
   async round(app, actions) {
-    // A restart replaces the whole plugin; two at once is not a production
-    // interleaving, so a round that restarts runs its actions in order.
-    if (actions.some((action) => action.op === "restart")) {
+    // A restart replaces the whole plugin, and an epoch boundary has to be
+    // unambiguous, so a round holding either runs its actions in order.
+    if (actions.some((action) => action.op === "restart" || action.op === "idle")) {
       const replies = []
       for (const action of actions) replies.push(await runAction(app, action))
       return replies
@@ -315,7 +326,6 @@ const watcher = host<App, Act, { op: string }, Snapshot>({
     const cursor = entry.cursor ?? null
     return {
       synthetics: app.shared.synthetics.map((record) => ({ ...record })),
-      prompts: app.shared.prompts,
       cursor,
       wakes: entry.wakes ?? 0,
       notified: entry.notified ?? [],
@@ -374,6 +384,8 @@ export default test<Act, undefined, { watcher: typeof watcher }>({
       choice<Act>({ op: "abort-injects" }, 2),
       choice<Act>({ op: "allow-injects" }, 1),
       choice<Act>({ op: "prompt" }, 1),
+      choice<Act>({ op: "idle" }, 1),
+      choice<Act>({ op: "fail" }, 1),
       choice<Act>({ op: "restart" }, 1),
     ]
     if (snapshot.pending === 0) {
@@ -413,6 +425,6 @@ export const busyWatcher = test<Act, undefined, { watcher: typeof watcher }>({
   check(w) {
     const snapshot = w.snapshots.watcher
     const busyResume = snapshot.synthetics.find((record) => record.resume && record.busy)
-    if (busyResume) knownBug("resume-while-session-busy", { issue: "FAZuH/agent#63" })
+    assert(busyResume === undefined, "no-resume-while-busy", "resumed a running session for " + busyResume?.messageID)
   },
 })
