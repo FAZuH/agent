@@ -3,7 +3,7 @@ name: ship-issue
 description: >-
   Ship work from an idea or GitHub issue(s) to a merged PR: plan, file
   issue(s), open worktree(s), implement, PR closing the issue(s), merge on
-  green CI with [no ci]. Start and stop points vary; see body. Triggers:
+  green CI. Start and stop points vary; see body. Triggers:
   "ship #N", "do A end to end", "make issues for A". Not for a finished
   worktree with no issue at the front (@pr-to-close).
 ---
@@ -26,7 +26,7 @@ stop=<issues|local|pr|merged>`.
   step 1 decides from artifacts that exist.
 - Full run (the repeat): `start=plan stop=merged` — plan → issue(s) →
   worktree(s) → implement → PR closing the issue(s) → merge on green CI
-  with `[no ci]` → issue closeout → worktree removed.
+  → issue closeout → worktree removed.
 
 ## Workflow
 
@@ -39,8 +39,7 @@ issue, `git worktree list`, `gh pr view` for the branch. Resume at the
 first missing step; never duplicate an issue, worktree, or PR. For any
 pre-existing issue, claim catch-up via @claim-issue after `gh issue view`
 (idempotent; skip when `stop=issues`). Read the target repo's flow first
-(its AGENTS.md, @branch-flow where it applies):
-base branch, `[no ci]` rule, whether CI exists.
+(its AGENTS.md): base branch, whether CI exists.
 
 Done when: every artifact is located or proven absent, start/stop stated.
 
@@ -92,10 +91,9 @@ directly (skipping step 5's verify); step 1 says at which sub-step,
 and @pr-to-close's verify gate catches the skip.
 
 - `stop=pr`: PR open and CI watched; stop before merge, worktree stays.
-- `stop=merged`: full @pr-to-close. Merge carries `[no ci]` and a merge
-  commit per the repo flow from step 1 — no-CI repo: skip the watch;
-  non-`main` base (release, version, hotfix): that flow's rule, never a
-  hardcoded `main` + `[no ci]`.
+- `stop=merged`: full @pr-to-close. Merge uses a merge commit per the
+  repo flow from step 1 — no-CI repo: skip the watch; non-`main` base:
+  that flow's rule, never a hardcoded `main`.
 
 ## Dependency graph
 

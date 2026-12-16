@@ -29,8 +29,7 @@ wins:
   shape differs from AskQuestion's; translate fields per Tools below.
 - @orchestrate owns delegation, session reuse, and `.scratch/` (@session).
   @workflows decides which playbook step runs where.
-- Branches, PRs, and merges follow @branch-flow and @pr-creator, not
-  worker.md's PR rules.
+- Branches, PRs, and merges follow @pr-creator, not worker.md's PR rules.
 
 ## Loading pstack skills
 

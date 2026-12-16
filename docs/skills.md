@@ -38,7 +38,6 @@ path-derived, so the category directory never reaches the installed name.
 
 ## Workflow
 
-- **[branch-flow](../skills/workflow/branch-flow/SKILL.md)**: Route work between the unstable `main` and the stable `release`, using the `[no ci]` gate and the release trigger commit.
 - **[changelog](../skills/workflow/changelog/SKILL.md)**: Create or update the changelog for the next version.
 - **[claim-issue](../skills/workflow/claim-issue/SKILL.md)**: Claim or release a GitHub issue's `in-progress` label when work takes over, closes, pauses, or is handed off.
 - **[codebase-audit](../skills/workflow/codebase-audit/SKILL.md)**: Sweep a repository for broken, inconsistent, inefficient, or dead material and report findings by severity.

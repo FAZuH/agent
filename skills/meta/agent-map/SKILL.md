@@ -39,7 +39,7 @@ skills here), `session`
 (prove a change before shipping).
 
 **Workflow** — repeatable procedures:
-`branch-flow` (main/release lines), `commit` (grouping and messages),
+`commit` (grouping and messages),
 `changelog`, `codebase-audit` (whole-repo defect sweep), `pr-creator`,
 `pr-watchmerge`, `issue-closeout`, `setup-dev-docs`,
 `deep-research` (one cited findings file).
