@@ -71,7 +71,7 @@ Any check **failed**: do NOT merge. Report the failing run/check and let the use
 
 ### 5. Close out the issues it resolved
 
-A successful merge is not done until issue closeout runs. Load @issue-closeout
+A successful merge is not done until issue closeout runs. Load @issue-lifecycle
 and follow it on this PR: collect `Closes #N` and `Refs #N` from the PR body and
 the session, post one closeout comment per issue, and close only issues fully
 resolved by the merge. Reference-only issues get a comment, not a close.

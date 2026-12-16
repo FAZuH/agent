@@ -35,12 +35,11 @@ path-derived, so the category directory never reaches the installed name.
 ## Workflow
 
 - **[changelog](../skills/workflow/changelog/SKILL.md)**: Create or update the changelog for the next version.
-- **[claim-issue](../skills/workflow/claim-issue/SKILL.md)**: Claim or release a GitHub issue's `in-progress` label when work takes over, closes, pauses, or is handed off.
 - **[codebase-audit](../skills/workflow/codebase-audit/SKILL.md)**: Sweep a repository for broken, inconsistent, inefficient, or dead material and report findings by severity.
 - **[commit](../skills/workflow/commit/SKILL.md)**: Plan commit grouping and propose conventional commit messages.
 - **[deep-research](../skills/workflow/deep-research/SKILL.md)**: Investigate a narrow external question and capture one cited findings file.
 - **[gh-fork-setup](../skills/workflow/gh-fork-setup/SKILL.md)**: Fork a GitHub repo from a local path or URL, keep the source as `upstream`, set the fork as `origin`, and make `origin` the default for tracking and pushes.
-- **[issue-closeout](../skills/workflow/issue-closeout/SKILL.md)**: Link merged pull requests to resolved issues and close them where needed.
+- **[issue-lifecycle](../skills/workflow/issue-lifecycle/SKILL.md)**: Own an issue's `in-progress` label and its post-merge closeout comment and close.
 - **[pr-creator](../skills/workflow/pr-creator/SKILL.md)**: Create a pull request using the repository's standards and template.
 - **[pr-watchmerge](../skills/workflow/pr-watchmerge/SKILL.md)**: Watch pull request checks, merge once they pass, then close out the issues the PR resolved.
 - **[setup-dev-docs](../skills/workflow/setup-dev-docs/SKILL.md)**: Bootstrap, audit, or update durable `docs/dev/` documentation.

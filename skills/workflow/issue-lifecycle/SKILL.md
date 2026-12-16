@@ -1,0 +1,28 @@
+---
+name: issue-lifecycle
+description: >-
+  Own a GitHub issue's `in-progress` label and post-merge closeout: label
+  when work starts, unlabel on pause, drop, or hand-off, and after a merge
+  comment on each referenced issue, closing the fully resolved ones.
+  Triggers: taking over an issue, pausing work, after a merge.
+---
+
+# Issue lifecycle
+
+Run @report-hygiene before posting anything.
+
+- Work starts on an issue: add `in-progress` (create the label if missing).
+- Pause, drop, or hand off: remove `in-progress`.
+- After a merge: comment on each referenced issue with the PR number and
+  merge commit; close and unlabel the fully resolved ones, comment only
+  on partial ones.
+- Never post the same closeout twice: skip issues already carrying an
+  equivalent comment or already closed (still unlabel resolved ones).
+
+```sh
+gh label list --search in-progress --limit 1000 --json name --jq '.[].name' \
+  | grep -qx in-progress || gh label create in-progress --color 1d76db
+gh issue edit <N> --add-label in-progress        # start; --remove-label to release
+gh issue comment <N> --body "Merged via #<pr> (<merge-sha>)."
+gh issue close <N>                               # fully resolved only
+```

@@ -43,7 +43,7 @@ text.
 Load @commit and follow it exactly. Return its proposed groups unchanged. Do not
 duplicate its steps here.
 
-If a PR merged during this session and @issue-closeout has not run, run it here.
+If a PR merged during this session and @issue-lifecycle has not run, run it here.
 @pr-watchmerge normally does this at merge time; this is the safety net for
 direct merges.
 

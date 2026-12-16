@@ -152,7 +152,7 @@ flowchart LR
   W --> C{Conflicts?}
   C -->|yes| R[resolving-merge-conflicts]
   R --> W
-  C -->|no| I[issue-closeout]
+  C -->|no| I[issue-lifecycle]
   I --> Cl[Close]
 ```
 
@@ -163,7 +163,7 @@ flowchart LR
 - **pr-to-close**: the whole worktree lifecycle: create, merge, close issues, clean up.
 - **ship-issue**: the front half — plan to GitHub issue(s) to worktree(s) — then hands off to pr-to-close. Pick a start and a stop point.
 - **resolving-merge-conflicts**: the mechanics of an in-progress merge or rebase.
-- **issue-closeout**: link the merge back to the issues it fixed, and close them.
+- **issue-lifecycle**: label issues in progress; after the merge, comment and close the resolved ones.
 
 ### Close
 

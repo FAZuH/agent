@@ -112,7 +112,7 @@ that genuinely spans several components.
 ## Examples
 
 \`\`\`
-feat(skill): add issue-closeout skill
+feat(skill): add issue-lifecycle skill
 fix(plugin): branch fork notice fires before the fork starts
 docs(script): document the deploy command set
 feat: restructure repo into skill/agent/plugin/command

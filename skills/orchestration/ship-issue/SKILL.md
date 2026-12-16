@@ -37,7 +37,7 @@ Confirm each step before the next, and stop at the stop point.
 Check what already exists before creating anything: `gh issue view` per
 issue, `git worktree list`, `gh pr view` for the branch. Resume at the
 first missing step; never duplicate an issue, worktree, or PR. For any
-pre-existing issue, claim catch-up via @claim-issue after `gh issue view`
+pre-existing issue, claim catch-up via @issue-lifecycle after `gh issue view`
 (idempotent; skip when `stop=issues`). Read the target repo's flow first
 (its AGENTS.md): base branch, whether CI exists.
 
@@ -61,7 +61,7 @@ Done when: the issue list stands confirmed.
 
 `stop=issues` ends here: report the numbers, nothing else.
 
-Before step 4, when `stop != issues`: claim each issue via @claim-issue.
+Before step 4, when `stop != issues`: label each issue via @issue-lifecycle.
 
 ### 4. Worktrees (`stop=local|pr|merged`)
 
