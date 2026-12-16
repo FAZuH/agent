@@ -160,6 +160,7 @@ flowchart LR
 - **pr-create**: the pull request, using the repository's own template and checks.
 - **contact-sheet** (external): turn a before/after screen recording into annotated keyframe sheets and diff triptychs — the evidence a PR's Before/After section attaches.
 - **pr-watchmerge**: watch the checks, merge when they pass, then close out the issues the PR resolved.
+- **issue-create**: file one issue, with a plain title and a short body.
 - **ship-issue**: plan to GitHub issue(s) to worktree(s), then PR, merge on green, and worktree close. Pick a start and a stop point.
 - **resolving-merge-conflicts**: the mechanics of an in-progress merge or rebase.
 - **issue-lifecycle**: label issues in progress; after the merge, comment and close the resolved ones.

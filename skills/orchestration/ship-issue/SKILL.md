@@ -56,8 +56,8 @@ Done when: the issue list stands confirmed.
 
 ### 3. File issues (`start=plan`, `stop=issues` or beyond)
 
-@report-hygiene gate first — an issue leaves the machine. File one
-`gh issue create` per unit; record every number.
+File each unit with @issue-create (plain title, short body, its report-hygiene
+gate); record every number.
 
 `stop=issues` ends here: report the numbers, nothing else.
 
