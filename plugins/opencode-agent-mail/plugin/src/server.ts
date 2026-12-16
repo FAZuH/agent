@@ -35,8 +35,8 @@ export {
 const SOURCE = "agent-mail"
 const STATE_KEY = "state.v1"
 const TOOL_ID = "mail_whoami"
-const MAX_WAKES = 10
-const MAX_NOTIFIED_IDS = 200
+export const MAX_WAKES = 10
+export const MAX_NOTIFIED_IDS = 200
 const MAX_IDENTITIES_PER_CLIENT = 32
 const DIGEST_THRESHOLD = 3
 const MAX_BACKOFF_MS = 60_000
@@ -146,11 +146,11 @@ function lastEventCursor(events: MailEventLike[]): number | undefined {
   return undefined
 }
 
-function hasNotified(entry: SessionState, messageID: string | undefined): boolean {
+export function hasNotified(entry: SessionState, messageID: string | undefined): boolean {
   return messageID !== undefined && (entry.notified ?? []).includes(messageID)
 }
 
-function markNotified(entry: SessionState, messageID: string | undefined): void {
+export function markNotified(entry: SessionState, messageID: string | undefined): void {
   if (!messageID) return
   const notified = entry.notified ?? (entry.notified = [])
   if (notified.includes(messageID)) return
@@ -503,6 +503,27 @@ const server = Plugin.define({
 
     const resumeFor = (entry: SessionState): boolean => wake && entry.wakes < MAX_WAKES
 
+    // An injection attempt is recorded even when it rejects (an aborted session
+    // rejects the synthetic): the notice was delivered as far as the ring and
+    // the wake budget are concerned, so the same mail never interrupts twice and
+    // MAX_WAKES bounds a loop that keeps failing. A concurrent prompt/rebind can
+    // replace the entry during the await, so resolve it here, not at the call.
+    const recordAttempt = async (
+      sessionID: string,
+      entry: SessionState,
+      messageIDs: Array<string | undefined>,
+      resume: boolean,
+    ): Promise<void> => {
+      const current = state.sessions[sessionID] ?? entry
+      for (const messageID of messageIDs) markNotified(current, messageID)
+      if (resume) current.wakes += 1
+      try {
+        await saveState()
+      } catch {
+        // Persisting must never mask the injection's own error.
+      }
+    }
+
     const injectNotice = async (sessionID: string, entry: SessionState, event: MailEventLike): Promise<void> => {
       const item = toNoticeItem(event)
       if (hasNotified(entry, item.messageID)) return
@@ -510,35 +531,34 @@ const server = Plugin.define({
       const metadata: Record<string, unknown> = { source: SOURCE, peer: item.from }
       if (item.messageID) metadata.messageID = item.messageID
       if (item.threadID) metadata.threadID = item.threadID
-      await ctx.session.synthetic({
-        sessionID: sessionID as never,
-        description: descriptionFor(item.from, item.subject),
-        text: formatMailNotice(event),
-        metadata,
-        resume,
-      })
-      // A concurrent prompt/rebind can replace the entry during the await.
-      const current = state.sessions[sessionID] ?? entry
-      markNotified(current, item.messageID)
-      if (resume) current.wakes += 1
-      await saveState()
+      try {
+        await ctx.session.synthetic({
+          sessionID: sessionID as never,
+          description: descriptionFor(item.from, item.subject),
+          text: formatMailNotice(event),
+          metadata,
+          resume,
+        })
+      } finally {
+        await recordAttempt(sessionID, entry, [item.messageID], resume)
+      }
     }
 
     const injectDigest = async (sessionID: string, entry: SessionState, items: MailNoticeItem[]): Promise<void> => {
       const fresh = items.filter((item) => !hasNotified(entry, item.messageID))
       if (fresh.length === 0) return
       const resume = resumeFor(entry)
-      await ctx.session.synthetic({
-        sessionID: sessionID as never,
-        description: `${fresh.length} new Agent Mail messages`,
-        text: formatMailDigest(fresh),
-        metadata: { source: SOURCE, count: fresh.length },
-        resume,
-      })
-      const current = state.sessions[sessionID] ?? entry
-      for (const item of fresh) markNotified(current, item.messageID)
-      if (resume) current.wakes += 1
-      await saveState()
+      try {
+        await ctx.session.synthetic({
+          sessionID: sessionID as never,
+          description: `${fresh.length} new Agent Mail messages`,
+          text: formatMailDigest(fresh),
+          metadata: { source: SOURCE, count: fresh.length },
+          resume,
+        })
+      } finally {
+        await recordAttempt(sessionID, entry, fresh.map((item) => item.messageID), resume)
+      }
     }
 
     const injectText = async (
@@ -549,9 +569,11 @@ const server = Plugin.define({
       metadata: Record<string, unknown>,
     ): Promise<void> => {
       const resume = resumeFor(entry)
-      await ctx.session.synthetic({ sessionID: sessionID as never, description, text, metadata, resume })
-      if (resume) entry.wakes += 1
-      await saveState()
+      try {
+        await ctx.session.synthetic({ sessionID: sessionID as never, description, text, metadata, resume })
+      } finally {
+        await recordAttempt(sessionID, entry, [], resume)
+      }
     }
 
     const processEvents = async (options: {
@@ -575,11 +597,36 @@ const server = Plugin.define({
         if (messageID) queued.add(messageID)
         toNotify.push(event)
       }
+      const advanceCursor = (cursor: number | undefined): void => {
+        if (cursor === undefined) return
+        if (entry.cursor === null || cursor > entry.cursor) entry.cursor = cursor
+      }
       if (toNotify.length > 0) {
         if (isFirst ? toNotify.length > 1 : toNotify.length > DIGEST_THRESHOLD) {
-          await injectDigest(sessionID, entry, toNotify.map(toNoticeItem))
+          try {
+            await injectDigest(sessionID, entry, toNotify.map(toNoticeItem))
+          } catch (error) {
+            // The whole batch was attempted; move past it so it is not fetched again.
+            advanceCursor(options.nextCursor ?? lastEventCursor(events))
+            primed.add(sessionID)
+            await saveState()
+            throw error
+          }
         } else {
-          for (const event of toNotify) await injectNotice(sessionID, entry, event)
+          for (const event of toNotify) {
+            try {
+              await injectNotice(sessionID, entry, event)
+            } catch (error) {
+              // Stop at the failed event: later events stay fetchable and the
+              // ring keeps this one from being injected again.
+              advanceCursor(
+                typeof event.cursor === "number" && Number.isFinite(event.cursor) ? event.cursor : undefined,
+              )
+              primed.add(sessionID)
+              await saveState()
+              throw error
+            }
+          }
         }
       }
       entry.cursor = options.nextCursor ?? lastEventCursor(events) ?? entry.cursor
@@ -607,17 +654,23 @@ const server = Plugin.define({
         limit: 20,
       })
       const messages = inboxOf(inboxResult)
-      if (messages.length > 0) {
-        await injectDigest(sessionID, entry, messages.map(toNoticeItem))
-      } else {
-        await injectText(sessionID, entry, "Agent Mail cursor expired", formatExpiryNotice(false), {
-          source: SOURCE,
-          expired: true,
-        })
+      try {
+        if (messages.length > 0) {
+          await injectDigest(sessionID, entry, messages.map(toNoticeItem))
+        } else {
+          await injectText(sessionID, entry, "Agent Mail cursor expired", formatExpiryNotice(false), {
+            source: SOURCE,
+            expired: true,
+          })
+        }
+      } finally {
+        // A rejected injection must not leave the expired cursor in place, or
+        // every sweep recovers and re-notifies again (the expiry notice has no
+        // message id for the ring to dedupe). The mail stays in the inbox.
+        if (tail !== undefined) entry.cursor = tail
+        primed.add(sessionID)
+        await saveState()
       }
-      if (tail !== undefined) entry.cursor = tail
-      primed.add(sessionID)
-      await saveState()
     }
 
     const pollIdentity = async (sessionID: string, seenProject: Set<string>): Promise<void> => {

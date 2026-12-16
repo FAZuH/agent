@@ -4,6 +4,9 @@
 # plugin dependencies (plugins/package.json is committed, modules are not)
 node_modules/
 
+# tear failure database (saved counterexamples from property/model tests)
+.tear-failures/
+
 # agent friction log (machine-local, never tracked)
 .papercuts.jsonl
 
