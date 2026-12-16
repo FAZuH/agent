@@ -324,8 +324,8 @@ def find_git_repos(root, max_depth):
 def tracked_files(path):
     """Tracked file paths, relative to the repo root.
 
-    File names are evidence: a prompt that names `pr-creator` points at the
-    repo holding `skills/workflow/pr-creator/SKILL.md`.
+    File names are evidence: a prompt that names `pr-create` points at the
+    repo holding `skills/workflow/pr-create/SKILL.md`.
     """
     result = run(["git", "-C", str(path), "ls-files"], timeout=20)
     if result.returncode != 0:

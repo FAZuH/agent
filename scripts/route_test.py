@@ -75,8 +75,8 @@ class RouteTestCase(unittest.TestCase):
 class TokenTests(unittest.TestCase):
     def test_camel_case_and_punctuation_split(self):
         self.assertEqual(
-            route.tokens("Fix getConfigurations in pr-creator/route.py"),
-            ["fix", "get", "configurations", "creator", "route"],
+            route.tokens("Fix getConfigurations in pr-create/route.py"),
+            ["fix", "get", "configurations", "create", "route"],
         )
 
     def test_stopwords_and_short_words_drop(self):
@@ -84,9 +84,9 @@ class TokenTests(unittest.TestCase):
 
     def test_identifier_phrases(self):
         phrases = route.identifier_phrases(
-            "fix pr-creator and space+l+T on getConfigurations in answer-key"
+            "fix pr-create and space+l+T on getConfigurations in answer-key"
         )
-        self.assertIn("pr-creator", phrases)
+        self.assertIn("pr-create", phrases)
         self.assertIn("getconfigurations", phrases)
         self.assertIn("answer-key", phrases)
 
@@ -99,11 +99,11 @@ class TokenTests(unittest.TestCase):
 
 class CandidateTests(RouteTestCase):
     def test_content_path_beats_generic_name(self):
-        target = self.repo("agent", ["skills/workflow/pr-creator/SKILL.md"])
+        target = self.repo("agent", ["skills/workflow/pr-create/SKILL.md"])
         project = self.project(target)
-        project["files"] = ["skills/workflow/pr-creator/SKILL.md"]
+        project["files"] = ["skills/workflow/pr-create/SKILL.md"]
         candidates, references, _ = route.project_candidates(
-            "fix the pr-creator skill", [project], self.registry()
+            "fix the pr-create skill", [project], self.registry()
         )
         self.assertEqual(len(candidates), 1)
         self.assertTrue(any(signal["kind"] == "content" for signal in candidates[0]["signals"]))
