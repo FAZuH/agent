@@ -1,0 +1,113 @@
+---
+name: verify-agent
+description: Prove a change to this repo works by driving a private OpenCode server that loads this checkout's plugins, skills, agents, and commands, or by running sync.sh against a throwaway home. Use before calling a change to plugins/, skills/, agents/, commands/, or sync.sh done, and to reproduce a bug in them without touching the live config.
+---
+
+# Verify agent
+
+What a user touches: OpenCode sessions running this repo's items, and
+`sync.sh`, which puts them there. `control-agent` covers the first;
+[sync-deploy](features/sync-deploy.md) needs no server.
+
+Read [features/README.md](features/README.md) and drive the matching feature.
+Run every command from the repo root:
+
+```sh
+C=.opencode/skills/verify-agent/scripts/control-agent
+```
+
+Code under test is the **working tree**, uncommitted edits included.
+
+## Launch
+
+Needs `bun`, `jq`, and `plugins/node_modules`
+(`bun install --frozen-lockfile` in `plugins/`).
+
+```sh
+$C launch
+```
+
+Starts a private server (own config, data, state, port) on the live service's
+binary, plus a fake Agent Mail server. It returns once the model is listed and
+every agent and skill is loaded, after about 15 s, and prints the evidence
+directory.
+
+Restart (`stop`, `launch`) after editing a plugin, so the run is on known code.
+
+For a second concurrent run, set `VERIFY_AGENT_RUN` to another directory.
+
+### Model
+
+- Omit `--model`: the calling session's model.
+- Named: `--model provider/id#variant`, copied exactly from
+  `$C get /api/model --dir <any dir>` or `tools.opencode.models`. Never guess
+  a slug.
+- No spend: `new --no-model` gives that one session `none/none`, so a wake
+  fails instead of calling a model. `launch --model none/none` does it for all.
+
+A real model spends the user's quota. Use `--no-model` whenever the proof does
+not need a reply.
+
+## Doctor
+
+```sh
+$C doctor
+```
+
+Exit 0 means: server up, model listed, every agent and skill loaded. Read the
+other lines too: `checkout` is the tree under test, `listed` must name every
+plugin in `asked`, and `log` shows server errors. A plugin that failed to load
+still exits 0 and shows only there.
+
+## Drive
+
+| Command | Does |
+| --- | --- |
+| `new [--no-model] [--dir D]` | Create a session, print its ID. A new directory is a new location, with its own plugin instances. |
+| `prompt S TEXT [--no-resume]` | Send a user message. `--no-resume` records it without a model turn. |
+| `command S NAME [ARGS]` | Run a slash command. |
+| `wait S` | Block until the session is idle. |
+| `messages S` | One JSON message per line, newest first. |
+| `get PATH [--dir D]` | GET any server route, after the location has loaded; `/openapi.json` lists them. |
+| `mail-push` | Send one new mail to every identity the fake server holds. |
+| `reload` | Dispose all plugin instances. A location loads again when next used. |
+
+## Evidence
+
+Each command appends to `drive.log` in the evidence directory
+(`~/.local/state/verify-agent/<time>/`); `stop` adds the server logs.
+
+- Drive the path a user takes: prompt, command, incoming mail. Do not call
+  plugin functions directly.
+- Record the state before the action and after it, with `messages`, so both
+  land in `drive.log`.
+- For a fix, show the failure on the old code too: `git stash`, or a second
+  worktree at the base commit with its own `VERIFY_AGENT_RUN`.
+- The mail server is fake. A pass says nothing about the real Agent Mail server.
+
+## Cleanup
+
+```sh
+$C stop
+```
+
+Run it after failed attempts too. It stops only the processes this run started,
+deletes the run directory, including the copies of `auth.json` and provider
+settings, and keeps the evidence.
+
+## Helpers
+
+- `scripts/control-agent`: the harness. `$C <command> -h` for flags.
+- `scripts/fake-mail.ts`: fake Agent Mail server, started and stopped by the harness.
+- [`scripts/isolated-service`](../../../scripts/isolated-service): the private server underneath.
+
+## Limits
+
+- The sandbox also loads `~/.agents/skills`, so a skill listed there is not proof
+  this checkout provides it.
+- MCP servers from the live config are not loaded: a woken real model has full
+  tools but no agent-mail MCP.
+- `announce`: do not drive. It shells out to `opencode2 api`, which may reach the
+  live server.
+- `desktop-ask`: do not drive. It acts on the real desktop.
+- Panels and other GUI are not covered.

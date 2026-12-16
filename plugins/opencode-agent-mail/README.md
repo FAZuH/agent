@@ -2,6 +2,10 @@
 
 OpenCode v2 plugin that binds each session to a persistent Agent Mail identity and wakes the session when new mail arrives. It calls the Agent Mail MCP server over Streamable HTTP; agents use the full Agent Mail MCP tools directly for reading, sending, and acknowledging mail.
 
+## One poller per server process
+
+The server loads the plugin once per open location. All instances share one state on `globalThis`, and only the first live one polls. When it is disposed, the next takes over. Without this, each open location injects its own copy of every notice.
+
 ## Options
 
 All options are optional plugin options:
@@ -11,7 +15,13 @@ All options are optional plugin options:
 - `tokenFile` — file holding the bearer token (read and trimmed at client init). Default: `AGENT_MAIL_BEARER_TOKEN_FILE` env. When no token source above is configured, `~/.config/mcp-agent-mail/http-token` is read and trimmed as a last resort; a missing or unreadable file means no token.
 - `projectKey` — canonical Agent Mail project key. When set, it wins over project derivation. Otherwise the project is derived from the session directory, canonicalized through `git rev-parse --git-common-dir` so worktrees resolve to the main repository path.
 - `pollIntervalMs` — watcher poll interval. Default: `5000`.
-- `wake` — inject synthetic notices with `resume: true` (capped at 10 wakes between user prompts). Default: `true`.
+- `wake` — inject synthetic notices with `resume: true`. Default: `true`.
+
+## Waking
+
+- A busy session gets the notice with `resume: false`. It reads it at its next step, so the running step is not interrupted. Busy is tracked from `session.execution.*` events.
+- At most 3 wakes until the session next reaches idle. Failed and interrupted runs do not re-arm the budget; a server restart does.
+- A notice sent without resume to an idle session stays queued and is delivered with its next run.
 
 State (session → agent name, project key, event cursor, wake count, and a bounded ring of already-notified message ids) is stored via `ctx.storage` under `state.v1`. Identities created before a plugin restart have no live MCP session binding, so they are polled through a dedicated unbound client; new identities are created on bound shard clients (up to 32 identities per MCP session).
 

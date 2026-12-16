@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+"""Drive a private OpenCode server that loads this checkout's plugins, skills,
+agents, and commands. See ../SKILL.md."""
+
+import argparse
+import base64
+import json
+import os
+import shutil
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+SKILL = Path(__file__).resolve().parent.parent
+REPO = SKILL.parents[2]
+RUN = Path(os.environ.get("VERIFY_AGENT_RUN") or Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "verify-agent")
+STATE = RUN / "run.json"
+SERVER = RUN / "server"
+ISOLATED = REPO / "scripts" / "isolated-service"
+EVIDENCE_BASE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "verify-agent"
+LIVE_DB = Path.home() / ".local" / "share" / "opencode" / "opencode.db"
+
+
+def die(message):
+    sys.exit(f"control-agent: {message}")
+
+
+def load():
+    if not STATE.exists():
+        die(f"no run at {RUN}; run 'launch' first")
+    return json.loads(STATE.read_text())
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def parse_model(ref):
+    provider, _, rest = ref.partition("/")
+    model, _, variant = rest.partition("#")
+    if not provider or not model:
+        die(f"model must be provider/id[#variant], got {ref!r}")
+    return {"providerID": provider, "id": model, **({"variant": variant} if variant else {})}
+
+
+def show_model(model):
+    return f"{model['providerID']}/{model['id']}" + (f"#{model['variant']}" if model.get("variant") else "")
+
+
+def current_model():
+    """The calling session's model, read from the live database (read-only)."""
+    session = os.environ.get("OPENCODE_SESSION_ID")
+    if not session or not LIVE_DB.exists():
+        die("cannot tell the current model here; pass --model provider/id[#variant]")
+    with sqlite3.connect(f"file:{LIVE_DB}?mode=ro", uri=True) as db:
+        row = db.execute("select model from session_v2 where id=?", (session,)).fetchone()
+    if not row or not row[0]:
+        die(f"session {session} records no model; pass --model")
+    return json.loads(row[0])
+
+
+def live_binary():
+    """The binary of the running service, so the sandbox runs the same build."""
+    if os.environ.get("OPENCODE_BIN"):
+        return os.environ["OPENCODE_BIN"]
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            argv = (proc / "cmdline").read_bytes().split(b"\0")
+            if b"serve" in argv and b"--service" in argv:
+                return os.readlink(proc / "exe")
+        except OSError:
+            continue
+    return shutil.which("opencode") or die("no opencode binary; set OPENCODE_BIN")
+
+
+def record(run, title, body):
+    with open(Path(run["evidence"]) / "drive.log", "a") as log:
+        log.write(f"## {time.strftime('%H:%M:%S')} {title}\n{body}\n\n")
+
+
+def request(run, method, path, body=None, directory=None):
+    if directory:
+        path += ("&" if "?" in path else "?") + urllib.parse.urlencode({"location[directory]": directory})
+    password = json.loads((SERVER / "service.json").read_text())["password"]
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{run['port']}{path}",
+        method=method,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={
+            "authorization": "Basic " + base64.b64encode(f"opencode:{password}".encode()).decode(),
+            "content-type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=300) as response:
+            raw = response.read().decode()
+    except urllib.error.HTTPError as error:
+        die(f"{method} {path} -> {error.code}: {error.read().decode()[:600]}")
+    except urllib.error.URLError as error:
+        die(f"{method} {path}: {error.reason}; run 'doctor'")
+    return json.loads(raw) if raw.strip() else None
+
+
+def data(value):
+    return value.get("data", value) if isinstance(value, dict) else value
+
+
+def listed(run, what, directory):
+    return data(request(run, "GET", f"/api/{what}", directory=directory)) or []
+
+
+def model_listed(run, directory):
+    want = run["model"]
+    return any(
+        m.get("providerID") == want["providerID"] and m.get("id") == want["id"] for m in listed(run, "model", directory)
+    )
+
+
+def missing_items(run, directory):
+    """Agents and skills linked into the sandbox that this location does not list yet."""
+    config = SERVER / "config"
+    agents = {p.stem for p in (config / "agents").iterdir()} - {a.get("id") for a in listed(run, "agent", directory)}
+    skills = {p.name for p in (config / "skills").iterdir()} - {s.get("id") for s in listed(run, "skill", directory)}
+    return sorted(agents | skills)
+
+
+def until(check, seconds):
+    deadline = time.monotonic() + seconds
+    while True:
+        if check():
+            return True
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(1)
+
+
+def connect_model(run, directory):
+    """A subscription provider (claude-agent) has no key file to copy: it is
+    connected through its 'external' login method, then the location reloads."""
+    provider = run["model"]["providerID"]
+    integration = next((i for i in listed(run, "integration", directory) if i.get("id") == provider), None)
+    method = next((m for m in (integration or {}).get("methods", []) if m.get("type") == "external"), None)
+    if not method:
+        return
+    request(run, "POST", f"/api/integration/{provider}/connect/external", {"methodID": method["id"]}, directory)
+    request(run, "POST", "/api/location/reload")
+
+
+def settle(run):
+    """Wait until the server offers the model and has loaded the checkout."""
+    where = RUN / "doctor"
+    where.mkdir(exist_ok=True)
+    where = str(where)
+    if run["model"]["providerID"] != "none" and not until(lambda: model_listed(run, where), 5):
+        connect_model(run, where)
+        if not until(lambda: model_listed(run, where), 60):
+            die(f"model {show_model(run['model'])} is not available in the sandbox; pass --model (none/none for no model)")
+    if not until(lambda: not missing_items(run, where), 60):
+        die(f"not loaded after 60s: {' '.join(missing_items(run, where)[:10])}")
+
+
+def server_log():
+    return SERVER / "data" / "opencode" / "log" / "opencode.log"
+
+
+def link_items(config):
+    """Flat links from the working tree, the layout sync.sh deploys."""
+    for kind, pattern in (("skills", "skills/*/*"), ("agents", "agents/*/*.md"), ("commands", "commands/*.md")):
+        (config / kind).mkdir(exist_ok=True)
+        for source in sorted(REPO.glob(pattern)):
+            if kind == "skills" and not (source / "SKILL.md").is_file():
+                continue
+            (config / kind / source.name).symlink_to(source)
+
+
+def stop_mail(pid):
+    try:
+        if b"fake-mail.ts" in Path(f"/proc/{pid}/cmdline").read_bytes():
+            os.kill(pid, signal.SIGTERM)
+    except OSError:
+        pass
+
+
+def launch(args):
+    if STATE.exists():
+        die(f"a run already exists at {RUN}; 'stop' it, or set VERIFY_AGENT_RUN for a second one")
+    plugins = args.plugins or " ".join(sorted(p.parent.name for p in (REPO / "plugins").glob("*/package.json")))
+    if not (REPO / "plugins" / "node_modules").is_dir():
+        die("run 'bun install --frozen-lockfile' in plugins/ first")
+    model = parse_model(args.model) if args.model else current_model()
+    binary = live_binary()
+    RUN.mkdir(parents=True, exist_ok=True)
+    evidence = EVIDENCE_BASE / time.strftime("%Y%m%d-%H%M%S")
+    evidence.mkdir(parents=True, exist_ok=True)
+    port, mail_port = args.port or free_port(), free_port()
+    mail = subprocess.Popen(
+        ["bun", str(SKILL / "scripts" / "fake-mail.ts")],
+        env={**os.environ, "FAKE_MAIL_PORT": str(mail_port)},
+        stdout=subprocess.DEVNULL,
+        stderr=(evidence / "fake-mail.log").open("w"),
+        start_new_session=True,
+    )
+    env = {
+        **os.environ,
+        "OPENCODE_BIN": binary,
+        "ISOLATED_SERVICE_PLUGINS": plugins,
+        "ISOLATED_SERVICE_LIBS": " ",
+        # The mail plugin reads real config from HOME: override every source.
+        "AGENT_MAIL_URL": f"http://127.0.0.1:{mail_port}/mcp/",
+        "AGENT_MAIL_BEARER_TOKEN": "verify",
+        "AGENT_MAIL_PLUGIN_CONFIG": "/dev/null",
+        "AGENT_MAIL_CONFIG": "/dev/null",
+    }
+    # Would point the prompt plugin at real state, Discord webhook included.
+    env.pop("OPENCODE_PROMPT_STATE_HOME", None)
+    started = subprocess.run(
+        [str(ISOLATED), "start", "--root", str(SERVER), "--port", str(port)], env=env, capture_output=True, text=True
+    )
+    if started.returncode:
+        stop_mail(mail.pid)
+        die(f"isolated-service failed: {started.stderr.strip()}")
+    run = {
+        "port": port,
+        "mail_port": mail_port,
+        "mail_pid": mail.pid,
+        "model": model,
+        "binary": binary,
+        "plugins": plugins.split(),
+        "evidence": str(evidence),
+    }
+    try:
+        link_items(SERVER / "config")
+        STATE.write_text(json.dumps(run, indent=2))
+        settle(run)
+    except BaseException:
+        subprocess.run([str(ISOLATED), "stop", "--root", str(SERVER)], capture_output=True)
+        stop_mail(mail.pid)
+        shutil.rmtree(RUN, ignore_errors=True)
+        raise
+    record(run, "launch", json.dumps(run))
+    print(f"server   http://127.0.0.1:{port} (root {SERVER})\nmodel    {show_model(model)}\nevidence {evidence}")
+
+
+def doctor(args):
+    run = load()
+    status = subprocess.run([str(ISOLATED), "status", "--root", str(SERVER)], capture_output=True, text=True)
+    (RUN / "doctor").mkdir(exist_ok=True)
+    where = str(RUN / "doctor")
+    found = run["model"]["providerID"] == "none" or model_listed(run, where)
+    plugins = listed(run, "plugin", where)
+    missing = missing_items(run, where)
+    head = subprocess.run(["git", "-C", str(REPO), "describe", "--always", "--dirty"], capture_output=True, text=True)
+    lines = server_log().read_text(errors="replace").splitlines() if server_log().exists() else []
+    broken = [line[:300] for line in lines if "level=ERROR" in line or "failed to load plugin" in line]
+    ok = status.returncode == 0 and "reachable" in status.stdout and found and not missing
+    report = [
+        f"server    {'up' if status.returncode == 0 else 'DOWN'} on {run['port']}",
+        f"checkout  {REPO} @ {head.stdout.strip()}",
+        f"binary    {run['binary']}",
+        f"model     {show_model(run['model'])} {'available' if found else 'NOT AVAILABLE'}",
+        f"plugins   asked: {' '.join(run['plugins'])}",
+        f"listed    {' '.join(sorted(str(p.get('id')) for p in plugins if not str(p.get('id')).startswith('opencode.')))}",
+        f"loaded    {'all agents and skills loaded' if not missing else 'MISSING ' + ' '.join(missing[:10])}",
+        f"log       {len(broken)} error line(s)" + "".join("\n  " + line for line in broken[:5]),
+    ]
+    record(run, "doctor", "\n".join(report))
+    print("\n".join(report))
+    if not ok:
+        sys.exit(1)
+
+
+def new(args):
+    run = load()
+    directory = Path(args.dir) if args.dir else RUN / "locations" / f"loc{time.monotonic_ns()}"
+    directory.mkdir(parents=True, exist_ok=True)
+    # --no-model picks a model that does not exist: wakes fail instead of spending.
+    model = {"providerID": "none", "id": "none"} if args.no_model else run["model"]
+    until(lambda: not missing_items(run, str(directory)), 60)
+    session = data(request(run, "POST", "/api/session", {"location": {"directory": str(directory)}, "model": model}))
+    record(run, "new", f"{session['id']} dir={directory} model={show_model(model)}")
+    print(session["id"])
+
+
+def prompt(args):
+    run = load()
+    request(run, "POST", f"/api/session/{args.session}/prompt", {"text": args.text, "resume": not args.no_resume})
+    record(run, f"prompt {args.session} resume={not args.no_resume}", args.text)
+
+
+def command_run(args):
+    run = load()
+    body = {"name": args.name, "text": args.text}
+    request(run, "POST", f"/api/session/{args.session}/command", body)
+    record(run, f"command {args.session} /{args.name}", args.text)
+
+
+def wait(args):
+    run = load()
+    request(run, "POST", f"/api/experimental/session/{args.session}/wait")
+    record(run, f"wait {args.session}", "idle")
+
+
+def messages(args):
+    run = load()
+    rows = data(request(run, "GET", f"/api/session/{args.session}/message")) or []
+    text = "\n".join(json.dumps(row, ensure_ascii=False) for row in rows)
+    record(run, f"messages {args.session}", text)
+    print(text)
+
+
+def get(args):
+    run = load()
+    if args.dir:  # a new location lists nothing until it has loaded
+        until(lambda: not missing_items(run, args.dir), 60)
+    value = json.dumps(data(request(run, "GET", args.path, directory=args.dir)), indent=1, ensure_ascii=False)
+    record(run, f"get {args.path} dir={args.dir}", value)
+    print(value)
+
+
+def reload(args):
+    run = load()
+    request(run, "POST", "/api/location/reload")
+    record(run, "reload", "plugins disposed; a location loads again when next used")
+
+
+def mail_push(args):
+    run = load()
+    with urllib.request.urlopen(f"http://127.0.0.1:{run['mail_port']}/push", data=b"", timeout=10) as response:
+        sent = response.read().decode()
+    record(run, "mail-push", sent)
+    print(sent)
+
+
+def stop(args):
+    run = load()
+    for log in (SERVER / "server.log", server_log()):
+        if log.exists():
+            shutil.copy(log, Path(run["evidence"]) / log.name)
+    stopped = subprocess.run([str(ISOLATED), "stop", "--root", str(SERVER)], capture_output=True, text=True)
+    if stopped.returncode:
+        die(f"isolated-service stop failed, run kept: {stopped.stderr.strip()}")
+    stop_mail(run["mail_pid"])
+    shutil.rmtree(RUN)
+    print(f"stopped; evidence kept in {run['evidence']}")
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="control-agent", description=__doc__)
+    commands = parser.add_subparsers(required=True)
+
+    def command(name, func, *arguments):
+        sub = commands.add_parser(name)
+        sub.set_defaults(func=func)
+        for flags, options in arguments:
+            sub.add_argument(*flags, **options)
+
+    session = (("session",), {})
+    command(
+        "launch",
+        launch,
+        (("--model",), {"help": "provider/id[#variant]; default: this session's model"}),
+        (("--plugins",), {"help": "space-separated; default: every plugin in the checkout"}),
+        (("--port",), {"type": int}),
+    )
+    command("doctor", doctor)
+    command("new", new, (("--dir",), {}), (("--no-model",), {"action": "store_true"}))
+    command("prompt", prompt, session, (("text",), {}), (("--no-resume",), {"action": "store_true"}))
+    command("command", command_run, session, (("name",), {}), (("text",), {"nargs": "?", "default": ""}))
+    command("wait", wait, session)
+    command("messages", messages, session)
+    command("get", get, (("path",), {}), (("--dir",), {}))
+    command("mail-push", mail_push)
+    command("reload", reload)
+    command("stop", stop)
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

@@ -24,6 +24,7 @@ OpenCode hot-reloads most components; never tell the user to restart after a cha
 
 ## Deploy
 
+- Before any `sync.sh deploy` or `remove`, load the `sync-deploy` skill.
 - `./sync.sh deploy` promotes the local `deploy` branch into
   `${XDG_DATA_HOME:-$HOME/.local/share}/fazuh-agent/config`. It links each
   skill, agent, plugin, command, and instruction into `~/.config/opencode/`

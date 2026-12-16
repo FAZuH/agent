@@ -55,3 +55,7 @@ codename default breaks that: nobody can tell who is behind it.
 Mail addressing by role is what makes coordinator-to-lead traffic routable
 without asking every session to introduce itself. Codename defaults make
 every first contact an identification guessing game.
+
+## Addressing
+
+Cross-project recipients need `Name@/abs/project/path`; a plain name only addresses your own project.

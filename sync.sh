@@ -48,7 +48,6 @@ PLAN_DETAIL=()
 PLAN_KIND=()
 PLAN_TGT=()
 PLAN_SRC=()
-PLANNED_REL=()
 COLLISIONS=()
 BASE_PLANNED=0
 BACKUP_DIR=""
@@ -406,18 +405,10 @@ add_plan() { # <action> <item> <detail> <kind> <target> <source>
   PLAN_KIND+=("$4"); PLAN_TGT+=("$5"); PLAN_SRC+=("$6")
 }
 
-planned_target() { # <path> — true when a link row already targets this path
+planned_target() { # <path> — true when a plan row already covers this link path
   local t="$1" i
   for i in "${!PLAN_TGT[@]}"; do
     [[ "${PLAN_TGT[i]}" == "$t" ]] && return 0
-  done
-  return 1
-}
-
-planned_rel() { # <rel> — true when a config item for this rel was planned this run
-  local r
-  for r in "${PLANNED_REL[@]}"; do
-    [[ "$r" == "$1" ]] && return 0
   done
   return 1
 }
@@ -437,11 +428,26 @@ guard_prune() { # never prune on an empty planned set (empty/unreadable source)
 }
 
 print_plan() {
-  local i
+  local i action
+  local -A count=()
+  local order=() summary=""
   printf '  %-10s %-36s %s\n' ACTION ITEM DETAIL
   for i in "${!PLAN_ACTION[@]}"; do
-    plan_row "${PLAN_ACTION[i]}" "${PLAN_ITEM[i]}" "${PLAN_DETAIL[i]}"
+    action="${PLAN_ACTION[i]}"
+    [[ -n "${count[$action]:-}" ]] || order+=("$action")
+    count[$action]=$(( ${count[$action]:-0} + 1 ))
+    plan_row "$action" "${PLAN_ITEM[i]}" "${PLAN_DETAIL[i]}"
   done
+  for action in "${order[@]}"; do summary+="${summary:+, }${count[$action]} $action"; done
+  info "plan: ${summary:-empty}"
+}
+
+# The script comes from this checkout and the content from the ref, so an old
+# checkout deploys new content with old logic.
+warn_stale_script() { # <base> <ref>
+  [[ -f "$1/sync.sh" ]] || return 0
+  cmp -s "$1/sync.sh" "$REPO/sync.sh" && return 0
+  warn "this sync.sh differs from the one in ref '$2' — this checkout's logic will deploy that content"
 }
 
 backup_entry() { # <backup-rel> <path>
@@ -627,8 +633,11 @@ plan_prune_rune() {
 
 # ── actions ──────────────────────────────────────────────────────────────────
 plan_prune_cfg() { # <base>
-  local base="$1" top child a rel
+  # `src` is the path in the clone (skills/<category>/<name>), `dst` the link's
+  # path in the config dir (skills/<name>). Compare links by dst, tags by src.
+  local base="$1" top child a src dst expected
   guard_prune
+  expected="$(enumerate_items "$base")"
   for top in "${TOP_LIST[@]}"; do
     [[ -d "$GLOBAL_CFG/$top" ]] || continue
     [[ -d "$base/$top" ]] || continue
@@ -636,11 +645,16 @@ plan_prune_cfg() { # <base>
       [[ -L "$child" ]] || continue
       a="$(link_abs "$child" || true)"
       [[ "$a" == "$CLONE/"* ]] || continue
-      rel="${a#"$CLONE"/}"
-      planned_rel "$rel" && continue
+      src="${a#"$CLONE"/}"
+      dst="${child#"$GLOBAL_CFG/"}"
       planned_target "$child" && continue
-      item_selected "$rel" || continue
-      add_plan prune "$rel" "not in deployed ref" unlink "$child" ""
+      item_selected "$src" || continue
+      # The ref still ships this exact link, so the plan above lost it. Stop
+      # rather than unlink something that should stay.
+      if grep -qxF -- "$src|$dst" <<<"$expected"; then
+        die "refusing to prune $dst: the ref still has $src — this is a bug in sync.sh"
+      fi
+      add_plan prune "$dst" "not in deployed ref" unlink "$child" ""
     done
   done
   return 0
@@ -682,8 +696,7 @@ plan_config() { # <base>
     if [[ -L "$tgt" ]]; then
       a="$(link_abs "$tgt" || true)"
       if [[ "$a" == "$CLONE/$src" ]]; then
-        add_plan keep "$rel" "already linked" "" "" ""
-        PLANNED_REL+=("$rel")
+        add_plan keep "$rel" "already linked" "" "$tgt" ""
         continue
       fi
       if [[ "$a" == "$CLONE/"* ]]; then detail="managed link points elsewhere: $a"
@@ -705,7 +718,6 @@ plan_config() { # <base>
     fi
     if [[ "$act" == "collision" && $FORCE -eq 1 ]]; then detail="$detail (forced)"; fi
     add_plan "$act" "$rel" "$detail" link "$tgt" "$srcpath"
-    PLANNED_REL+=("$rel")
   done < <(enumerate_items "$base")
   return 0
 }
@@ -765,6 +777,7 @@ action_deploy() { # <ref>
     bun_install
     base="$CLONE"
   fi
+  warn_stale_script "$base" "$ref"
 
   plan_config "$base"
   plan_bins "$base"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Sync smoke tests for sync.sh: fresh-home dry run, prune convergence after a
-# deleted item keeps ignored files, and the Rune worktree guard.
+# deleted item keeps ignored files, the Rune worktree guard, and redeploy
+# idempotence for flattened skills and agents.
 #
 # Builds a throwaway fixture repo under a temp dir; never touches the real
 # HOME or config. Run from anywhere: tests/sync-smoke.sh
@@ -85,5 +86,61 @@ if [[ -d "$H3/.local/share/rune-opencode/plugins" ]]; then
 fi
 if [[ $dangling -eq 0 ]]; then pass "no Rune link into the worktree"; else bad "Rune link points into the worktree"; fi
 if [[ "$(cat "$H3/.config/opencode/.agent-repo" 2>/dev/null)" == "$FIX" ]]; then pass "repo pointer records the main checkout"; else bad "repo pointer does not record the main checkout"; fi
+
+# ── case 4: redeploy must keep flattened skills and agents ──────────────────
+# Sources are <top>/<category>/<name>, links are <top>/<name>.
+FIX4="$WORK/repo4"
+mkdir -p "$FIX4/skills/cat/alpha" "$FIX4/skills/cat/beta" "$FIX4/agents/role"
+cp "$SYNC_SH" "$FIX4/sync.sh"
+chmod +x "$FIX4/sync.sh"
+printf 'x\n' > "$FIX4/skills/cat/alpha/SKILL.md"
+printf 'x\n' > "$FIX4/skills/cat/beta/SKILL.md"
+printf 'x\n' > "$FIX4/agents/role/helper.md"
+git -C "$FIX4" init -q -b main
+git -C "$FIX4" add -A
+git -C "$FIX4" -c user.name=t -c user.email=t@example.invalid commit -qm fixture
+H4="$WORK/h4"
+mkdir -p "$H4"
+CFG4="$H4/.config/opencode"
+linked() { [[ -L "$CFG4/$1" && -e "$CFG4/$1" ]]; }
+for n in 1 2 3; do
+  out="$(run_sync "$H4" "$FIX4" "$WORK/tmp" deploy main)" && rc=0 || rc=$?
+  [[ $rc -eq 0 ]] || { bad "deploy $n exits $rc"; printf '%s\n' "$out"; }
+  if linked skills/alpha && linked skills/beta && linked agents/helper.md; then
+    pass "deploy $n leaves skills and agents linked"
+  else
+    bad "deploy $n removed skill or agent links"; printf '%s\n' "$out"
+  fi
+  if grep -Eq '^  prune ' <<<"$out"; then bad "deploy $n of an unchanged ref plans a prune"; else pass "deploy $n plans no prune"; fi
+done
+git -C "$FIX4" rm -rq skills/cat/beta
+git -C "$FIX4" -c user.name=t -c user.email=t@example.invalid commit -qm drop-beta
+out="$(run_sync "$H4" "$FIX4" "$WORK/tmp" deploy main)" && rc=0 || rc=$?
+[[ $rc -eq 0 ]] || { bad "deploy after delete exits $rc"; printf '%s\n' "$out"; }
+if [[ "$(grep -Ec '^  prune ' <<<"$out")" -eq 1 ]] && grep -Eq '^  prune +skills/beta ' <<<"$out"; then
+  pass "only the deleted skill is pruned"
+else
+  bad "prune plan is not exactly skills/beta"; printf '%s\n' "$out"
+fi
+if [[ ! -L "$CFG4/skills/beta" ]] && linked skills/alpha && linked agents/helper.md; then
+  pass "deleted skill unlinked, others kept"
+else
+  bad "wrong links after delete"
+fi
+
+# ── case 5: plan totals, and a warning when script and ref disagree ─────────
+printf '# local edit\n' >> "$FIX4/sync.sh"
+out="$(run_sync "$H4" "$FIX4" "$WORK/tmp" deploy -n main)" && rc=0 || rc=$?
+[[ $rc -eq 0 ]] || { bad "dry run exits $rc"; printf '%s\n' "$out"; }
+if grep -q 'plan: 2 keep' <<<"$out"; then pass "plan totals printed"; else bad "plan totals missing"; printf '%s\n' "$out"; fi
+if grep -q 'differs from the one in ref' <<<"$out"; then
+  pass "script differing from the ref is reported"
+else
+  bad "stale script not reported"; printf '%s\n' "$out"
+fi
+git -C "$FIX4" add sync.sh
+git -C "$FIX4" -c user.name=t -c user.email=t@example.invalid commit -qm sync
+out="$(run_sync "$H4" "$FIX4" "$WORK/tmp" deploy -n main)"
+if grep -q 'differs from the one in ref' <<<"$out"; then bad "matching script reported as stale"; else pass "matching script not reported"; fi
 
 exit "$fail"

@@ -35,7 +35,7 @@ export {
 const SOURCE = "agent-mail"
 const STATE_KEY = "state.v1"
 const TOOL_ID = "mail_whoami"
-export const MAX_WAKES = 10
+export const MAX_WAKES = 3
 export const MAX_NOTIFIED_IDS = 200
 const MAX_IDENTITIES_PER_CLIENT = 32
 const DIGEST_THRESHOLD = 3
@@ -65,6 +65,41 @@ interface Shard {
   ensuredProjects: Set<string>
   bound: boolean
 }
+
+// The server loads this plugin once per open location, in one JavaScript realm,
+// and every load shares one storage key. Whatever must exist once per process
+// lives here; hooks and the tool stay per instance.
+interface Runtime {
+  // In join order: the first ready member polls, the rest stand by.
+  members: Set<{ ready: boolean }>
+  sweeping: boolean
+  state: State
+  loaded?: Promise<void>
+  shards: Shard[]
+  unboundShard?: Shard
+  modelCache: Map<string, string>
+  ensuring: Map<string, Promise<SessionState>>
+  createdThisProcess: Set<string>
+  primed: Set<string>
+  // Sessions with a running execution. Their notices never ask to resume.
+  busy: Set<string>
+}
+
+// Bump the version when Runtime changes shape: a hot reload keeps the old object.
+const RUNTIME_KEY = Symbol.for("fazuh.agent-mail.runtime.v1")
+const runtimeHost = globalThis as { [RUNTIME_KEY]?: Runtime }
+
+const newRuntime = (): Runtime => ({
+  members: new Set(),
+  sweeping: false,
+  state: { sessions: {} },
+  shards: [],
+  modelCache: new Map(),
+  ensuring: new Map(),
+  createdThisProcess: new Set(),
+  primed: new Set(),
+  busy: new Set(),
+})
 
 function parseBoolean(name: string, value: unknown, fallback: boolean): boolean {
   if (value === undefined) return fallback
@@ -283,8 +318,12 @@ const server = Plugin.define({
       return trimmed.length > 0 ? trimmed : undefined
     }
 
+    const runtime = (runtimeHost[RUNTIME_KEY] ??= newRuntime())
+    const member = { ready: false }
+    runtime.members.add(member)
+    const { state, shards, modelCache, ensuring, createdThisProcess, primed } = runtime
+
     let storageAvailable = typeof ctx.storage?.get === "function" && typeof ctx.storage?.set === "function"
-    const state: State = { sessions: {} }
 
     const saveState = async (): Promise<void> => {
       if (!storageAvailable) return
@@ -295,7 +334,8 @@ const server = Plugin.define({
       }
     }
 
-    if (storageAvailable) {
+    const loadState = async (): Promise<void> => {
+      if (!storageAvailable) return
       try {
         const raw = asRecord(await ctx.storage.get(STATE_KEY))
         const sessions = asRecord(raw?.sessions)
@@ -307,7 +347,9 @@ const server = Plugin.define({
               name: record.name,
               projectKey: record.projectKey,
               cursor: typeof record.cursor === "number" && Number.isFinite(record.cursor) ? record.cursor : null,
-              wakes: typeof record.wakes === "number" && Number.isFinite(record.wakes) ? record.wakes : 0,
+              // A restart re-arms the budget: an idle session that had spent
+              // it would otherwise never wake, so it could never reset it.
+              wakes: 0,
               legacy: true,
               notified: Array.isArray(record.notified)
                 ? record.notified.filter((id): id is string => typeof id === "string").slice(-MAX_NOTIFIED_IDS)
@@ -319,9 +361,7 @@ const server = Plugin.define({
         storageAvailable = false
       }
     }
-
-    const shards: Shard[] = []
-    let unboundShard: Shard | undefined
+    await (runtime.loaded ??= loadState())
 
     const makeShard = (bound: boolean): Shard => ({
       client: factory({ url, token: resolveToken() }),
@@ -352,13 +392,9 @@ const server = Plugin.define({
     }
 
     const getUnboundShard = async (): Promise<Shard> => {
-      if (!unboundShard) {
-        unboundShard = makeShard(false)
-        await unboundShard.client.init()
-      } else {
-        await unboundShard.client.init()
-      }
-      return unboundShard
+      const shard = (runtime.unboundShard ??= makeShard(false))
+      await shard.client.init()
+      return shard
     }
 
     const shardHolding = (name: string): Shard | undefined => shards.find((shard) => shard.held.has(name))
@@ -371,7 +407,6 @@ const server = Plugin.define({
       shard.ensuredProjects.add(projectKey)
     }
 
-    const modelCache = new Map<string, string>()
     const cacheModel = (sessionID: string, model: unknown): void => {
       const label = modelLabel(model)
       if (label) modelCache.set(sessionID, label)
@@ -403,10 +438,6 @@ const server = Plugin.define({
       }
       return { projectKey, model: modelCache.get(sessionID) ?? "opencode" }
     }
-
-    const ensuring = new Map<string, Promise<SessionState>>()
-    const createdThisProcess = new Set<string>()
-    const primed = new Set<string>()
 
     const ensureIdentity = (sessionID: string): Promise<SessionState> => {
       const pending = ensuring.get(sessionID)
@@ -474,7 +505,10 @@ const server = Plugin.define({
       return promise
     }
 
-    const resumeFor = (entry: SessionState): boolean => wake && entry.wakes < MAX_WAKES
+    // Call right before the send: a session that turns busy in between would
+    // be resumed mid-step. A busy session still reads the notice at its next step.
+    const resumeFor = (sessionID: string, entry: SessionState): boolean =>
+      wake && !runtime.busy.has(sessionID) && entry.wakes < MAX_WAKES
 
     // An injection attempt is recorded even when it rejects (an aborted session
     // rejects the synthetic): the notice was delivered as far as the ring and
@@ -500,7 +534,7 @@ const server = Plugin.define({
     const injectNotice = async (sessionID: string, entry: SessionState, event: MailEventLike): Promise<void> => {
       const item = toNoticeItem(event)
       if (hasNotified(entry, item.messageID)) return
-      const resume = resumeFor(entry)
+      const resume = resumeFor(sessionID, entry)
       const metadata: Record<string, unknown> = { source: SOURCE, peer: item.from }
       if (item.messageID) metadata.messageID = item.messageID
       if (item.threadID) metadata.threadID = item.threadID
@@ -520,7 +554,7 @@ const server = Plugin.define({
     const injectDigest = async (sessionID: string, entry: SessionState, items: MailNoticeItem[]): Promise<void> => {
       const fresh = items.filter((item) => !hasNotified(entry, item.messageID))
       if (fresh.length === 0) return
-      const resume = resumeFor(entry)
+      const resume = resumeFor(sessionID, entry)
       try {
         await ctx.session.synthetic({
           sessionID: sessionID as never,
@@ -541,7 +575,7 @@ const server = Plugin.define({
       text: string,
       metadata: Record<string, unknown>,
     ): Promise<void> => {
-      const resume = resumeFor(entry)
+      const resume = resumeFor(sessionID, entry)
       try {
         await ctx.session.synthetic({ sessionID: sessionID as never, description, text, metadata, resume })
       } finally {
@@ -705,8 +739,9 @@ const server = Plugin.define({
     let timer: ReturnType<typeof setTimeout> | undefined
     let consecutiveFailures = 0
 
-    const sweep = async (): Promise<void> => {
-      if (stopped) return
+    const leads = (): boolean => [...runtime.members].find((other) => other.ready) === member
+
+    const pollAll = async (): Promise<void> => {
       const seenProject = new Set<string>()
       let hadFailure = false
       let hadSuccess = false
@@ -722,6 +757,20 @@ const server = Plugin.define({
       if (hadFailure && !hadSuccess) consecutiveFailures += 1
       else if (!hadFailure) consecutiveFailures = 0
       else consecutiveFailures += 1
+    }
+
+    const sweep = async (): Promise<void> => {
+      if (stopped) return
+      // `sweeping` covers the handoff: a disposed instance's last sweep may
+      // still be running when the next one's timer fires.
+      if (leads() && !runtime.sweeping) {
+        runtime.sweeping = true
+        try {
+          await pollAll()
+        } finally {
+          runtime.sweeping = false
+        }
+      }
       if (!stopped) {
         const delay =
           consecutiveFailures === 0
@@ -732,13 +781,42 @@ const server = Plugin.define({
       }
     }
 
+    // Every instance follows execution events; updates to the shared set are
+    // idempotent. The wake budget re-arms only when a session reaches idle, so
+    // wakes that keep failing or being interrupted stay bounded.
+    const executions = ctx.event
+      .subscribe({
+        types: [
+          "session.execution.started",
+          "session.execution.succeeded",
+          "session.execution.failed",
+          "session.execution.interrupted",
+        ],
+      })
+      [Symbol.asyncIterator]()
+    const followExecutions = async (): Promise<void> => {
+      try {
+        for (let next = await executions.next(); !next.done && !stopped; next = await executions.next()) {
+          const sessionID = next.value.data.sessionID as string
+          if (next.value.type === "session.execution.started") {
+            runtime.busy.add(sessionID)
+            continue
+          }
+          runtime.busy.delete(sessionID)
+          const entry = state.sessions[sessionID]
+          if (next.value.type === "session.execution.succeeded" && entry?.wakes) {
+            entry.wakes = 0
+            await saveState()
+          }
+        }
+      } catch {
+        // Without events nothing would clear a busy mark, and it must not stick.
+        runtime.busy.clear()
+      }
+    }
+
     await ctx.session.hook("prompt", async (event) => {
       const sessionID = event.sessionID as string
-      const entry = state.sessions[sessionID]
-      if (entry) {
-        entry.wakes = 0
-        await saveState()
-      }
       try {
         await ensureIdentity(sessionID)
       } catch {
@@ -777,16 +855,24 @@ const server = Plugin.define({
       })
     })
 
+    void followExecutions()
+    member.ready = true
     timer = setTimeout(() => void sweep(), pollIntervalMs)
     timer.unref?.()
 
     return async () => {
       stopped = true
       if (timer) clearTimeout(timer)
+      // Not awaited: a pending next() only settles with the following event.
+      void executions.return?.()?.catch(() => undefined)
+      runtime.members.delete(member)
+      if (runtime.members.size > 0) return
+      // Last instance: drop the runtime so the next load reads storage afresh.
+      if (runtimeHost[RUNTIME_KEY] === runtime) delete runtimeHost[RUNTIME_KEY]
       const all = [...shards]
-      if (unboundShard) all.push(unboundShard)
+      if (runtime.unboundShard) all.push(runtime.unboundShard)
       shards.length = 0
-      unboundShard = undefined
+      runtime.unboundShard = undefined
       await Promise.all(
         all.map(async (shard) => {
           try {

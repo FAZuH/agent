@@ -1,0 +1,56 @@
+---
+name: issue-create
+description: >-
+  Create a GitHub issue: duplicate search, the repo's own template, a plain
+  title with no Conventional Commit prefix, a short body. Triggers: create,
+  file, or open an issue, make a github issue, file this bug.
+license: MIT
+metadata:
+  author: FAZuH
+  version: "1.0.0"
+  category: git-workflow
+---
+
+# Issue create
+
+## Steps
+
+1. **Target.** Read the repo's issue-tracker doc when it has one
+   (`docs/agents/issue-tracker.md`), and confirm the target with
+   `gh repo view --json nameWithOwner,url`. Done when you can name the repo the
+   issue goes to and why. In a fork, or any doubt, ask.
+
+2. **Duplicates.** `gh issue list --state all --search "<symptom or feature>"`.
+   A match gets a comment with your new facts instead of a new issue. Done when
+   every plausible hit is ruled out or chosen.
+
+3. **Template.** Use the repo's `.github/ISSUE_TEMPLATE/` when it has one: keep
+   its headings. Otherwise use [reference/issue-template.md](reference/issue-template.md).
+
+4. **Draft** with @short-simple.
+
+   - **Title**: a plain sentence naming the problem or the wanted result, such as
+     `Reply mail can arrive without waking the session`. No `type(scope):`
+     prefix: that format is for commits and PR titles, and this rule wins over
+     older issue titles in the repo.
+   - **One issue, one problem.** Independent problems get their own issues.
+   - **Facts first**: what was observed, then what is only suspected, marked as
+     such. Include the exact error text and the command that shows it.
+   - **Done when**: checkable bullets a later PR can be held to.
+
+5. **Gate.** Load @report-hygiene and pass its check on title and body.
+
+6. **Create**, with the body from a file so Markdown never passes through the
+   shell:
+
+   ```sh
+   body=$(mktemp -t issue-body-XXXXXX.md)
+   # write the draft to "$body"
+   test -s "$body" && gh issue create --title "<title>" --body-file "$body"
+   rm "$body"
+   ```
+
+   Add only labels that `gh label list` shows and that the repo's label doc
+   assigns this meaning. Link parents and blockers as that tracker doc says.
+
+7. **Report** the number and URL.
