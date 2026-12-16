@@ -38,5 +38,5 @@ Docs, ADRs            -> document
 - One writer per file.
 - Subagent died: check what landed before retrying.
 - Bugs: reproduce before fixing.
-- Review before opening a PR. Skip for tiny fixes.
+- Review before opening a PR.
 - After a merge, run @issue-lifecycle and report which issues were commented or closed.
