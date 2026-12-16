@@ -23,6 +23,9 @@ Never publish into the upstream skills repository.
 - List: `gh issue list --state open --json number,title,body,labels,comments`.
   Add label and state filters as needed.
 - Comment: `gh issue comment <number> --body "..."`.
+- Issue and comment bodies: reference internal mail by identifier only
+  (`<mail-name> / thread_id <id> / <subject>`); never paste contents,
+  addresses, or topology.
 - Add a label: `gh issue edit <number> --add-label "..."`.
 - Remove a label: `gh issue edit <number> --remove-label "..."`.
 - Close: post the outcome with `gh issue comment`.

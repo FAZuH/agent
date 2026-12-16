@@ -22,7 +22,18 @@ A private detail stays only if it is the subject of the report.
 
 ## Replace, do not delete
 
-Replace a load-bearing private detail with the least specific form that still reads cleanly: exact value → role ("the admin account") → class ("an account") → omit. E.g. `/home/alice/project` → `$HOME/project`.
+Replace a load-bearing private detail with the least specific form that still reads cleanly: exact value → role ("the admin account") → class ("an account") → omit. E.g. `/home/alice/project` → `$HOME/project`. Quoted internal mail → `<mail-name> / thread_id <id> / <subject>`.
+
+### Internal mail references
+
+Public issues, PRs, comments, commits, and code may reference internal
+mail only by identifier: `<mail-name> / thread_id <id> / <subject>`. Never copy, quote, or paraphrase its contents, internal addresses, or
+fleet/topology; discussion stays in mail.
+
+This carves out the residue rules above: message IDs and agent names are
+cut generally. A mail identifier is the allowed reference form when
+internal communication is the reference; contents never pass under this
+carve-out.
 
 ## Mechanical scan
 
