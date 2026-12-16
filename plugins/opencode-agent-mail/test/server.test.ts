@@ -31,6 +31,7 @@ interface FakeShared {
   createCount: number
   configs: Array<{ url: string; token?: string }>
   tail: number
+  oldest: number
   eventsByAgent: Map<string, Array<Record<string, unknown>>>
   inboxByAgent: Map<string, Array<Record<string, unknown>>>
   expiredOnce: Set<string>
@@ -44,6 +45,7 @@ function makeShared(): FakeShared {
     createCount: 0,
     configs: [],
     tail: 100,
+    oldest: 0,
     eventsByAgent: new Map(),
     inboxByAgent: new Map(),
     expiredOnce: new Set(),
@@ -94,6 +96,11 @@ class FakeClient implements MailClientLike {
           oldest_available_cursor: 0,
         } as T
       const after = typeof args.after === "number" ? args.after : 0
+      if (after < this.shared.oldest) {
+        const error = new Error("CURSOR_EXPIRED") as Error & { code?: string }
+        error.code = "CURSOR_EXPIRED"
+        throw error
+      }
       const events = (this.shared.eventsByAgent.get(agentName) ?? []).filter(
         (event) => typeof event.cursor === "number" && event.cursor > after,
       )
@@ -146,6 +153,7 @@ async function setupMail(
   options: Record<string, unknown> = {},
   storageData: Map<string, unknown> = new Map(),
   sessionInfoByID: Map<string, Record<string, unknown>> = new Map(),
+  onSynthetic?: (input: Synthetic) => void | Promise<void>,
 ) {
   const synthetics: Synthetic[] = []
   const handlers = new Map<string, (event: { sessionID: string }) => Promise<void> | void>()
@@ -189,6 +197,7 @@ async function setupMail(
       },
       synthetic: async (input: Synthetic) => {
         synthetics.push(input)
+        await onSynthetic?.(input)
         return {}
       },
     },
@@ -301,6 +310,38 @@ test("first-sweep backlog of three events injects exactly one digest", async () 
   expect(harness.synthetics[0].text).toContain("Backlog two")
   expect(harness.synthetics[0].text).toContain("Backlog three")
   expect(harness.stateInStorage()?.sessions?.ses_a?.cursor).toBe(3)
+})
+
+test("an aborted digest is attempted once and the cursor still advances past the batch", async () => {
+  const shared = makeShared()
+  shared.eventsByAgent.set("Agent1", [
+    makeEvent(1, "Burst one"),
+    makeEvent(2, "Burst two"),
+    makeEvent(3, "Burst three"),
+    makeEvent(4, "Burst four"),
+  ])
+  const storageData = new Map<string, unknown>([
+    [
+      "state.v1",
+      { sessions: { ses_a: { name: "Agent1", projectKey: "/repo", cursor: 0, wakes: 0, legacy: true } } },
+    ],
+  ])
+  let aborted = false
+  const harness = await setupMail(shared, {}, storageData, new Map(), () => {
+    if (aborted) return
+    aborted = true
+    throw new Error("The operation was aborted")
+  })
+
+  await harness.waitCursor("ses_a", 4)
+  await Bun.sleep(90)
+
+  expect(harness.synthetics).toHaveLength(1)
+  expect(harness.stateInStorage()?.sessions?.ses_a?.cursor).toBe(4)
+  expect(harness.stateInStorage()?.sessions?.ses_a?.notified).toEqual(["msg_1", "msg_2", "msg_3", "msg_4"])
+  expect(harness.stateInStorage()?.sessions?.ses_a?.wakes).toBe(1)
+  const refetches = shared.calls.filter((call) => call.tool === "fetch_inbox_events" && call.args.after === 0)
+  expect(refetches).toHaveLength(1)
 })
 
 test("replayed event with an already-notified numeric message id injects no second notice", async () => {
@@ -533,6 +574,28 @@ test("cursor expired recovers to tail and digests unread inbox subjects", async 
   expect(digest.text).toContain("Recovered two")
   expect(shared.calls.filter((call) => call.tool === "fetch_inbox_events" && call.args.position_now === true).length).toBeGreaterThanOrEqual(2)
   expect(harness.stateInStorage()?.sessions?.ses_a?.cursor).toBe(200)
+})
+
+test("an aborted expiry notice still persists the recovered tail once", async () => {
+  const shared = makeShared()
+  shared.tail = 200
+  shared.oldest = 200
+  const storageData = new Map<string, unknown>([
+    [
+      "state.v1",
+      { sessions: { ses_a: { name: "Agent1", projectKey: "/repo", cursor: 100, wakes: 0, legacy: true } } },
+    ],
+  ])
+  const harness = await setupMail(shared, {}, storageData, new Map(), () => {
+    throw new Error("The operation was aborted")
+  })
+
+  await until(() => harness.synthetics[0])
+  await Bun.sleep(90)
+
+  expect(harness.synthetics).toHaveLength(1)
+  expect(harness.stateInStorage()?.sessions?.ses_a?.cursor).toBe(200)
+  expect(harness.stateInStorage()?.sessions?.ses_a?.wakes).toBe(1)
 })
 
 test("project-kind event is injected once across two sessions in the same project", async () => {
