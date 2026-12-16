@@ -88,13 +88,19 @@ export function descendants(rows: SessionRow[], rootID: string): Descendant[] {
 
 /** Session ids that receive a given scope of announcement. */
 export function targets(scope: Scope, caller: string, running: Set<string>, rows: SessionRow[]): string[] {
-  const ids = scope === "global" ? [...running] : [caller, ...descendants(rows, caller).filter((r) => running.has(r.id)).map((r) => r.id)]
+  // The invoking session is a target too: it is part of "all" and of "this".
+  const ids =
+    scope === "global"
+      ? [caller, ...running]
+      : [caller, ...descendants(rows, caller).filter((r) => running.has(r.id)).map((r) => r.id)]
   return [...new Set(ids)].filter((id) => Boolean(id && id.trim()))
 }
 
 /** The provenance prefix and the message, unchanged, on the next line. */
 export function formatAnnouncement(scope: Scope, from: string, text: string): string {
-  return `[announce ${scope} from ${from}]\n${text}`
+  // A global broadcast is the user's, not the invoking session's: never name the session.
+  const origin = scope === "global" ? "user" : from
+  return `[announce ${scope} from ${origin}]\n${text}`
 }
 
 export type SessionLister = (input: { limit: number; cursor?: string }) => Promise<unknown>

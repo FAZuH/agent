@@ -121,9 +121,9 @@ describe("targets", () => {
     row("ses_other", "ses_elsewhere"),
   ]
 
-  test("global selects every running id, subagents included", () => {
+  test("global selects the caller plus every running id, subagents included", () => {
     const running = new Set(["ses_a", "ses_other"])
-    expect(targets("global", "ses_caller", running, rows)).toEqual(["ses_a", "ses_other"])
+    expect(targets("global", "ses_caller", running, rows)).toEqual(["ses_caller", "ses_a", "ses_other"])
   })
 
   test("session selects the caller plus only running descendants", () => {
@@ -135,15 +135,15 @@ describe("targets", () => {
     expect(targets("session", "ses_caller", new Set(), rows)).toEqual(["ses_caller"])
   })
 
-  test("global dedupes and drops empty ids", () => {
-    const running = new Set(["ses_a", ""])
-    expect(targets("global", "ses_caller", running, rows)).toEqual(["ses_a"])
+  test("global dedupes the caller and drops empty ids", () => {
+    const running = new Set(["ses_caller", "ses_a", ""])
+    expect(targets("global", "ses_caller", running, rows)).toEqual(["ses_caller", "ses_a"])
   })
 })
 
 describe("formatAnnouncement", () => {
-  test("prefixes the scope and caller and keeps the message", () => {
-    expect(formatAnnouncement("global", "ses_caller", "ship it")).toBe("[announce global from ses_caller]\nship it")
+  test("a global announcement comes from the user, never the caller", () => {
+    expect(formatAnnouncement("global", "ses_caller", "ship it")).toBe("[announce global from user]\nship it")
   })
 
   test("keeps the message verbatim", () => {

@@ -26,7 +26,7 @@ export default {
     await ctx.command.transform((draft: any) => {
       draft.add({
         name: "announce-global",
-        description: "Send a message to every running session. Usage: /announce-global <message>",
+        description: "Send a message to every running session and this one. Usage: /announce-global <message>",
         execute: async (input: any) => announce("global", input),
       })
       draft.add({
