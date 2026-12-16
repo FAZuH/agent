@@ -1,3 +1,17 @@
+## [0.16.22](https://github.com/FAZuH/agent/compare/v0.16.21...v0.16.22) (2026-12-16)
+
+
+### Features
+
+* cite internal mail by identifier only in public artifacts ([9bd295d](https://github.com/FAZuH/agent/commit/9bd295dce7d020fb12fbaee2d389b57034ea4076))
+
+
+### Bug Fixes
+
+* **plugin:** adopt existing chief identity for chief:agent-infra sessions ([f4d72ec](https://github.com/FAZuH/agent/commit/f4d72ec59e98b4c240bd05478126b8aa459f4751))
+* **plugin:** dedupe agent-mail watcher notices per session ([3ffa6de](https://github.com/FAZuH/agent/commit/3ffa6deba6d67d8c5d70da4db6f80f647bbcd1a4))
+* **sync:** converge deploy prune, guard Rune links in worktrees ([de95524](https://github.com/FAZuH/agent/commit/de955246de9599d00ebdead2947058e8993e1a72))
+
 ## [0.16.21](https://github.com/FAZuH/agent/compare/v0.16.20...v0.16.21) (2026-12-16)
 
 
@@ -51,33 +65,4 @@
 ### Bug Fixes
 
 * **plugin:** use w full instead of string maxW on the prompt session select ([12a1022](https://github.com/FAZuH/agent/commit/12a10221a074828d7bb4fb2433b59f9565d87fd7))
-
-## [0.16.17](https://github.com/FAZuH/agent/compare/v0.16.16...v0.16.17) (2026-12-12)
-
-
-### ⚠ BREAKING CHANGES
-
-* **plugin:** the TUI prompt sidebar and /tell picker, the Desktop
-gui-experimental panels, and the TUI-only /prompts, /prompt-settings, and
-/dismiss-prompts commands are removed. Rune panels under `plugins-rune/` are
-the only plugin UI.
-
-### Features
-
-* **command:** add /rw [no ci] ([98c038c](https://github.com/FAZuH/agent/commit/98c038c59d7d464acdb4c30c8aaf9753c4a9e293))
-* **plugin:** drop TUI and gui-experimental UIs, Rune-only ([4b703dd](https://github.com/FAZuH/agent/commit/4b703dd74790102bca96703730faaadc71af0858))
-* **plugin:** move Prompts settings to the native Settings page ([5b8829e](https://github.com/FAZuH/agent/commit/5b8829e1276d826ead87659964dcbeee6dc99631))
-* **plugin:** notify agent when a prompt timer expires ([9384a20](https://github.com/FAZuH/agent/commit/9384a207358c1953f9398a5beee5cd63953afd95))
-* **plugin:** notify agent when prompts are dismissed ([f7891d1](https://github.com/FAZuH/agent/commit/f7891d1d03e6263afe857272d781ee041623461a))
-* **plugin:** open Rune Prompts panel on new prompts behind a setting ([4989c46](https://github.com/FAZuH/agent/commit/4989c464846ed8b5b288aa7a3e67eabfa76ef7d9))
-* **plugin:** send Discord webhook on new prompt ([a2acebc](https://github.com/FAZuH/agent/commit/a2acebc937cce147e3b0c861aa2e2410006680da))
-* **skill:** add claim-issue skill to own the in-progress label ([48bfc4f](https://github.com/FAZuH/agent/commit/48bfc4fac88740a5177b287de3d15cf25e250a8a))
-* **skill:** add ship-issue skill ([df5132e](https://github.com/FAZuH/agent/commit/df5132e43bfcf25dab46f631e29b7169f6e5b9c2))
-* **skill:** add verify-change skill ([20271e4](https://github.com/FAZuH/agent/commit/20271e4f6386388f8f4e093a5377394a7246295d))
-
-
-### Bug Fixes
-
-* **instruction:** point completion checklist at [@verify-change](https://github.com/verify-change) ([269db42](https://github.com/FAZuH/agent/commit/269db42b754a3b68b97839030e7646e6574e2909))
-* **skill:** wire [@verify-change](https://github.com/verify-change) into ship-issue and pr-to-close gates ([55065bf](https://github.com/FAZuH/agent/commit/55065bfee89750dcb524791ec29e5a62ca9f5126))
 
