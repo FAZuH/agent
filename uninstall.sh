@@ -24,7 +24,7 @@ EXTERNAL_SKILLS=(
   simple-english
   bgrun
   board
-  antislop antislop-code antislop-copywriting antislop-human antislop-layoutmobile antislop-ui
+  antislop-copywriting antislop-human antislop-layoutmobile antislop-ui
   ffmpeg-skill
 )
 

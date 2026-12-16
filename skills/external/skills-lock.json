@@ -1,24 +1,6 @@
 {
   "version": 1,
   "skills": {
-    "antislop": {
-      "source": "miqdadbadjuber/anti-slop",
-      "sourceType": "github",
-      "skillPath": "skills/antislop/SKILL.md",
-      "computedHash": "dbef01d7afbbac19e1b882845bfc2adf72f5b254b66a06fd58398833724c23b5"
-    },
-    "antislop-code": {
-      "source": "miqdadbadjuber/anti-slop",
-      "sourceType": "github",
-      "skillPath": "skills/antislop-code/SKILL.md",
-      "computedHash": "4a5631f1862e4ad6261041ebdde356df7602b9873497c89235120aa36314cd58"
-    },
-    "antislop-copywriting": {
-      "source": "miqdadbadjuber/anti-slop",
-      "sourceType": "github",
-      "skillPath": "skills/antislop-copywriting/SKILL.md",
-      "computedHash": "5bdca5a2b20a75e7ef16a1c3be0c59d2c450cac27b23abb8f079ed36fa92d8db"
-    },
     "architect": {
       "source": "cursor/plugins",
       "ref": "main",

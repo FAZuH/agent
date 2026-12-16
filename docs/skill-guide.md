@@ -189,13 +189,12 @@ Long work keeps its plan in the `.scratch/` `spec.md`.
 
 ```mermaid
 flowchart LR
-  A[Any turn] --> H[offload, long-horizon]
+  A[Any turn] --> H[offload]
 ```
 
 - **verify-change**: prove a change works before it ships (verify-<app>, tear, GUI, or isolated-tmp lane); @worktree calls it when finishing a branch.
 - **pstack-opencode**: run pstack skills here; maps Cursor names and says which rules win.
 - **offload**: move builds, checks, and agent batches to a remote machine.
-- **long-horizon**: supervisors and heartbeats that keep overnight work alive.
 - **skill-doctor**: audit skill links, name collisions, and drift from the source.
 - **external-skills**: install, update, or remove upstream-owned skills.
 - **papercuts** (not a skill): the friction log — CLI + MCP, pinned in `install.sh`; the filing contract lives in the global instructions (`instructions/global-instruction.md`).
@@ -203,7 +202,7 @@ flowchart LR
 - **omarchy-plugin-install**: install an Omarchy shell plugin end to end.
 - **short-simple**: short, simple words; brief and concise.
 - **writing-for-agents**: structure for skills, agent definitions, and `AGENTS.md`.
-- **antislop** and **antislop-code**, **-copywriting**: the anti-slop filter for generic AI output.
+- **antislop-copywriting**: headlines, tone, CTAs, and anti-AI-writing patterns.
 - **show-me**: one correct visual when a picture carries the idea.
 - **handoff**: compact the session for another agent.
 - **opencode-guideline**: the OpenCode v2 operations: API, models, sessions, plugin authoring, plugin loading.
@@ -270,11 +269,9 @@ Work that continues without you at the keyboard.
 ```mermaid
 flowchart LR
   T[scheduled-task] --> A[scheduled-agent]
-  A --> H[long-horizon]
-  H --> N[notes]
+  A --> N[notes]
 ```
 
 - **scheduled-agent**: a deny-by-default agent definition, so a timer cannot do more than it was given.
-- **long-horizon**: health-gated restarts and a heartbeat that wakes the orchestrator.
 - **offload**: move the heavy build or the agent batch to a remote machine first.
 

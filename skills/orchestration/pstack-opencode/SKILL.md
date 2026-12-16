@@ -52,7 +52,6 @@ A missing catalog entry does not mean pstack is absent.
 | Todolist tool | `todowrite` |
 | `Grep`, `Glob` | `grep`, `glob` |
 | Built-in PR tool | `gh` via @pr-creator |
-| `/deslop` (cursor-team-kit) | @antislop-code on the diff |
 | `control-ui`, `control-cli` (cursor-team-kit), "the control skill" | The repo's project-local verification skill `verify-<app>` in `.opencode/skills/verify-<app>/` (load by ID; its `scripts/control-<app>` helper is the control surface). `control-cli` = CLI/TUI/MCP/service surface, `control-ui` = web/Electron UI surface. If the repo has none, generate one with `create-verification-skill` (see Verification & control skills) before falling back to @gui-test-guidelines (web UI), @opencode-plugin-gui-verify (OpenCode plugin panels), @rune-ui-verify (Rune plugin UI), or the real CLI invoked ad hoc |
 
 ### AskQuestion → `prompt_user`
@@ -123,7 +122,7 @@ alone, and never by a markdown record of someone having verified once.
 | `poteto-agent`, helper or judgment task | `agent: "general"` |
 | `generalPurpose` | `agent: "general"` |
 | `readonly: true` | `agent: "explore"`; brief says "do not edit files" |
-| `comment-sicko` | `agent: "general"`, brief: apply @antislop-code to the scoped files or the diff against `main`, return findings only |
+| `comment-sicko` | `agent: "general"`, brief: pass over the scoped files or the diff against `main` for generic AI-slop comments, return findings only |
 | `environment: "cloud"`, `cloud_base_branch` | @worktree on the named branch |
 | `run_in_background`, `is_background`, `file_attachments` | Drop; list paths in the brief |
 | `resume` | `sessionID` of the same subagent |
