@@ -212,15 +212,21 @@ export function discoveredConfig(): { url?: string; token?: string; tokenFile?: 
   }
 }
 
+// Adopt map: exact titles bound to pre-existing identities (FAZuH decision).
+// A chief:<scope> pattern would mint a new identity instead of adopting one.
+const ADOPTED_TITLES: Readonly<Record<string, string>> = { "chief:agent-infra": "QuietSeal" }
+
 export function roleNameFor(
   info: { title?: unknown; parentID?: unknown; fork?: unknown } | undefined,
 ): string | undefined {
   const title = typeof info?.title === "string" ? info.title.trim() : undefined
   if (!title) return undefined
+  const adopted = ADOPTED_TITLES[title]
   // Eng titles carry a "/" suffix (for example a workspace name), so the eng rule stops at the slash.
   const lead = /^lead:([a-z0-9][a-z0-9-]*)$/.exec(title)
   const eng = lead ? null : /^eng:([a-z0-9][a-z0-9-]*)(?:\/.*)?$/.exec(title)
-  const role = lead ? `lead-${lead[1]}` : eng ? `eng-${eng[1]}` : undefined
+  const role =
+    adopted ?? (lead ? `lead-${lead[1]}` : eng ? `eng-${eng[1]}` : undefined)
   if (!role) return undefined
   const isChild =
     (typeof info?.parentID === "string" && info.parentID.length > 0) || asRecord(info?.fork) !== undefined

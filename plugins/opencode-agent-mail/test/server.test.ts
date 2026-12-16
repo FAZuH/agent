@@ -614,6 +614,14 @@ test("role_name_for maps eng:agent/collaboration title to eng-agent", () => {
   expect(roleNameFor({ title: "eng:agent/collaboration" })).toBe("eng-agent")
 })
 
+test("role_name_for maps chief:agent-infra title to the adopted QuietSeal identity", () => {
+  expect(roleNameFor({ title: "chief:agent-infra" })).toBe("QuietSeal")
+})
+
+test("role_name_for gives a chief subagent session the -2 suffixed adopted name", () => {
+  expect(roleNameFor({ title: "chief:agent-infra", parentID: "ses_parent" })).toBe("QuietSeal-2")
+})
+
 test("role_name_for gives a subagent session the -2 suffixed role name", () => {
   expect(roleNameFor({ title: "lead:agent", parentID: "ses_parent" })).toBe("lead-agent-2")
 })
@@ -749,4 +757,32 @@ test("eng session binds eng-agent end to end", async () => {
   const whoami = await harness.callTool("mail_whoami", "ses_eng001")
 
   expect(whoami.content).toContain("You are eng-agent in project /repo.")
+})
+
+test("chief session adopts the existing QuietSeal identity on name-in-use, preserving cursor and wakes", async () => {
+  const shared = makeShared()
+  shared.takenNames.add("QuietSeal")
+  const storageData = new Map<string, unknown>([
+    [
+      "state.v1",
+      { sessions: { ses_chief: { name: "Codename1", projectKey: "/repo", cursor: 42, wakes: 3, legacy: true } } },
+    ],
+  ])
+  const harness = await setupMail(shared, {}, storageData, new Map([["ses_chief", { title: "chief:agent-infra" }]]))
+
+  const whoami = await harness.callTool("mail_whoami", "ses_chief")
+
+  expect(whoami.content).toContain("You are QuietSeal in project /repo.")
+  expect(harness.stateInStorage()?.sessions?.ses_chief).toMatchObject({
+    name: "QuietSeal",
+    cursor: 42,
+    wakes: 3,
+    legacy: true,
+  })
+  const poll = await until(() =>
+    shared.calls.find(
+      (call) => call.tool === "fetch_inbox_events" && call.args.agent_name === "QuietSeal",
+    ),
+  )
+  expect(poll.args.agent_name).toBe("QuietSeal")
 })
