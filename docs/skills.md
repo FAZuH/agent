@@ -39,6 +39,7 @@ path-derived, so the category directory never reaches the installed name.
 - **[pr-creator](../skills/workflow/pr-creator/SKILL.md)**: Create a pull request using the repository's standards and template.
 - **[pr-watchmerge](../skills/workflow/pr-watchmerge/SKILL.md)**: Watch pull request checks, merge once they pass, then close out the issues the PR resolved.
 - **[setup-dev-docs](../skills/workflow/setup-dev-docs/SKILL.md)**: Bootstrap, audit, or update durable `docs/dev/` documentation.
+- **[unattended](../skills/workflow/unattended/SKILL.md)**: Keep going until all nonblocking tasks are exhausted and route every user decision to the prompts plugin.
 
 ## Dev
 
@@ -77,6 +78,7 @@ path-derived, so the category directory never reaches the installed name.
 
 These skills are loaded only when another skill or agent references them.
 
+- **[nonblocking-task](../skills/shared/nonblocking-task/SKILL.md)**: Keep going until every task that needs no user decision is exhausted; bank blocking items and present them in one batch.
 - **[report-hygiene](../skills/shared/report-hygiene/SKILL.md)**: Keep published artifacts clear and free of private device, session, and instruction context.
 - **[scratch](../skills/shared/scratch/SKILL.md)**: Uncommitted notes and plans in `.scratch/<YYYY-MM-DD>_<name>/` in the main checkout.
 - **[short-simple](../skills/shared/short-simple/SKILL.md)**: Use simple terms and be brief & concise. User-invoked only; hidden from the model by default.
