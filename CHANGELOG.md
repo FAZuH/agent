@@ -1,3 +1,27 @@
+## [0.16.21](https://github.com/FAZuH/agent/compare/v0.16.20...v0.16.21) (2026-12-16)
+
+
+### Features
+
+* add mail-identity skill for role-shaped mail names ([6f0d789](https://github.com/FAZuH/agent/commit/6f0d7897051f764a0673d82ded9f78befc85f588))
+* enforce mail-only agent comms in global instructions and mail-identity skill ([9b43924](https://github.com/FAZuH/agent/commit/9b43924155c13e8e490568dcea60b16de3c0ba80))
+* **plugin:** add agent mail wake plugin ([ebc2acc](https://github.com/FAZuH/agent/commit/ebc2acc236272cee51760a7b600b52a277a12893))
+* require short-simple style for replies in global instructions ([9e3722f](https://github.com/FAZuH/agent/commit/9e3722f3449b3d461d042d2ca61659fcc246a3f7))
+* **skill:** add break-ui external skill ([3884439](https://github.com/FAZuH/agent/commit/38844394a68d6760e8dd1c10e88f59cc1029ba70))
+
+
+### Bug Fixes
+
+* **plugin:** add blank-line and list-line guidance to the prompt_user description ([1c80185](https://github.com/FAZuH/agent/commit/1c80185cf5825c13d6726b17f9821a7dd04776c5))
+* **plugin:** declare Rune plugin capabilities for OpenCode Dev ([9802eee](https://github.com/FAZuH/agent/commit/9802eeea3b5ee4e43720d94bcac05a91413efd11)), closes [#53](https://github.com/FAZuH/agent/issues/53)
+* **plugin:** default agent-mail discovery to prod endpoint and token file ([fe7ad8b](https://github.com/FAZuH/agent/commit/fe7ad8b43416cd3773c3aa36e74b1a9119743de3))
+* **plugin:** discover local agent mail config for local plugins ([4100450](https://github.com/FAZuH/agent/commit/410045003d2c687aa7e09b6c5dee66ceb8bf81c0))
+* **plugin:** rebind lead sessions from codenames to role Agent Mail names ([5b9934e](https://github.com/FAZuH/agent/commit/5b9934ec715813f0e7ea32b02dc4f9e9de717bf0))
+* restore review-lost guards, scan patterns, and the release scope ([c60ac2d](https://github.com/FAZuH/agent/commit/c60ac2d48de12f527dcf22e4875e6e680ca7c62b))
+* **script:** guard pruning on empty plans and link Rune plugins from the main worktree ([7f967bc](https://github.com/FAZuH/agent/commit/7f967bc44c0eeda1106831c6a8f69a27a4796a5d))
+* **script:** point the repo pointer at the main worktree ([abc4d70](https://github.com/FAZuH/agent/commit/abc4d70e9e81d2b6c2a01e91e2e1f2e2a8416320))
+* **script:** prune deleted items on deploy ([eeb886d](https://github.com/FAZuH/agent/commit/eeb886d354ab37dcf34f35d74f98986dc2ea1ce8))
+
 ## [0.16.20](https://github.com/FAZuH/agent/compare/v0.16.19...v0.16.20) (2026-12-14)
 
 
@@ -56,19 +80,4 @@ the only plugin UI.
 
 * **instruction:** point completion checklist at [@verify-change](https://github.com/verify-change) ([269db42](https://github.com/FAZuH/agent/commit/269db42b754a3b68b97839030e7646e6574e2909))
 * **skill:** wire [@verify-change](https://github.com/verify-change) into ship-issue and pr-to-close gates ([55065bf](https://github.com/FAZuH/agent/commit/55065bfee89750dcb524791ec29e5a62ca9f5126))
-
-## [0.16.16](https://github.com/FAZuH/agent/compare/v0.16.15...v0.16.16) (2026-12-11)
-
-
-### Features
-
-* **plugin:** separate question and procedure prompts ([023c0a8](https://github.com/FAZuH/agent/commit/023c0a8c2532b70eaee33bf030e8b101e8c3ca7e))
-* **script:** deploy Rune plugins with the normal sync.sh flow ([b4ea5e6](https://github.com/FAZuH/agent/commit/b4ea5e676c786d36771d9e4844c23c067d7fa7af))
-* **skill:** add gh-fork-setup ([4d38a3d](https://github.com/FAZuH/agent/commit/4d38a3d7ac8219a2b2323caef3cc244b3768029d))
-
-
-### Bug Fixes
-
-* retarget stale agent-board references to board ([f64a83a](https://github.com/FAZuH/agent/commit/f64a83ac8cbdf07146ae79dc4a4378916ad919b9))
-* **skill:** verify session lane before resuming a subagent ([60cb087](https://github.com/FAZuH/agent/commit/60cb087f84df518a3c5506553950d9f8252aca8f))
 
