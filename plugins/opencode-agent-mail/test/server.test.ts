@@ -155,8 +155,7 @@ async function setupMail(
   onSynthetic?: (input: Synthetic) => void | Promise<void>,
 ) {
   const synthetics: Synthetic[] = []
-  const handlers = new Map<string, (event: { sessionID: string }) => Promise<void> | void>()
-  const tools = new Map<string, { execute: (input: unknown, context: unknown) => Promise<unknown> }>()
+   const tools = new Map<string, { execute: (input: unknown, context: unknown) => Promise<unknown> }>()
   const ctx = {
     options: {
       projectKey: "/repo",
@@ -189,10 +188,7 @@ async function setupMail(
           },
         }
       },
-      hook: async (name: string, hook: (event: { sessionID: string }) => Promise<void> | void) => {
-        handlers.set(name, hook)
-        return { dispose: async () => {} }
-      },
+      hook: async () => ({ dispose: async () => {} }),
       synthetic: async (input: Synthetic) => {
         synthetics.push(input)
         await onSynthetic?.(input)
@@ -285,17 +281,69 @@ test("mail_whoami creates nothing without an identity", async () => {
 
 test("mail_register starts at the tail and digests unread mail", async () => {
   const shared = makeShared()
-  shared.eventsByAgent.set("Agent1", [makeEvent(99, "Old event")])
-  shared.inboxByAgent.set("Agent1", [makeEvent(98, "Old unread")])
+  shared.existingNames.add("Taken")
+  shared.eventsByAgent.set("Taken", [makeEvent(99, "Old event")])
+  shared.inboxByAgent.set("Taken", [makeEvent(98, "Old unread")])
   const harness = await setupMail(shared)
 
-  await harness.register("ses_a")
+  await harness.callTool("mail_register", "ses_a", { name: "Taken" })
   await Bun.sleep(120)
 
   expect(harness.synthetics).toHaveLength(1)
   expect(harness.synthetics[0].text).toContain("Old unread")
   expect(harness.synthetics[0].text).not.toContain("Old event")
   expect(harness.stateInStorage()?.sessions?.ses_a?.cursor).toBe(100)
+})
+
+test("mail_register refuses a name another session holds", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared)
+  await harness.register("ses_a")
+
+  await expect(harness.callTool("mail_register", "ses_b", { name: "Agent1" })).rejects.toThrow(/already used/)
+})
+
+test("mail_register on a registered session keeps its identity", async () => {
+  const harness = await setupMail(makeShared())
+  await harness.register("ses_a")
+
+  await expect(harness.callTool("mail_register", "ses_a", { name: "Other" })).rejects.toThrow(/already registered/)
+  expect((await harness.callTool("mail_whoami", "ses_a")).content).toContain("Agent1")
+})
+
+test("mail_watch needs a registration first", async () => {
+  const harness = await setupMail(makeShared())
+
+  await expect(harness.callTool("mail_watch", "ses_a", { identities: ["X"] })).rejects.toThrow(/mail_register first/)
+})
+
+test("a new watch does not replay events from before it started", async () => {
+  const shared = makeShared()
+  shared.eventsByAgent.set("Ghost", [makeEvent(99, "Before watch")])
+  const harness = await setupMail(shared)
+  await harness.register("ses_a")
+  await harness.callTool("mail_watch", "ses_a", { identities: ["Ghost"] })
+
+  shared.eventsByAgent.set("Ghost", [makeEvent(99, "Before watch"), makeEvent(101, "After watch")])
+  await until(() => harness.synthetics.find((item) => item.text.includes("After watch")))
+  await Bun.sleep(120)
+
+  expect(harness.synthetics.map((item) => item.text).join("\n")).not.toContain("Before watch")
+})
+
+test("clearing the watches stops their notices", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared)
+  await harness.register("ses_a")
+  await harness.callTool("mail_watch", "ses_a", { identities: ["Ghost"] })
+  shared.eventsByAgent.set("Ghost", [makeEvent(101, "While watched")])
+  await until(() => harness.synthetics.find((item) => item.text.includes("While watched")))
+
+  await harness.callTool("mail_watch", "ses_a", { identities: [] })
+  shared.eventsByAgent.set("Ghost", [makeEvent(101, "While watched"), makeEvent(102, "After clear")])
+  await Bun.sleep(150)
+
+  expect(harness.synthetics.map((item) => item.text).join("\n")).not.toContain("After clear")
 })
 
 test("mail_watch delivers new mail for the watched identity", async () => {

@@ -54,7 +54,6 @@ interface SessionState {
   projectKey: string
   cursor: number | null
   wakes: number
-  legacy?: boolean
   // Bounded ring of message ids already notified to this session: one mail
   // notifies once per session even across reconnects/restarts. The cursor
   // covers the normal path; the ring covers replays after a cursor reset.
@@ -359,7 +358,6 @@ const server = Plugin.define({
               // A restart re-arms the budget: an idle session that had spent
               // it would otherwise never wake, so it could never reset it.
               wakes: 0,
-              legacy: true,
               notified: Array.isArray(record.notified)
                 ? record.notified.filter((id): id is string => typeof id === "string").slice(-MAX_NOTIFIED_IDS)
                 : [],
@@ -472,10 +470,6 @@ const server = Plugin.define({
         if (existing?.name && existing.projectKey) {
           if (hint && hint !== existing.name)
             throw new Error(`This session is already registered as ${existing.name}; use mail_watch to read ${hint}'s mail`)
-          if (!existing.legacy && !holds(existing.name)) {
-            existing.legacy = true
-            await saveState()
-          }
           return existing
         }
         const { projectKey, model } = await deriveProjectAndModel(sessionID)
@@ -493,12 +487,14 @@ const server = Plugin.define({
           })
         } catch (error) {
           if (nameHint && isNameInUse(error)) {
+            // Another session may have bound the name while this one awaited.
+            if (holds(nameHint) || (await takenElsewhere(sessionID, nameHint)))
+              throw new Error(`Identity ${nameHint} is already used by another session`)
             const legacyState: SessionState = {
               name: nameHint,
               projectKey,
               cursor: existing?.cursor ?? null,
               wakes: existing?.wakes ?? 0,
-              legacy: true,
               notified: existing?.notified,
             }
             state.sessions[sessionID] = legacyState
@@ -666,7 +662,7 @@ const server = Plugin.define({
           } catch (error) {
             // The whole batch was attempted; move past it so it is not fetched again.
             advanceCursor(options.nextCursor ?? lastEventCursor(events))
-            primed.add(sessionID)
+            if (!forName) primed.add(sessionID)
             await saveState()
             throw error
           }
@@ -680,7 +676,7 @@ const server = Plugin.define({
               advanceCursor(
                 typeof event.cursor === "number" && Number.isFinite(event.cursor) ? event.cursor : undefined,
               )
-              primed.add(sessionID)
+              if (!forName) primed.add(sessionID)
               await saveState()
               throw error
             }
@@ -718,17 +714,20 @@ const server = Plugin.define({
         if (messages.length > 0) {
           await injectDigest(sessionID, entry, messages.map(toNoticeItem), forName)
         } else {
-          await injectText(sessionID, entry, "Agent Mail cursor expired", formatExpiryNotice(false), {
-            source: SOURCE,
-            expired: true,
-          })
+          await injectText(
+            sessionID,
+            entry,
+            "Agent Mail cursor expired",
+            forName ? `Mail for ${forName}.\n\n${formatExpiryNotice(false)}` : formatExpiryNotice(false),
+            { source: SOURCE, expired: true, ...(forName ? { identity: forName } : {}) },
+          )
         }
       } finally {
         // A rejected injection must not leave the expired cursor in place, or
         // every sweep recovers and re-notifies again (the expiry notice has no
         // message id for the ring to dedupe). The mail stays in the inbox.
         if (tail !== undefined) target.cursor = tail
-        primed.add(sessionID)
+        if (!forName) primed.add(sessionID)
         await saveState()
       }
     }
@@ -801,13 +800,29 @@ const server = Plugin.define({
       }
     }
 
+    // A watch that keeps failing (a retired identity, say) is dropped after
+    // this many sweeps instead of backing every mailbox off forever.
+    const watchFailures = new Map<string, number>()
+    const MAX_WATCH_FAILURES = 5
+
     const pollIdentity = async (sessionID: string, seenProject: Set<string>): Promise<void> => {
       const entry = state.sessions[sessionID]
       if (!entry?.name) return
       await pollMailbox(sessionID, entry, entry, seenProject, true)
       for (const watch of [...(entry.watches ?? [])]) {
         if (watch.name === entry.name) continue
-        await pollMailbox(sessionID, entry, watch, seenProject, false)
+        const key = `${sessionID}:${watch.name}`
+        try {
+          await pollMailbox(sessionID, entry, watch, seenProject, false)
+          watchFailures.delete(key)
+        } catch (error) {
+          const count = (watchFailures.get(key) ?? 0) + 1
+          watchFailures.set(key, count)
+          if (count < MAX_WATCH_FAILURES) throw error
+          watchFailures.delete(key)
+          entry.watches = (entry.watches ?? []).filter((other) => other.name !== watch.name)
+          await saveState()
+        }
       }
     }
 
@@ -891,7 +906,7 @@ const server = Plugin.define({
       }
     }
 
-     await ctx.session.hook("context", (event) => {
+    await ctx.session.hook("context", (event) => {
       const record = event as unknown as { sessionID?: unknown; model?: unknown }
       if (typeof record.sessionID === "string") cacheModel(record.sessionID, record.model)
     })
@@ -907,28 +922,44 @@ const server = Plugin.define({
       return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(trimmed) ? trimmed : undefined
     }
 
+    // undefined: the call failed. false: the server says the session is gone.
+    const sessionAlive = async (sessionID: string): Promise<boolean | undefined> => {
+      try {
+        await ctx.session.get({ sessionID: sessionID as never })
+        return true
+      } catch (error) {
+        return /not found/i.test(errorMessage(error)) ? false : undefined
+      }
+    }
+
     // A name belongs to one session: two sessions polling one inbox would each
-    // get every notice.
-    const takenElsewhere = (sessionID: string, name: string): boolean =>
-      Object.entries(state.sessions).some(
-        ([id, other]) =>
-          id !== sessionID &&
-          (other.name === name || (other.watches ?? []).some((watch) => watch.name === name)),
-      )
+    // get every notice. A session the server no longer has is dropped first, so
+    // a closed session never blocks its name forever.
+    const takenElsewhere = async (sessionID: string, name: string): Promise<boolean> => {
+      let taken = false
+      for (const [id, other] of Object.entries(state.sessions)) {
+        if (id === sessionID) continue
+        if (other.name !== name && !(other.watches ?? []).some((watch) => watch.name === name)) continue
+        const alive = await sessionAlive(id)
+        if (alive === false) {
+          delete state.sessions[id]
+          continue
+        }
+        taken = true
+      }
+      await saveState()
+      return taken
+    }
 
     // Start a mailbox at "now": subscribing must not replay its history.
     const primeToTail = async (name: string, projectKey: string): Promise<number | null> => {
-      try {
-        const shard = await shardFor(name)
-        const result = await callOn(shard, "fetch_inbox_events", {
-          project_key: projectKey,
-          agent_name: name,
-          position_now: true,
-        })
-        return numberField(result, "tail_cursor") ?? numberField(result, "next_cursor") ?? null
-      } catch {
-        return null
-      }
+      const shard = await shardFor(name)
+      const result = await callOn(shard, "fetch_inbox_events", {
+        project_key: projectKey,
+        agent_name: name,
+        position_now: true,
+      })
+      return numberField(result, "tail_cursor") ?? numberField(result, "next_cursor") ?? null
     }
 
     // Mail that arrived before the subscription sits before the tail cursor,
@@ -986,11 +1017,15 @@ const server = Plugin.define({
           const raw = asRecord(input)?.name
           const hint = raw === undefined ? undefined : normalizeIdentity(raw)
           if (raw !== undefined && !hint) throw new Error(`Invalid identity name: ${String(raw)}`)
-          if (hint && takenElsewhere(sessionID, hint))
+          if (hint && (await takenElsewhere(sessionID, hint)))
             throw new Error(`Identity ${hint} is already used by another session`)
           const entry = await ensureIdentity(sessionID, hint)
           if (entry.cursor === null) {
-            entry.cursor = await primeToTail(entry.name, entry.projectKey)
+            try {
+              entry.cursor = await primeToTail(entry.name, entry.projectKey)
+            } catch {
+              // The first sweep primes it instead.
+            }
             await saveState()
           }
           await digestUnread(sessionID, entry, entry.name, entry.projectKey)
@@ -1021,7 +1056,7 @@ const server = Plugin.define({
             const name = normalizeIdentity(value)
             if (!name) throw new Error(`Invalid identity name: ${String(value)}`)
             if (name === entry.name) continue
-            if (takenElsewhere(sessionID, name))
+            if (await takenElsewhere(sessionID, name))
               throw new Error(`Identity ${name} is already used by another session`)
             if (!wanted.includes(name)) wanted.push(name)
           }
@@ -1029,17 +1064,14 @@ const server = Plugin.define({
           const next: WatchState[] = []
           for (const name of wanted) {
             const old = previous.get(name)
-            if (old) {
-              next.push(old)
-              continue
-            }
-            const watch: WatchState = { name, projectKey: entry.projectKey, cursor: null }
-            next.push(watch)
-            watch.cursor = await primeToTail(name, entry.projectKey)
-            await digestUnread(sessionID, entry, name, entry.projectKey, name)
+            // A reachable identity or nothing: a bad name would fail every sweep.
+            next.push(old ?? { name, projectKey: entry.projectKey, cursor: await primeToTail(name, entry.projectKey) })
           }
           entry.watches = next
           await saveState()
+          for (const watch of next) {
+            if (!previous.has(watch.name)) await digestUnread(sessionID, entry, watch.name, entry.projectKey, watch.name)
+          }
           return {
             content: next.length > 0 ? `Watching: ${next.map((watch) => watch.name).join(", ")}` : "No extra watches.",
             metadata: { title: "Agent Mail watches", watching: next.map((watch) => watch.name).join(",") },
