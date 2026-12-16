@@ -36,6 +36,7 @@ const SOURCE = "agent-mail"
 const STATE_KEY = "state.v1"
 const TOOL_ID = "mail_whoami"
 const MAX_WAKES = 10
+const MAX_NOTIFIED_IDS = 200
 const MAX_IDENTITIES_PER_CLIENT = 32
 const DIGEST_THRESHOLD = 3
 const MAX_BACKOFF_MS = 60_000
@@ -48,6 +49,10 @@ interface SessionState {
   cursor: number | null
   wakes: number
   legacy?: boolean
+  // Bounded ring of message ids already notified to this session: one mail
+  // notifies once per session even across reconnects/restarts. The cursor
+  // covers the normal path; the ring covers replays after a cursor reset.
+  notified?: string[]
 }
 
 interface State {
@@ -139,6 +144,18 @@ function lastEventCursor(events: MailEventLike[]): number | undefined {
     if (typeof cursor === "number" && Number.isFinite(cursor)) return cursor
   }
   return undefined
+}
+
+function hasNotified(entry: SessionState, messageID: string | undefined): boolean {
+  return messageID !== undefined && (entry.notified ?? []).includes(messageID)
+}
+
+function markNotified(entry: SessionState, messageID: string | undefined): void {
+  if (!messageID) return
+  const notified = entry.notified ?? (entry.notified = [])
+  if (notified.includes(messageID)) return
+  notified.push(messageID)
+  if (notified.length > MAX_NOTIFIED_IDS) notified.splice(0, notified.length - MAX_NOTIFIED_IDS)
 }
 
 function isCursorExpired(error: unknown): boolean {
@@ -313,6 +330,9 @@ const server = Plugin.define({
               cursor: typeof record.cursor === "number" && Number.isFinite(record.cursor) ? record.cursor : null,
               wakes: typeof record.wakes === "number" && Number.isFinite(record.wakes) ? record.wakes : 0,
               legacy: true,
+              notified: Array.isArray(record.notified)
+                ? record.notified.filter((id): id is string => typeof id === "string").slice(-MAX_NOTIFIED_IDS)
+                : [],
             }
           }
         }
@@ -448,6 +468,7 @@ const server = Plugin.define({
               cursor: existing?.cursor ?? null,
               wakes: existing?.wakes ?? 0,
               legacy: true,
+              notified: existing?.notified,
             }
             state.sessions[sessionID] = legacyState
             await saveState()
@@ -459,7 +480,13 @@ const server = Plugin.define({
         const name = typeof record?.name === "string" ? record.name : typeof record?.id === "string" ? record.id : undefined
         if (!name) throw new Error("Agent Mail create_agent_identity returned no agent name")
         shard.held.add(name)
-        const entry: SessionState = { name, projectKey, cursor: null, wakes: existing?.wakes ?? 0 }
+        const entry: SessionState = {
+          name,
+          projectKey,
+          cursor: null,
+          wakes: existing?.wakes ?? 0,
+          notified: existing?.notified,
+        }
         state.sessions[sessionID] = entry
         createdThisProcess.add(sessionID)
         await saveState()
@@ -478,6 +505,7 @@ const server = Plugin.define({
 
     const injectNotice = async (sessionID: string, entry: SessionState, event: MailEventLike): Promise<void> => {
       const item = toNoticeItem(event)
+      if (hasNotified(entry, item.messageID)) return
       const resume = resumeFor(entry)
       const metadata: Record<string, unknown> = { source: SOURCE, peer: item.from }
       if (item.messageID) metadata.messageID = item.messageID
@@ -489,20 +517,27 @@ const server = Plugin.define({
         metadata,
         resume,
       })
-      if (resume) entry.wakes += 1
+      // A concurrent prompt/rebind can replace the entry during the await.
+      const current = state.sessions[sessionID] ?? entry
+      markNotified(current, item.messageID)
+      if (resume) current.wakes += 1
       await saveState()
     }
 
     const injectDigest = async (sessionID: string, entry: SessionState, items: MailNoticeItem[]): Promise<void> => {
+      const fresh = items.filter((item) => !hasNotified(entry, item.messageID))
+      if (fresh.length === 0) return
       const resume = resumeFor(entry)
       await ctx.session.synthetic({
         sessionID: sessionID as never,
-        description: `${items.length} new Agent Mail messages`,
-        text: formatMailDigest(items),
-        metadata: { source: SOURCE, count: items.length },
+        description: `${fresh.length} new Agent Mail messages`,
+        text: formatMailDigest(fresh),
+        metadata: { source: SOURCE, count: fresh.length },
         resume,
       })
-      if (resume) entry.wakes += 1
+      const current = state.sessions[sessionID] ?? entry
+      for (const item of fresh) markNotified(current, item.messageID)
+      if (resume) current.wakes += 1
       await saveState()
     }
 
@@ -529,14 +564,15 @@ const server = Plugin.define({
     }): Promise<void> => {
       const { entry, events, isFirst, seenProject, sessionID } = options
       const toNotify: MailEventLike[] = []
+      const queued = new Set<string>()
       for (const event of events) {
-        if (isProjectEvent(event)) {
-          const messageID = eventMessageID(event)
-          if (messageID) {
-            if (seenProject.has(messageID)) continue
-            seenProject.add(messageID)
-          }
+        const messageID = eventMessageID(event) || undefined
+        if (isProjectEvent(event) && messageID) {
+          if (seenProject.has(messageID)) continue
+          seenProject.add(messageID)
         }
+        if (messageID && (hasNotified(entry, messageID) || queued.has(messageID))) continue
+        if (messageID) queued.add(messageID)
         toNotify.push(event)
       }
       if (toNotify.length > 0) {

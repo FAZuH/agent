@@ -13,7 +13,7 @@ All options are optional plugin options:
 - `pollIntervalMs` — watcher poll interval. Default: `5000`.
 - `wake` — inject synthetic notices with `resume: true` (capped at 10 wakes between user prompts). Default: `true`.
 
-State (session → agent name, project key, event cursor, wake count) is stored via `ctx.storage` under `state.v1`. Identities created before a plugin restart have no live MCP session binding, so they are polled through a dedicated unbound client; new identities are created on bound shard clients (up to 32 identities per MCP session).
+State (session → agent name, project key, event cursor, wake count, and a bounded ring of already-notified message ids) is stored via `ctx.storage` under `state.v1`. Identities created before a plugin restart have no live MCP session binding, so they are polled through a dedicated unbound client; new identities are created on bound shard clients (up to 32 identities per MCP session).
 
 ## Tools
 
