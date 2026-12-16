@@ -98,7 +98,7 @@ End of turn (EOT), hand fixes to next agent:
 - If `handoff` unavailable, write same shape yourself. Deliver report as final in-session message.
 - Name fixed point/target path, branch, spec source, every finding under its own heading with file path, line, reason.
 - Tell receiving agent to call Skill tool for `handoff` first, not a paraphrase.
-- List needed skills: what the fix touches (`implement`, `tdd`, `test-guidelines`, domain skill).
+- List needed skills: what the fix touches (`implement`, `tdd`, `test-guidelines`, domain skill) plus `verify-change`, so the receiver proves the fix before reporting done.
 - Next agent starts from handoff, not transcript: include everything needed.
 
 Returned summary within 400 words; preserve every actionable finding in handoff.
