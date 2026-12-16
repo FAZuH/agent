@@ -17,7 +17,7 @@ mock.module("node:os", async () => {
 })
 afterAll(() => rmSync(initialFakeHome, { recursive: true, force: true }))
 import { McpMailClient, type MailClientLike } from "../plugin/src/mailclient.ts"
-import { discoveredConfig } from "../plugin/src/server.ts"
+import { discoveredConfig, roleNameFor } from "../plugin/src/server.ts"
 
 type Synthetic = {
   sessionID: string
@@ -34,6 +34,7 @@ interface FakeShared {
   eventsByAgent: Map<string, Array<Record<string, unknown>>>
   inboxByAgent: Map<string, Array<Record<string, unknown>>>
   expiredOnce: Set<string>
+  takenNames: Set<string>
   calls: Array<{ tool: string; args: Record<string, unknown>; client: number }>
   clientSeq: number
 }
@@ -46,6 +47,7 @@ function makeShared(): FakeShared {
     eventsByAgent: new Map(),
     inboxByAgent: new Map(),
     expiredOnce: new Set(),
+    takenNames: new Set(),
     calls: [],
     clientSeq: 0,
   }
@@ -66,7 +68,13 @@ class FakeClient implements MailClientLike {
     if (name === "ensure_project") return { project_key: args.human_key } as T
     if (name === "create_agent_identity") {
       this.shared.createCount += 1
-      const agentName = `Agent${this.shared.createCount}`
+      const hint = typeof args.name_hint === "string" && args.name_hint.length > 0 ? args.name_hint : undefined
+      if (hint && this.shared.takenNames.has(hint)) {
+        const error = new Error("agent name already in use") as Error & { code?: string }
+        error.code = "NAME_IN_USE"
+        throw error
+      }
+      const agentName = hint ?? `Agent${this.shared.createCount}`
       return { id: agentName, name: agentName, program: args.program, model: args.model } as T
     }
     if (name === "fetch_inbox_events") {
@@ -137,6 +145,7 @@ async function setupMail(
   shared: FakeShared = makeShared(),
   options: Record<string, unknown> = {},
   storageData: Map<string, unknown> = new Map(),
+  sessionInfoByID: Map<string, Record<string, unknown>> = new Map(),
 ) {
   const synthetics: Synthetic[] = []
   const handlers = new Map<string, (event: { sessionID: string }) => Promise<void> | void>()
@@ -157,11 +166,23 @@ async function setupMail(
       scan: async () => ({ entries: [] }),
     },
     session: {
-      get: async () => ({
-        directory: "/repo",
-        location: { directory: "/repo" },
-        model: { providerID: "opencode", id: "test-model" },
-      }),
+      get: async (input: unknown) => {
+        if (
+          typeof input !== "object" ||
+          input === null ||
+          typeof (input as { sessionID?: unknown }).sessionID !== "string"
+        )
+          throw new Error("session.get expects { sessionID }")
+        const sessionID = (input as { sessionID: string }).sessionID
+        return {
+          data: {
+            directory: "/repo",
+            location: { directory: "/repo" },
+            model: { providerID: "opencode", id: "test-model" },
+            ...(sessionInfoByID.get(sessionID) ?? {}),
+          },
+        }
+      },
       hook: async (name: string, hook: (event: { sessionID: string }) => Promise<void> | void) => {
         handlers.set(name, hook)
         return { dispose: async () => {} }
@@ -184,7 +205,9 @@ async function setupMail(
   const cleanup = await mailPlugin.setup(ctx as unknown as Plugin.Context)
   if (typeof cleanup === "function") cleanups.push(async () => void (await cleanup()))
   const stateInStorage = () =>
-    storageData.get("state.v1") as { sessions?: Record<string, { cursor: number | null }> } | undefined
+    storageData.get("state.v1") as
+      | { sessions?: Record<string, { cursor: number | null; name?: string; wakes?: number; legacy?: boolean }> }
+      | undefined
   const callTool = async (name: string, sessionID: string, input: Record<string, unknown> = {}) =>
     tools.get(name)!.execute(input, {
       sessionID,
@@ -569,4 +592,161 @@ test("discovered config has no url or token when nothing is configured", () => {
   const discovered = discoveredConfig()
   expect(discovered.url).toBeUndefined()
   expect(discovered.token).toBeUndefined()
+})
+
+test("role_name_for maps lead:agent title to lead-agent", () => {
+  expect(roleNameFor({ title: "lead:agent" })).toBe("lead-agent")
+})
+
+test("role_name_for maps lead:faz-lab title to lead-faz-lab", () => {
+  expect(roleNameFor({ title: "lead:faz-lab" })).toBe("lead-faz-lab")
+})
+
+test("role_name_for maps lead:zubug title to lead-zubug", () => {
+  expect(roleNameFor({ title: "lead:zubug" })).toBe("lead-zubug")
+})
+
+test("role_name_for maps lead:project-sync title to lead-project-sync", () => {
+  expect(roleNameFor({ title: "lead:project-sync" })).toBe("lead-project-sync")
+})
+
+test("role_name_for maps eng:agent/collaboration title to eng-agent", () => {
+  expect(roleNameFor({ title: "eng:agent/collaboration" })).toBe("eng-agent")
+})
+
+test("role_name_for gives a subagent session the -2 suffixed role name", () => {
+  expect(roleNameFor({ title: "lead:agent", parentID: "ses_parent" })).toBe("lead-agent-2")
+})
+
+test("role_name_for gives a forked session the -2 suffixed role name", () => {
+  expect(roleNameFor({ title: "lead:agent", fork: { sessionID: "ses_parent" } })).toBe("lead-agent-2")
+})
+
+test("role_name_for returns undefined for a non-matching title", () => {
+  expect(roleNameFor({ title: "some ordinary task" })).toBeUndefined()
+})
+
+test("role_name_for returns undefined when the session has no title", () => {
+  expect(roleNameFor({})).toBeUndefined()
+})
+
+test("first prompt for a root lead:agent session mints the role name", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared, {}, new Map(), new Map([["ses_lead", { title: "lead:agent" }]]))
+
+  await harness.prompt("ses_lead")
+  const whoami = await harness.callTool("mail_whoami", "ses_lead")
+
+  const create = shared.calls.find((call) => call.tool === "create_agent_identity")
+  expect(create?.args.name_hint).toBe("lead-agent")
+  expect(whoami.content).toContain("You are lead-agent in project /repo.")
+})
+
+test("codename binding rebinds to the role name on name-in-use, preserving cursor and wakes", async () => {
+  const shared = makeShared()
+  shared.takenNames.add("lead-agent")
+  const storageData = new Map<string, unknown>([
+    [
+      "state.v1",
+      { sessions: { ses_lead: { name: "Codename1", projectKey: "/repo", cursor: 42, wakes: 3, legacy: true } } },
+    ],
+  ])
+  const harness = await setupMail(shared, {}, storageData, new Map([["ses_lead", { title: "lead:agent" }]]))
+
+  const whoami = await harness.callTool("mail_whoami", "ses_lead")
+
+  expect(whoami.content).toContain("You are lead-agent in project /repo.")
+  expect(harness.stateInStorage()?.sessions?.ses_lead).toMatchObject({
+    name: "lead-agent",
+    cursor: 42,
+    wakes: 3,
+    legacy: true,
+  })
+  const poll = await until(() =>
+    shared.calls.find(
+      (call) => call.tool === "fetch_inbox_events" && call.args.agent_name === "lead-agent",
+    ),
+  )
+  expect(poll.args.agent_name).toBe("lead-agent")
+})
+
+test("codename binding rebinds to the role name when mint succeeds, preserving wakes", async () => {
+  const shared = makeShared()
+  const storageData = new Map<string, unknown>([
+    [
+      "state.v1",
+      { sessions: { ses_lead: { name: "Codename1", projectKey: "/repo", cursor: 42, wakes: 3, legacy: true } } },
+    ],
+  ])
+  const harness = await setupMail(shared, {}, storageData, new Map([["ses_lead", { title: "lead:agent" }]]))
+
+  const whoami = await harness.callTool("mail_whoami", "ses_lead")
+
+  expect(whoami.content).toContain("You are lead-agent in project /repo.")
+  expect(harness.stateInStorage()?.sessions?.ses_lead?.wakes).toBe(3)
+})
+
+test("idle lead session rebinds and polls its role inbox with no prompt or whoami call", async () => {
+  const shared = makeShared()
+  const storageData = new Map<string, unknown>([
+    [
+      "state.v1",
+      { sessions: { ses_lead: { name: "Codename1", projectKey: "/repo", cursor: 7, wakes: 0, legacy: true } } },
+    ],
+  ])
+  const harness = await setupMail(shared, {}, storageData, new Map([["ses_lead", { title: "lead:agent" }]]))
+
+  const poll = await until(() =>
+    shared.calls.find(
+      (call) => call.tool === "fetch_inbox_events" && call.args.agent_name === "lead-agent",
+    ),
+  )
+  await until(() =>
+    harness.stateInStorage()?.sessions?.ses_lead?.name === "lead-agent" ? true : undefined,
+  )
+
+  expect(poll.args.agent_name).toBe("lead-agent")
+  expect(harness.stateInStorage()?.sessions?.ses_lead?.name).toBe("lead-agent")
+})
+
+test("subagent session with a lead title mints the -2 suffixed role name", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(
+    shared,
+    {},
+    new Map(),
+    new Map([["ses_child", { title: "lead:agent", parentID: "ses_parent" }]]),
+  )
+
+  await harness.prompt("ses_child")
+  const whoami = await harness.callTool("mail_whoami", "ses_child")
+
+  expect(whoami.content).toContain("You are lead-agent-2 in project /repo.")
+})
+
+test("session without a matching title keeps the codename mint", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared, {}, new Map(), new Map([["ses_plain", { title: "some ordinary task" }]]))
+
+  await harness.prompt("ses_plain")
+  const whoami = await harness.callTool("mail_whoami", "ses_plain")
+
+  const create = shared.calls.find((call) => call.tool === "create_agent_identity")
+  expect(create?.args.name_hint).toBeUndefined()
+  expect(whoami.content).toContain("You are Agent1 in project /repo.")
+})
+
+test("eng session binds eng-agent end to end", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(
+    shared,
+    {},
+    new Map(),
+    new Map([["ses_eng001", { title: "eng:agent/collaboration" }]]),
+  )
+
+  await harness.prompt("ses_eng001")
+  const whoami = await harness.callTool("mail_whoami", "ses_eng001")
+
+  expect(whoami.content).toContain("You are eng-agent in project /repo.")
 })
