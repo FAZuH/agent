@@ -237,7 +237,7 @@ for people to read.
 - **After:**
   > You don't say "Netherlands, Europe" as an address, yet this mislabeling continues.
 - **False positive:** many editors and journalists use em dashes deliberately. On its own an em dash is not proof of AI. It counts when it sits in a cluster with other tells.
-- **Voice sample:** if the user provides a writing sample that uses em dashes, that sample is a direction rather than agent copy. Surface it the way  says (name the character, name the rule, ask), then match the sample's frequency only if the owner keeps it. Never keep or cut them silently.
+- **Voice sample:** if the user provides a writing sample that uses em dashes, that sample is a direction rather than agent copy. Surface it plainly (name the character, name the rule, ask), then match the sample's frequency only if the owner keeps it. Never keep or cut them silently.
 
 ### Boldface Overuse
 
@@ -247,7 +247,7 @@ for people to read.
   > It blends **OKRs**, **KPIs**, and **visual strategy tools** for planning.
 - **After:**
   > It blends OKRs, KPIs, and visual strategy tools for planning.
-- **Carve-out:** the structural labels inside rules themselves (the `**FORBIDDEN**` / `**REQUIRED**` markers) are documentation conventions, not the mechanical bold-every-key-term pattern above, and are exempt.
+- **Carve-out:** the structural labels inside rules themselves are documentation conventions, not the mechanical bold-every-key-term pattern above, and are exempt.
 
 ### Excessive Quotation Marks
 
@@ -269,7 +269,7 @@ for people to read.
   > - **Security:** Data is encrypted.
 - **After:**
   > The update improves the interface, speeds up load times, and encrypts data in transit.
-- **Carve-out:** the `- **Tell:**` / `- **Why:**` / `- **Fix:**` headers that structure every antislop skill entry are a documentation convention, not the header-restates-the-item habit above, and are exempt.
+- **Carve-out:** the bold lead-in labels that structure every pattern entry above are a documentation convention, not the header-restates-the-item habit above, and are exempt.
 
 ### Title Case in List Elements
 

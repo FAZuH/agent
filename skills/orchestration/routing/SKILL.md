@@ -81,9 +81,9 @@ Read `first_user_prompt`, `last_user_prompts`, `last_assistant_excerpts`, and `d
 
 Write the handoff prompt to `/tmp/opencode/route-handoff.txt`: the task, the decision so far, the next action, and the files or paths to start from. This is what the target receives. Never replay the discovery prompt, and never paste the whole dossier.
 
-## 4. Gate
+## 4. Confirm
 
-Default: ask before dispatch with the `question` tool. Show the chosen project and session, one line per candidate saying why it fits or why not, and the action (resume or new). Offer `report only` when the prompt is discovery: answer with the candidate sessions and pending work, and dispatch nothing. Skip the gate only in auto mode. An explicit project or session in the prompt still gets a one-line confirmation.
+Default: ask before dispatch with the `question` tool. Show the chosen project and session, one line per candidate saying why it fits or why not, and the action (resume or new). Offer `report only` when the prompt is discovery: answer with the candidate sessions and pending work, and dispatch nothing. An explicit project or session in the prompt still gets a one-line confirmation.
 
 ## 5. Dispatch
 
@@ -97,7 +97,7 @@ route.py dispatch --prompt-file /tmp/opencode/route-handoff.txt --session ses_..
   [--agent NAME] [--model provider/model] [--title TITLE] --dry-run
 ```
 
-After the gate repeat with `--yes`. `--dry-run` prints the plan without changes;
+After confirmation, repeat with `--yes`. `--dry-run` prints the plan without changes;
 `--yes` is required to create or prompt a session.
 
 - A new session defaults to `orchestrator` and the server's model.

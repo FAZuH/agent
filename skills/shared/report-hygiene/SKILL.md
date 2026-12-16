@@ -28,17 +28,20 @@ Replace a load-bearing private detail with the least specific form that still re
 
 ```bash
 rg -n --hidden -g '!*.lock' -g '!vendor/**' -g '!node_modules/**' \
-  -e '/home/[^/ ]+' -e '\b10\.[0-9]+\.[0-9]+\.[0-9]+' \
-  -e '\b192\.168\.[0-9]+\.[0-9]+' -e '\bses_[A-Za-z0-9]{16,}\b' \
+  -e '/home/[^/ ]+' -e 'C:\\Users\\[^\\ ]+' -e '\b10\.[0-9]+\.[0-9]+\.[0-9]+' \
+  -e '\b192\.168\.[0-9]+\.[0-9]+' -e '\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+' \
+  -e '\b[a-z0-9-]+\.ts\.net\b' -e '\bses_[A-Za-z0-9]{16,}\b' -e 'stash@\{[0-9]+\}' \
   -e '\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b' \
-  -e '(?i)(in|on) this (client|machine|host)' -e '(?i)the user (asked|said|wants)' \
+  -e '(?i)(in|on) this (client|machine|host|laptop|desktop|device)' \
+  -e '(?i)my (machine|setup|host|laptop|desktop|device)' \
+  -e '(?i)the user (asked|said|wants|requested|told)' -e '(?i)(as|per) (instructed|requested)' \
   "$TARGET"
 ```
 
-Candidates, not verdicts. Add repo-specific names when you know them. Never allowlist a pattern: one exact public value per line, with a reason. Reserved fixtures (`example.com`, `192.0.2.0/24`) pass the patterns but can still leak by content.
+Candidates, not verdicts. Add repo-specific names when you know them. Never allowlist a pattern: one exact public value per line, with a reason. `admin@client-a.example` still fails: reserved domains pass the address patterns but can still leak private work by content.
 
 ## Check before publishing
 
 1. Run the scan, then cold-read as a stranger: list every proper noun, path, host, ID, and first-person sentence; is each one the subject?
-2. Confirm the floor: subject, behavior, evidence, impact, what was not tested. A redacted report that makes no sense also fails.
+2. Confirm the floor: subject, behavior, reproduction or expected-vs-actual, evidence, impact, what was not tested; define every term at first use. A redacted report that makes no sense also fails. Screenshots: crop prompt and paths, check EXIF. Logs: keep the error, replace user, host, path, and token.
 3. Publish only when both pass. A leak already pushed: remove it from HEAD and report the exposure; never rewrite public history without the owner.

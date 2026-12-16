@@ -197,7 +197,7 @@ flowchart LR
 - **offload**: move builds, checks, and agent batches to a remote machine.
 - **skill-doctor**: audit skill links, name collisions, and drift from the source.
 - **external-skills**: install, update, or remove upstream-owned skills.
-- **papercuts** (not a skill): the friction log — CLI + MCP, pinned in `install.sh`; the filing contract lives in the global instructions (`instructions/global-instruction.md`).
+- **papercuts** (not a skill): the friction log — CLI + MCP, pinned in `install.sh`.
 - **scheduled-task**, **scheduled-agent**: systemd user timers and the restricted agents they run.
 - **omarchy-plugin-install**: install an Omarchy shell plugin end to end.
 - **short-simple**: short, simple words; brief and concise.
@@ -227,7 +227,7 @@ flowchart TD
 ```
 
 - **scratch** holds the plan in `spec.md` for the whole path.
-- **finish** runs last, not first: it commits the merged result, not the work in progress.
+- **`/finish`** runs last, not first: it commits the merged result, not the work in progress.
 
 ### Worktree lifecycle
 
