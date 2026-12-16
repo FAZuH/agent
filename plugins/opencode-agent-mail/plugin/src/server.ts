@@ -684,7 +684,7 @@ const server = Plugin.define({
         }
       }
       target.cursor = options.nextCursor ?? lastEventCursor(events) ?? target.cursor
-      primed.add(sessionID)
+      if (!forName) primed.add(sessionID)
       await saveState()
     }
 
@@ -822,6 +822,14 @@ const server = Plugin.define({
           watchFailures.delete(key)
           entry.watches = (entry.watches ?? []).filter((other) => other.name !== watch.name)
           await saveState()
+          try {
+            await injectText(sessionID, entry, `Stopped watching ${watch.name}`, `Stopped watching ${watch.name} after repeated errors; register or watch it again if it comes back.`, {
+              source: SOURCE,
+              identity: watch.name,
+            })
+          } catch {
+            // The drop itself is the point; the notice is best effort.
+          }
         }
       }
     }
@@ -937,17 +945,22 @@ const server = Plugin.define({
     // a closed session never blocks its name forever.
     const takenElsewhere = async (sessionID: string, name: string): Promise<boolean> => {
       let taken = false
+      let pruned = false
       for (const [id, other] of Object.entries(state.sessions)) {
         if (id === sessionID) continue
         if (other.name !== name && !(other.watches ?? []).some((watch) => watch.name === name)) continue
         const alive = await sessionAlive(id)
         if (alive === false) {
+          // Its holds would otherwise keep the name unadoptable: the shard set
+          // outlives the entry.
+          for (const shard of shards) shard.held.delete(other.name)
           delete state.sessions[id]
+          pruned = true
           continue
         }
         taken = true
       }
-      await saveState()
+      if (pruned) await saveState()
       return taken
     }
 
@@ -1068,6 +1081,7 @@ const server = Plugin.define({
             next.push(old ?? { name, projectKey: entry.projectKey, cursor: await primeToTail(name, entry.projectKey) })
           }
           entry.watches = next
+          for (const name of previous.keys()) if (!next.some((watch) => watch.name === name)) watchFailures.delete(`${sessionID}:${name}`)
           await saveState()
           for (const watch of next) {
             if (!previous.has(watch.name)) await digestUnread(sessionID, entry, watch.name, entry.projectKey, watch.name)

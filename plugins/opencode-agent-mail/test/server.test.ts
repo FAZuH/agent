@@ -37,6 +37,8 @@ interface FakeShared {
   inboxByAgent: Map<string, Array<Record<string, unknown>>>
   expiredOnce: Set<string>
   existingNames: Set<string>
+  unreachable: Set<string>
+  goneSessions: Set<string>
   calls: Array<{ tool: string; args: Record<string, unknown>; client: number }>
   clientSeq: number
   bus: ReturnType<typeof eventBus>
@@ -52,6 +54,8 @@ function makeShared(): FakeShared {
     inboxByAgent: new Map(),
     expiredOnce: new Set(),
     existingNames: new Set(),
+    unreachable: new Set(),
+    goneSessions: new Set(),
     calls: [],
     clientSeq: 0,
     bus: eventBus(),
@@ -81,6 +85,7 @@ class FakeClient implements MailClientLike {
     }
     if (name === "fetch_inbox_events") {
       const agentName = String(args.agent_name)
+      if (this.shared.unreachable.has(agentName)) throw new Error(`agent '${agentName}' not found`)
       if (this.shared.expiredOnce.has(agentName) && args.after !== undefined) {
         this.shared.expiredOnce.delete(agentName)
         const error = new Error("CURSOR_EXPIRED") as Error & { code?: string }
@@ -180,6 +185,8 @@ async function setupMail(
           typeof (input as { sessionID?: unknown }).sessionID !== "string"
         )
           throw new Error("session.get expects { sessionID }")
+        if (shared.goneSessions.has((input as { sessionID: string }).sessionID))
+          throw new Error(`Session not found: ${(input as { sessionID: string }).sessionID}`)
         return {
           data: {
             directory: "/repo",
@@ -315,6 +322,41 @@ test("mail_watch needs a registration first", async () => {
   const harness = await setupMail(makeShared())
 
   await expect(harness.callTool("mail_watch", "ses_a", { identities: ["X"] })).rejects.toThrow(/mail_register first/)
+})
+
+test("mail_watch refuses an identity the server cannot reach", async () => {
+  const shared = makeShared()
+  shared.unreachable.add("Gone")
+  const harness = await setupMail(shared)
+  await harness.register("ses_a")
+
+  await expect(harness.callTool("mail_watch", "ses_a", { identities: ["Gone"] })).rejects.toThrow()
+  expect(harness.stateInStorage()?.sessions?.ses_a?.watches ?? []).toEqual([])
+})
+
+test("a watch that keeps failing is dropped", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared)
+  await harness.register("ses_a")
+  await harness.callTool("mail_watch", "ses_a", { identities: ["Flaky"] })
+  shared.unreachable.add("Flaky")
+
+  await until(
+    () => (harness.stateInStorage()?.sessions?.ses_a?.watches?.length === 0 ? true : undefined),
+  )
+})
+
+test("a stale session entry is pruned and its name can be adopted", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared)
+  await harness.register("ses_a", { name: "Foo" })
+  shared.existingNames.add("Foo") // the identity now exists on the server
+  shared.goneSessions.add("ses_a") // and its session record is deleted
+
+  const result = await harness.callTool("mail_register", "ses_b", { name: "Foo" })
+
+  expect(result.content).toContain("You are Foo")
+  expect(Object.keys(harness.stateInStorage()?.sessions ?? {})).toEqual(["ses_b"])
 })
 
 test("a new watch does not replay events from before it started", async () => {
