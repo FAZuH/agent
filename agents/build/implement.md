@@ -62,4 +62,4 @@ Rules:
 - Falsify brief facts gating work (path, endpoint, key location) before acting. Report wrong brief; don't build on it.
 - Ambiguous spec/unclear seam → stop; ask orchestrator. Never guess.
 - No code comments unless codebase convention calls for them.
-- Never commit. Orchestrator runs @finish on explicit request.
+- Never commit. Orchestrator runs /finish on explicit request.

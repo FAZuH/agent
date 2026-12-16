@@ -11,9 +11,6 @@ description: >-
 Run builds, checks, or agents on a remote host over ssh. The local tree is the
 single writer for commits; the remote never commits.
 
-> **Load @gate skill when you reach the `GATE` tag.** It owns gate classes and
-> the ask protocol. (Vocabulary: the @gate skill.)
-
 ## 0. Resolve context (every run)
 
 ```sh
@@ -162,10 +159,10 @@ rsync -a --no-o --no-g --exclude='.git' <other-excludes-from-memory> \
 # 4. adopt the reviewed diff onto the real tree, then: git worktree remove /tmp/opencode/pullback-<branch>
 ```
 
-**GATE in-place-pullback (always → stage in a detached worktree instead):**
-rsync straight onto the live tree is allowed ONLY after the user explicitly
-approves it for that specific sync, e.g. after verifying zero local divergence
-since the push. State what will be overwritten before asking.
+**Pull-back approval:** rsync straight onto the live tree is allowed only
+after the user explicitly approves it for that specific sync, e.g. after
+verifying zero local divergence since the push. State what will be
+overwritten before asking.
 
 Single-writer discipline: while a remote batch owns the branch, edit nothing
 locally. Commits are ALWAYS made locally after review, never on the remote.

@@ -5,13 +5,13 @@ description: >-
   issue(s), open worktree(s), implement, PR closing the issue(s), merge on
   green CI. Start and stop points vary; see body. Triggers:
   "ship #N", "do A end to end", "make issues for A". Not for a finished
-  worktree with no issue at the front (@pr-to-close).
+  worktree with no issue at the front.
 ---
 
 # Ship issue
 
 One pipeline, four starts, four stops. This skill owns the front — plan,
-issues, worktrees — and routes the tail to @pr-to-close.
+issues, worktrees — and names the tail steps directly.
 
 > Always follow *Safety rules* below.
 
@@ -84,16 +84,19 @@ report, never a silent expansion.
 
 ### 6. Ship the tail (`stop=pr|merged`)
 
-Delegate — this skill adds ordering only:
-@pr-creator (with `Closes #N` per resolved issue) → @pr-watchmerge →
-@worktree close, i.e. @pr-to-close. `start=worktree|pr` enters here
-directly (skipping step 5's verify); step 1 says at which sub-step,
-and @pr-to-close's verify gate catches the skip.
+Name each step directly — this skill adds ordering only:
+
+1. @pr-creator (with `Closes #N` per resolved issue)
+2. @pr-watchmerge (watches CI, merges on green, runs @issue-lifecycle)
+3. @worktree close
+
+`start=worktree|pr` enters here directly, skipping step 5's verify;
+step 1 says at which sub-step.
 
 - `stop=pr`: PR open and CI watched; stop before merge, worktree stays.
-- `stop=merged`: full @pr-to-close. Merge uses a merge commit per the
-  repo flow from step 1 — no-CI repo: skip the watch; non-`main` base:
-  that flow's rule, never a hardcoded `main`.
+- `stop=merged`: merge uses a merge commit per the repo flow from
+  step 1 — no-CI repo: skip the watch; non-`main` base: that flow's
+  rule, never a hardcoded `main`.
 
 ## Dependency graph
 
@@ -111,8 +114,8 @@ and @pr-to-close's verify gate catches the skip.
 - Report the stop point actually reached. Failing CI → stop at `pr`,
   surface the failure, no merge, no worktree close.
 - No @verify-change evidence, no step 6 and no `stop=local` report:
-  run it in step 5 (lane per that skill); @pr-to-close re-checks at
-  its gate when step 5 was skipped.
+  run it in step 5 (lane per that skill); when step 5 was skipped, run
+  @verify-change here first.
 - @report-hygiene before any issue or PR is published; sub-skill safety
   rules bind at every delegation.
 - Never close a worktree whose issues still need closeout, and never

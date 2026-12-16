@@ -64,7 +64,7 @@ Uncommitted work: stage and commit it in [Conventional Commits](https://www.conv
 - `.github/PULL_REQUEST_TEMPLATE.md`
 - `.github/PULL_REQUEST_TEMPLATE/` (e.g. `bug_fix.md`, `feature.md`). Several templates: ask the user or pick from context.
 
-**GATE template-pick (normal → pick the most appropriate template from context and note the choice in the PR):** several templates means the user picks. Never guess silently.
+Several templates: pick the most appropriate from context and note the choice in the PR. Never guess silently.
 
 No template in the repo: fall back to the bundled `reference/pr-template.md`.
 

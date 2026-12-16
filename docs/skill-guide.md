@@ -160,30 +160,27 @@ flowchart LR
 - **pr-creator**: the pull request, using the repository's own template and checks.
 - **contact-sheet** (external): turn a before/after screen recording into annotated keyframe sheets and diff triptychs — the evidence a PR's Before/After section attaches.
 - **pr-watchmerge**: watch the checks, merge when they pass, then close out the issues the PR resolved.
-- **pr-to-close**: the whole worktree lifecycle: create, merge, close issues, clean up.
-- **ship-issue**: the front half — plan to GitHub issue(s) to worktree(s) — then hands off to pr-to-close. Pick a start and a stop point.
+- **ship-issue**: plan to GitHub issue(s) to worktree(s), then PR, merge on green, and worktree close. Pick a start and a stop point.
 - **resolving-merge-conflicts**: the mechanics of an in-progress merge or rebase.
 - **issue-lifecycle**: label issues in progress; after the merge, comment and close the resolved ones.
 
 ### Close
 
-Commit, document, archive, improve.
+Commit, document, close.
 
 ```mermaid
 flowchart LR
-  M[Merged] --> F[finish]
+  M[Merged] --> F[/finish command]
   F --> A[worktree finish]
-  A --> I[self-improve]
-  I --> N[Next ticket]
+  A --> N[Next ticket]
 ```
 
-- **finish**: the end-of-session workflow: docs, commit grouping, summary, next steps.
+- **`/finish`** command: docs, commit grouping, summary, next steps.
 - **worktree**: prepare the branch for merge, then remove the worktree and the branch.
 - **commit**, **commit-scopes**: group the commits and use the closed scope vocabulary.
 - **changelog**: the release notes for the next version.
 - **readme**: README structure and house style.
 - **setup-dev-docs**: bootstrap, audit, or refresh `docs/dev/`.
-- **self-improve**: propose lessons from the session that just ended, then apply the approved improvement backlog.
 
 ## Any time
 
@@ -192,13 +189,11 @@ Long work keeps its plan in the `.scratch/` `spec.md`.
 
 ```mermaid
 flowchart LR
-  A[Any turn] --> G[gate]
-  G --> H[offload, long-horizon]
+  A[Any turn] --> H[offload, long-horizon]
 ```
 
 - **verify-change**: prove a change works before it ships (verify-<app>, tear, GUI, or isolated-tmp lane); @worktree calls it when finishing a branch.
 - **pstack-opencode**: run pstack skills here; maps Cursor names and says which rules win.
-- **gate**: approval gate classes and the `GATE` tag.
 - **offload**: move builds, checks, and agent batches to a remote machine.
 - **long-horizon**: supervisors and heartbeats that keep overnight work alive.
 - **skill-doctor**: audit skill links, name collisions, and drift from the source.
@@ -229,12 +224,11 @@ flowchart TD
   W --> B[tdd, implement]
   B --> R[review, interrogate]
   R --> P[pr-creator, pr-watchmerge]
-  P --> F[finish]
+  P --> F[/finish command]
 ```
 
 - **scratch** holds the plan in `spec.md` for the whole path.
 - **finish** runs last, not first: it commits the merged result, not the work in progress.
-- **pr-to-close** is this path with the worktree steps already wired together.
 
 ### Worktree lifecycle
 
@@ -250,7 +244,6 @@ flowchart LR
 ```
 
 - **worktree** takes the branch from ready to mergeable, then removes the worktree and the branch.
-- **pr-to-close** runs the whole lifecycle for you when the branch is already done.
 
 ### Changing this repository
 

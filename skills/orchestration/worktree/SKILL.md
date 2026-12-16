@@ -53,8 +53,8 @@ Use these branch-name, sibling-location and `git worktree add` conventions.
 
 ## Finishing the branch
 
-1. **Verify the change.** Load and follow @verify-change: pick its lane for this diff and drive the real thing with isolated data. No PR until evidence exists — or @verify-change records why repo checks alone suffice. Skip when arriving from @pr-to-close (already merged; its step-1 verify gate ran before the PR — re-run here only if the diff changed after that evidence). Re-run after any later change (conflict resolution included) before step 8.
-2. **Run the session finish workflow.** Read and follow the @finish skill first. Keep its proposed commit groups for the orchestrator.
+1. **Verify the change.** Load and follow @verify-change: pick its lane for this diff and drive the real thing with isolated data. No PR until evidence exists — or @verify-change records why repo checks alone suffice. Skip when arriving from an already-merged PR whose verify evidence is on record — re-run here only if the diff changed after that evidence. Re-run after any later change (conflict resolution included) before step 8.
+2. **Propose commit groups for the orchestrator.** Inspect git read-only, split the session's changes into logical groups, and propose one conventional message per group. Ask before committing.
 3. **Load the PR workflow.** Read and follow the @pr-creator skill before creating, updating, or pushing the PR. Its branch-safety, template, checks, and push rules are authoritative.
 4. **Identify the worktree and PR.** Read-only checks for the current worktree, branch, remote, and PR:
 
@@ -84,13 +84,11 @@ Use these branch-name, sibling-location and `git worktree add` conventions.
    5. Push the feature branch and re-check the PR's mergeability.
 7. **Ask before semantic resolution.**
 
-   **GATE conflict-resolution (normal → resolve by intent per this skill's
-   conflict signals, flag every auto-resolved choice in the report):** resolving
+   Resolving
    a conflict where either side changes behavior, public API, persisted data,
    compatibility, security, performance characteristics, or user-visible
    semantics, or where the correct side cannot be established from the existing
    code, tests, issue, or PR description, is the user's call, not yours.
-   (Vocabulary: the @gate skill.)
 
    Explain choices, likely behavior or compatibility impact, and files involved. Never commit, push, or discard either choice until the user answers.
 8. **Finish the worktree.** When the PR is verified (step 1), conflict-free, and checks pass, report the PR URL, branch, checks, and what changed, and whether the worktree is safe to remove. If the user wants it removed, follow the removal section below to finish and clean up.
@@ -99,7 +97,7 @@ Use these branch-name, sibling-location and `git worktree add` conventions.
 
 Only when branch work is done (merged, or the user wants the worktree gone).
 
-1. **Run the session finish workflow.** Run the finish workflow as described in the finishing section above: it owns the wrap-up, so never restate or duplicate its steps here. Skip the steps a merge already satisfied. From @pr-to-close the PR is already merged, so the docs scour and the commit proposal are no-ops: re-running them invites "updating" docs for merged work. Left: the archive and the summary.
+1. **Skip what a merge already satisfied.** The docs update and commit proposal above are no-ops for merged work: re-running them invites "updating" docs for merged work. Left: the summary.
 2. **Clean up the worktree.** Verify the branch is merged, remove the worktree from the **main** tree, delete the branch, then verify with `git worktree list` that the worktree is gone and that the untracked main-tree items survived:
    1. **Ensure merged** (if keeping the work):
       ```

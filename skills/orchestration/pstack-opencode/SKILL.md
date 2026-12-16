@@ -21,7 +21,7 @@ row: drop it and say so in one line.
 pstack supplies method. This harness supplies rules. On conflict the harness
 wins:
 
-- @gate classes, @report-hygiene, and commit-only-on-request beat pstack's
+- @report-hygiene and commit-only-on-request beat pstack's
   "just do it", "never block on the human", and worker.md's "never call a tool
   that shows a person a question". Reversible work still proceeds without
   asking.

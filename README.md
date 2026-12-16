@@ -221,7 +221,6 @@ No deploy step restarts OpenCode. Two limits remain:
 - [Plugins](plugins/): the OpenCode plugins, one README per plugin directory (`plugins/<name>/README.md`); command definitions live in `commands/`
 - [Commit and Changelog](docs/dev/commit-changelog.md): how this repository writes commits and changelog entries
 - [Commit Scopes](docs/dev/commit-scopes.md): the closed vocabulary of Conventional Commit scopes
-- [Gate Classes and Auto Mode](docs/adr/0001-gate-classes-and-auto-mode.md): why approval gates are split into classes
 
 ## License
 

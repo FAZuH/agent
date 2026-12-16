@@ -98,10 +98,8 @@ Check every existing `docs/dev/` file:
 - **Duplication**: content owned elsewhere (`CONTEXT.md`, `docs/adr/`, or
   `.scratch/`): point home, never restate.
 
-**GATE doc-fix-approval (normal → apply each proposed fix in place):** every
-fix is proposed with file, line, and evidence, and applied only after the
-user approves that fix. In auto mode, apply the proposed fixes and list
-them. (Vocabulary: the @gate skill.)
+Every fix is proposed with file, line, and evidence, and applied only
+after the user approves that fix.
 
 Done when: every `docs/dev/` file was checked against the repo, and every
 finding is fixed or reported.
