@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "runner": "vitest",
+  "outDir": "tests/tear-regressions",
+  "pins": [
+    {
+      "id": "watcher-abort-cursor",
+      "kind": "property",
+      "file": "test/watcher.tear.ts",
+      "token": "tpbt1_VFBCVAEB2oQN9tTHx08DAAIIAAAAAAAGCAAAAAAAAAcAAAAAL8mRfw",
+      "test": "watcher-resume-loop"
+    },
+    {
+      "id": "watcher-abort-resume-cap",
+      "kind": "property",
+      "file": "test/watcher.tear.ts",
+      "token": "tpbt1_VFBCVAEBR1lIepfka70GAAYIAAAAAAAABwAAAAAAAgkAAAAAAAgJAAAAAAABCQAAAAAAAQkAAAAAQRYUBQ",
+      "test": "watcher-resume-loop"
+    },
+    {
+      "id": "watcher-abort-ring",
+      "kind": "property",
+      "file": "test/watcher.tear.ts",
+      "token": "tpbt1_VFBCVAEBsxiADk5zZUMDAAIIAAAAAAAGCAAAAAAAAQcAAAAA8M8B2Q",
+      "test": "watcher-resume-loop"
+    }
+  ]
+}
