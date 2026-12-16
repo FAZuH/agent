@@ -32,6 +32,7 @@ Before replying (skill EOT rules outrank these):
 ---
 
 **next**: <what follows>
+- Replies to FAZuH: use @short-simple — short, plain wording.
 ```
 
 ## Completion checklist
