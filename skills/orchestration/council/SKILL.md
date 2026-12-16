@@ -2,6 +2,7 @@
 name: council
 description: >-
   Council of models: blind proposers, blind judges, one synthesizer.
+disable-model-invocation: true
 ---
 
 # council

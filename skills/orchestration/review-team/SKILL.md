@@ -2,6 +2,7 @@
 name: review-team
 description: >-
   Team of specialist reviewers: parallel read-only reviewers, one aspect each, findings collected by the main thread.
+disable-model-invocation: true
 ---
 
 # review-team

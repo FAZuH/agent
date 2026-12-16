@@ -3,6 +3,7 @@ name: best-of-n
 description: >-
   Best of N: N isolated parallel tries, a deterministic test or eval keeps
   the winner.
+disable-model-invocation: true
 ---
 
 # best-of-n

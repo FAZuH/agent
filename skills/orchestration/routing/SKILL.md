@@ -5,6 +5,7 @@ description: >-
   own it: build an evidence dossier, judge fit, confirm with the user, dispatch
   an orchestrator session. Triggers: where does this go, which project or
   session, continue this work elsewhere, route this prompt.
+disable-model-invocation: true
 ---
 
 # routing
