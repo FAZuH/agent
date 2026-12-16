@@ -203,10 +203,21 @@ async function setupMail(
     },
   }
   const cleanup = await mailPlugin.setup(ctx as unknown as Plugin.Context)
-  if (typeof cleanup === "function") cleanups.push(async () => void (await cleanup()))
+  let stopped = false
+  const stop = async (): Promise<void> => {
+    if (stopped) return
+    stopped = true
+    if (typeof cleanup === "function") await cleanup()
+  }
+  if (typeof cleanup === "function") cleanups.push(stop)
   const stateInStorage = () =>
     storageData.get("state.v1") as
-      | { sessions?: Record<string, { cursor: number | null; name?: string; wakes?: number; legacy?: boolean }> }
+      | {
+          sessions?: Record<
+            string,
+            { cursor: number | null; name?: string; wakes?: number; legacy?: boolean; notified?: string[] }
+          >
+        }
       | undefined
   const callTool = async (name: string, sessionID: string, input: Record<string, unknown> = {}) =>
     tools.get(name)!.execute(input, {
@@ -221,6 +232,7 @@ async function setupMail(
     synthetics,
     tools,
     stateInStorage,
+    stop,
     prompt: async (sessionID: string) => void (await handlers.get("prompt")!({ sessionID })),
     callTool,
     waitCursor: async (sessionID: string, cursor: number) =>
@@ -289,6 +301,168 @@ test("first-sweep backlog of three events injects exactly one digest", async () 
   expect(harness.synthetics[0].text).toContain("Backlog two")
   expect(harness.synthetics[0].text).toContain("Backlog three")
   expect(harness.stateInStorage()?.sessions?.ses_a?.cursor).toBe(3)
+})
+
+test("replayed event with an already-notified numeric message id injects no second notice", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared)
+  await harness.prompt("ses_a")
+  await harness.waitCursor("ses_a", 100)
+
+  shared.eventsByAgent.set("Agent1", [makeEvent(101, "Hello there", { message_id: 101 })])
+  await until(() => harness.synthetics[0])
+  await harness.waitCursor("ses_a", 101)
+
+  shared.eventsByAgent.set("Agent1", [
+    makeEvent(101, "Hello there", { message_id: 101 }),
+    makeEvent(102, "Hello there", { message_id: 101 }),
+  ])
+  await harness.waitCursor("ses_a", 102)
+  await Bun.sleep(90)
+
+  expect(harness.synthetics).toHaveLength(1)
+  expect(harness.stateInStorage()?.sessions?.ses_a?.notified).toEqual(["101"])
+})
+
+test("duplicate events with the same numeric message id in one poll inject one notice", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared)
+  await harness.prompt("ses_a")
+  await harness.waitCursor("ses_a", 100)
+
+  shared.eventsByAgent.set("Agent1", [
+    makeEvent(101, "Hello there", { message_id: 101 }),
+    makeEvent(102, "Hello there", { message_id: 101 }),
+  ])
+  const notice = await until(() => harness.synthetics[0])
+  await harness.waitCursor("ses_a", 102)
+  await Bun.sleep(90)
+
+  expect(harness.synthetics).toHaveLength(1)
+  expect(notice.metadata?.messageID).toBe("101")
+})
+
+test("persisted notified ids suppress a numeric-id replay in a fresh plugin instance", async () => {
+  const shared = makeShared()
+  const storageData = new Map<string, unknown>()
+  const first = await setupMail(shared, {}, storageData)
+  await first.prompt("ses_a")
+  await first.waitCursor("ses_a", 100)
+
+  shared.eventsByAgent.set("Agent1", [makeEvent(101, "Hello there", { message_id: 101 })])
+  await until(() => first.synthetics[0])
+  await first.waitCursor("ses_a", 101)
+  await first.stop()
+
+  shared.eventsByAgent.set("Agent1", [makeEvent(102, "Hello there", { message_id: 101 })])
+  const second = await setupMail(shared, {}, storageData)
+  await second.waitCursor("ses_a", 102)
+  await Bun.sleep(90)
+
+  expect(second.synthetics).toHaveLength(0)
+  expect(second.stateInStorage()?.sessions?.ses_a?.notified).toEqual(["101"])
+})
+
+test("notified ring keeps the newest 200 ids and evicts the oldest", async () => {
+  const shared = makeShared()
+  const full = Array.from({ length: 200 }, (_, index) => `msg_${index}`)
+  const storageData = new Map<string, unknown>([
+    [
+      "state.v1",
+      {
+        sessions: {
+          ses_a: { name: "Agent1", projectKey: "/repo", cursor: 100, wakes: 0, legacy: true, notified: full },
+        },
+      },
+    ],
+  ])
+  shared.eventsByAgent.set("Agent1", [makeEvent(101, "Newest", { message_id: 201 })])
+  const harness = await setupMail(shared, {}, storageData)
+
+  await harness.waitCursor("ses_a", 101)
+  const notified = harness.stateInStorage()?.sessions?.ses_a?.notified ?? []
+  expect(notified).toHaveLength(200)
+  expect(notified[0]).toBe("msg_1")
+  expect(notified[199]).toBe("201")
+})
+
+test("malformed persisted notified entries are dropped on load", async () => {
+  const shared = makeShared()
+  const storageData = new Map<string, unknown>([
+    [
+      "state.v1",
+      {
+        sessions: {
+          ses_a: {
+            name: "Agent1",
+            projectKey: "/repo",
+            cursor: 100,
+            wakes: 0,
+            legacy: true,
+            notified: ["ok", 42, null, { id: "nested" }, "ok2"],
+          },
+        },
+      },
+    ],
+  ])
+  shared.eventsByAgent.set("Agent1", [makeEvent(101, "Replay", { message_id: "ok" })])
+  const harness = await setupMail(shared, {}, storageData)
+
+  await harness.waitCursor("ses_a", 101)
+  await Bun.sleep(90)
+
+  expect(harness.synthetics).toHaveLength(0)
+  expect(harness.stateInStorage()?.sessions?.ses_a?.notified).toEqual(["ok", "ok2"])
+})
+
+test("digest lists and counts only message ids not yet notified", async () => {
+  const shared = makeShared()
+  const storageData = new Map<string, unknown>([
+    [
+      "state.v1",
+      {
+        sessions: {
+          ses_a: { name: "Agent1", projectKey: "/repo", cursor: 100, wakes: 0, legacy: true, notified: ["101"] },
+        },
+      },
+    ],
+  ])
+  shared.eventsByAgent.set("Agent1", [
+    makeEvent(101, "Already seen", { message_id: 101 }),
+    makeEvent(102, "Fresh one", { message_id: 102 }),
+    makeEvent(103, "Fresh two", { message_id: 103 }),
+    makeEvent(104, "Fresh three", { message_id: 104 }),
+    makeEvent(105, "Fresh four", { message_id: 105 }),
+  ])
+  const harness = await setupMail(shared, {}, storageData)
+
+  const digest = await until(() => harness.synthetics[0])
+  await harness.waitCursor("ses_a", 105)
+  await Bun.sleep(90)
+
+  expect(harness.synthetics).toHaveLength(1)
+  expect(digest.text).toContain("4 new mails")
+  expect(digest.text).not.toContain("Already seen")
+  expect(digest.metadata?.count).toBe(4)
+  expect(harness.stateInStorage()?.sessions?.ses_a?.notified).toEqual(["101", "102", "103", "104", "105"])
+})
+
+test("a different message id still injects a notice", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared)
+  await harness.prompt("ses_a")
+  await harness.waitCursor("ses_a", 100)
+
+  shared.eventsByAgent.set("Agent1", [makeEvent(101, "First message")])
+  await until(() => harness.synthetics[0])
+  await harness.waitCursor("ses_a", 101)
+
+  shared.eventsByAgent.set("Agent1", [makeEvent(101, "First message"), makeEvent(102, "Second message")])
+  const second = await until(() => harness.synthetics[1])
+  await harness.waitCursor("ses_a", 102)
+
+  expect(harness.synthetics).toHaveLength(2)
+  expect(second.metadata?.messageID).toBe("msg_102")
 })
 
 test("live burst of four events in one poll injects one digest", async () => {

@@ -35,6 +35,13 @@ function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined
 }
 
+// Agent Mail message ids are i64 and arrive as JSON numbers, so normalize
+// number|string to one string key shared by display, metadata and dedupe.
+function asID(value: unknown): string | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return String(value)
+  return asString(value)
+}
+
 export function eventFrom(event: MailEventLike): string {
   return asString(event.from) ?? asString(event.sender) ?? "unknown"
 }
@@ -44,7 +51,7 @@ export function eventSubject(event: MailEventLike): string {
 }
 
 export function eventMessageID(event: MailEventLike): string {
-  return asString(event.message_id) ?? asString(event.id) ?? ""
+  return asID(event.message_id) ?? asID(event.id) ?? ""
 }
 
 export function isProjectEvent(event: MailEventLike): boolean {
