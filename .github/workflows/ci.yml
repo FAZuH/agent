@@ -127,6 +127,9 @@ jobs:
           HOME="$T" XDG_DATA_HOME="$T/.local/share" ./sync.sh deploy -n sync-smoke-ref | tee "$T/sync-plan.txt"
           grep -q "opencode-agent-mail" "$T/sync-plan.txt"
 
+      - name: Deploy, prune and redeploy tests
+        run: bash tests/sync-smoke.sh
+
   skill-graph:
     name: Skill Graph
     runs-on: ubuntu-latest
