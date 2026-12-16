@@ -55,7 +55,7 @@ Use these branch-name, sibling-location and `git worktree add` conventions.
 
 1. **Verify the change.** Load and follow @verify-change: pick its lane for this diff and drive the real thing with isolated data. No PR until evidence exists — or @verify-change records why repo checks alone suffice. Skip when arriving from an already-merged PR whose verify evidence is on record — re-run here only if the diff changed after that evidence. Re-run after any later change (conflict resolution included) before step 8.
 2. **Propose commit groups for the orchestrator.** Inspect git read-only, split the session's changes into logical groups, and propose one conventional message per group. Ask before committing.
-3. **Load the PR workflow.** Read and follow the @pr-creator skill before creating, updating, or pushing the PR. Its branch-safety, template, checks, and push rules are authoritative.
+3. **Load the PR workflow.** Read and follow the @pr-create skill before creating, updating, or pushing the PR. Its branch-safety, template, checks, and push rules are authoritative.
 4. **Identify the worktree and PR.** Read-only checks for the current worktree, branch, remote, and PR:
 
    ```bash
@@ -64,8 +64,8 @@ Use these branch-name, sibling-location and `git worktree add` conventions.
    gh pr view --json number,url,state,baseRefName,headRefName,mergeable,mergeStateStatus
    ```
 
-   If no PR exists, complete the applicable @pr-creator steps first. If the current directory is the main tree rather than the feature worktree, locate the feature worktree from `git worktree list` and run worktree commands there.
-5. **Check mergeability.** Inspect the PR's mergeability and compare the feature branch with its current base branch. Refresh the base branch first when the repo's normal workflow permits it. Use the repo's standard PR or CI checks per @pr-creator.
+   If no PR exists, complete the applicable @pr-create steps first. If the current directory is the main tree rather than the feature worktree, locate the feature worktree from `git worktree list` and run worktree commands there.
+5. **Check mergeability.** Inspect the PR's mergeability and compare the feature branch with its current base branch. Refresh the base branch first when the repo's normal workflow permits it. Use the repo's standard PR or CI checks per @pr-create.
 
    Treat these as conflict signals:
 
@@ -79,7 +79,7 @@ Use these branch-name, sibling-location and `git worktree add` conventions.
 
    1. Inspect every resolved file and the staged diff.
    2. Search for conflict markers with `git diff --check` and a repository search.
-   3. Run the repository's relevant checks from @pr-creator.
+   3. Run the repository's relevant checks from @pr-create.
    4. Commit the conflict resolution using the repository's commit convention.
    5. Push the feature branch and re-check the PR's mergeability.
 7. **Ask before semantic resolution.**
@@ -134,5 +134,5 @@ Only when branch work is done (merged, or the user wants the worktree gone).
 - Never delete the main tree or its untracked files.
 - `git worktree remove` / `git branch -D` always from the **main** tree, never inside the worktree being removed.
 - Decide the deploy source before the first commit. When an unmerged branch is what the live deploy runs, land the fix on that branch and merge once; fixing the base branch instead forces a cherry-pick, and the merge then carries the same patch twice (duplicate commits, a pre-push reset).
-- Never push the default branch; follow @pr-creator branch-safety rules.
+- Never push the default branch; follow @pr-create branch-safety rules.
 - Never claim a PR is ready until mergeability and relevant checks have been verified after the final push, with @verify-change evidence on record.

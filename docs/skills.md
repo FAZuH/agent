@@ -36,7 +36,7 @@ path-derived, so the category directory never reaches the installed name.
 - **[deep-research](../skills/workflow/deep-research/SKILL.md)**: Investigate a narrow external question and capture one cited findings file.
 - **[gh-fork-setup](../skills/workflow/gh-fork-setup/SKILL.md)**: Fork a GitHub repo from a local path or URL, keep the source as `upstream`, set the fork as `origin`, and make `origin` the default for tracking and pushes.
 - **[issue-lifecycle](../skills/workflow/issue-lifecycle/SKILL.md)**: Own an issue's `in-progress` label and its post-merge closeout comment and close.
-- **[pr-creator](../skills/workflow/pr-creator/SKILL.md)**: Create a pull request using the repository's standards and template.
+- **[pr-create](../skills/workflow/pr-create/SKILL.md)**: Create a pull request using the repository's standards and template.
 - **[pr-watchmerge](../skills/workflow/pr-watchmerge/SKILL.md)**: Watch pull request checks, merge once they pass, then close out the issues the PR resolved.
 - **[setup-dev-docs](../skills/workflow/setup-dev-docs/SKILL.md)**: Bootstrap, audit, or update durable `docs/dev/` documentation.
 - **[unattended](../skills/workflow/unattended/SKILL.md)**: Keep going until all nonblocking tasks are exhausted and route every user decision to the prompts plugin.

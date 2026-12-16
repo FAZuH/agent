@@ -1,5 +1,5 @@
 ---
-name: pr-creator
+name: pr-create
 description: >-
   Create a pull request that follows the repo's own template, or Luke
   Parker's PR body format (Summary, What changed, Verification, Before/After)
@@ -11,7 +11,7 @@ metadata:
   author: >-
     FAZuH (adapted from google-gemini/gemini-cli pr-creator; body format from
     Luke Parker's PRs in rune and opencode-rune)
-  version: "1.0.0"
+  version: "1.1.0"
   category: git-workflow
 ---
 
@@ -85,6 +85,8 @@ Read the chosen template; follow its structure.
 Non-applicable sections: follow the template's own guidance. The bundled template says omit, never "N/A".
 
 Content rules, applied inside whatever sections the template has:
+
+- **Short and plain.** Write the title and body with @short-simple.
 
 - **Show, don't assert.** Verification holds evidence, not claims: one bullet
   per check giving the command, its PASS result, and the counts, plus new

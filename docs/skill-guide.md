@@ -147,7 +147,7 @@ Branch to merged.
 ```mermaid
 flowchart LR
   G[Approved diff] --> H[report-hygiene]
-  H --> P[pr-creator]
+  H --> P[pr-create]
   P --> W[pr-watchmerge]
   W --> C{Conflicts?}
   C -->|yes| R[resolving-merge-conflicts]
@@ -157,7 +157,7 @@ flowchart LR
 ```
 
 - **report-hygiene**: the gate before any artifact here goes out: PR body, issue comment, merge text.
-- **pr-creator**: the pull request, using the repository's own template and checks.
+- **pr-create**: the pull request, using the repository's own template and checks.
 - **contact-sheet** (external): turn a before/after screen recording into annotated keyframe sheets and diff triptychs — the evidence a PR's Before/After section attaches.
 - **pr-watchmerge**: watch the checks, merge when they pass, then close out the issues the PR resolved.
 - **ship-issue**: plan to GitHub issue(s) to worktree(s), then PR, merge on green, and worktree close. Pick a start and a stop point.
@@ -222,7 +222,7 @@ flowchart TD
   S[scratch spec.md] --> W[worktree]
   W --> B[tdd, implement]
   B --> R[review, interrogate]
-  R --> P[pr-creator, pr-watchmerge]
+  R --> P[pr-create, pr-watchmerge]
   P --> F[/finish command]
 ```
 
@@ -237,7 +237,7 @@ An isolated branch that ends as a merged pull request and leaves nothing behind.
 flowchart LR
   W[worktree] --> I[implement]
   I --> F[worktree finish]
-  F --> P[pr-creator]
+  F --> P[pr-create]
   P --> M[pr-watchmerge]
   M --> C[worktree close]
 ```

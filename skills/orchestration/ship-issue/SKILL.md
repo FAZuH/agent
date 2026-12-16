@@ -86,7 +86,7 @@ report, never a silent expansion.
 
 Name each step directly — this skill adds ordering only:
 
-1. @pr-creator (with `Closes #N` per resolved issue)
+1. @pr-create (with `Closes #N` per resolved issue)
 2. @pr-watchmerge (watches CI, merges on green, runs @issue-lifecycle)
 3. @worktree close
 
