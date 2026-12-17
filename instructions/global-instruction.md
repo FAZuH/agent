@@ -16,17 +16,28 @@ Talk to other agents and sessions through the prod mail MCP (agent-mail), never 
 
 ## Shipping pull requests
 
-When you ship a pull request, post a review comment on it as ZuBot Jr (the
-`github-bot` MCP) describing how you verified it: what you ran, what you saw
-before and after, which tests passed or failed. Short and factual. When the
-change is visual, attach before/after screenshots. Pull requests only, not
-issues.
+`gh` and `git push` act as FAZuH. Issue and PR creation, reads, label
+edits, body updates, and issue close use `gh`; branch pushes use `git push`.
+Neither uses ZuBot Jr.
 
-Merges auto-apply: no confirmation gate for github-bot writes or PR merges.
-Open the PR, merge as soon as required checks are green (merge commit, never
-squash), and close out resolved issues without asking. Stop only on red CI,
-a draft PR, non-trivial conflicts, or an explicit FAZuH hold. Routine merges
-and closures need no `prompt_user` sign-off.
+Comments, reviews, and merges go out as ZuBot Jr: use the `github-bot` MCP
+tools for comments, reviews, and merges, `github-bot-review` for posting a PR
+review with a fresh token, or a `zubot-token`-minted `gh api` call
+(`GH_TOKEN="$token"`). Never plain `gh issue comment`, `gh pr comment`,
+`gh pr review`, or `gh pr merge` (all act as FAZuH). After posting, verify
+the author is `zubot-jr[bot]`.
+
+When you ship a pull request, post a review comment on it as ZuBot Jr
+describing how you verified it: what you ran, what you saw before and after,
+which tests passed or failed. Short and factual. When the change is visual,
+attach before/after screenshots. Pull requests only, not issues.
+
+Merges auto-apply: no confirmation gate for ZuBot Jr comments, reviews, or
+merges. Open the PR with `gh` as FAZuH, merge as ZuBot Jr as soon as required
+checks are green (merge commit, never squash), and close out resolved issues
+without asking. Stop only on red CI, a draft PR, non-trivial conflicts, or an
+explicit FAZuH hold. Routine merges and closures need no `prompt_user`
+sign-off.
 
 ## Publishing
 

@@ -1,7 +1,11 @@
 # Issue tracker: GitHub
 
 Issues and published specs live in GitHub Issues for `FAZuH/agent`.
-Use the `gh` CLI from this repository.
+Use the `gh` CLI as FAZuH from this repository for issue creation, reads,
+label edits, body updates, and close. Comments go out as ZuBot Jr via the
+`github-bot` MCP tools or a token-minted `gh api` call (`GH_TOKEN="$token"`,
+token from `zubot-token`). After posting, verify the author is
+`zubot-jr[bot]`.
 
 This configuration overrides older local-tracker instructions.
 `.scratch/` holds working records, not tracker issues.
@@ -22,19 +26,25 @@ Never publish into the upstream skills repository.
 - Read: `gh issue view <number> --json number,title,body,labels,comments`.
 - List: `gh issue list --state open --json number,title,body,labels,comments`.
   Add label and state filters as needed.
-- Comment: `gh issue comment <number> --body "..."`.
+- Comment: post as ZuBot Jr via the `github-bot` MCP tools, or mint a
+  token with `zubot-token` and call
+  `GH_TOKEN="$token" gh api --method POST repos/FAZuH/agent/issues/<number>/comments -f body="..."`.
+  Never plain `gh issue comment` (posts as FAZuH). Verify the author with
+  `gh api repos/FAZuH/agent/issues/<number>/comments --jq '.[-1].user.login'`
+  (expect `zubot-jr[bot]`; `gh issue view` prints `zubot-jr`).
 - Issue and comment bodies: reference internal mail by identifier only
   (`<mail-name> / thread_id <id> / <subject>`); never paste contents,
   addresses, or topology.
 - Add a label: `gh issue edit <number> --add-label "..."`.
 - Remove a label: `gh issue edit <number> --remove-label "..."`.
-- Close: post the outcome with `gh issue comment`.
+- Close: post the outcome as ZuBot Jr via the `github-bot` MCP tools or
+  token-minted `gh api` (see Comment), never plain `gh issue comment`.
   Fetch the body with `gh issue view <number> --json body`.
   Convert unchecked acceptance criteria with `sed 's/^- \[ \]/- [x]/'`.
   Write the updated body with `gh issue edit <number> --body-file -`
   using a quoted heredoc.
   Re-fetch the body. Verify every criterion is `- [x]` and nothing else changed.
-  Then run `gh issue close <number>`.
+  Then run `gh issue close <number>` as FAZuH.
 
 Do not rely on `gh issue close --comment` for an already-closed issue.
 It can discard the comment.

@@ -97,7 +97,8 @@ The file is project-local. `sync.sh` never ships it, and never pulls it.
 
 ## Previewing the next release
 
-No bot comments on pull requests. Run the preview script instead:
+The release tooling posts no preview comment on pull requests. Run the
+preview script instead:
 
 ```sh
 npm ci --prefix .github   # once: installs the pinned dependencies
