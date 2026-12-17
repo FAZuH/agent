@@ -32,6 +32,33 @@ MCP server container, authenticating every request as ZuBot Jr.
 - The container keeps the `issues,pull_requests` toolsets and the
   `mcp_apps_disable_form_deferral` feature.
 
+## Authorship policy
+
+The bridge denies ZuBot Jr creating issues or pull requests, enforced in the
+stdio bridge before token mint or container POST:
+
+- `tools/call` `create_pull_request` is denied unconditionally.
+- `tools/call` `issue_write` is denied when `arguments.method` is `create`
+  (case-insensitive, whitespace-trimmed; `create_*` and `create-*` values are
+  also denied). The v2.3.0 `issue_write` schema defines only `create` and
+  `update`.
+- Denied calls return an MCP result with `isError: true` and text naming the
+  blocked tool: ZuBot Jr must not create issues or PRs; create them with `gh`
+  as FAZuH, then use ZuBot Jr for messages (comments/reviews) and merges. No
+  token is minted and no request reaches the shared container.
+- A JSON-RPC batch containing any denied call is rejected whole: denied request
+  ids receive the policy `isError` result, other request ids receive a
+  `-32603` policy error naming the blocked tool, and notifications stay
+  silent. A batch with only allowed calls is forwarded unchanged.
+
+Allowed calls include `issue_write` with `method: update` (edits, closes,
+labels), `add_issue_comment`, `update_issue_comment`,
+`add_comment_to_pending_review`, `add_reply_to_pull_request_comment`,
+`pull_request_review_write`, `issue_read`, `pull_request_read`, list/search
+tools, `sub_issue_write`, `get_label`, `update_pull_request`,
+`update_pull_request_branch`, and `merge_pull_request`. `issue_write` stays
+listed by `tools/list` because updates and closes remain allowed.
+
 ## Prerequisites
 
 - Docker
