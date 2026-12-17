@@ -51,6 +51,10 @@ metadata:
    ```
 
    Add only labels that `gh label list` shows and that the repo's label doc
-   assigns this meaning. Link parents and blockers as that tracker doc says.
+   assigns this meaning. When the issue clearly belongs to one scope (a
+   subsystem, tool or feature name such as `zubot`), prefer the matching scope
+   label. If no matching scope label exists, ask the user with the prompt tool
+   whether to create one (propose name, description, color); create it only on
+   approval. Link parents and blockers as that tracker doc says.
 
 7. **Report** the number and URL.
