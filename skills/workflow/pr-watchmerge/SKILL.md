@@ -59,7 +59,7 @@ Check whether the PR can be merged: `gh pr view <pr> --json mergeable` (MERGEABL
 
 ### 4. Merge if green
 
-If every check/run is green (SUCCESS) and the PR is mergeable, merge immediately.
+If every check/run is green (SUCCESS) and the PR is mergeable, merge immediately. No user confirmation is needed before merging when every check is green.
 
 Merge with a merge commit, never squash:
 
@@ -91,6 +91,7 @@ report "no issues to close" explicitly instead.
 ## Safety rules
 
 - Never merge on failing checks. Merge only when every run is green, or the PR has no checks.
+- No confirmation gate: merging on green needs no user confirmation and no `prompt_user` sign-off. Stop only on red CI, a draft PR, a non-trivial conflict, an explicit hold, or unmet branch-protection/admin conditions.
 - Draft PR: stop and surface the blocker, never force-merge.
 - Conflicts: resolve only simple, behavior-preserving ones. Non-trivial or ambiguous: report and wait, never guess.
 - Respect branch protection and merge-queue semantics. Admin requirements or unmet conditions: surface them instead of `--admin`, unless explicitly authorized.

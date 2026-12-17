@@ -30,7 +30,9 @@ stop=<issues|local|pr|merged>`.
 
 ## Workflow
 
-Confirm each step before the next, and stop at the stop point.
+Each step's Done-when is the check before the next; confirming a step
+means verifying that condition, never asking the user to approve it. Stop
+at the stop point.
 
 ### 1. Find state
 
@@ -117,6 +119,9 @@ step 1 says at which sub-step.
 
 - Step 1 runs every time: a rerun after compaction or a fork resumes,
   never duplicates.
+- No approval gate: opening a PR, merging on green CI, and issue closeout
+  proceed without `prompt_user` sign-off. Stop only on failing CI, a
+  draft PR, a non-trivial conflict, or an explicit FAZuH hold.
 - Report the stop point actually reached. Failing CI → stop at `pr`,
   surface the failure, no merge, no worktree close.
 - No @verify-change evidence, no step 6 and no `stop=local` report:
