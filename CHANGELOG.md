@@ -1,3 +1,29 @@
+## [0.16.23](https://github.com/FAZuH/agent/compare/v0.16.22...v0.16.23) (2026-12-17)
+
+
+### Features
+
+* **plugin:** register and watch mail identities explicitly ([5bf5fd6](https://github.com/FAZuH/agent/commit/5bf5fd68bb9c419acc98a51dc40655e7e9a21671))
+* **scripts:** ship opencode-diagram from the repo ([7b28af8](https://github.com/FAZuH/agent/commit/7b28af82095a490eedc855bf9300ea53840f7406))
+* **scripts:** start a bot-authenticated GitHub MCP server ([5e4f20a](https://github.com/FAZuH/agent/commit/5e4f20a75905e5043047cd547e46dab519557502))
+* **skill:** add issue-create ([759c414](https://github.com/FAZuH/agent/commit/759c414b408f6c6d55c438ecfa4151bb3d3a3e94))
+* **skill:** add nonblocking-task and unattended skills ([5a91440](https://github.com/FAZuH/agent/commit/5a914401156fc0b4115c1e333f48944d4c1ef237))
+
+
+### Bug Fixes
+
+* **agent:** hand off verify-change from review ([fedafd8](https://github.com/FAZuH/agent/commit/fedafd80959a315a4dc0215989345b806f01cab1))
+* **plugin:** address /announce-global to the user and include the invoking session ([30cdc3e](https://github.com/FAZuH/agent/commit/30cdc3ed74290e1551255a783bf5d551655b98c7))
+* **plugin:** dedupe id-less mail events by mailbox cursor ([147cef8](https://github.com/FAZuH/agent/commit/147cef84763244880865c81d9630a32bb5915454))
+* **plugin:** deliver each mail notice once and keep sessions watched ([07f8a16](https://github.com/FAZuH/agent/commit/07f8a161b6ff8fb9752489bc91eab7199695e894))
+* **plugin:** free a pruned session's name and drop watches that keep failing ([d2eeddd](https://github.com/FAZuH/agent/commit/d2eeddd7f847ea31ef6eac3e867f33a75339ca84))
+* **plugin:** record a mail injection attempt even when the session rejects it ([c1985ed](https://github.com/FAZuH/agent/commit/c1985ed371650c8c46ba15591bcb69468dcfc78c))
+* **plugin:** remove role-name rebinding of agent-mail identities ([e258a17](https://github.com/FAZuH/agent/commit/e258a17ce0828137451c3fa5dc8fd93c1319f214))
+* require review before every PR ([351af66](https://github.com/FAZuH/agent/commit/351af668978db1ff148b08928681cf9f1ef682c4))
+* **scripts:** keep the bot MCP public and mint review tokens per call ([6151c10](https://github.com/FAZuH/agent/commit/6151c10ce90296eed41c6a04ae5cf87db348a520))
+* **script:** stop sync.sh pruning skills and agents on redeploy ([46b5035](https://github.com/FAZuH/agent/commit/46b50353331247d125bc7e83d1f4c31edde2ed38))
+* **skill:** say how to address mail across projects ([f75a3bc](https://github.com/FAZuH/agent/commit/f75a3bc5905ca5515adac8bdc1e3623937a4a557))
+
 ## [0.16.22](https://github.com/FAZuH/agent/compare/v0.16.21...v0.16.22) (2026-12-16)
 
 
