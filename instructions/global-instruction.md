@@ -22,6 +22,12 @@ before and after, which tests passed or failed. Short and factual. When the
 change is visual, attach before/after screenshots. Pull requests only, not
 issues.
 
+Merges auto-apply: no confirmation gate for github-bot writes or PR merges.
+Open the PR, merge as soon as required checks are green (merge commit, never
+squash), and close out resolved issues without asking. Stop only on red CI,
+a draft PR, non-trivial conflicts, or an explicit FAZuH hold. Routine merges
+and closures need no `prompt_user` sign-off.
+
 ## Publishing
 
 Anything leaving the machine (commit, PR, issue, doc, comment, report, screenshot, log) → load @report-hygiene and pass its check first; internal mail is cited publicly by identifier only (`<mail-name> / thread_id <id> / <subject>`), never contents, addresses, or topology.
