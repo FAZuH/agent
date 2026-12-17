@@ -1470,6 +1470,7 @@ module.exports = plugin.defineWindow((ctx) => {
             children.push(ui.col({ w: "full", gap: 8 }, [
                 ui.text("Notifications", { size: 13, weight: "semibold" }),
                 ui.text(configured ? "Configured (\u2026" + hint + ")" : "Not set", { size: 12, color: "text-weak", wrap: true }),
+                switchRow({ key: "discordWebhookEnabled", title: "Discord notifications", note: "Post a short Discord message for each new prompt; the stored webhook stays when off" }),
                 ui.field({
                     label: "Discord webhook URL",
                     editor: discordWebhookUrl,
@@ -1498,6 +1499,7 @@ module.exports = plugin.defineWindow((ctx) => {
             { id: "prompts-setting-showPrompts", title: "Prompts" },
             { id: "prompts-setting-openOnNewPrompt", title: "Open on new prompt" },
             { id: "prompts-setting-narrowNoAutoOpen", title: "Don't open on narrow windows" },
+            { id: "prompts-setting-discordWebhookEnabled", title: "Discord notifications" },
         ],
         render: (v) => renderSettings(v),
     });

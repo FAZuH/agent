@@ -56,6 +56,7 @@ interface StoredSettings {
   showPrompts: boolean
   openOnNewPrompt: boolean
   narrowNoAutoOpen: boolean
+  discordWebhookEnabled: boolean
   discordWebhookUrl?: string
 }
 
@@ -71,10 +72,11 @@ function readStoredSettings(): StoredSettings {
       // visibility defaults around it.
       openOnNewPrompt: row?.openOnNewPrompt === true,
       narrowNoAutoOpen: row?.narrowNoAutoOpen !== false,
+      discordWebhookEnabled: row?.discordWebhookEnabled !== false,
       ...(url ? { discordWebhookUrl: url } : {}),
     }
   } catch {
-    return { sidebar: true, showPrompts: true, openOnNewPrompt: false, narrowNoAutoOpen: true }
+    return { sidebar: true, showPrompts: true, openOnNewPrompt: false, narrowNoAutoOpen: true, discordWebhookEnabled: true }
   }
 }
 
@@ -101,6 +103,7 @@ export function readSettings(): SettingsInfo {
     showPrompts: stored.showPrompts,
     openOnNewPrompt: stored.openOnNewPrompt,
     narrowNoAutoOpen: stored.narrowNoAutoOpen,
+    discordWebhookEnabled: stored.discordWebhookEnabled,
     discordWebhookConfigured: configured,
     discordWebhookHint: configured ? discordWebhookHint(validated.href) : "",
   }
@@ -274,9 +277,11 @@ export default {
      */
     async function notifyNewPrompt(prompt: Prompt): Promise<void> {
       try {
-        const stored = readStoredSettings().discordWebhookUrl
-        if (!stored) return
-        const validated = validateDiscordWebhookUrl(stored)
+        const stored = readStoredSettings()
+        if (!stored.discordWebhookEnabled) return
+        const url = stored.discordWebhookUrl
+        if (!url) return
+        const validated = validateDiscordWebhookUrl(url)
         if (!validated.ok) return
         let sessionTitle: string | undefined
         try {

@@ -226,8 +226,16 @@ Server rules the panel relies on:
   a pointer to the Prompts panel, because the host card has no height cap
   or scroll.
 
-The **Notifications** section in the Rune panel's Settings tab accepts a
-Discord webhook URL. The server stores it in
+The **Notifications** section in the Rune panel's Settings page carries a
+**Discord notifications** switch and a Discord webhook URL field. The
+boolean setting `discordWebhookEnabled` defaults to true, including for
+existing installs whose `settings.json` has no such key, so a saved webhook
+keeps sending after upgrade. Turning the switch off suppresses Discord
+posts for new prompts while the stored URL stays saved and the configured
+status stays visible; **Send test** still tests the stored URL, and turning
+the switch back on resumes new-prompt posts. Flipping any other setting, or
+saving or clearing the webhook URL, preserves the switch value; clearing the
+URL never resets it. The server stores the URL in
 `settings.json` beside the prompt records (same atomic write, mode `0600`)
 under a stored-only field. The URL is a credential: it is write-only over
 RPC, never returned to a panel, never prefilled in the field, and never
@@ -248,8 +256,8 @@ titles only (question titles, or procedure titles with their step counts),
 and its fields are the prompt title, its kind, and the session title when
 one resolves. Question bodies and procedure step text are never included,
 and every send carries `allowed_mentions: {parse: []}`, so a prompt titled
-with `@everyone` pings no one. The boolean visibility toggles beside the
-field cannot edit the URL, but flipping them preserves the stored webhook.
+with `@everyone` pings no one. The boolean toggles on the page cannot edit
+the URL, and flipping any of them preserves the stored webhook.
 
 The same plugin carries the settle deck, vendored from `opencode-settle` under
 `plugins/prompt/settle/`: the `settle` tool hands the user several open

@@ -149,7 +149,17 @@ function setupHost(options) {
     const session = { id: "ses_1", directory: "/repo", serverId: "local", title: "Main session" };
     const calls = [];
     const openedSettings = [];
-    const remote = { configured: !!opts.configured, failNextList: false };
+    const remote = {
+        configured: !!opts.configured,
+        settings: {
+            sidebar: true,
+            showPrompts: true,
+            openOnNewPrompt: false,
+            narrowNoAutoOpen: true,
+            discordWebhookEnabled: opts.enabled === undefined ? true : !!opts.enabled,
+        },
+        failNextList: false,
+    };
     let changedVersion = 0;
     const services = {
         Server: {
@@ -168,8 +178,7 @@ function setupHost(options) {
                         ok: true,
                         json: {
                             output: {
-                                sidebar: true,
-                                showPrompts: true,
+                                ...remote.settings,
                                 discordWebhookConfigured: remote.configured,
                                 discordWebhookHint: remote.configured ? "wxyz" : "",
                             },
@@ -181,6 +190,10 @@ function setupHost(options) {
                     return { ok: true, json: { output: { ok: true } } };
                 }
                 if (path.includes("/prompt/setSetting")) {
+                    const key = body.input && body.input.key;
+                    if (Object.prototype.hasOwnProperty.call(remote.settings, key)) {
+                        remote.settings[key] = !!(body.input && body.input.value);
+                    }
                     return { ok: true, json: { output: { ok: true } } };
                 }
                 if (path.includes("/prompt/testDiscordWebhook")) {
@@ -342,9 +355,17 @@ test("settings page toggles write through setSetting", async () => {
     assert.equal(host.ctx.settingsPage.id, "fazuh-prompts", "the page id matches the plugin id");
     assert.deepEqual(
         host.ctx.settingsPage.entries.map((entry) => entry.id),
-        ["prompts-setting-sidebar", "prompts-setting-showPrompts", "prompts-setting-openOnNewPrompt", "prompts-setting-narrowNoAutoOpen"],
+        [
+            "prompts-setting-sidebar",
+            "prompts-setting-showPrompts",
+            "prompts-setting-openOnNewPrompt",
+            "prompts-setting-narrowNoAutoOpen",
+            "prompts-setting-discordWebhookEnabled",
+        ],
         "search entries name each switch row id"
     );
+    const discordEntry = host.ctx.settingsPage.entries.find((entry) => entry.id === "prompts-setting-discordWebhookEnabled");
+    assert.equal(discordEntry.title, "Discord notifications", "the search entry names the Discord notifications switch");
     const { panel } = await openSettingsPage(host);
 
     const toggle = props(findNode(panel, (n) => n.kind === "switch" && props(n).label === "Don't open on narrow windows"));
@@ -356,6 +377,59 @@ test("settings page toggles write through setSetting", async () => {
     const writes = rpcCalls(host.calls, "setSetting");
     assert.equal(writes.length, 1, "the toggle posts setSetting exactly once");
     assert.deepEqual(writes[0].input, { key: "narrowNoAutoOpen", value: false }, "the toggle sends its key and value");
+});
+
+test("Discord notifications switch posts setSetting and persists its checked state", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+
+    const findSwitch = (tree) =>
+        props(findNode(tree, (n) => n.kind === "switch" && props(n).label === "Discord notifications"));
+    const toggle = findSwitch(panel);
+    assert.ok(toggle.label, "the Discord notifications switch renders");
+    assert.equal(toggle.checked, true, "the switch defaults on from the server settings");
+    assert.equal(toggle.disabled, false, "the switch is enabled when no webhook is configured");
+
+    toggle.onChange({ checked: false });
+    await settle();
+
+    const writes = rpcCalls(host.calls, "setSetting");
+    assert.equal(writes.length, 1, "the toggle posts setSetting exactly once");
+    assert.deepEqual(writes[0].input, { key: "discordWebhookEnabled", value: false }, "the toggle sends its key and value");
+
+    const reloaded = host.ctx.settingsPage.render(view, {});
+    assert.equal(findSwitch(reloaded).checked, false, "the switch shows the saved off value after reload");
+});
+
+test("Discord notifications switch stays enabled when a webhook is configured", async () => {
+    const host = setupHost({ configured: true });
+    loadPlugin().setup(host.ctx);
+    const { panel } = await openSettingsPage(host);
+
+    const toggle = props(findNode(panel, (n) => n.kind === "switch" && props(n).label === "Discord notifications"));
+    assert.ok(toggle.label, "the Discord notifications switch renders with a configured webhook");
+    assert.equal(toggle.checked, true, "the switch starts on");
+    assert.equal(toggle.disabled, false, "the switch is enabled with a configured webhook");
+});
+
+test("saving and clearing the webhook URL preserve the Discord notifications switch", async () => {
+    const host = setupHost({ enabled: false });
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+    const findSwitch = (tree) =>
+        props(findNode(tree, (n) => n.kind === "switch" && props(n).label === "Discord notifications"));
+    assert.equal(findSwitch(panel).checked, false, "the switch starts from the stored off value");
+
+    webhookField(panel).editor.Insert(FAKE_WEBHOOK);
+    button(panel, "Save").onPress();
+    await settle();
+    assert.equal(findSwitch(host.ctx.settingsPage.render(view, {})).checked, false, "saving the URL keeps the switch off");
+
+    button(host.ctx.settingsPage.render(view, {}), "Clear").onPress();
+    await settle();
+    const reloaded = host.ctx.settingsPage.render(view, {});
+    assert.equal(findSwitch(reloaded).checked, false, "clearing the URL keeps the switch off");
 });
 
 test("the settings command opens the native page", async () => {
