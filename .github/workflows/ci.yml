@@ -96,7 +96,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Run Python tests
-        run: python3 scripts/route_test.py
+        run: |
+          python3 scripts/route_test.py
+          python3 scripts/github-bot-mcp-test.py
 
   shellcheck:
     name: ShellCheck
