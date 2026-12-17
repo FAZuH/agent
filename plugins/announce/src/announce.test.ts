@@ -6,18 +6,24 @@
  *   bun test src/announce.test.ts
  */
 
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 
 import {
   activeSet,
+  allRootSessions,
   allSessions,
   deliverAll,
   descendants,
   formatAnnouncement,
+  recentRootIDs,
   requireMessage,
   requireSession,
   runningIDs,
+  RUNNING_JOBS_PATH,
+  SESSION_INDEX_PATH,
   targets,
+  workingIDs,
+  workingSessionIDs,
   type SessionRow,
 } from "./shared.ts"
 
@@ -88,6 +94,13 @@ describe("runningIDs", () => {
 })
 
 const row = (id: string, parentID?: string): SessionRow => ({ id, parentID })
+const timed = (id: string, created: number | undefined, updated: number | undefined, parentID?: string): SessionRow => ({
+  id,
+  parentID,
+  time: { created, updated },
+})
+const NOW = 1_000_000_000
+const MINUTE = 60_000
 
 describe("descendants", () => {
   test("finds children and grandchildren", () => {
@@ -126,9 +139,36 @@ describe("targets", () => {
     expect(targets("global", "ses_caller", running, rows)).toEqual(["ses_caller", "ses_a", "ses_other"])
   })
 
+  test("global adds recent root ids and working job owners", () => {
+    const running = new Set(["ses_a"])
+    expect(
+      targets("global", "ses_caller", running, rows, new Set(["ses_recent"]), new Set(["ses_owner"])),
+    ).toEqual(["ses_caller", "ses_a", "ses_recent", "ses_owner"])
+  })
+
+  test("global dedupes across every source and drops blank ids", () => {
+    const running = new Set(["ses_caller", "ses_a", ""])
+    expect(
+      targets(
+        "global",
+        "ses_caller",
+        running,
+        rows,
+        new Set(["ses_a", "ses_recent", "  "]),
+        new Set(["ses_recent", "ses_owner", ""]),
+      ),
+    ).toEqual(["ses_caller", "ses_a", "ses_recent", "ses_owner"])
+  })
+
   test("session selects the caller plus only running descendants", () => {
     const running = new Set(["ses_a", "ses_c", "ses_other"])
     expect(targets("session", "ses_caller", running, rows)).toEqual(["ses_caller", "ses_a", "ses_c"])
+  })
+
+  test("session ignores recent and working ids", () => {
+    expect(
+      targets("session", "ses_caller", new Set(["ses_a"]), rows, new Set(["ses_other"]), new Set(["ses_owner"])),
+    ).toEqual(["ses_caller", "ses_a"])
   })
 
   test("session keeps the caller even when it is not running", () => {
@@ -138,6 +178,161 @@ describe("targets", () => {
   test("global dedupes the caller and drops empty ids", () => {
     const running = new Set(["ses_caller", "ses_a", ""])
     expect(targets("global", "ses_caller", running, rows)).toEqual(["ses_caller", "ses_a"])
+  })
+})
+
+describe("recentRootIDs", () => {
+  test("includes a root session active within the window", () => {
+    const rows = [timed("ses_recent", NOW - 30 * MINUTE, NOW - 5 * MINUTE)]
+    expect([...recentRootIDs(rows, NOW, 15)]).toEqual(["ses_recent"])
+  })
+
+  test("excludes an old idle root session", () => {
+    const rows = [timed("ses_old", NOW - 30 * MINUTE, NOW - 16 * MINUTE)]
+    expect(recentRootIDs(rows, NOW, 15).size).toBe(0)
+  })
+
+  test("includes the window boundary and future timestamps", () => {
+    const rows = [timed("ses_edge", NOW - 60 * MINUTE, NOW - 15 * MINUTE), timed("ses_future", NOW, NOW + MINUTE)]
+    expect([...recentRootIDs(rows, NOW, 15)]).toEqual(["ses_edge", "ses_future"])
+  })
+
+  test("falls back to created when updated is missing and uses the later timestamp", () => {
+    const rows = [
+      timed("ses_created_recent", NOW - 2 * MINUTE, undefined),
+      timed("ses_created_old", NOW - 20 * MINUTE, undefined),
+      timed("ses_created_retouched", NOW - 1 * MINUTE, NOW - 40 * MINUTE),
+      { id: "ses_no_time" },
+    ]
+    expect([...recentRootIDs(rows, NOW, 15)]).toEqual(["ses_created_recent", "ses_created_retouched"])
+  })
+
+  test("excludes subagents and blank ids defensively", () => {
+    const rows = [
+      timed("ses_sub", NOW - MINUTE, NOW - MINUTE, "ses_parent"),
+      timed("", NOW - MINUTE, NOW - MINUTE),
+      timed("   ", NOW - MINUTE, NOW - MINUTE),
+    ]
+    expect(recentRootIDs(rows, NOW, 15).size).toBe(0)
+  })
+})
+
+describe("allRootSessions", () => {
+  test("pages the root session API with cursors and dedupes rows by id", async () => {
+    const paths: string[] = []
+    const rows = await allRootSessions(async (path) => {
+      paths.push(path)
+      if (paths.length === 1) {
+        return {
+          stdout: JSON.stringify({ data: [timed("ses_1", 1, 2), timed("ses_2", 1, 2)], cursor: { next: "a/b" } }),
+          stderr: "",
+          ok: true,
+        }
+      }
+      return { stdout: JSON.stringify({ data: [timed("ses_2", 1, 2), timed("ses_3", 1, 2)], cursor: {} }), stderr: "", ok: true }
+    })
+    expect(paths).toEqual([SESSION_INDEX_PATH, `${SESSION_INDEX_PATH}&cursor=a%2Fb`])
+    expect(rows.map((r) => r.id)).toEqual(["ses_1", "ses_2", "ses_3"])
+  })
+
+  test("throws with stderr when the session list lookup fails", async () => {
+    await expect(
+      allRootSessions(async () => ({ stdout: "", stderr: "opencode2: connection refused", ok: false })),
+    ).rejects.toThrow(/connection refused/)
+  })
+
+  test("throws when the session list returns invalid JSON", async () => {
+    await expect(allRootSessions(async () => ({ stdout: "not json", stderr: "", ok: true }))).rejects.toThrow(
+      /invalid json/i,
+    )
+  })
+})
+
+describe("workingSessionIDs", () => {
+  test("collects the owning session of running shell, subagent, and image jobs", () => {
+    const jobs = [
+      { kind: "shell", id: "job_1", sessionID: "ses_shell", status: "running" },
+      { kind: "subagent", id: "job_2", sessionID: "ses_owner", childSessionID: "ses_child", status: "running" },
+      { kind: "image", id: "job_3", sessionID: "ses_image", status: "running" },
+    ]
+    expect([...workingSessionIDs(jobs)]).toEqual(["ses_shell", "ses_owner", "ses_image"])
+  })
+
+  test("ignores jobs without a running status", () => {
+    const jobs = [
+      { kind: "shell", sessionID: "ses_missing_status" },
+      { kind: "shell", sessionID: "ses_done", status: "completed" },
+      { kind: "subagent", sessionID: "ses_cancelled", childSessionID: "ses_cancelled_child", status: "cancelled" },
+    ]
+    expect([...workingSessionIDs(jobs)]).toEqual([])
+  })
+
+  test("dedupes owners and drops blank session ids", () => {
+    const jobs = [
+      { sessionID: "ses_owner", status: "running" },
+      { sessionID: "ses_owner", status: "running" },
+      { sessionID: "", status: "running" },
+      { sessionID: "   ", status: "running" },
+    ]
+    expect([...workingSessionIDs(jobs)]).toEqual(["ses_owner"])
+  })
+
+  test("accepts a data wrapper", () => {
+    expect([...workingSessionIDs({ data: [{ sessionID: "ses_wrapped", status: "running" }] })]).toEqual(["ses_wrapped"])
+  })
+})
+
+describe("workingIDs", () => {
+  test("asks for the running job endpoint and parses owners", async () => {
+    const paths: string[] = []
+    const set = await workingIDs(async (path) => {
+      paths.push(path)
+      return {
+        stdout: JSON.stringify({ data: [{ kind: "shell", sessionID: "ses_owner", status: "running" }] }),
+        stderr: "",
+        ok: true,
+      }
+    })
+    expect(paths).toEqual([RUNNING_JOBS_PATH])
+    expect([...set]).toEqual(["ses_owner"])
+  })
+
+  test("logs a warning and returns empty when the job endpoint is unavailable", async () => {
+    const error = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const set = await workingIDs(async () => ({ stdout: "", stderr: "opencode2: 404 Not Found", ok: false }))
+      expect(set.size).toBe(0)
+      expect(error).toHaveBeenCalled()
+      const line = String(error.mock.calls[0]?.[0] ?? "")
+      expect(line).toContain("[announce]")
+      expect(line).toContain("404")
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  test("logs a warning and returns empty when the job response is invalid JSON", async () => {
+    const error = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const set = await workingIDs(async () => ({ stdout: "not json", stderr: "", ok: true }))
+      expect(set.size).toBe(0)
+      expect(String(error.mock.calls[0]?.[0] ?? "")).toContain("[announce]")
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  test("logs a warning and returns empty when fetching jobs throws", async () => {
+    const error = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const set = await workingIDs(async () => {
+        throw new Error("spawn failed")
+      })
+      expect(set.size).toBe(0)
+      expect(String(error.mock.calls[0]?.[0] ?? "")).toContain("spawn failed")
+    } finally {
+      error.mockRestore()
+    }
   })
 })
 
