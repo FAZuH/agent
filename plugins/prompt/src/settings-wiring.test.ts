@@ -10,18 +10,19 @@ import { readFileSync } from "node:fs"
 const src = (name: string) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8")
 
 describe("Prompt settings RPC contract", () => {
-  test("rpc.ts declares getSettings, setSetting, the four-key enum, and a topic and created flag on changed", () => {
+  test("rpc.ts declares getSettings, setSetting, the five-key enum, and a topic and created flag on changed", () => {
     const rpc = src("rpc.ts")
     expect(rpc).toMatch(/\bgetSettings\s*:\s*\{/)
     expect(rpc).toMatch(/\bsetSetting\s*:\s*\{/)
-    expect(rpc, "key enum must be exactly the four real settings").toMatch(
-      /\bkey\s*:\s*\{[\s\S]*?enum\s*:\s*\[\s*"sidebar"\s*,\s*"showPrompts"\s*,\s*"openOnNewPrompt"\s*,\s*"narrowNoAutoOpen"\s*\]/,
+    expect(rpc, "key enum must be exactly the five real settings").toMatch(
+      /\bkey\s*:\s*\{[\s\S]*?enum\s*:\s*\[\s*"sidebar"\s*,\s*"showPrompts"\s*,\s*"openOnNewPrompt"\s*,\s*"narrowNoAutoOpen"\s*,\s*"discordWebhookEnabled"\s*\]/,
     )
     expect(rpc, "changed event must carry a topic so settings emit is distinguishable").toMatch(
       /required:\s*\[\s*"topic"\s*\]/,
     )
     expect(rpc, "getSettings must expose the masked webhook state").toMatch(/discordWebhookConfigured/)
     expect(rpc, "getSettings must expose the masked webhook hint").toMatch(/discordWebhookHint/)
+    expect(rpc, "getSettings must expose the notification toggle").toMatch(/discordWebhookEnabled/)
     expect(rpc, "the webhook write must be a dedicated RPC").toMatch(/\bsetDiscordWebhook\s*:\s*\{/)
     expect(rpc, "the webhook test must be a dedicated RPC").toMatch(/\btestDiscordWebhook\s*:\s*\{/)
   })
@@ -37,6 +38,7 @@ describe("Prompt settings server handlers", () => {
     expect(index, "server must default openOnNewPrompt off unless stored true").toMatch(/openOnNewPrompt:\s*row\?\.openOnNewPrompt === true/)
     expect(index, "creation must emit changed with the created flag").toMatch(/emitChanged\(prompt,\s*true\)/)
     expect(index, "server must default narrowNoAutoOpen on unless stored false").toMatch(/narrowNoAutoOpen:\s*row\?\.narrowNoAutoOpen !== false/)
+    expect(index, "server must default discordWebhookEnabled on unless stored false").toMatch(/discordWebhookEnabled:\s*row\?\.discordWebhookEnabled !== false/)
     expect(index, "mutation must emit the changed event with topic settings").toMatch(
       /emit\(\s*["']changed["']\s*,\s*\{\s*topic\s*:\s*["']settings["']/,
     )

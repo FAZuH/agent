@@ -136,4 +136,8 @@ test("settingOn falls back to each key shipped default", () => {
     assert.equal(rows.settingOn({ sidebar: false }, "sidebar"), false);
     assert.equal(rows.settingOn({}, "narrowNoAutoOpen"), true);
     assert.equal(rows.settingOn({ narrowNoAutoOpen: false }, "narrowNoAutoOpen"), false);
+    assert.equal(rows.settingOn(null, "discordWebhookEnabled"), true);
+    assert.equal(rows.settingOn({}, "discordWebhookEnabled"), true);
+    assert.equal(rows.settingOn({ discordWebhookEnabled: true }, "discordWebhookEnabled"), true);
+    assert.equal(rows.settingOn({ discordWebhookEnabled: false }, "discordWebhookEnabled"), false);
 });

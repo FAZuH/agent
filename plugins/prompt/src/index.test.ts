@@ -2023,6 +2023,7 @@ describe("settings RPC", () => {
       showPrompts: true,
       openOnNewPrompt: false,
       narrowNoAutoOpen: true,
+      discordWebhookEnabled: true,
       discordWebhookConfigured: false,
       discordWebhookHint: "",
     })
@@ -2035,10 +2036,11 @@ describe("settings RPC", () => {
       showPrompts: false,
       openOnNewPrompt: false,
       narrowNoAutoOpen: true,
+      discordWebhookEnabled: true,
       discordWebhookConfigured: false,
       discordWebhookHint: "",
     })
-    expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({ sidebar: true, showPrompts: false, openOnNewPrompt: false, narrowNoAutoOpen: true })
+    expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({ sidebar: true, showPrompts: false, openOnNewPrompt: false, narrowNoAutoOpen: true, discordWebhookEnabled: true })
   })
 
   test("settings follow the state home at call time, not the one captured at import", async () => {
@@ -2053,12 +2055,14 @@ describe("settings RPC", () => {
         showPrompts: true,
         openOnNewPrompt: false,
         narrowNoAutoOpen: true,
+        discordWebhookEnabled: true,
       })
       expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"))).toEqual({
         sidebar: false,
         showPrompts: true,
         openOnNewPrompt: false,
         narrowNoAutoOpen: true,
+        discordWebhookEnabled: true,
       })
     } finally {
       if (prior === undefined) delete process.env.OPENCODE_PROMPT_STATE_HOME
@@ -2087,6 +2091,7 @@ describe("settings RPC", () => {
       showPrompts: true,
       openOnNewPrompt: false,
       narrowNoAutoOpen: true,
+      discordWebhookEnabled: true,
       discordWebhookConfigured: false,
       discordWebhookHint: "",
     })
@@ -2097,9 +2102,32 @@ describe("settings RPC", () => {
       showPrompts: true,
       openOnNewPrompt: true,
       narrowNoAutoOpen: true,
+      discordWebhookEnabled: true,
       discordWebhookConfigured: false,
       discordWebhookHint: "",
     })
+  })
+
+  test("discordWebhookEnabled defaults true in partial and broken files and survives other toggles", async () => {
+    writeFileSync(file(), `${JSON.stringify({ sidebar: false })}\n`)
+    expect((await handlers.getSettings({})).discordWebhookEnabled).toBe(true)
+
+    writeFileSync(file(), "{ not valid json")
+    expect(await handlers.getSettings({})).toEqual({
+      sidebar: true,
+      showPrompts: true,
+      openOnNewPrompt: false,
+      narrowNoAutoOpen: true,
+      discordWebhookEnabled: true,
+      discordWebhookConfigured: false,
+      discordWebhookHint: "",
+    })
+
+    expect(await handlers.setSetting({ key: "discordWebhookEnabled", value: false })).toEqual({ ok: true })
+    expect(await handlers.setSetting({ key: "sidebar", value: false })).toEqual({ ok: true })
+    const settings = await handlers.getSettings({})
+    expect(settings.discordWebhookEnabled).toBe(false)
+    expect(settings.sidebar).toBe(false)
   })
 
   test("a successful mutation emits changed with the settings topic", async () => {
@@ -2248,6 +2276,7 @@ describe("discord webhook notifications", () => {
       showPrompts: true,
       openOnNewPrompt: false,
       narrowNoAutoOpen: true,
+      discordWebhookEnabled: true,
       discordWebhookConfigured: true,
       discordWebhookHint: "wxyz",
     })
@@ -2301,6 +2330,74 @@ describe("discord webhook notifications", () => {
     await flush()
     expect(fetchCalls).toHaveLength(1)
     expect(fetchCalls[0]!.url).toBe(webhookUrl)
+  })
+
+  test("old partial settings without the toggle still send notifications", async () => {
+    writeFileSync(
+      settingsFile(),
+      `${JSON.stringify({ sidebar: true, discordWebhookUrl: webhookUrl })}\n`,
+      { encoding: "utf8", mode: 0o600 },
+    )
+
+    await createQuestion("ses_discord_partial_old")
+    await flush()
+
+    expect(fetchCalls).toHaveLength(1)
+    expect(fetchCalls[0]!.url).toBe(webhookUrl)
+    expect((await handlers.getSettings({})).discordWebhookEnabled).toBe(true)
+  })
+
+  test("turning notifications off suppresses new-prompt POSTs but keeps the URL configured", async () => {
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+    expect(await handlers.setSetting({ key: "discordWebhookEnabled", value: false })).toEqual({ ok: true })
+
+    const result = await createQuestion("ses_discord_off")
+    await flush()
+
+    expect(result.content).toContain("Saved as prompt")
+    expect(fetchCalls).toEqual([])
+    expect(await handlers.getSettings({})).toMatchObject({
+      discordWebhookEnabled: false,
+      discordWebhookConfigured: true,
+      discordWebhookHint: "wxyz",
+    })
+    expect(JSON.parse(readFileSync(settingsFile(), "utf8")).discordWebhookUrl).toBe(webhookUrl)
+  })
+
+  test("re-enabling notifications resumes new-prompt POSTs", async () => {
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+    await handlers.setSetting({ key: "discordWebhookEnabled", value: false })
+    await createQuestion("ses_discord_reoff")
+    await flush()
+    expect(fetchCalls).toEqual([])
+
+    expect(await handlers.setSetting({ key: "discordWebhookEnabled", value: true })).toEqual({ ok: true })
+    await createQuestion("ses_discord_reon")
+    await flush()
+    expect(fetchCalls).toHaveLength(1)
+    expect(fetchCalls[0]!.url).toBe(webhookUrl)
+  })
+
+  test("Send test still posts through the stored URL while notifications are off", async () => {
+    await handlers.setDiscordWebhook({ value: webhookUrl })
+    await handlers.setSetting({ key: "discordWebhookEnabled", value: false })
+    fetchCalls.length = 0
+
+    expect(await handlers.testDiscordWebhook({})).toEqual({ ok: true })
+    expect(fetchCalls).toHaveLength(1)
+    expect(fetchCalls[0]!.url).toBe(webhookUrl)
+  })
+
+  test("saving and clearing the webhook URL preserve the notifications toggle", async () => {
+    await handlers.setSetting({ key: "discordWebhookEnabled", value: false })
+    expect(await handlers.setDiscordWebhook({ value: webhookUrl })).toEqual({ ok: true })
+    expect((await handlers.getSettings({})).discordWebhookEnabled).toBe(false)
+
+    expect(await handlers.setDiscordWebhook({ value: "" })).toEqual({ ok: true })
+    expect(await handlers.getSettings({})).toMatchObject({
+      discordWebhookEnabled: false,
+      discordWebhookConfigured: false,
+    })
   })
 
   test("saving the webhook emits the settings changed event", async () => {
