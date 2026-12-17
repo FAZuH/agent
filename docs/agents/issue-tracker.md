@@ -55,6 +55,10 @@ If relationships are unavailable, put `Part of #<parent>` and
 Also list children in the parent's task list.
 An issue is unblocked only when every blocker is closed.
 
+Before starting a `ready-for-agent` issue, check its open blockers. Skip a
+blocked issue. If a blocker appears during work, pause and remove
+`in-progress` until the blocker closes.
+
 ## Pull requests as a triage surface
 
 PRs as a request surface: no.
