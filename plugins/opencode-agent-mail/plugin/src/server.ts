@@ -68,6 +68,72 @@ interface State {
   sessions: Record<string, SessionState>
 }
 
+interface MailWatchStatus {
+  identity: { name: string; projectKey: string } | null
+  watches: Array<{ name: string; projectKey: string }>
+  wakeEnabled: boolean
+  wakes: number
+  maxWakes: number
+  busy: boolean
+  canWake: boolean
+}
+
+// Pure read-only view of what wakes this session. No identity is created, no
+// state is mutated, and no mail client or session lookup is touched.
+function mailWatchStatus(
+  sessions: Record<string, SessionState | undefined>,
+  sessionID: string,
+  busy: boolean,
+  wakeEnabled: boolean,
+): MailWatchStatus {
+  const entry = sessions[sessionID]
+  if (!entry?.name) {
+    return {
+      identity: null,
+      watches: [],
+      wakeEnabled,
+      wakes: 0,
+      maxWakes: MAX_WAKES,
+      busy,
+      canWake: false,
+    }
+  }
+  const watches = (entry.watches ?? [])
+    .filter((watch) => watch.name !== entry.name)
+    .map((watch) => ({ name: watch.name, projectKey: watch.projectKey }))
+  const wakes = entry.wakes
+  return {
+    identity: { name: entry.name, projectKey: entry.projectKey },
+    watches,
+    wakeEnabled,
+    wakes,
+    maxWakes: MAX_WAKES,
+    busy,
+    canWake: wakeEnabled && !busy && wakes < MAX_WAKES,
+  }
+}
+
+function wakeStatusLabel(status: MailWatchStatus): string {
+  if (!status.wakeEnabled) return "cannot be woken"
+  const reasons: string[] = []
+  if (status.busy) reasons.push("busy (notice queued, not resumed)")
+  if (status.wakes >= status.maxWakes) reasons.push("wake cap reached")
+  return reasons.length > 0 ? reasons.join(", ") : "can be woken"
+}
+
+function formatMailWatchStatus(status: MailWatchStatus): string {
+  if (!status.identity) return "No mail identity for this session. Call mail_register to create one."
+  const identity = `Identity: ${status.identity.name} (primary, project ${status.identity.projectKey})`
+  const watches =
+    status.watches.length === 0
+      ? "Watches: no extra watches"
+      : `Watches: ${status.watches
+          .map((watch) => `${watch.name} (extra, project ${watch.projectKey})`)
+          .join(", ")}`
+  const wake = `Wake: ${status.wakeEnabled ? "enabled" : "disabled"}, wakes ${status.wakes}/${status.maxWakes}, ${wakeStatusLabel(status)}`
+  return [identity, watches, wake].join("\n")
+}
+
 interface Shard {
   client: MailClientLike
   held: Set<string>
@@ -1061,6 +1127,43 @@ const server = Plugin.define({
         },
       })
     })
+
+    if (typeof ctx.command?.transform === "function") {
+      await ctx.command.transform((draft: any) => {
+        draft.add({
+          name: "mail-watches",
+          description:
+            "Show this session's Agent Mail identity, watched addresses, and wake status. Read-only; creates nothing and makes no mail calls.",
+          execute: async (input: any) => {
+            const sessionID = typeof input?.sessionID === "string" ? input.sessionID : ""
+            if (!sessionID) throw new Error("mail-watches failed: no session.")
+            const status = mailWatchStatus(state.sessions, sessionID, runtime.busy.has(sessionID), wake)
+            const text = formatMailWatchStatus(status)
+            const metadata = status.identity
+              ? {
+                  title: "Agent Mail watcher",
+                  source: SOURCE,
+                  agent: status.identity.name,
+                  project: status.identity.projectKey,
+                  watching: status.watches.map((watch) => watch.name).join(","),
+                  wakeEnabled: status.wakeEnabled,
+                  wakes: status.wakes,
+                  maxWakes: status.maxWakes,
+                  canWake: status.canWake,
+                }
+              : { title: "Agent Mail watcher", source: SOURCE, registered: false }
+            await ctx.session.synthetic({
+              sessionID: sessionID as never,
+              description: "Agent Mail watcher status",
+              text,
+              metadata,
+              resume: false,
+            })
+            return { content: text, metadata }
+          },
+        })
+      })
+    }
 
     void followExecutions()
     member.ready = true

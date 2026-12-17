@@ -28,6 +28,15 @@ type Synthetic = {
   metadata?: Record<string, unknown>
 }
 
+type Command = {
+  name: string
+  description?: string
+  execute: (input: { sessionID: string; prompt: { text: string }; delivery: string }) => Promise<{
+    content: string
+    metadata?: Record<string, unknown>
+  }>
+}
+
 interface FakeShared {
   createCount: number
   configs: Array<{ url: string; token?: string }>
@@ -153,9 +162,11 @@ async function setupMail(
   options: Record<string, unknown> = {},
   storageData: Map<string, unknown> = new Map(),
   onSynthetic?: (input: Synthetic) => void | Promise<void>,
+  withCommand = true,
 ) {
   const synthetics: Synthetic[] = []
   const tools = new Map<string, { execute: (input: unknown, context: unknown) => Promise<unknown> }>()
+  const commands = new Map<string, Command>()
   const ctx = {
     options: {
       projectKey: "/repo",
@@ -206,6 +217,16 @@ async function setupMail(
         return { dispose: async () => {} }
       },
     },
+    ...(withCommand
+      ? {
+          command: {
+            transform: async (transform: (editor: { add: (value: Command) => void }) => void) => {
+              transform({ add: (value) => void commands.set(value.name, value) })
+              return { dispose: async () => {} }
+            },
+          },
+        }
+      : {}),
   }
   const cleanup = await mailPlugin.setup(ctx as unknown as Plugin.Context)
   let stopped = false
@@ -236,12 +257,19 @@ async function setupMail(
       id: "call_test",
       progress: async () => {},
     }) as Promise<{ content: string; metadata?: Record<string, unknown> }>
+  const runCommand = async (name: string, sessionID: string, prompt = "") => {
+    const command = commands.get(name)
+    if (!command) throw new Error(`Unknown command ${name}`)
+    return command.execute({ sessionID, prompt: { text: prompt }, delivery: "queue" })
+  }
   return {
     shared,
     synthetics,
     tools,
+    commands,
     stateInStorage,
     stop,
+    runCommand,
     register: async (sessionID: string, input: Record<string, unknown> = {}) =>
       void (await tools.get("mail_register")!.execute(input, {
         sessionID,
@@ -332,6 +360,171 @@ test("mail_register on a registered session keeps its identity", async () => {
   await harness.register("ses_a")
   expect(shared.createCount).toBe(1)
   expect((await harness.callTool("mail_whoami", "ses_a")).content).toContain("Agent1")
+})
+
+test("mail-watches command is registered", async () => {
+  const harness = await setupMail(makeShared(), { pollIntervalMs: 60000 })
+
+  expect([...harness.commands.keys()]).toEqual(["mail-watches"])
+  expect(harness.commands.get("mail-watches")?.description).toContain("wake status")
+})
+
+test("mail-watches setup tolerates a host without command support", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared, { pollIntervalMs: 60000 }, new Map(), undefined, false)
+
+  expect(harness.commands.size).toBe(0)
+  expect(harness.tools.has("mail_register")).toBe(true)
+  expect(shared.createCount).toBe(0)
+})
+
+test("mail-watches reports no identity without creating one or calling mail", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared, { pollIntervalMs: 60000 })
+  const callsBefore = shared.calls.length
+
+  const result = await harness.runCommand("mail-watches", "ses_a")
+
+  expect(result.content).toBe("No mail identity for this session. Call mail_register to create one.")
+  expect(harness.synthetics).toHaveLength(1)
+  expect(harness.synthetics[0]).toMatchObject({
+    sessionID: "ses_a",
+    description: "Agent Mail watcher status",
+    text: result.content,
+    resume: false,
+    metadata: { title: "Agent Mail watcher", source: "agent-mail", registered: false },
+  })
+  expect(shared.createCount).toBe(0)
+  expect(shared.calls).toHaveLength(callsBefore)
+  expect(harness.stateInStorage()).toBeUndefined()
+})
+
+test("mail-watches shows the primary identity and no extra watches", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared, { pollIntervalMs: 60000 })
+  await harness.register("ses_a")
+  await harness.register("ses_b")
+  const callsBefore = shared.calls.length
+  const stateBefore = JSON.stringify(harness.stateInStorage())
+
+  const result = await harness.runCommand("mail-watches", "ses_a")
+
+  expect(result.content).toBe(
+    "Identity: Agent1 (primary, project /repo)\nWatches: no extra watches\nWake: enabled, wakes 0/3, can be woken",
+  )
+  expect(result.content).not.toContain("Agent2")
+  expect(harness.synthetics).toHaveLength(1)
+  expect(harness.synthetics[0]).toMatchObject({
+    sessionID: "ses_a",
+    description: "Agent Mail watcher status",
+    text: result.content,
+    resume: false,
+    metadata: {
+      title: "Agent Mail watcher",
+      source: "agent-mail",
+      agent: "Agent1",
+      project: "/repo",
+      watching: "",
+      wakeEnabled: true,
+      wakes: 0,
+      maxWakes: 3,
+      canWake: true,
+    },
+  })
+  expect(shared.calls).toHaveLength(callsBefore)
+  expect(JSON.stringify(harness.stateInStorage())).toBe(stateBefore)
+})
+
+test("mail-watches lists extra watches and excludes other sessions", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared, { pollIntervalMs: 60000 })
+  await harness.register("ses_a")
+  await harness.callTool("mail_watch", "ses_a", { identities: ["QuietSeal", "Ghost"] })
+  await harness.register("ses_b")
+  await harness.callTool("mail_watch", "ses_b", { identities: ["OtherWatch"] })
+  const callsBefore = shared.calls.length
+  const stateBefore = JSON.stringify(harness.stateInStorage())
+
+  const result = await harness.runCommand("mail-watches", "ses_a")
+
+  expect(result.content).toBe(
+    "Identity: Agent1 (primary, project /repo)\nWatches: QuietSeal (extra, project /repo), Ghost (extra, project /repo)\nWake: enabled, wakes 0/3, can be woken",
+  )
+  expect(result.content).not.toContain("Agent2")
+  expect(result.content).not.toContain("OtherWatch")
+  expect(harness.synthetics.at(-1)).toMatchObject({
+    sessionID: "ses_a",
+    text: result.content,
+    resume: false,
+    metadata: {
+      title: "Agent Mail watcher",
+      source: "agent-mail",
+      agent: "Agent1",
+      project: "/repo",
+      watching: "QuietSeal,Ghost",
+      canWake: true,
+    },
+  })
+  expect(shared.calls).toHaveLength(callsBefore)
+  expect(JSON.stringify(harness.stateInStorage())).toBe(stateBefore)
+})
+
+test("mail-watches shows the wake cap and combined busy status", async () => {
+  const { shared, harness, mail } = await mailer()
+  for (let index = 0; index < 4; index++) await mail()
+  await shared.bus.emit("started", "ses_a")
+  await harness.stop()
+  const stateBefore = JSON.stringify(harness.stateInStorage())
+
+  const result = await harness.runCommand("mail-watches", "ses_a")
+
+  expect(result.content).toBe(
+    "Identity: Agent1 (primary, project /repo)\nWatches: no extra watches\nWake: enabled, wakes 3/3, busy (notice queued, not resumed), wake cap reached",
+  )
+  expect(result.metadata).toMatchObject({ source: "agent-mail", wakes: 3, maxWakes: 3, canWake: false })
+  expect(JSON.stringify(harness.stateInStorage())).toBe(stateBefore)
+})
+
+test("mail-watches shows a busy session without resuming it", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared, { pollIntervalMs: 60000 })
+  await harness.register("ses_a")
+  await shared.bus.emit("started", "ses_a")
+  const callsBefore = shared.calls.length
+  const stateBefore = JSON.stringify(harness.stateInStorage())
+
+  const busy = await harness.runCommand("mail-watches", "ses_a")
+  expect(busy.content).toBe(
+    "Identity: Agent1 (primary, project /repo)\nWatches: no extra watches\nWake: enabled, wakes 0/3, busy (notice queued, not resumed)",
+  )
+  expect(busy.metadata).toMatchObject({ wakes: 0, maxWakes: 3, canWake: false })
+  expect(harness.synthetics.at(-1)?.resume).toBe(false)
+
+  await shared.bus.emit("succeeded", "ses_a")
+  const idle = await harness.runCommand("mail-watches", "ses_a")
+  expect(idle.content).toContain("Wake: enabled, wakes 0/3, can be woken")
+  expect(idle.metadata).toMatchObject({ canWake: true })
+  expect(shared.calls).toHaveLength(callsBefore)
+  expect(JSON.stringify(harness.stateInStorage())).toBe(stateBefore)
+})
+
+test("mail-watches reports wakes disabled", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared, { pollIntervalMs: 60000, wake: false })
+  await harness.register("ses_a")
+
+  const result = await harness.runCommand("mail-watches", "ses_a")
+
+  expect(result.content).toBe(
+    "Identity: Agent1 (primary, project /repo)\nWatches: no extra watches\nWake: disabled, wakes 0/3, cannot be woken",
+  )
+  expect(result.metadata).toMatchObject({ source: "agent-mail", wakeEnabled: false, canWake: false })
+})
+
+test("mail-watches needs a session", async () => {
+  const harness = await setupMail(makeShared(), { pollIntervalMs: 60000 })
+
+  await expect(harness.runCommand("mail-watches", "")).rejects.toThrow(/no session/)
 })
 
 test("mail_watch needs a registration first", async () => {
