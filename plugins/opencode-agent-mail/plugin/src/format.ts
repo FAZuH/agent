@@ -16,6 +16,9 @@ export interface MailNoticeItem {
   subject: string
   importance?: string
   messageID?: string
+  // What the notified ring stores: messageID, or a mailbox-scoped cursor when
+  // the event has no id. Never shown to the user.
+  dedupeKey?: string
   threadID?: string
   ackRequired?: boolean
 }
@@ -52,6 +55,17 @@ export function eventSubject(event: MailEventLike): string {
 
 export function eventMessageID(event: MailEventLike): string {
   return asID(event.message_id) ?? asID(event.id) ?? ""
+}
+
+// The dedupe key for one event. The message id is the real identity; an event
+// without one falls back to its position in the mailbox log. The notified ring
+// is shared by every mailbox a session polls, so a cursor key carries the
+// mailbox name. "" means nothing can identify it.
+export function eventDedupeKey(event: MailEventLike, mailbox: string): string {
+  const messageID = eventMessageID(event)
+  if (messageID) return messageID
+  const cursor = typeof event.cursor === "number" && Number.isFinite(event.cursor) ? event.cursor : undefined
+  return cursor === undefined ? "" : `${mailbox}:c${cursor}`
 }
 
 export function isProjectEvent(event: MailEventLike): boolean {
