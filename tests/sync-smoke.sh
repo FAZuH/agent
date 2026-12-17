@@ -143,4 +143,37 @@ git -C "$FIX4" -c user.name=t -c user.email=t@example.invalid commit -qm sync
 out="$(run_sync "$H4" "$FIX4" "$WORK/tmp" deploy -n main)"
 if grep -q 'differs from the one in ref' <<<"$out"; then bad "matching script reported as stale"; else pass "matching script not reported"; fi
 
+# ── case 6: executables deploy from scripts/ and .github/scripts/ ─────────
+FIX6="$WORK/repo6"
+mkdir -p "$FIX6/scripts" "$FIX6/.github/scripts"
+cp "$SYNC_SH" "$FIX6/sync.sh"
+chmod +x "$FIX6/sync.sh"
+printf '#!/usr/bin/env bash\n' > "$FIX6/scripts/tool-one"
+printf '#!/usr/bin/env bash\n' > "$FIX6/.github/scripts/tool-two"
+chmod +x "$FIX6/scripts/tool-one" "$FIX6/.github/scripts/tool-two"
+git -C "$FIX6" init -q -b main
+git -C "$FIX6" add -A
+git -C "$FIX6" -c user.name=t -c user.email=t@example.invalid commit -qm fixture
+H6="$WORK/h6"
+mkdir -p "$H6"
+for n in 1 2; do
+  out="$(run_sync "$H6" "$FIX6" "$WORK/tmp" deploy main)" && rc=0 || rc=$?
+  [[ $rc -eq 0 ]] || { bad "bin deploy $n exits $rc"; printf '%s\n' "$out"; }
+  if [[ -L "$H6/.local/bin/tool-one" && -L "$H6/.local/bin/tool-two" ]]; then
+    pass "bin deploy $n links both source dirs"
+  else
+    bad "bin deploy $n missing a link"; printf '%s\n' "$out"
+  fi
+  if grep -Eq '^  binprune ' <<<"$out"; then bad "bin deploy $n prunes a live link"; else pass "bin deploy $n prunes nothing"; fi
+done
+git -C "$FIX6" rm -q .github/scripts/tool-two
+git -C "$FIX6" -c user.name=t -c user.email=t@example.invalid commit -qm drop-tool-two
+out="$(run_sync "$H6" "$FIX6" "$WORK/tmp" deploy main)" && rc=0 || rc=$?
+[[ $rc -eq 0 ]] || { bad "bin redeploy exits $rc"; printf '%s\n' "$out"; }
+if [[ ! -L "$H6/.local/bin/tool-two" && -L "$H6/.local/bin/tool-one" ]]; then
+  pass "deleted common-dir executable is pruned"
+else
+  bad "wrong bin links after delete"; printf '%s\n' "$out"
+fi
+
 exit "$fail"

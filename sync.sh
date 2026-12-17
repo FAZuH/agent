@@ -327,13 +327,27 @@ enumerate_items() { # <base>
   done
 }
 
+bin_source_dirs() { # the checkout-relative dirs that deploy executables to ~/.local/bin
+  printf '%s\n' scripts .github/scripts
+}
+
+bin_present() { # <base> <name> - is this executable in any bin source dir?
+  local base="$1" name="$2" dir
+  while IFS= read -r dir; do
+    [[ -x "$base/$dir/$name" ]] && return 0
+  done < <(bin_source_dirs)
+  return 1
+}
+
 enumerate_bin() { # <base> — prints checkout-relative executable script paths
-  local base="$1" f
-  [[ -d "$base/scripts" ]] || return 0
-  for f in "$base/scripts"/*; do
-    [[ -f "$f" && -x "$f" ]] || continue
-    printf 'scripts/%s\n' "$(basename "$f")"
-  done
+  local base="$1" f dir
+  while IFS= read -r dir; do
+    [[ -d "$base/$dir" ]] || continue
+    for f in "$base/$dir"/*; do
+      [[ -f "$f" && -x "$f" ]] || continue
+      printf '%s/%s\n' "$dir" "$(basename "$f")"
+    done
+  done < <(bin_source_dirs)
   return 0
 }
 
@@ -664,13 +678,13 @@ plan_prune_bin() { # <base>
   local base="$1" child a name
   guard_prune
   [[ -d "$BIN_DIR" ]] || return 0
-  [[ -d "$base/scripts" ]] || return 0
+  [[ -d "$base/scripts" || -d "$base/.github/scripts" ]] || return 0
   for child in "$BIN_DIR"/*; do
     [[ -L "$child" ]] || continue
     a="$(link_abs "$child" || true)"
     [[ "$a" == "$DATA_BIN/"* ]] || continue
     name="$(basename "$child")"
-    [[ -e "$base/scripts/$name" ]] && continue
+    bin_present "$base" "$name" && continue
     planned_target "$child" && continue
     item_selected "scripts/$name" || continue
     add_plan binprune "bin/$name" "not in deployed ref" unlink "$child" ""
@@ -724,13 +738,12 @@ plan_config() { # <base>
 
 plan_bins() { # <base>
   local base="$1" src name srcpath tgt a act detail
-  [[ -d "$base/scripts" ]] || return 0
   while IFS= read -r src; do
     [[ -n "$src" ]] || continue
-    name="${src#scripts/}"
+    name="$(basename "$src")"
     srcpath="$base/$src"
     [[ -e "$srcpath" ]] || continue
-    if ! item_selected "$src"; then
+    if ! item_selected "scripts/$name"; then
       add_plan skip "bin/$name" "tag filter" "" "" ""
       continue
     fi
