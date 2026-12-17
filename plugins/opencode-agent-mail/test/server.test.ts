@@ -36,7 +36,6 @@ interface FakeShared {
   eventsByAgent: Map<string, Array<Record<string, unknown>>>
   inboxByAgent: Map<string, Array<Record<string, unknown>>>
   expiredOnce: Set<string>
-  existingNames: Set<string>
   unreachable: Set<string>
   goneSessions: Set<string>
   calls: Array<{ tool: string; args: Record<string, unknown>; client: number }>
@@ -53,7 +52,6 @@ function makeShared(): FakeShared {
     eventsByAgent: new Map(),
     inboxByAgent: new Map(),
     expiredOnce: new Set(),
-    existingNames: new Set(),
     unreachable: new Set(),
     goneSessions: new Set(),
     calls: [],
@@ -76,11 +74,8 @@ class FakeClient implements MailClientLike {
     this.shared.calls.push({ tool: name, args, client: this.id })
     if (name === "ensure_project") return { project_key: args.human_key } as T
     if (name === "create_agent_identity") {
-      const hint = args.name_hint
-      if (typeof hint === "string" && this.shared.existingNames.has(hint))
-        throw new Error(`agent name '${hint}' is already in use`)
       this.shared.createCount += 1
-      const agentName = typeof hint === "string" ? hint : `Agent${this.shared.createCount}`
+      const agentName = `Agent${this.shared.createCount}`
       return { id: agentName, name: agentName, program: args.program, model: args.model } as T
     }
     if (name === "fetch_inbox_events") {
@@ -288,12 +283,11 @@ test("mail_whoami creates nothing without an identity", async () => {
 
 test("mail_register starts at the tail and digests unread mail", async () => {
   const shared = makeShared()
-  shared.existingNames.add("Taken")
-  shared.eventsByAgent.set("Taken", [makeEvent(99, "Old event")])
-  shared.inboxByAgent.set("Taken", [makeEvent(98, "Old unread")])
+  shared.eventsByAgent.set("Agent1", [makeEvent(99, "Old event")])
+  shared.inboxByAgent.set("Agent1", [makeEvent(98, "Old unread")])
   const harness = await setupMail(shared)
 
-  await harness.callTool("mail_register", "ses_a", { name: "Taken" })
+  await harness.callTool("mail_register", "ses_a")
   await Bun.sleep(120)
 
   expect(harness.synthetics).toHaveLength(1)
@@ -302,19 +296,41 @@ test("mail_register starts at the tail and digests unread mail", async () => {
   expect(harness.stateInStorage()?.sessions?.ses_a?.cursor).toBe(100)
 })
 
-test("mail_register refuses a name another session holds", async () => {
+test("mail_register assigns generated identities in sequence", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared)
+
+  await harness.register("ses_a")
+  await harness.register("ses_b")
+  await harness.register("ses_c")
+
+  expect(shared.createCount).toBe(3)
+  expect((await harness.callTool("mail_whoami", "ses_a")).metadata).toMatchObject({ agent: "Agent1" })
+  expect((await harness.callTool("mail_whoami", "ses_b")).metadata).toMatchObject({ agent: "Agent2" })
+  expect((await harness.callTool("mail_whoami", "ses_c")).metadata).toMatchObject({ agent: "Agent3" })
+})
+
+test("two sessions get distinct identities", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared)
+
+  await harness.register("ses_a")
+  await harness.register("ses_b")
+  const first = (await harness.callTool("mail_whoami", "ses_a")).metadata?.agent
+  const second = (await harness.callTool("mail_whoami", "ses_b")).metadata?.agent
+
+  expect(first).toBe("Agent1")
+  expect(second).toBe("Agent2")
+  expect(first).not.toBe(second)
+})
+
+test("mail_register on a registered session keeps its identity", async () => {
   const shared = makeShared()
   const harness = await setupMail(shared)
   await harness.register("ses_a")
 
-  await expect(harness.callTool("mail_register", "ses_b", { name: "Agent1" })).rejects.toThrow(/already used/)
-})
-
-test("mail_register on a registered session keeps its identity", async () => {
-  const harness = await setupMail(makeShared())
   await harness.register("ses_a")
-
-  await expect(harness.callTool("mail_register", "ses_a", { name: "Other" })).rejects.toThrow(/already registered/)
+  expect(shared.createCount).toBe(1)
   expect((await harness.callTool("mail_whoami", "ses_a")).content).toContain("Agent1")
 })
 
@@ -346,16 +362,16 @@ test("a watch that keeps failing is dropped", async () => {
   )
 })
 
-test("a stale session entry is pruned and its name can be adopted", async () => {
+test("a stale session entry is pruned so its identity can be watched", async () => {
   const shared = makeShared()
   const harness = await setupMail(shared)
-  await harness.register("ses_a", { name: "Foo" })
-  shared.existingNames.add("Foo") // the identity now exists on the server
-  shared.goneSessions.add("ses_a") // and its session record is deleted
+  await harness.register("ses_a")
+  await harness.register("ses_b")
+  shared.goneSessions.add("ses_a")
 
-  const result = await harness.callTool("mail_register", "ses_b", { name: "Foo" })
+  const result = await harness.callTool("mail_watch", "ses_b", { identities: ["Agent1"] })
 
-  expect(result.content).toContain("You are Foo")
+  expect(result.content).toContain("Watching: Agent1")
   expect(Object.keys(harness.stateInStorage()?.sessions ?? {})).toEqual(["ses_b"])
 })
 
@@ -427,17 +443,6 @@ test("mail_watch replaces the list and an empty list clears it", async () => {
   expect(watchNames()).toEqual(["Two"])
   await harness.callTool("mail_watch", "ses_a", { identities: [] })
   expect(watchNames()).toEqual([])
-})
-
-test("mail_register adopts an existing unclaimed identity", async () => {
-  const shared = makeShared()
-  shared.existingNames.add("Taken")
-  const harness = await setupMail(shared)
-
-  const result = await harness.callTool("mail_register", "ses_a", { name: "Taken" })
-
-  expect(shared.createCount).toBe(0)
-  expect(result.content).toContain("You are Taken in project /repo.")
 })
 
 test("an id-less event is not re-notified after a cursor reset", async () => {
