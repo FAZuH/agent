@@ -1,0 +1,19 @@
+# Context Watch
+
+Settings page for the Context Watch server plugin. It appears in Settings as
+**Context Watch** and the command `Context Watch settings` opens it.
+
+The page reads the current settings with `getSettings` and writes each change
+through `setSetting`, scoped to the routed session's directory. With no routed
+session the controls are disabled.
+
+- **General**: `sidebar` (show Context Watch in the TUI sidebar) and
+  `verbose` (log every context warning).
+- **Thresholds**: `warnPercent`, `warnTokens`, `windowTokens`,
+  `rearmPercent`, and `rearmTokens`. Blank `warnPercent`, `warnTokens`,
+  or `windowTokens` stores `null` (disabled band or model window); rearm
+  fields require positive numbers.
+- **Message**: the warning template, with `{usage}`, `{percent}`,
+  `{tokens}`, and `{window}` placeholders.
+
+Switches save immediately. The Save button sends only the fields that changed.

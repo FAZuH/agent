@@ -1,0 +1,5 @@
+id = "fazuh-context-watch"
+name = "Context Watch"
+version = "0.1.0"
+contract = "1.15"
+capabilities = ["server-write"]
