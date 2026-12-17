@@ -9,6 +9,12 @@ session the controls are disabled.
 
 - **General**: `sidebar` (show Context Watch in the TUI sidebar) and
   `verbose` (log every context warning).
+- **Compaction**: `compactModel`, a dropdown of the enabled models from the
+  Rune `Models` service, labelled `Provider · Model`. The default **Same as
+  session model** stores `null` (no override); a model selection stores
+  `{ providerID, id }`, keeping an existing `variant` when the same model is
+  selected. A configured model missing from the catalog stays as a fallback
+  option, and the list refreshes when the model catalog changes.
 - **Thresholds**: `warnPercent`, `warnTokens`, `windowTokens`,
   `rearmPercent`, and `rearmTokens`. Blank `warnPercent`, `warnTokens`,
   or `windowTokens` stores `null` (disabled band or model window); rearm
@@ -16,4 +22,7 @@ session the controls are disabled.
 - **Message**: the warning template, with `{usage}`, `{percent}`,
   `{tokens}`, and `{window}` placeholders.
 
-Switches save immediately. The Save button sends only the fields that changed.
+`compactModel` applies only to the manual `compact_context` flow; host
+threshold auto-compaction keeps the session's normal model. Switches and the
+compact model dropdown save immediately. The Save button sends only the fields
+that changed.
