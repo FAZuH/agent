@@ -206,17 +206,6 @@ function isCursorExpired(error: unknown): boolean {
   return errorCode(error) === "CURSOR_EXPIRED" || errorMessage(error).includes("CURSOR_EXPIRED")
 }
 
-function isNameInUse(error: unknown): boolean {
-  const code = errorCode(error) ?? ""
-  const message = errorMessage(error).toLowerCase()
-  return (
-    /already|exists|in[-_ ]use|taken/i.test(code) ||
-    message.includes("already") ||
-    message.includes("in use") ||
-    message.includes("exists")
-  )
-}
-
 // Local config discovery: dir-discovered plugins receive no options entry
 // in v2 (a "plugins" entry with a bare package name is treated as npm), so
 // fall back to env, then a machine-local plugin.json, then Agent Mail's own
@@ -461,49 +450,23 @@ const server = Plugin.define({
       return { projectKey, model: modelCache.get(sessionID) ?? "opencode" }
     }
 
-    // Only mail_register creates an identity. hint names it when given;
-    // otherwise the server picks a random adjective+noun name.
-    const ensureIdentity = (sessionID: string, hint?: string): Promise<SessionState> => {
+    // Only mail_register creates an identity. The server picks a random
+    // adjective+noun name.
+    const ensureIdentity = (sessionID: string): Promise<SessionState> => {
       const pending = ensuring.get(sessionID)
       if (pending) return pending
       const promise = (async (): Promise<SessionState> => {
         const existing = state.sessions[sessionID]
-        if (existing?.name && existing.projectKey) {
-          if (hint && hint !== existing.name)
-            throw new Error(`This session is already registered as ${existing.name}; use mail_watch to read ${hint}'s mail`)
-          return existing
-        }
+        if (existing?.name && existing.projectKey) return existing
         const { projectKey, model } = await deriveProjectAndModel(sessionID)
         const shard = await pickBoundShard()
         await ensureProject(shard, projectKey)
-        const nameHint = hint ?? existing?.name
-        let created: unknown
-        try {
-          created = await callOn<unknown>(shard, "create_agent_identity", {
-            project_key: projectKey,
-            program: "opencode",
-            model,
-            return_registration_token: false,
-            ...(nameHint ? { name_hint: nameHint } : {}),
-          })
-        } catch (error) {
-          if (nameHint && isNameInUse(error)) {
-            // Another session may have bound the name while this one awaited.
-            if (holds(nameHint) || (await takenElsewhere(sessionID, nameHint)))
-              throw new Error(`Identity ${nameHint} is already used by another session`)
-            const legacyState: SessionState = {
-              name: nameHint,
-              projectKey,
-              cursor: existing?.cursor ?? null,
-              wakes: existing?.wakes ?? 0,
-              notified: existing?.notified,
-            }
-            state.sessions[sessionID] = legacyState
-            await saveState()
-            return legacyState
-          }
-          throw error
-        }
+        const created = await callOn<unknown>(shard, "create_agent_identity", {
+          project_key: projectKey,
+          program: "opencode",
+          model,
+          return_registration_token: false,
+        })
         const record = asRecord(created)
         const name = typeof record?.name === "string" ? record.name : typeof record?.id === "string" ? record.id : undefined
         if (!name) throw new Error("Agent Mail create_agent_identity returned no agent name")
@@ -961,7 +924,7 @@ const server = Plugin.define({
         if (other.name !== name && !(other.watches ?? []).some((watch) => watch.name === name)) continue
         const alive = await sessionAlive(id)
         if (alive === false) {
-          // Its holds would otherwise keep the name unadoptable: the shard set
+          // Its holds would otherwise keep the name taken: the shard set
           // outlives the entry.
           for (const shard of shards) shard.held.delete(other.name)
           delete state.sessions[id]
@@ -1033,16 +996,11 @@ const server = Plugin.define({
       editor.add({
         name: "mail_register",
         description:
-          "Register this session for mail: create an identity (random name by default) and watch its inbox, so new mail wakes the session. Safe to call again; an existing registration is kept.",
-        input: { type: "object", properties: { name: { type: "string" } }, additionalProperties: false },
-        async execute(input, context) {
+          "Register this session for mail: create a random identity and watch its inbox, so new mail wakes the session. Safe to call again; an existing registration is kept.",
+        input: { type: "object", properties: {}, additionalProperties: false },
+        async execute(_input, context) {
           const sessionID = context.sessionID as string
-          const raw = asRecord(input)?.name
-          const hint = raw === undefined ? undefined : normalizeIdentity(raw)
-          if (raw !== undefined && !hint) throw new Error(`Invalid identity name: ${String(raw)}`)
-          if (hint && (await takenElsewhere(sessionID, hint)))
-            throw new Error(`Identity ${hint} is already used by another session`)
-          const entry = await ensureIdentity(sessionID, hint)
+          const entry = await ensureIdentity(sessionID)
           if (entry.cursor === null) {
             try {
               entry.cursor = await primeToTail(entry.name, entry.projectKey)
