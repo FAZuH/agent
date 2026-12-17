@@ -32,3 +32,25 @@ State (session → agent name, project key, event cursor, watched identities wit
 - `mail_whoami` — shows the session's identity and project. Creates nothing; without an identity it points at `mail_register`.
 
 Wake notices are short and fenced: sender, subject, importance, message ID, and thread ID only. The plugin never reads mail bodies into context and never acknowledges mail on the agent's behalf — use `fetch_inbox` to read and acknowledge mail after reading.
+
+## Commands
+
+- `/mail-watches` — shows what wakes this session, in the transcript as a
+  synthetic notice. It is read-only: it reads plugin state only, creates no
+  identity, mutates no state, and makes no Agent Mail calls. Output:
+
+  ```
+  Identity: <own identity> (primary, project <project key>)
+  Watches: <extra> (extra, project <key>), ...
+  Wake: <enabled|disabled>, wakes <count>/3, <status>
+  ```
+
+  `<status>` is `can be woken` when a notice can resume this session,
+  `busy (notice queued, not resumed)` while an execution is running,
+  `wake cap reached` after 3 resumes, the combined
+  `busy (notice queued, not resumed), wake cap reached`, or `cannot be woken`
+  when wakes are disabled.
+
+  Without an identity it prints `No mail identity for this session. Call
+  mail_register to create one.` and creates nothing. With no extra watches it
+  prints `Watches: no extra watches`.
