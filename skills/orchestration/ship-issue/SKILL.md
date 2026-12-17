@@ -38,10 +38,12 @@ at the stop point.
 
 Check what already exists before creating anything: `gh issue view` per
 issue, `git worktree list`, `gh pr view` for the branch. Resume at the
-first missing step; never duplicate an issue, worktree, or PR. For any
-pre-existing issue, claim catch-up via @issue-lifecycle after `gh issue view`
-(idempotent; skip when `stop=issues`). Read the target repo's flow first
-(its AGENTS.md): base branch, whether CI exists.
+first missing step; never duplicate an issue, worktree, or PR. Before
+starting a `ready-for-agent` issue, check its open blockers: skip a blocked
+issue, or pause and remove `in-progress` if a blocker appears during work.
+For any pre-existing issue, claim catch-up via @issue-lifecycle after
+`gh issue view` (idempotent; skip when `stop=issues`). Read the target
+repo's flow first (its AGENTS.md): base branch, whether CI exists.
 
 Done when: every artifact is located or proven absent, start/stop stated.
 
@@ -100,6 +102,10 @@ Name each step directly — this skill adds ordering only:
 
 `start=worktree|pr` enters here directly, skipping step 5's verify;
 step 1 says at which sub-step.
+
+Opening a PR does not by itself mean `ready-for-human`: a PR may merge
+directly after verification and agent review pass. Use `ready-for-human` on
+a PR only when a human must act, review, or merge.
 
 - `stop=pr`: PR open and CI watched; stop before merge, worktree stays.
 - `stop=merged`: merge uses a merge commit per the repo flow from
