@@ -542,6 +542,10 @@ refresh_clone() { # <ref>
     || die "cannot fetch ref '$ref' from $REPO"
   git -C "$CLONE" checkout -q -B "$ref" "origin/$ref" || die "cannot check out ref '$ref' in $CLONE"
   git -C "$CLONE" reset -q --hard "origin/$ref"
+  if [[ -f "$CLONE/.gitmodules" ]]; then
+    git -C "$CLONE" submodule update --init --recursive --quiet \
+      || die "cannot initialize submodules in $CLONE"
+  fi
 }
 
 bun_install() {
