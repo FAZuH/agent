@@ -434,6 +434,9 @@ module.exports = plugin.defineWindow((ctx) => {
                     editor: messageField.editor,
                     multiline: true,
                     minH: 96,
+                    grow: 1,
+                    shrink: true,
+                    minW: 0,
                     placeholder: messageField.placeholder,
                     disabled: disabled,
                     invalid: !!messageError,
@@ -445,7 +448,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 ui.settingsList({ title: "Message", w: "full" }, [
                     ui.settingsRow(
                         { id: "context-watch-setting-message", title: messageField.title, description: messageField.note },
-                        messageControl.length === 1 ? messageControl[0] : ui.col({ gap: 4 }, messageControl)
+                        messageControl.length === 1 ? messageControl[0] : ui.col({ grow: 1, shrink: true, minW: 0, gap: 4 }, messageControl)
                     ),
                 ])
             );
