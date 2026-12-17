@@ -39,7 +39,8 @@ Something broke or confused you? File a papercut.
 Before replying (skill EOT rules outrank these):
 1. Run skill EOT rules.
 2. Items the user must run/decide → `prompt_user`, not the reply.
-3. End the message with:
+3. Replies to FAZuH: use @short-simple — short, plain wording.
+4. End the message with:
 
 ```
 <what the task produced>
@@ -47,5 +48,4 @@ Before replying (skill EOT rules outrank these):
 ---
 
 **next**: <what follows>
-- Replies to FAZuH: use @short-simple — short, plain wording.
 ```
