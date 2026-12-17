@@ -340,6 +340,31 @@ test("loads getSettings values and shows them in switches and fields", async () 
     }
 });
 
+test("the Message field and error wrapper carry grow/shrink/minW flex props", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+    const message = fieldNode(panel, "Message");
+    assert.equal(message.grow, 1, "the Message field carries grow: 1 in the rendered tree");
+    assert.equal(message.shrink, true, "the Message field carries shrink: true in the rendered tree");
+    assert.equal(message.minW, 0, "the Message field carries minW: 0 in the rendered tree");
+
+    fieldNode(panel, "Message").editor.SetText("   ");
+    button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
+    await settle();
+    const withError = host.ctx.settingsPage.render(view, {});
+    const row = findNode(
+        withError,
+        (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-message"
+    );
+    assert.ok(row, "the Message row exists in the error state");
+    const wrapper = findNode(row, (node) => node.kind === "col");
+    assert.ok(wrapper, "the Message error wrapper exists");
+    assert.equal(props(wrapper).grow, 1, "the Message error wrapper carries grow: 1 in the rendered tree");
+    assert.equal(props(wrapper).shrink, true, "the Message error wrapper carries shrink: true in the rendered tree");
+    assert.equal(props(wrapper).minW, 0, "the Message error wrapper carries minW: 0 in the rendered tree");
+});
+
 test("compact model defaults to Same as session model and lists provider-qualified models", async () => {
     const host = setupHost();
     loadPlugin().setup(host.ctx);
