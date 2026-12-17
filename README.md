@@ -216,6 +216,7 @@ No deploy step restarts OpenCode. Two limits remain:
 - [Skills](docs/skills.md): repo, external, and bonus skills, one line each
 - [Skill Guide](docs/skill-guide.md): which skills to load at each phase of a change
 - [Agents](docs/agents.md): all 10 agent definitions, by role
+- [GitHub Bot MCP](docs/github-bot-mcp.md): shared bot MCP container, token relay, and troubleshooting
 - [Plugins](plugins/): the OpenCode plugins, one README per plugin directory (`plugins/<name>/README.md`); command definitions live in `commands/`
 - [Commit and Changelog](docs/dev/commit-changelog.md): how this repository writes commits and changelog entries
 - [Commit Scopes](docs/dev/commit-scopes.md): the closed vocabulary of Conventional Commit scopes
