@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Post a pull request review as ZuBot Jr, minting a fresh installation token
+# per call, so it never depends on an MCP server's hour-old token.
+#
+# Usage: github-bot-review <owner/repo> <pr-number> [--event EVENT] (--body TEXT | --body-file FILE)
+#   EVENT: COMMENT (default), APPROVE or REQUEST_CHANGES
+# Needs gh on PATH and a token mint: ZUBOT_TOKEN_HELPER or zubot-token on PATH.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: github-bot-review <owner/repo> <pr-number> [--event EVENT] (--body TEXT | --body-file FILE)
+  EVENT: COMMENT (default), APPROVE or REQUEST_CHANGES
+EOF
+}
+
+repo="" pr="" event="COMMENT" body="" body_file=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --event) event="${2:?}"; shift 2 ;;
+    --body) body="${2:?}"; shift 2 ;;
+    --body-file) body_file="${2:?}"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *)
+      if [[ -z "$repo" ]]; then repo="$1"
+      elif [[ -z "$pr" ]]; then pr="$1"
+      else usage >&2; exit 2; fi
+      shift ;;
+  esac
+done
+
+[[ "$repo" == */* ]] || { usage >&2; exit 2; }
+[[ "$pr" =~ ^[0-9]+$ ]] || { usage >&2; exit 2; }
+[[ -z "$body_file" ]] || body="$(cat "$body_file")"
+[[ -n "$body" ]] || { usage >&2; exit 2; }
+case "$event" in COMMENT|APPROVE|REQUEST_CHANGES) ;; *) usage >&2; exit 2 ;; esac
+
+mint="${ZUBOT_TOKEN_HELPER:-$(command -v zubot-token 2>/dev/null || true)}"
+if [ -z "$mint" ] || [ ! -x "$mint" ]; then
+  echo "github-bot-review: set ZUBOT_TOKEN_HELPER or put zubot-token on PATH" >&2
+  exit 1
+fi
+
+payload="$(BODY="$body" EVENT="$event" python3 -c 'import json, os; print(json.dumps({"body": os.environ["BODY"], "event": os.environ["EVENT"]}))')"
+token="$("$mint")"
+response="$(printf '%s' "$payload" | GH_TOKEN="$token" gh api --method POST "repos/$repo/pulls/$pr/reviews" --input -)"
+printf '%s\n' "$response" | python3 -c 'import json, sys; r = json.load(sys.stdin); print("review {} {}: {}".format(r["id"], r["state"], r["html_url"]))'

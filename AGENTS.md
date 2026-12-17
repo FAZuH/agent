@@ -66,8 +66,8 @@ OpenCode hot-reloads most components; never tell the user to restart after a cha
 - `scripts/` is a Rust workspace (`scripts/Cargo.toml`, crates under
   `scripts/crates/`) plus Python helpers. Each executable is copied into
   `${XDG_DATA_HOME:-$HOME/.local/share}/fazuh-agent/bin/` and linked from
-  `~/.local/bin/`. Executables in `.github/scripts/` deploy the same way; that
-  directory is the common template location for tooling shared across projects.
+  `~/.local/bin/`. Executables in `.github/scripts/` deploy the same way, but
+  `scripts/` is the home for repo-owned tooling.
 - `docs/skills.md` and `docs/agents.md` are hand-maintained indexes: update
   them when adding, renaming, or removing a skill or agent.
 
