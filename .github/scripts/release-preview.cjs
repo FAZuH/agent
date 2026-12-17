@@ -21,9 +21,8 @@ function git(repo, args) {
   return execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
-function latestTag(repo) {
-  const tags = git(repo, ["tag", "-l", "v*", "--sort=-version:refname"]).split("\n").filter(Boolean);
-  return tags[0] || "";
+function listTags(repo) {
+  return git(repo, ["tag", "-l", "v*", "--sort=-version:refname"]).split("\n").filter(Boolean);
 }
 
 function repoSlug(repo) {
@@ -69,8 +68,12 @@ function readMode(repo) {
 async function preview(opts = {}) {
   const repo = path.resolve(opts.repo || process.cwd());
   const options = await require(path.join(repo, ".github/.config.cjs"));
-  const lastTag = latestTag(repo);
-  const rangeFrom = opts.from || lastTag;
+  const tags = listTags(repo);
+  const lastTag = tags[0] || "";
+  // A forced tag that is already the latest tag is a retry of a published
+  // release: regenerate its notes from the previous tag, not an empty range.
+  const forcedExistingTag = Boolean(opts.tag && opts.tag === lastTag);
+  const rangeFrom = opts.from || (forcedExistingTag ? (tags[1] || "") : lastTag);
   const commits = readCommits(repo, rangeFrom);
   const parsed = commits.map((c) => {
     const commit = parser.sync(c.message, options.parserOpts || {});
@@ -81,7 +84,8 @@ async function preview(opts = {}) {
 
   const releaseType = opts.bump || options.whatBump(parsed).releaseType;
   const nextTag = opts.tag || bumpVersion(lastTag, releaseType);
-  const skipped = parsed.length === 0;
+  // A forced tag is an explicit release request, even with no new commits.
+  const skipped = parsed.length === 0 && !opts.tag;
   const mode = opts.mode || readMode(repo);
   const date = opts.date || new Date().toISOString().slice(0, 10);
   const { owner, repository } = repoSlug(repo);
