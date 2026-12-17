@@ -166,6 +166,16 @@ for n in 1 2; do
   fi
   if grep -Eq '^  binprune ' <<<"$out"; then bad "bin deploy $n prunes a live link"; else pass "bin deploy $n prunes nothing"; fi
 done
+printf '#!/usr/bin/env bash\necho updated\n' > "$FIX6/scripts/tool-one"
+git -C "$FIX6" add scripts/tool-one
+git -C "$FIX6" -c user.name=t -c user.email=t@example.invalid commit -qm update-tool-one
+out="$(run_sync "$H6" "$FIX6" "$WORK/tmp" deploy main)" && rc=0 || rc=$?
+[[ $rc -eq 0 ]] || { bad "bin refresh exits $rc"; printf '%s\n' "$out"; }
+if grep -q 'echo updated' "$H6/.local/share/fazuh-agent/bin/tool-one"; then
+  pass "changed executable content is refreshed"
+else
+  bad "changed executable content left stale"; printf '%s\n' "$out"
+fi
 git -C "$FIX6" rm -q .github/scripts/tool-two
 git -C "$FIX6" -c user.name=t -c user.email=t@example.invalid commit -qm drop-tool-two
 out="$(run_sync "$H6" "$FIX6" "$WORK/tmp" deploy main)" && rc=0 || rc=$?

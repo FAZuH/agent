@@ -752,7 +752,11 @@ plan_bins() { # <base>
     if [[ -L "$tgt" ]]; then
       a="$(link_abs "$tgt" || true)"
       if [[ "$a" == "$DATA_BIN/$name" ]]; then
-        add_plan keep "bin/$name" "already linked" "" "" ""
+        if [[ -f "$DATA_BIN/$name" ]] && cmp -s "$srcpath" "$DATA_BIN/$name"; then
+          add_plan keep "bin/$name" "already linked" "" "" ""
+        else
+          add_plan replace "bin/$name" "content changed" binlink "$tgt" "$srcpath"
+        fi
         continue
       fi
       if [[ "$a" == "$DATA_BIN/"* ]]; then detail="managed link points elsewhere: $a"
