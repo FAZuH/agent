@@ -1,7 +1,7 @@
 import { expect } from "bun:test"
 import { gen, property } from "@anomaly/tear/pbt"
 import { propTest } from "@anomaly/tear/pbt/bun"
-import { eventMessageID } from "../plugin/src/format.ts"
+import { eventDedupeKey, eventMessageID } from "../plugin/src/format.ts"
 import { hasNotified, markNotified, MAX_NOTIFIED_IDS } from "../plugin/src/server.ts"
 
 type Entry = Parameters<typeof markNotified>[0]
@@ -54,6 +54,23 @@ function normalize(value: number | string | null | undefined): string | undefine
   if (typeof value === "number") return String(value)
   return value.length > 0 ? value : undefined
 }
+
+propTest(
+  "eventDedupeKey prefers the message id, then the event id, then the mailbox-scoped cursor",
+  property(
+    gen.option(idValue),
+    gen.option(idValue),
+    gen.option(gen.int({ min: 0, max: 100_000 })),
+    gen.string({ maxLength: 6 }),
+    (messageID, id, cursor, mailbox) => {
+      const expected =
+        normalize(messageID) ??
+        normalize(id) ??
+        (typeof cursor === "number" ? `${mailbox}:c${cursor}` : "")
+      expect(eventDedupeKey({ message_id: messageID, id, cursor }, mailbox)).toBe(expected)
+    },
+  ),
+)
 
 propTest(
   "eventMessageID normalizes number|string ids to one key and prefers message_id over id",

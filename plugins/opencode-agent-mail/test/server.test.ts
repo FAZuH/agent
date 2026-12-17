@@ -160,7 +160,7 @@ async function setupMail(
   onSynthetic?: (input: Synthetic) => void | Promise<void>,
 ) {
   const synthetics: Synthetic[] = []
-   const tools = new Map<string, { execute: (input: unknown, context: unknown) => Promise<unknown> }>()
+  const tools = new Map<string, { execute: (input: unknown, context: unknown) => Promise<unknown> }>()
   const ctx = {
     options: {
       projectKey: "/repo",
@@ -438,6 +438,41 @@ test("mail_register adopts an existing unclaimed identity", async () => {
 
   expect(shared.createCount).toBe(0)
   expect(result.content).toContain("You are Taken in project /repo.")
+})
+
+test("an id-less event is not re-notified after a cursor reset", async () => {
+  const shared = makeShared()
+  const storage = new Map<string, unknown>()
+  shared.eventsByAgent.set("Agent1", [makeEvent(101, "No id mail", { message_id: undefined })])
+  const first = await setupMail(shared, {}, storage)
+  await first.register("ses_a")
+  await first.waitCursor("ses_a", 101)
+  expect(first.synthetics).toHaveLength(1)
+  await first.stop()
+
+  // A reset cursor replays the log; the ring is what suppresses the notices.
+  first.stateInStorage()!.sessions!.ses_a.cursor = null
+  const reloaded = await setupMail(shared, {}, storage)
+  await Bun.sleep(150)
+
+  expect(reloaded.synthetics).toHaveLength(0)
+})
+
+test("duplicate id-less events in one poll inject one notice", async () => {
+  const shared = makeShared()
+  const harness = await setupMail(shared)
+  await harness.register("ses_a")
+  await harness.waitCursor("ses_a", 100)
+  await Bun.sleep(80) // one empty poll primes the session, so the pair is not digested
+
+  shared.eventsByAgent.set("Agent1", [
+    makeEvent(101, "No id mail", { message_id: undefined }),
+    makeEvent(101, "No id mail", { message_id: undefined }),
+  ])
+  await until(() => harness.synthetics[0])
+  await Bun.sleep(90)
+
+  expect(harness.synthetics).toHaveLength(1)
 })
 
 test("watches survive a full reload", async () => {

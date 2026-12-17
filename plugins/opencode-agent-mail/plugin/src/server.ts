@@ -12,6 +12,7 @@ import {
 } from "./mailclient.js"
 import {
   descriptionFor,
+  eventDedupeKey,
   eventMessageID,
   formatExpiryNotice,
   formatMailDigest,
@@ -561,9 +562,10 @@ const server = Plugin.define({
       entry: SessionState,
       event: MailEventLike,
       forName?: string,
+      dedupeKey?: string,
     ): Promise<void> => {
       const item = toNoticeItem(event)
-      if (hasNotified(entry, item.messageID)) return
+      if (hasNotified(entry, dedupeKey ?? item.messageID)) return
       const resume = resumeFor(sessionID, entry)
       const metadata: Record<string, unknown> = { source: SOURCE, peer: item.from }
       if (item.messageID) metadata.messageID = item.messageID
@@ -581,7 +583,7 @@ const server = Plugin.define({
           resume,
         })
       } finally {
-        await recordAttempt(sessionID, entry, [item.messageID], resume)
+        await recordAttempt(sessionID, entry, [dedupeKey ?? item.messageID], resume)
       }
     }
 
@@ -591,7 +593,8 @@ const server = Plugin.define({
       items: MailNoticeItem[],
       forName?: string,
     ): Promise<void> => {
-      const fresh = items.filter((item) => !hasNotified(entry, item.messageID))
+      const keyOf = (item: MailNoticeItem): string | undefined => item.dedupeKey ?? item.messageID
+      const fresh = items.filter((item) => !hasNotified(entry, keyOf(item)))
       if (fresh.length === 0) return
       const resume = resumeFor(sessionID, entry)
       const own = !forName || forName === entry.name
@@ -606,7 +609,7 @@ const server = Plugin.define({
           resume,
         })
       } finally {
-        await recordAttempt(sessionID, entry, fresh.map((item) => item.messageID), resume)
+        await recordAttempt(sessionID, entry, fresh.map(keyOf), resume)
       }
     }
 
@@ -641,14 +644,17 @@ const server = Plugin.define({
       const { entry, events, isFirst, seenProject, sessionID, target, forName } = options
       const toNotify: MailEventLike[] = []
       const queued = new Set<string>()
+      const mailbox = forName ?? entry.name
+      const keyOf = (event: MailEventLike): string | undefined => eventDedupeKey(event, mailbox) || undefined
       for (const event of events) {
         const messageID = eventMessageID(event) || undefined
         if (isProjectEvent(event) && messageID) {
           if (seenProject.has(messageID)) continue
           seenProject.add(messageID)
         }
-        if (messageID && (hasNotified(entry, messageID) || queued.has(messageID))) continue
-        if (messageID) queued.add(messageID)
+        const key = keyOf(event)
+        if (key && (hasNotified(entry, key) || queued.has(key))) continue
+        if (key) queued.add(key)
         toNotify.push(event)
       }
       const advanceCursor = (cursor: number | undefined): void => {
@@ -658,7 +664,11 @@ const server = Plugin.define({
       if (toNotify.length > 0) {
         if (!forName && (isFirst ? toNotify.length > 1 : toNotify.length > DIGEST_THRESHOLD)) {
           try {
-            await injectDigest(sessionID, entry, toNotify.map(toNoticeItem))
+            await injectDigest(
+              sessionID,
+              entry,
+              toNotify.map((event) => ({ ...toNoticeItem(event), dedupeKey: keyOf(event) })),
+            )
           } catch (error) {
             // The whole batch was attempted; move past it so it is not fetched again.
             advanceCursor(options.nextCursor ?? lastEventCursor(events))
@@ -669,7 +679,7 @@ const server = Plugin.define({
         } else {
           for (const event of toNotify) {
             try {
-              await injectNotice(sessionID, entry, event, forName)
+              await injectNotice(sessionID, entry, event, forName, keyOf(event))
             } catch (error) {
               // Stop at the failed event: later events stay fetchable and the
               // ring keeps this one from being injected again.
