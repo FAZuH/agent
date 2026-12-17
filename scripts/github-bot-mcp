@@ -20,4 +20,4 @@ export GITHUB_PERSONAL_ACCESS_TOKEN
 
 image="${GITHUB_MCP_IMAGE:-ghcr.io/github/github-mcp-server:v2.3.0}"
 exec docker run -i --rm -e GITHUB_PERSONAL_ACCESS_TOKEN "$image" \
-  stdio --toolsets=issues,pull_requests "$@"
+  stdio --toolsets=issues,pull_requests --features=mcp_apps_disable_form_deferral "$@"
