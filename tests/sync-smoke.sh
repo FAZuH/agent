@@ -186,4 +186,32 @@ else
   bad "wrong bin links after delete"; printf '%s\n' "$out"
 fi
 
+# ── case 7: plugins/ submodule is initialised in the deploy clone ───────────
+FIX7="$WORK/repo7"
+SUB7="$WORK/sub7"
+mkdir -p "$FIX7/plugins" "$SUB7"
+cp "$SYNC_SH" "$FIX7/sync.sh"
+chmod +x "$FIX7/sync.sh"
+printf 'export default {}\n' > "$SUB7/index.ts"
+git -C "$SUB7" init -q -b main
+git -C "$SUB7" add -A
+git -C "$SUB7" -c user.name=t -c user.email=t@example.invalid commit -qm sub
+git -C "$FIX7" init -q -b main
+git -C "$FIX7" add -A
+git -C "$FIX7" -c user.name=t -c user.email=t@example.invalid commit -qm fixture
+git -C "$FIX7" -c protocol.file.allow=always -c user.name=t -c user.email=t@example.invalid \
+  submodule add -q "$SUB7" plugins/watch
+git -C "$FIX7" -c user.name=t -c user.email=t@example.invalid commit -qm add-submodule
+H7="$WORK/h7"
+mkdir -p "$H7"
+out="$( cd "$FIX7" && env HOME="$H7" XDG_DATA_HOME="$H7/.local/share" TMPDIR="$WORK/tmp" \
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always \
+  ./sync.sh deploy main )" && rc=0 || rc=$?
+if [[ $rc -eq 0 ]]; then pass "submodule deploy exits 0"; else bad "submodule deploy exits $rc"; printf '%s\n' "$out"; fi
+if [[ -L "$H7/.config/opencode/plugins/watch" && -f "$H7/.config/opencode/plugins/watch/index.ts" ]]; then
+  pass "submodule plugin linked with contents"
+else
+  bad "submodule plugin missing or linked empty"; printf '%s\n' "$out"
+fi
+
 exit "$fail"
