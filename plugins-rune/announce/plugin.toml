@@ -1,0 +1,5 @@
+id = "fazuh-announce"
+name = "Announce"
+version = "0.1.0"
+contract = "1.15"
+capabilities = ["server-write"]
