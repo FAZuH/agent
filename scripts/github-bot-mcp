@@ -4,12 +4,16 @@
 # FAZuH's account.
 #
 # The token lasts an hour and the server reads it once at start, so a session
-# that runs longer must restart this server to keep writing.
+# that runs longer must restart this server to keep writing. For one-off writes
+# use github-bot-review, which mints a token per call.
 # The token never goes in argv: docker receives the variable by name only.
 set -euo pipefail
 
-mint="${ZUBOT_TOKEN_HELPER:-$(command -v zubot-token 2>/dev/null || echo "$HOME/Work/opencode/agent-infra/scripts/zubot-token.sh")}"
-[ -x "$mint" ] || { echo "github-bot-mcp: token helper not found: $mint" >&2; exit 1; }
+mint="${ZUBOT_TOKEN_HELPER:-$(command -v zubot-token 2>/dev/null || true)}"
+if [ -z "$mint" ] || [ ! -x "$mint" ]; then
+  echo "github-bot-mcp: set ZUBOT_TOKEN_HELPER or put zubot-token on PATH" >&2
+  exit 1
+fi
 
 GITHUB_PERSONAL_ACCESS_TOKEN="$("$mint")"
 export GITHUB_PERSONAL_ACCESS_TOKEN
