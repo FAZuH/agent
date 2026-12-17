@@ -13,9 +13,11 @@ description: >-
 
 ## Workflow
 
+Reads and CI checks use `gh` as FAZuH; merges go out as ZuBot Jr.
+
 ### 1. Identify the PR and its checks
 
-Resolve the PR first. Bare `gh pr merge` picks the current branch's PR, so run from the branch the user means.
+Resolve the PR first. Merges never use plain `gh pr merge` (which is FAZuH and picks the current branch's PR); pass the PR number explicitly.
 
 Check CI checks and runs:
 
@@ -61,10 +63,30 @@ Check whether the PR can be merged: `gh pr view <pr> --json mergeable` (MERGEABL
 
 If every check/run is green (SUCCESS) and the PR is mergeable, merge immediately. No user confirmation is needed before merging when every check is green.
 
-Merge with a merge commit, never squash:
+Merge as ZuBot Jr using the `github-bot` MCP merge tool, or mint a token with `zubot-token` and call `GH_TOKEN="$token" gh api`. Never plain `gh pr merge` (acts as FAZuH). Merge with a merge commit (`merge_method=merge`), never squash, and pass the PR number explicitly. Resolve the current repo once:
 
-```bash
-gh pr merge --delete-branch --merge
+```sh
+repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
+token="$(zubot-token)"
+GH_TOKEN="$token" gh api --method PUT "repos/$repo/pulls/<pr>/merge" \
+  -f merge_method=merge
+```
+
+Verify the merge actor is `zubot-jr[bot]` via REST and the PR reads merged:
+
+```sh
+repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
+gh api "repos/$repo/pulls/<pr>" --jq '.merged_by.login'   # expect zubot-jr[bot]
+gh pr view <pr> --json state,mergedAt,mergeCommit
+```
+
+After the merge, delete the remote branch if it still exists; tolerate an already-deleted branch. Local branch deletion belongs to @ship-issue's cleanup once its worktree is gone:
+
+```sh
+branch="$(gh pr view <pr> --json headRefName --jq .headRefName)"
+if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+  git push origin --delete "$branch"
+fi
 ```
 
 Any check **failed**: do NOT merge. Report the failing run/check and let the user decide. Red CI merges only on explicit user override.

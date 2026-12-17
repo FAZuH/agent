@@ -94,11 +94,14 @@ Name each step directly — this skill adds ordering only:
 2. @pr-watchmerge (watches CI, merges on green, runs @issue-lifecycle)
 3. @worktree close
 4. Branch cleanup, only once the PR is merged and the worktree is gone:
-   `git branch -d <branch>` from the main tree, then
-   `git push origin --delete <branch>`. `gh pr merge --delete-branch`
-   does both at merge time. Guard: never delete a branch the merge
-   check does not list (`git branch --merged <main>`), and never the
-   default branch.
+   `git branch -d <branch>` from the main tree. Delete the remote branch
+   only if it still exists (pr-watchmerge may already have removed it):
+   `git ls-remote --exit-code --heads origin <branch>` then
+   `git push origin --delete <branch>`, tolerating an already-deleted
+   branch. Merges run as ZuBot Jr (github-bot MCP merge tool or token-minted
+   `gh api` merge), never plain `gh pr merge`. Guard: never delete a branch
+   the merge check does not list (`git branch --merged <main>`), and never
+   the default branch.
 
 `start=worktree|pr` enters here directly, skipping step 5's verify;
 step 1 says at which sub-step.

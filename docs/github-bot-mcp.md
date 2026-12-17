@@ -3,6 +3,10 @@
 `github-bot-mcp` bridges an MCP client's stdio transport to one shared GitHub
 MCP server container, authenticating every request as ZuBot Jr.
 
+ZuBot Jr is only for issue and pull request messages (comments, reviews,
+verification notes) and merges. Issue and PR creation goes through `gh` as
+FAZuH.
+
 ## Architecture
 
 - The bridge reads newline-delimited JSON-RPC from stdin and POSTs each message
