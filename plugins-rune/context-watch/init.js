@@ -1,6 +1,6 @@
 // Context Watch settings: a native Settings page for the Context Watch server plugin's
-// thresholds, sidebar visibility, verbose logging, and warning message. The server
-// plugin owns storage and validation; this page reads and writes it over RPC.
+// thresholds, sidebar visibility, verbose logging, compact model, and warning message.
+// The server plugin owns storage and validation; this page reads and writes it over RPC.
 
 const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
@@ -19,6 +19,38 @@ function settingOn(settings, key) {
 
 function editorText(value) {
     return value === null || value === undefined ? "" : String(value);
+}
+
+function modelValue(ref) {
+    if (!ref || typeof ref !== "object") return "";
+    if (typeof ref.providerID !== "string" || typeof ref.id !== "string") return "";
+    if (ref.providerID.length === 0 || ref.id.length === 0) return "";
+    return JSON.stringify([ref.providerID, ref.id]);
+}
+
+function modelRef(value, current) {
+    if (value === "" || value === null || value === undefined) return null;
+    let pair;
+    try {
+        pair = JSON.parse(value);
+    } catch {
+        return undefined;
+    }
+    if (!Array.isArray(pair) || pair.length !== 2) return undefined;
+    if (typeof pair[0] !== "string" || typeof pair[1] !== "string") return undefined;
+    if (pair[0].length === 0 || pair[1].length === 0) return undefined;
+    const ref = { providerID: pair[0], id: pair[1] };
+    if (
+        current &&
+        typeof current === "object" &&
+        current.providerID === ref.providerID &&
+        current.id === ref.id &&
+        typeof current.variant === "string" &&
+        current.variant.length > 0
+    ) {
+        ref.variant = current.variant;
+    }
+    return ref;
 }
 
 function parseField(field, raw) {
@@ -41,8 +73,12 @@ function fieldChanged(field, value, settings) {
 module.exports = plugin.defineWindow((ctx) => {
     const Server = ctx.GetService("Server");
     const Sessions = ctx.GetService("Sessions");
+    const Models = ctx.GetService("Models");
     const Layout = ctx.GetService("Layout");
     const changed = ctx.CreateSignal();
+    if (Models && Models.Changed && typeof Models.Changed.Connect === "function") {
+        Models.Changed.Connect(() => changed.Fire());
+    }
     const warnPercentEditor = ctx.CreateEditor();
     const warnTokensEditor = ctx.CreateEditor();
     const windowTokensEditor = ctx.CreateEditor();
@@ -106,6 +142,43 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function stateKeyOf(sid, directory) {
         return sid + "\n" + directory;
+    }
+
+    function compactModelOptions(current) {
+        const options = [{ value: "", label: "Same as session model" }];
+        const seen = new Set();
+        const entries = Models && typeof Models.List === "function" ? Models.List() : [];
+        for (const entry of entries || []) {
+            if (!entry || typeof entry.providerId !== "string" || typeof entry.modelId !== "string") continue;
+            const value = modelValue({ providerID: entry.providerId, id: entry.modelId });
+            if (!value || seen.has(value)) continue;
+            seen.add(value);
+            const provider = entry.providerName || entry.providerId;
+            const model = entry.name || entry.modelId;
+            options.push({ value: value, label: provider + " · " + model });
+        }
+        if (current && typeof current === "object") {
+            const value = modelValue(current);
+            if (value && !seen.has(value)) {
+                let provider = current.providerID;
+                let model = current.id;
+                if (Models && typeof Models.Get === "function") {
+                    try {
+                        const info = Models.Get(current.providerID, current.id);
+                        if (info && typeof info.providerName === "string" && info.providerName.length > 0) {
+                            provider = info.providerName;
+                        }
+                        if (info && typeof info.modelName === "string" && info.modelName.length > 0) {
+                            model = info.modelName;
+                        }
+                    } catch {
+                        // Keep the raw ids when the catalog cannot name the model.
+                    }
+                }
+                options.push({ value: value, label: provider + " · " + model });
+            }
+        }
+        return options;
     }
 
     function settingsState(key) {
@@ -277,6 +350,25 @@ module.exports = plugin.defineWindow((ctx) => {
             (s && s.loading ? "loading" : "");
         return v.Memo("context-watch-settings", version, () => {
             const disabled = !s || !s.settings || s.busy;
+            const compactModel = s && s.settings ? s.settings.compactModel : null;
+            const compactRow = () =>
+                ui.settingsRow(
+                    {
+                        id: "context-watch-setting-compactModel",
+                        title: "Compact model",
+                        description: "Model for manual compact_context compaction; auto-compaction keeps the session model.",
+                    },
+                    ui.select({
+                        value: modelValue(compactModel),
+                        options: compactModelOptions(compactModel),
+                        disabled: disabled,
+                        onChange: (event) => {
+                            const next = modelRef(event.value, compactModel);
+                            if (next === undefined) return;
+                            task.spawn(() => writeSetting(key, sid, directory, "compactModel", next));
+                        },
+                    })
+                );
             const switchRow = (setting) =>
                 ui.settingsRow(
                     { id: "context-watch-setting-" + setting.key, title: setting.title, description: setting.note },
@@ -333,6 +425,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     switchRow({ key: "verbose", title: "Verbose logging", note: "Log every context warning" }),
                 ])
             );
+            children.push(ui.settingsList({ title: "Compaction", w: "full" }, [compactRow()]));
             children.push(ui.settingsList({ title: "Thresholds", w: "full" }, numericFields.map(fieldRow)));
             const messageError = s && s.fieldErrors ? s.fieldErrors.message : null;
             const messageControl = [
@@ -383,10 +476,11 @@ module.exports = plugin.defineWindow((ctx) => {
         id: PAGE_ID,
         icon: "status",
         title: "Context Watch",
-        description: "Thresholds, sidebar visibility, verbose logging, and warning message for Context Watch.",
+        description: "Thresholds, sidebar visibility, verbose logging, compact model, and warning message for Context Watch.",
         entries: [
             { id: "context-watch-setting-sidebar", title: "Sidebar" },
             { id: "context-watch-setting-verbose", title: "Verbose logging" },
+            { id: "context-watch-setting-compactModel", title: "Compact model" },
             { id: "context-watch-setting-warnPercent", title: "Warn percent" },
             { id: "context-watch-setting-warnTokens", title: "Warn tokens" },
             { id: "context-watch-setting-windowTokens", title: "Window tokens" },

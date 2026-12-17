@@ -3,7 +3,8 @@
 // @opencode/ui modules, so the Context Watch Settings page renders into a plain
 // tree and Save / Retry / switch handlers drive the real page handlers. Typing is
 // simulated on the host editor (text plus Version). The Server stub is stateful
-// and records every RPC call. Nothing here touches the running Rune app.
+// and records every RPC call; the Models stub serves a mutable model catalog.
+// Nothing here touches the running Rune app.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
@@ -136,6 +137,14 @@ function rowIds(tree) {
     return ids;
 }
 
+function compactSelect(tree) {
+    const row = findNode(tree, (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-compactModel");
+    assert.ok(row, "the Compact model row exists");
+    const node = findNode(row, (n) => n.kind === "select");
+    assert.ok(node, "the Compact model row has a select");
+    return props(node);
+}
+
 function texts(tree) {
     const out = [];
     walk(tree, (node) => {
@@ -167,6 +176,7 @@ const DEFAULT_SETTINGS = {
     rearmTokens: 5000,
     verbose: false,
     message: "Context {usage} is above {percent} ({tokens}/{window}).",
+    compactModel: null,
 };
 
 function setupHost(options) {
@@ -174,12 +184,24 @@ function setupHost(options) {
     const session = { id: "ses_1", directory: "/repo", serverId: "local", title: "Main session" };
     const calls = [];
     const openedSettings = [];
+    const defaultModels = [
+        { providerId: "anthropic", modelId: "claude-sonnet", name: "Claude Sonnet", providerName: "Anthropic", free: false, paid: true },
+        { providerId: "openai", modelId: "gpt-5-mini", name: "GPT-5 Mini", providerName: "OpenAI", free: false, paid: true },
+        { providerId: "openrouter", modelId: "gpt-5-mini", name: "GPT-5 Mini", providerName: "OpenRouter", free: false, paid: true },
+        { providerId: "local", modelId: "llama", name: "Llama", providerName: null, free: true, paid: false },
+    ];
     const remote = {
         settings: Object.assign({}, DEFAULT_SETTINGS, opts.settings || {}),
         failGetCount: opts.failGetCount !== undefined ? opts.failGetCount : opts.failGet ? 1 : 0,
         failSet: Object.assign({}, opts.failSet || {}),
         holdSet: !!opts.holdSet,
         releaseSet: null,
+        models: (opts.models || defaultModels).map((entry) => Object.assign({}, entry)),
+        modelInfo: Object.assign({}, opts.modelInfo || {}),
+        modelChangedCallbacks: [],
+    };
+    remote.fireModelsChanged = () => {
+        for (const callback of remote.modelChangedCallbacks) callback();
     };
     const services = {
         Server: {
@@ -212,6 +234,17 @@ function setupHost(options) {
             Get: () => session,
             Routed: () => (opts.noSession ? null : session),
             Changed: { Version: () => 0 },
+        },
+        Models: {
+            List: () => remote.models,
+            Get: (providerID, modelID) =>
+                remote.modelInfo[providerID + "/" + modelID] || { providerName: null, modelName: null },
+            Changed: {
+                Connect: (callback) => {
+                    remote.modelChangedCallbacks.push(callback);
+                    return { Disconnected: () => {} };
+                },
+            },
         },
         Layout: { Focus() {}, OpenPanel() {}, OpenSettings(page) { openedSettings.push(page); } },
     };
@@ -253,6 +286,7 @@ test("registers the settings page, search entries, and command", () => {
         [
             "context-watch-setting-sidebar",
             "context-watch-setting-verbose",
+            "context-watch-setting-compactModel",
             "context-watch-setting-warnPercent",
             "context-watch-setting-warnTokens",
             "context-watch-setting-windowTokens",
@@ -292,6 +326,7 @@ test("loads getSettings values and shows them in switches and fields", async () 
     );
     assert.equal(switchNode(panel, "Sidebar").checked, true);
     assert.equal(switchNode(panel, "Verbose logging").checked, false);
+    assert.equal(compactSelect(panel).value, "", "compactModel defaults to no override");
     assert.equal(fieldNode(panel, "Warn percent").editor.Text(), "0.77");
     assert.equal(fieldNode(panel, "Warn tokens").editor.Text(), "150000");
     assert.equal(fieldNode(panel, "Window tokens").editor.Text(), "");
@@ -303,6 +338,114 @@ test("loads getSettings values and shows them in switches and fields", async () 
     for (const token of ["{usage}", "{percent}", "{tokens}", "{window}"]) {
         assert.ok(placeholder.includes(token), "the message placeholder mentions " + token);
     }
+});
+
+test("compact model defaults to Same as session model and lists provider-qualified models", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { panel } = await openSettingsPage(host);
+    const select = compactSelect(panel);
+    assert.equal(select.value, "", "the default selection is no override");
+    assert.deepEqual(select.options[0], { value: "", label: "Same as session model" });
+    const labels = select.options.map((option) => option.label);
+    assert.ok(labels.includes("Anthropic · Claude Sonnet"));
+    assert.ok(labels.includes("OpenAI · GPT-5 Mini"));
+    assert.ok(labels.includes("OpenRouter · GPT-5 Mini"), "same model names across providers stay distinct");
+    assert.ok(labels.includes("local · Llama"), "providers without a name fall back to providerId");
+});
+
+test("selecting a compact model writes a structured ref through setSetting", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+    const select = compactSelect(panel);
+    const option = select.options.find((item) => item.label === "OpenAI · GPT-5 Mini");
+    assert.ok(option, "the OpenAI model option exists");
+    select.onChange({ value: option.value });
+    await settle();
+    const writes = rpcCalls(host.calls, "setSetting");
+    assert.equal(writes.length, 1, "the select posts setSetting once");
+    assert.deepEqual(writes[0].input, {
+        key: "compactModel",
+        value: { providerID: "openai", id: "gpt-5-mini" },
+    });
+    const reloaded = host.ctx.settingsPage.render(view, {});
+    assert.equal(compactSelect(reloaded).value, option.value, "the saved model is selected");
+});
+
+test("selecting Same as session model clears compactModel to null", async () => {
+    const host = setupHost({ settings: { compactModel: { providerID: "openai", id: "gpt-5-mini" } } });
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+    let select = compactSelect(panel);
+    assert.notEqual(select.value, "", "the configured model is selected");
+    select.onChange({ value: "" });
+    await settle();
+    const writes = rpcCalls(host.calls, "setSetting");
+    assert.deepEqual(
+        writes.map((call) => call.input),
+        [{ key: "compactModel", value: null }],
+        "the default option clears the override"
+    );
+    select = compactSelect(host.ctx.settingsPage.render(view, {}));
+    assert.equal(select.value, "", "the select shows no override after saving");
+});
+
+test("a configured compact model missing from the catalog stays as a fallback option", async () => {
+    const host = setupHost({
+        settings: { compactModel: { providerID: "gone", id: "old-model", variant: "high" } },
+        modelInfo: { "gone/old-model": { providerName: "Gone", modelName: "Old Model" } },
+    });
+    loadPlugin().setup(host.ctx);
+    const { panel } = await openSettingsPage(host);
+    const select = compactSelect(panel);
+    const fallbacks = select.options.filter((option) => option.label === "Gone · Old Model");
+    assert.equal(fallbacks.length, 1, "the configured model is kept as one fallback option");
+    assert.equal(select.value, fallbacks[0].value, "the configured model is selected");
+});
+
+test("reselecting the configured model preserves its variant while another model drops it", async () => {
+    const host = setupHost({ settings: { compactModel: { providerID: "openai", id: "gpt-5-mini", variant: "high" } } });
+    loadPlugin().setup(host.ctx);
+    const { panel } = await openSettingsPage(host);
+    const select = compactSelect(panel);
+    select.onChange({ value: select.value });
+    await settle();
+    let writes = rpcCalls(host.calls, "setSetting");
+    assert.deepEqual(writes[0].input, {
+        key: "compactModel",
+        value: { providerID: "openai", id: "gpt-5-mini", variant: "high" },
+    });
+    const other = select.options.find((option) => option.label === "Anthropic · Claude Sonnet");
+    select.onChange({ value: other.value });
+    await settle();
+    writes = rpcCalls(host.calls, "setSetting");
+    assert.deepEqual(writes[1].input, {
+        key: "compactModel",
+        value: { providerID: "anthropic", id: "claude-sonnet" },
+    });
+});
+
+test("model catalog changes refresh the compact model options", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+    assert.ok(!compactSelect(panel).options.some((option) => option.label === "Google · Gemini"));
+    host.remote.models.push({
+        providerId: "google",
+        modelId: "gemini",
+        name: "Gemini",
+        providerName: "Google",
+        free: false,
+        paid: true,
+    });
+    host.remote.fireModelsChanged();
+    await settle();
+    const refreshed = compactSelect(host.ctx.settingsPage.render(view, {}));
+    assert.ok(
+        refreshed.options.some((option) => option.label === "Google · Gemini"),
+        "new models appear after Models.Changed"
+    );
 });
 
 test("switches write through setSetting and update state", async () => {
@@ -338,8 +481,12 @@ test("busy guard blocks overlapping switch and Save writes", async () => {
     const busy = host.ctx.settingsPage.render(view, {});
     assert.equal(switchNode(busy, "Sidebar").disabled, true);
     assert.equal(switchNode(busy, "Verbose logging").disabled, true);
+    const busyCompact = compactSelect(busy);
+    assert.equal(busyCompact.disabled, true, "the compact model select is disabled while busy");
     assert.equal(button(busy, "Save").disabled, true);
     switchNode(busy, "Verbose logging").onChange({ checked: true });
+    const busyOption = busyCompact.options.find((option) => option.label === "OpenAI · GPT-5 Mini");
+    busyCompact.onChange({ value: busyOption.value });
     button(busy, "Save").onPress();
     await flush();
     assert.equal(rpcCalls(host.calls, "setSetting").length, 1, "overlapping writes are ignored");
@@ -516,6 +663,7 @@ test("no routed session disables the controls and explains why", async () => {
     assert.ok(shown.includes("Open a session to change Context Watch settings."), "the no-session hint shows");
     assert.equal(switchNode(panel, "Sidebar").disabled, true);
     assert.equal(switchNode(panel, "Verbose logging").disabled, true);
+    assert.equal(compactSelect(panel).disabled, true, "the compact model select is disabled without a session");
     assert.equal(fieldNode(panel, "Warn percent").disabled, true);
     assert.equal(fieldNode(panel, "Message").disabled, true);
     assert.equal(button(panel, "Save").disabled, true);
