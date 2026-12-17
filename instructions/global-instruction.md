@@ -14,6 +14,14 @@ Use `prompt_user`, not the `question` tool, for follow-ups, decisions, sign-offs
 
 Talk to other agents and sessions through the prod mail MCP (agent-mail), never the OpenCode session API: session-API replies do not reliably surface in the sender session. Load @mail-identity on first mail use. Check your inbox at session start and after compaction.
 
+## Shipping pull requests
+
+When you ship a pull request, post a review comment on it as ZuBot Jr (the
+`github-bot` MCP) describing how you verified it: what you ran, what you saw
+before and after, which tests passed or failed. Short and factual. When the
+change is visual, attach before/after screenshots. Pull requests only, not
+issues.
+
 ## Publishing
 
 Anything leaving the machine (commit, PR, issue, doc, comment, report, screenshot, log) → load @report-hygiene and pass its check first; internal mail is cited publicly by identifier only (`<mail-name> / thread_id <id> / <subject>`), never contents, addresses, or topology.
