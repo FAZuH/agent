@@ -2,7 +2,8 @@
 
 The canonical label set: use this mapping when a skill names a triage role,
 and as the labels `issue-create` picks from. Only labels `gh label list`
-shows exist; this table says what each one means.
+shows exist; this table says what each one means. One vocabulary applies to
+issues and pull requests; read each meaning against the object carrying it.
 
 ## State labels
 
@@ -11,12 +12,59 @@ shows exist; this table says what each one means.
 | `needs-triage` | `needs-triage` | Maintainer evaluation is pending |
 | `needs-info` | `needs-info` | Reporter information is pending |
 | `ready-for-agent` | `ready-for-agent` | Fully specified for unattended agent work |
-| `ready-for-human` | `ready-for-human` | Human implementation is required |
+| `ready-for-human` | `ready-for-human` | Human action is required; see below |
 | `in-progress` | `in-progress` | Claimed, work in flight; @issue-lifecycle owns applying/removing |
 | `planned` | `planned` | Spec pending; do not implement yet |
-| `wontfix` | `wontfix` | The issue will not be implemented |
+| `wontfix` | `wontfix` | The issue or PR will not be worked on |
 
 Use the tracker label column when applying or removing state labels.
+
+### Ready-for-human
+
+On an issue, `ready-for-human` means a human must do the work, including
+reviewing the issue before it can move to `ready-for-agent`.
+
+Opening a PR does not by itself mean `ready-for-human`. A PR may merge
+directly after verification and agent review pass. Use `ready-for-human` on
+a PR only when a human must act, review, or merge.
+
+### Transitions
+
+- `needs-triage` → `needs-info`, `ready-for-agent`, `ready-for-human`, or `wontfix` after maintainer evaluation.
+- `needs-info` → back to the chosen state when the reporter replies.
+- `ready-for-human` on an issue → `ready-for-agent` once a human has done the work or review.
+- `ready-for-agent` → `in-progress` when work starts (@issue-lifecycle); `in-progress` is removed on pause, drop, or hand-off.
+- `planned` → `ready-for-agent` or `ready-for-human` when its spec is ready.
+- `wontfix` is terminal; reopen only on new facts.
+
+### Pickup rule
+
+Before starting a `ready-for-agent` issue, check its open blockers. Skip a
+blocked issue. If a blocker appears during work, pause and remove
+`in-progress` until the blocker closes.
+
+### No extra labels
+
+No `ready-for-review` label: opening a PR requests review. No `blocked`
+label: use GitHub's native `--blocked-by` dependency
+(`docs/agents/issue-tracker.md`); an issue is unblocked only when every
+blocker is closed.
+
+### Creation commands
+
+For reproducibility and other repositories, create only the labels missing
+from `gh label list`; names, descriptions, and colors match this repository's
+labels:
+
+```sh
+gh label create needs-triage --color F9D0C4
+gh label create needs-info --color 0052CC
+gh label create ready-for-agent --color C2E0C6
+gh label create ready-for-human --color 0052CC
+gh label create wontfix --color ffffff --description "This will not be worked on"
+gh label create in-progress --color 1d76db --description "Work in progress"
+gh label create planned --color 0e8a16 --description "Spec pending; do not implement yet"
+```
 
 ## Type labels
 

@@ -11,8 +11,8 @@ description: >-
 
 Run @report-hygiene before posting anything.
 
-- Work starts: add `in-progress`, OPEN issues only (create the label if missing; never label a CLOSED issue).
-- Pause, drop, or hand off: remove `in-progress`. A label failure never blocks the takeover or closeout: report it and continue.
+- Work starts: check open blockers first; skip a blocked issue. On an unblocked OPEN issue, add `in-progress` (create the label if missing; never label a CLOSED issue).
+- Pause, drop, hand off, or a blocker appearing during work: remove `in-progress`. A label failure never blocks the takeover or closeout: report it and continue.
 - After a merge: comment on each referenced issue with the PR number, merge commit, and its commits (list which commits hit which issue when not one-to-one); close and unlabel the fully resolved ones, comment only on partial ones (they keep the label).
 - Never post the same closeout twice: skip issues already carrying an equivalent comment or already closed (still unlabel resolved ones).
 
