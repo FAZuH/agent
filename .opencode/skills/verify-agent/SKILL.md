@@ -10,6 +10,9 @@ What a user touches: OpenCode sessions running this repo's items, and
 [sync-deploy](features/sync-deploy.md) needs no server.
 
 Read [features/README.md](features/README.md) and drive the matching feature.
+Rune plugin settings pages use the isolated offscreen capture in
+[Rune settings GUI](features/rune-settings-gui.md):
+`skills/ocv2/rune-ui-verify/scripts/isolated-settings-screenshot.sh`.
 Run every command from the repo root:
 
 ```sh
@@ -99,6 +102,10 @@ settings, and keeps the evidence.
 
 - `scripts/control-agent`: the harness. `$C <command> -h` for flags.
 - `scripts/fake-mail.ts`: fake Agent Mail server, started and stopped by the harness.
+- `skills/ocv2/rune-ui-verify/scripts/isolated-settings-screenshot.sh`: isolated
+  offscreen capture for Rune plugin settings pages; see
+  [Rune settings GUI](features/rune-settings-gui.md) and
+  `skills/ocv2/rune-ui-verify/SKILL.md`.
 - [`scripts/isolated-service`](../../../scripts/isolated-service): the private server underneath.
 
 ## Limits
@@ -110,4 +117,6 @@ settings, and keeps the evidence.
 - `announce`: do not drive. It shells out to `opencode2 api`, which may reach the
   live server.
 - `desktop-ask`: do not drive. It acts on the real desktop.
-- Panels and other GUI are not covered.
+- Rune plugin settings pages are covered by the isolated offscreen capture
+  ([Rune settings GUI](features/rune-settings-gui.md)); other panels and GUI
+  are not covered.

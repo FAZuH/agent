@@ -16,15 +16,18 @@ The `prompt_user` tool stores a question or procedure for the user.
 Needs a real model.
 
 ```sh
+$C launch && $C doctor
 S=$($C new)
 $C prompt $S 'Call the prompt_user tool once: description "verify run", one question titled "Pick A or B". Do not block. Then reply with exactly: done.'
 $C wait $S
 $C messages $S
-cat "${VERIFY_AGENT_RUN:-$XDG_RUNTIME_DIR/verify-agent}"/server/state/opencode/prompt/prompts/$S.json
+RUN=${VERIFY_AGENT_RUN:-${XDG_RUNTIME_DIR:-/tmp}/verify-agent}
+cat "$RUN"/server/state/opencode/prompt/prompts/$S.json   # copy to launch's evidence dir
+$C stop
 ```
 
 Pass: the tool call is `completed` and the JSON file holds "Pick A or B". Copy
-the file into the evidence directory before `stop`.
+the file into the evidence directory printed by `$C launch` before `$C stop`.
 
 ## Gotchas
 

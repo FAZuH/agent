@@ -26,9 +26,13 @@ by the commits being deployed. To show the plan wrote nothing, compare this
 before and after:
 
 ```sh
-find ~/.config/opencode/{skills,agents,plugins,commands} ~/.local/bin \
-  -maxdepth 1 -type l -printf '%p %l\n' | sort | sha256sum
+find ~/.config/opencode/{skills,agents,plugins,commands,instructions,lib} \
+  ~/.local/bin "${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugins" \
+  -maxdepth 1 -type l -printf '%p %l\n' 2>/dev/null | sort | sha256sum
 ```
+
+This covers every link target `sync.sh` manages: the config tops, bin links,
+and Rune plugin links.
 
 A new plan or prune path needs a smoke case that deploys twice.
 
