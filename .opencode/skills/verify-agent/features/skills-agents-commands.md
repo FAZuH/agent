@@ -14,16 +14,20 @@ Markdown items under `skills/`, `agents/`, and `commands/` that OpenCode loads.
 ## Driving it with control-agent
 
 ```sh
+$C launch && $C doctor                       # "loaded" covers agents and skills
 D=$(mktemp -d)
-$C doctor                                   # "loaded" covers agents and skills
 $C get /api/command --dir $D | jq -r '.[].name'
 $C get /api/skill --dir $D | jq '.[] | select(.id=="<skill>") | {path, description}'
 S=$($C new --no-model)
-$C command $S fin; sleep 5
+$C messages $S                              # before the command: no command message
+$C command $S fin
+$C wait $S
 $C messages $S                              # the user message holds the expanded text
+$C stop
 ```
 
-Pass: the item is listed with a `path` or content from this checkout, and the
+Pass: the item is listed; `/api/skill` shows a `path` from this checkout
+(`/api/command` entries carry only `name` and `description`), and the
 command's user message holds the text of `commands/<name>.md`.
 
 To prove a model follows a skill or agent, use `new` without `--no-model`,

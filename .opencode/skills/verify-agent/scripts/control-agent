@@ -20,7 +20,7 @@ from pathlib import Path
 
 SKILL = Path(__file__).resolve().parent.parent
 REPO = SKILL.parents[2]
-RUN = Path(os.environ.get("VERIFY_AGENT_RUN") or Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "verify-agent")
+RUN = Path(os.environ.get("VERIFY_AGENT_RUN") or Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "verify-agent")
 STATE = RUN / "run.json"
 SERVER = RUN / "server"
 ISOLATED = REPO / "scripts" / "isolated-service"
