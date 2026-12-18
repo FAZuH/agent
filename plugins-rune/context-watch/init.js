@@ -475,7 +475,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     ctx.AddSettingsPage({
         id: PAGE_ID,
-        icon: "status",
+        icon: "window-analytics",
         title: "Context Watch",
         description: "Thresholds, sidebar visibility, verbose logging, compact model, and warning message for Context Watch.",
         entries: [

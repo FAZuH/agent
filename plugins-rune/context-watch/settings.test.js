@@ -280,7 +280,8 @@ test("registers the settings page, search entries, and command", () => {
     const page = host.ctx.settingsPage;
     assert.equal(page.id, "fazuh-context-watch", "the page id matches the plugin id");
     assert.equal(page.title, "Context Watch");
-    assert.equal(page.icon, "status");
+    assert.equal(page.icon, "window-analytics", "the page uses the window-analytics settings icon");
+    assert.notEqual(page.icon, "status", "the page does not use the generic status icon");
     assert.deepEqual(
         page.entries.map((entry) => entry.id),
         [
