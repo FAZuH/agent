@@ -145,6 +145,30 @@ function compactSelect(tree) {
     return props(node);
 }
 
+function idleByModelRow(tree) {
+    const row = findNode(
+        tree,
+        (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-idleCompactByModel"
+    );
+    assert.ok(row, "the Idle compact by model row exists");
+    return row;
+}
+
+function idleRows(tree) {
+    const row = idleByModelRow(tree);
+    const selects = [];
+    const fields = [];
+    const removes = [];
+    walk(row, (node) => {
+        if (node.kind === "select") selects.push(props(node));
+        else if (node.kind === "field" && props(node).label === "Minutes") fields.push(props(node));
+        else if (node.kind === "button" && props(node).text === "Remove") removes.push(props(node));
+    });
+    assert.equal(fields.length, selects.length, "each idle model row has a Minutes field");
+    assert.equal(removes.length, selects.length, "each idle model row has a Remove button");
+    return selects.map((select, index) => ({ select: select, minutes: fields[index], remove: removes[index] }));
+}
+
 function texts(tree) {
     const out = [];
     walk(tree, (node) => {
@@ -177,12 +201,15 @@ const DEFAULT_SETTINGS = {
     verbose: false,
     message: "Context {usage} is above {percent} ({tokens}/{window}).",
     compactModel: null,
+    idleCompactMinutes: 5,
+    idleCompactByModel: {},
 };
 
 function setupHost(options) {
     const opts = options || {};
     const session = { id: "ses_1", directory: "/repo", serverId: "local", title: "Main session" };
     const calls = [];
+    const signals = [];
     const openedSettings = [];
     const defaultModels = [
         { providerId: "anthropic", modelId: "claude-sonnet", name: "Claude Sonnet", providerName: "Anthropic", free: false, paid: true },
@@ -253,13 +280,15 @@ function setupHost(options) {
         GetService: (name) => services[name],
         CreateSignal: () => {
             let version = 0;
-            return { Fire: () => { version += 1; }, Version: () => version };
+            const signal = { Fire: () => { version += 1; }, Version: () => version };
+            signals.push(signal);
+            return signal;
         },
         CreateEditor: (initial) => createEditor(initial),
         AddCommand: (spec) => { ctx.commands.push(spec); },
         AddSettingsPage: (spec) => { ctx.settingsPage = spec; },
     };
-    return { ctx, session, calls, remote, openedSettings };
+    return { ctx, session, calls, remote, openedSettings, signals };
 }
 
 async function openSettingsPage(host) {
@@ -287,6 +316,8 @@ test("registers the settings page, search entries, and command", () => {
             "context-watch-setting-sidebar",
             "context-watch-setting-verbose",
             "context-watch-setting-compactModel",
+            "context-watch-setting-idleCompactMinutes",
+            "context-watch-setting-idleCompactByModel",
             "context-watch-setting-warnPercent",
             "context-watch-setting-warnTokens",
             "context-watch-setting-windowTokens",
@@ -332,6 +363,8 @@ test("loads getSettings values and shows them in switches and fields", async () 
     assert.equal(switchNode(panel, "Sidebar").checked, true);
     assert.equal(switchNode(panel, "Verbose logging").checked, false);
     assert.equal(compactSelect(panel).value, "", "compactModel defaults to no override");
+    assert.equal(fieldNode(panel, "Idle compact minutes").editor.Text(), "5");
+    assert.equal(idleRows(panel).length, 0, "idle compact by model starts with no rows");
     assert.equal(fieldNode(panel, "Warn percent").editor.Text(), "0.77");
     assert.equal(fieldNode(panel, "Warn tokens").editor.Text(), "150000");
     assert.equal(fieldNode(panel, "Window tokens").editor.Text(), "");
@@ -728,8 +761,314 @@ test("no routed session disables the controls and explains why", async () => {
     assert.equal(switchNode(panel, "Sidebar").disabled, true);
     assert.equal(switchNode(panel, "Verbose logging").disabled, true);
     assert.equal(compactSelect(panel).disabled, true, "the compact model select is disabled without a session");
+    assert.equal(fieldNode(panel, "Idle compact minutes").disabled, true);
+    assert.equal(button(idleByModelRow(panel), "Add").disabled, true, "the idle model Add button is disabled without a session");
     assert.equal(fieldNode(panel, "Warn percent").disabled, true);
     assert.equal(fieldNode(panel, "Message").disabled, true);
     assert.equal(button(panel, "Save").disabled, true);
     assert.equal(rpcCalls(host.calls, "getSettings").length, 0, "no session sends no getSettings");
+});
+
+test("idle compact minutes saves 0 through setSetting", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+    const field = fieldNode(panel, "Idle compact minutes");
+    assert.equal(field.placeholder, "5");
+    field.editor.SetText("0");
+    button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
+    await settle();
+    const writes = rpcCalls(host.calls, "setSetting");
+    assert.deepEqual(
+        writes.map((call) => call.input),
+        [{ key: "idleCompactMinutes", value: 0 }],
+        "0 is accepted and saved as a number"
+    );
+    assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Idle compact minutes").editor.Text(), "0");
+});
+
+test("blank and negative idle compact minutes are rejected client-side", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+    fieldNode(panel, "Idle compact minutes").editor.SetText("-1");
+    button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
+    await settle();
+    assert.equal(rpcCalls(host.calls, "setSetting").length, 0, "a negative value sends no RPC");
+    let shown = texts(host.ctx.settingsPage.render(view, {})).join("\n");
+    assert.ok(
+        shown.includes("Idle compact minutes must be a number greater than or equal to 0."),
+        "the non-negative error shows"
+    );
+    assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Idle compact minutes").invalid, true);
+
+    fieldNode(host.ctx.settingsPage.render(view, {}), "Idle compact minutes").editor.SetText("");
+    button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
+    await settle();
+    assert.equal(rpcCalls(host.calls, "setSetting").length, 0, "a blank value sends no RPC");
+    shown = texts(host.ctx.settingsPage.render(view, {})).join("\n");
+    assert.ok(shown.includes("Idle compact minutes must be a number greater than or equal to 0."), "the blank error shows");
+});
+
+test("existing idleCompactByModel map loads into rows with catalog and fallback options", async () => {
+    const host = setupHost({
+        settings: {
+            idleCompactByModel: {
+                "openai/gpt-5-mini": 10,
+                "gone/old-model": 0,
+            },
+        },
+        modelInfo: { "gone/old-model": { providerName: "Gone", modelName: "Old Model" } },
+    });
+    loadPlugin().setup(host.ctx);
+    const { panel } = await openSettingsPage(host);
+    const rows = idleRows(panel);
+    assert.equal(rows.length, 2, "one row per stored map entry");
+    assert.deepEqual(rows[0].select.options[0], { value: "", label: "Choose model" });
+    const catalogOption = rows[0].select.options.find((option) => option.value === "openai/gpt-5-mini");
+    assert.ok(catalogOption, "catalog options use providerID/id values");
+    assert.equal(catalogOption.label, "OpenAI · GPT-5 Mini");
+    assert.equal(rows[0].select.value, "openai/gpt-5-mini");
+    assert.equal(rows[0].minutes.editor.Text(), "10");
+    assert.equal(rows[0].minutes.placeholder, "5");
+    assert.equal(rows[1].select.value, "gone/old-model");
+    const fallback = rows[1].select.options.filter((option) => option.value === "gone/old-model");
+    assert.equal(fallback.length, 1, "a stored key missing from the catalog stays one fallback option");
+    assert.equal(fallback[0].label, "Gone · Old Model");
+    assert.equal(rows[1].minutes.editor.Text(), "0");
+    assert.ok(
+        !rows[0].select.options.some((option) => option.value === "gone/old-model"),
+        "the fallback option only appears on the row that uses it"
+    );
+});
+
+test("idle compact by model add, select, edit, remove, and Save sends the whole map", async () => {
+    const host = setupHost({ settings: { idleCompactByModel: { "openai/gpt-5-mini": 10 } } });
+    loadPlugin().setup(host.ctx);
+    const { view } = await openSettingsPage(host);
+    const changed = host.signals[0];
+    let panel = host.ctx.settingsPage.render(view, {});
+    assert.equal(idleRows(panel).length, 1);
+
+    let before = changed.Version();
+    button(idleByModelRow(panel), "Add").onPress();
+    assert.ok(changed.Version() > before, "Add fires the changed signal");
+    panel = host.ctx.settingsPage.render(view, {});
+    let rows = idleRows(panel);
+    assert.equal(rows.length, 2, "Add appends an empty row");
+    assert.equal(rows[1].select.value, "");
+    assert.equal(rows[1].minutes.editor.Text(), "");
+
+    const target = rows[1].select.options.find((option) => option.value === "anthropic/claude-sonnet");
+    assert.ok(target, "new rows list catalog models");
+    before = changed.Version();
+    rows[1].select.onChange({ value: target.value });
+    assert.ok(changed.Version() > before, "selecting a model fires the changed signal");
+    rows[1].minutes.editor.SetText("15");
+    panel = host.ctx.settingsPage.render(view, {});
+    rows = idleRows(panel);
+    assert.equal(rows[1].select.value, "anthropic/claude-sonnet");
+    assert.equal(rows[1].minutes.editor.Text(), "15");
+
+    before = changed.Version();
+    rows[0].remove.onPress();
+    assert.ok(changed.Version() > before, "Remove fires the changed signal");
+    panel = host.ctx.settingsPage.render(view, {});
+    rows = idleRows(panel);
+    assert.equal(rows.length, 1, "Remove drops the row");
+    assert.equal(rows[0].select.value, "anthropic/claude-sonnet");
+
+    button(panel, "Save").onPress();
+    await settle();
+    const writes = rpcCalls(host.calls, "setSetting");
+    assert.deepEqual(
+        writes.map((call) => call.input),
+        [{ key: "idleCompactByModel", value: { "anthropic/claude-sonnet": 15 } }],
+        "Save posts the whole map as one setSetting call"
+    );
+    assert.equal(host.remote.settings.idleCompactByModel["anthropic/claude-sonnet"], 15);
+});
+
+test("idle compact by model validation blocks Save with field and section errors", async () => {
+    const blankHost = setupHost();
+    loadPlugin().setup(blankHost.ctx);
+    let opened = await openSettingsPage(blankHost);
+    button(idleByModelRow(opened.panel), "Add").onPress();
+    let panel = blankHost.ctx.settingsPage.render(opened.view, {});
+    idleRows(panel)[0].minutes.editor.SetText("7");
+    button(panel, "Save").onPress();
+    await settle();
+    assert.equal(rpcCalls(blankHost.calls, "setSetting").length, 0, "an empty model blocks save");
+    panel = blankHost.ctx.settingsPage.render(opened.view, {});
+    assert.ok(texts(panel).join("\n").includes("Choose a model."), "the empty model error shows");
+
+    const duplicateHost = setupHost({ settings: { idleCompactByModel: { "openai/gpt-5-mini": 10 } } });
+    loadPlugin().setup(duplicateHost.ctx);
+    opened = await openSettingsPage(duplicateHost);
+    button(idleByModelRow(opened.panel), "Add").onPress();
+    panel = duplicateHost.ctx.settingsPage.render(opened.view, {});
+    idleRows(panel)[1].select.onChange({ value: "openai/gpt-5-mini" });
+    idleRows(panel)[1].minutes.editor.SetText("12");
+    button(panel, "Save").onPress();
+    await settle();
+    assert.equal(rpcCalls(duplicateHost.calls, "setSetting").length, 0, "a duplicate model blocks save");
+    panel = duplicateHost.ctx.settingsPage.render(opened.view, {});
+    const duplicateText = "Duplicate model: openai/gpt-5-mini.";
+    const duplicateErrors = texts(panel).filter((text) => text === duplicateText);
+    assert.equal(duplicateErrors.length, 1, "the duplicate model error renders once");
+    idleRows(panel)[1].remove.onPress();
+    panel = duplicateHost.ctx.settingsPage.render(opened.view, {});
+    assert.equal(idleRows(panel).length, 1, "the duplicate row is removed");
+    assert.ok(
+        !texts(panel).some((text) => text === duplicateText),
+        "removing the duplicate row clears the stale duplicate error"
+    );
+
+    const minutesHost = setupHost({ settings: { idleCompactByModel: { "openai/gpt-5-mini": 10 } } });
+    loadPlugin().setup(minutesHost.ctx);
+    opened = await openSettingsPage(minutesHost);
+    panel = minutesHost.ctx.settingsPage.render(opened.view, {});
+    let rows = idleRows(panel);
+    rows[0].minutes.editor.SetText("-1");
+    button(panel, "Save").onPress();
+    await settle();
+    assert.equal(rpcCalls(minutesHost.calls, "setSetting").length, 0, "negative row minutes block save");
+    panel = minutesHost.ctx.settingsPage.render(opened.view, {});
+    rows = idleRows(panel);
+    assert.equal(rows[0].minutes.invalid, true);
+    assert.ok(
+        texts(panel).join("\n").includes("Minutes must be a number greater than or equal to 0."),
+        "the row minutes error shows"
+    );
+    rows[0].minutes.editor.SetText("");
+    button(panel, "Save").onPress();
+    await settle();
+    assert.equal(rpcCalls(minutesHost.calls, "setSetting").length, 0, "blank row minutes block save");
+    panel = minutesHost.ctx.settingsPage.render(opened.view, {});
+    assert.equal(idleRows(panel)[0].minutes.invalid, true);
+});
+
+test("idle row drafts and edits survive re-renders without recreating editors", async () => {
+    const host = setupHost({ settings: { idleCompactByModel: { "openai/gpt-5-mini": 10 } } });
+    loadPlugin().setup(host.ctx);
+    const { view } = await openSettingsPage(host);
+    let panel = host.ctx.settingsPage.render(view, {});
+    let rows = idleRows(panel);
+    const editor = rows[0].minutes.editor;
+    rows[0].minutes.editor.SetText("22");
+    rows[0].select.onChange({ value: "anthropic/claude-sonnet" });
+    host.remote.fireModelsChanged();
+    await settle();
+    panel = host.ctx.settingsPage.render(view, {});
+    rows = idleRows(panel);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].select.value, "anthropic/claude-sonnet");
+    assert.equal(rows[0].minutes.editor.Text(), "22");
+    assert.equal(rows[0].minutes.editor, editor, "the row editor instance is preserved across re-renders");
+});
+
+test("Save sends only changed idle keys and skips an unchanged map", async () => {
+    const host = setupHost({ settings: { idleCompactByModel: { "openai/gpt-5-mini": 10 } } });
+    loadPlugin().setup(host.ctx);
+    const { view } = await openSettingsPage(host);
+    let panel = host.ctx.settingsPage.render(view, {});
+    fieldNode(panel, "Idle compact minutes").editor.SetText("0");
+    button(idleByModelRow(panel), "Add").onPress();
+    panel = host.ctx.settingsPage.render(view, {});
+    idleRows(panel)[1].select.onChange({ value: "anthropic/claude-sonnet" });
+    idleRows(panel)[1].minutes.editor.SetText("7");
+    button(panel, "Save").onPress();
+    await settle();
+    const writes = rpcCalls(host.calls, "setSetting");
+    assert.deepEqual(
+        writes.map((call) => call.input),
+        [
+            { key: "idleCompactMinutes", value: 0 },
+            { key: "idleCompactByModel", value: { "openai/gpt-5-mini": 10, "anthropic/claude-sonnet": 7 } },
+        ],
+        "only the changed idle keys are sent"
+    );
+
+    const unchangedHost = setupHost({ settings: { idleCompactByModel: { "openai/gpt-5-mini": 10 } } });
+    loadPlugin().setup(unchangedHost.ctx);
+    const unchanged = await openSettingsPage(unchangedHost);
+    button(unchanged.panel, "Save").onPress();
+    await settle();
+    assert.equal(rpcCalls(unchangedHost.calls, "setSetting").length, 0, "an unchanged map sends no RPC");
+});
+
+test("busy guard blocks idle row edits and writes", async () => {
+    const host = setupHost({ holdSet: true, settings: { idleCompactByModel: { "openai/gpt-5-mini": 10 } } });
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+    const changed = host.signals[0];
+    idleRows(panel)[0].minutes.editor.SetText("20");
+    button(panel, "Save").onPress();
+    await flush();
+    assert.equal(rpcCalls(host.calls, "setSetting").length, 1, "the save is in flight");
+    const busy = host.ctx.settingsPage.render(view, {});
+    const busyRows = idleRows(busy);
+    assert.equal(busyRows[0].select.disabled, true);
+    assert.equal(busyRows[0].minutes.disabled, true);
+    assert.equal(busyRows[0].remove.disabled, true);
+    assert.equal(button(idleByModelRow(busy), "Add").disabled, true);
+    assert.equal(button(busy, "Save").disabled, true);
+    const before = changed.Version();
+    busyRows[0].select.onChange({ value: "anthropic/claude-sonnet" });
+    busyRows[0].remove.onPress();
+    button(idleByModelRow(busy), "Add").onPress();
+    await flush();
+    assert.equal(changed.Version(), before, "busy row handlers are ignored");
+    assert.equal(rpcCalls(host.calls, "setSetting").length, 1, "busy row handlers do not write");
+    host.remote.releaseSet();
+    await settle();
+    assert.equal(host.remote.settings.idleCompactByModel["openai/gpt-5-mini"], 20);
+    assert.equal(idleRows(host.ctx.settingsPage.render(view, {})).length, 1);
+});
+
+test("positive-only numeric fields still reject 0", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+    fieldNode(panel, "Rearm tokens").editor.SetText("0");
+    button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
+    await settle();
+    assert.equal(rpcCalls(host.calls, "setSetting").length, 0, "0 is rejected for positive-only fields");
+    const reloaded = host.ctx.settingsPage.render(view, {});
+    assert.ok(
+        texts(reloaded).join("\n").includes("Rearm tokens must be a positive number."),
+        "the positive number error shows"
+    );
+    assert.equal(fieldNode(reloaded, "Rearm tokens").invalid, true);
+});
+
+test("a retry after a partial save failure sends only the remaining changed key", async () => {
+    const host = setupHost({ failSet: { rearmPercent: "rearm boom" } });
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+    fieldNode(panel, "Warn percent").editor.SetText("0.8");
+    fieldNode(panel, "Rearm percent").editor.SetText("7");
+    button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
+    await settle();
+    let writes = rpcCalls(host.calls, "setSetting");
+    assert.deepEqual(
+        writes.map((call) => call.input),
+        [
+            { key: "warnPercent", value: 0.8 },
+            { key: "rearmPercent", value: 7 },
+        ],
+        "the first save attempts both changed keys in order"
+    );
+    assert.equal(host.remote.settings.warnPercent, 0.8, "the first key succeeded");
+    assert.equal(host.remote.settings.rearmPercent, 5, "the second key failed and stayed unchanged");
+    assert.ok(
+        texts(host.ctx.settingsPage.render(view, {})).join("\n").includes("rearm boom"),
+        "the failure shows"
+    );
+    button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
+    await settle();
+    writes = rpcCalls(host.calls, "setSetting");
+    assert.equal(writes.length, 3, "the retry writes only once");
+    assert.deepEqual(writes[2].input, { key: "rearmPercent", value: 7 }, "the retry sends only the failed key");
+    assert.equal(host.remote.settings.rearmPercent, 7);
 });
