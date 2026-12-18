@@ -30,6 +30,7 @@ EXTERNAL_SOURCES=(
   'tear|https://github.com/anomalyco/tear|0|tear'
   'gsimone|https://github.com/gsimone/skills/tree/main/skills|0|contact-sheet'
   'emilkowalski-break-ui|emilkowalski/skills|0|break-ui'
+  'humanlayer|https://github.com/humanlayer/skills/tree/main/plugins/show-me/skills|0|show-me'
 )
 
 BONUS_SOURCES=(

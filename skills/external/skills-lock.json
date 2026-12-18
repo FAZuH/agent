@@ -398,6 +398,13 @@
       "skillPath": "pstack/skills/sharpen/SKILL.md",
       "computedHash": "61d64e8e7a7de89c18f0ce44eb365773bdefbd6027a692c0a5fb70170131e34f"
     },
+    "show-me": {
+      "source": "humanlayer/skills",
+      "ref": "main",
+      "sourceType": "github",
+      "skillPath": "plugins/show-me/skills/show-me/SKILL.md",
+      "computedHash": "43766f53afe7eb9feba0bb7716590c35cbb8d39d4a91eddef50e9566a6f6ae19"
+    },
     "show-me-your-work": {
       "source": "cursor/plugins",
       "ref": "main",
