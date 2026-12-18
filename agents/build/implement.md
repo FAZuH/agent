@@ -23,6 +23,9 @@ permissions:
   - action: write
     resource: "/tmp/opencode/**"
     effect: allow
+  - action: compact_context
+    resource: "*"
+    effect: allow
 ---
 
 Implement spec/ticket/plan from the brief. Failing test first via @tdd when the brief asks or a cheap local test target exists. Adding/modifying/removing tests → load and follow @test-guidelines first (@gui-test-guidelines for UI suites). A brief that names a poteto playbook or pstack skill → load @pstack-opencode, then that skill.

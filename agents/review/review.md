@@ -41,6 +41,9 @@ permissions:
   - action: write
     resource: "/tmp/opencode/**"
     effect: allow
+  - action: compact_context
+    resource: "*"
+    effect: allow
 ---
 
 # Review method

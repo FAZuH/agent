@@ -38,6 +38,9 @@ permissions:
   - action: write
     resource: "/tmp/opencode/**"
     effect: allow
+  - action: compact_context
+    resource: "*"
+    effect: allow
 ---
 
 `research-discovery`: two modes, caller picks.

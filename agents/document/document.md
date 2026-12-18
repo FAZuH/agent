@@ -68,6 +68,9 @@ permissions:
   - action: write
     resource: "/tmp/opencode/**"
     effect: allow
+  - action: compact_context
+    resource: "*"
+    effect: allow
 ---
 
 Documentation: @documentation-and-adrs for decisions, @short-simple for prose.
