@@ -100,8 +100,9 @@ default. Refresh with `scripts/update-external-skills refresh external`.
 
 - **[cursor/plugins pstack (60)](https://github.com/cursor/plugins/tree/main/pstack)** (MIT, Lauren Tan): [poteto-mode](../skills/external/poteto-mode/SKILL.md) with its `playbooks/`, plus every skill under `pstack/skills/` (`architect`, `interrogate`, `blast-radius`, `swarm`, `arena`, `tdd`, `teach`, `how`, `why`, `statechart`, `create-verification-skill`, `create-formal-verification-skill`, the `principle-*` set, ...). Hidden from the skill list; load by ID after [pstack-opencode](../skills/orchestration/pstack-opencode/SKILL.md).
 - **[mattpocock/skills (4)](https://github.com/mattpocock/skills)**: [domain-modeling](../skills/external/domain-modeling/SKILL.md), [grilling](../skills/external/grilling/SKILL.md), [handoff](../skills/external/handoff/SKILL.md), [writing-for-agents](../skills/external/writing-for-agents/SKILL.md).
+- **[humanlayer/skills (1)](https://github.com/humanlayer/skills)**: [show-me](../skills/external/show-me/SKILL.md).
 - **Other**: [bgrun](../skills/external/bgrun/SKILL.md) ([FAZuH/bgrun](https://github.com/FAZuH/bgrun)), [tear](../skills/external/tear/SKILL.md) ([anomalyco/tear](https://github.com/anomalyco/tear)), [contact-sheet](../skills/external/contact-sheet/SKILL.md) ([gsimone/skills](https://github.com/gsimone/skills)), [break-ui](../skills/external/break-ui/SKILL.md) ([emilkowalski/skills](https://github.com/emilkowalski/skills)).
-- **Lock**: [skills/external/skills-lock.json](../skills/external/skills-lock.json). Records the 68 vendored skills.
+- **Lock**: [skills/external/skills-lock.json](../skills/external/skills-lock.json). Records the 69 vendored skills.
 
 ## Bonus
 
