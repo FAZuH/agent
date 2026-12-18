@@ -428,14 +428,15 @@ module.exports = plugin.defineWindow((ctx) => {
             children.push(ui.settingsList({ title: "Compaction", w: "full" }, [compactRow()]));
             children.push(ui.settingsList({ title: "Thresholds", w: "full" }, numericFields.map(fieldRow)));
             const messageError = s && s.fieldErrors ? s.fieldErrors.message : null;
-            const messageControl = [
+            const messageBlock = [
+                ui.text(messageField.title, { size: 13, weight: "semibold", wrap: true }),
+                ui.text(messageField.note, { size: 13, color: "text-weak", wrap: true }),
                 ui.field({
                     label: messageField.title,
                     editor: messageField.editor,
+                    w: "full",
                     multiline: true,
                     minH: 96,
-                    grow: 1,
-                    shrink: true,
                     minW: 0,
                     placeholder: messageField.placeholder,
                     disabled: disabled,
@@ -443,13 +444,10 @@ module.exports = plugin.defineWindow((ctx) => {
                     onSubmit: () => task.spawn(() => saveFields(key, sid, directory)),
                 }),
             ];
-            if (messageError) messageControl.push(ui.text(messageError, { size: 12, color: "status-danger", wrap: true }));
+            if (messageError) messageBlock.push(ui.text(messageError, { size: 12, color: "status-danger", wrap: true }));
             children.push(
                 ui.settingsList({ title: "Message", w: "full" }, [
-                    ui.settingsRow(
-                        { id: "context-watch-setting-message", title: messageField.title, description: messageField.note },
-                        messageControl.length === 1 ? messageControl[0] : ui.col({ grow: 1, shrink: true, minW: 0, gap: 4 }, messageControl)
-                    ),
+                    ui.col({ key: "setting-context-watch-setting-message", w: "full", gap: 8, py: 20 }, messageBlock),
                 ])
             );
             children.push(
