@@ -22,6 +22,9 @@ session the controls are disabled.
   - `idleCompactMinutes`, a number (default `5`) that compacts an idle session
     after this many minutes; `0` disables idle auto-compaction. It accepts
     non-negative numbers and rejects blank or negative values.
+  - `idleCompactSubagents` (**Compact idle subagents**), a switch (default
+    off) that allows idle auto-compaction on subagent sessions; when off,
+    subagent sessions are skipped.
   - `idleCompactByModel`, per-model overrides in minutes keyed by
     `providerID/id`. Each row pairs a provider-grouped model picker with a
     minutes field; `0` disables idle compaction for that model and a model
@@ -36,6 +39,10 @@ session the controls are disabled.
   `rearmPercent`, and `rearmTokens`. Blank `warnPercent`, `warnTokens`,
   or `windowTokens` stores `null` (disabled band or model window); rearm
   fields require positive numbers.
+  - `compactSubagents` (**Compact subagents at threshold**), a switch
+    (default off). Off: subagent sessions get no threshold warnings and
+    `compact_context` is disabled for them; on: subagent sessions behave like
+    root sessions. Host OpenCode auto-compaction is outside plugin control.
 - **Message**: the warning template, with `{usage}`, `{percent}`,
   `{tokens}`, and `{window}` placeholders.
 

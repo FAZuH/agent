@@ -284,7 +284,9 @@ const DEFAULT_SETTINGS = {
     message: "Context {usage} is above {percent} ({tokens}/{window}).",
     compactModel: null,
     idleCompactMinutes: 5,
+    idleCompactSubagents: false,
     idleCompactByModel: {},
+    compactSubagents: false,
 };
 
 function setupHost(options) {
@@ -418,12 +420,14 @@ test("registers the settings page, search entries, and command", () => {
             "context-watch-setting-verbose",
             "context-watch-setting-compactModel",
             "context-watch-setting-idleCompactMinutes",
+            "context-watch-setting-idleCompactSubagents",
             "context-watch-setting-idleCompactByModel",
             "context-watch-setting-warnPercent",
             "context-watch-setting-warnTokens",
             "context-watch-setting-windowTokens",
             "context-watch-setting-rearmPercent",
             "context-watch-setting-rearmTokens",
+            "context-watch-setting-compactSubagents",
             "context-watch-setting-message",
         ],
         "search entries name every settings row id"
@@ -465,6 +469,8 @@ test("loads getSettings values and shows them in switches and fields", async () 
     assert.ok(messageBlock, "the Message full-width block carries the setting-context-watch-setting-message search key");
     assert.equal(switchNode(panel, "Sidebar").checked, true);
     assert.equal(switchNode(panel, "Verbose logging").checked, false);
+    assert.equal(switchNode(panel, "Compact idle subagents").checked, false);
+    assert.equal(switchNode(panel, "Compact subagents at threshold").checked, false);
     assert.equal(compactTriggerLabel(panel), "Same as session model", "compactModel defaults to no override");
     assert.equal(fieldNode(panel, "Idle compact minutes").editor.Text(), "5");
     assert.equal(idleRows(panel).length, 0, "idle compact by model starts with no rows");
@@ -1040,11 +1046,13 @@ test("page and row descriptions are short and have no trailing period", async ()
         "context-watch-setting-verbose": "Log every context warning",
         "context-watch-setting-compactModel": "Model for manual compaction",
         "context-watch-setting-idleCompactMinutes": "Minutes idle before compacting; 0 disables",
+        "context-watch-setting-idleCompactSubagents": "Allow idle compaction on subagents",
         "context-watch-setting-warnPercent": "Context window fraction that warns; blank disables",
         "context-watch-setting-warnTokens": "Token count that warns; blank disables",
         "context-watch-setting-windowTokens": "Override context window; blank uses default",
         "context-watch-setting-rearmPercent": "Percentage rise before warning again",
         "context-watch-setting-rearmTokens": "Token rise before warning again",
+        "context-watch-setting-compactSubagents": "Allow threshold warnings and compaction on subagents",
     };
     for (const [id, description] of Object.entries(expected)) {
         const row = findNode(panel, (node) => node.kind === "settingsRow" && props(node).id === id);
@@ -1089,6 +1097,276 @@ test("switches write through setSetting and update state", async () => {
     assert.deepEqual(writes[1].input, { key: "verbose", value: true });
     const afterVerbose = host.ctx.settingsPage.render(view, {});
     assert.equal(switchNode(afterVerbose, "Verbose logging").checked, true, "the verbose switch shows the saved value");
+});
+
+test("missing switch keys keep sidebar on, verbose off, and subagents off", async () => {
+    const host = setupHost();
+    delete host.remote.settings.sidebar;
+    delete host.remote.settings.verbose;
+    delete host.remote.settings.idleCompactSubagents;
+    delete host.remote.settings.compactSubagents;
+    loadPlugin().setup(host.ctx);
+    const { panel } = await openSettingsPage(host);
+    assert.equal(switchNode(panel, "Sidebar").checked, true, "missing sidebar defaults on");
+    assert.equal(switchNode(panel, "Verbose logging").checked, false, "missing verbose defaults off");
+    assert.equal(switchNode(panel, "Compact idle subagents").checked, false, "missing idle subagents defaults off");
+    assert.equal(switchNode(panel, "Compact subagents at threshold").checked, false, "missing compact subagents defaults off");
+});
+
+test("Compact idle subagents switch defaults off and reflects only server true", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { panel } = await openSettingsPage(host);
+    const entries = host.ctx.settingsPage.entries.filter(
+        (entry) => entry.id === "context-watch-setting-idleCompactSubagents"
+    );
+    assert.deepEqual(entries, [{ id: "context-watch-setting-idleCompactSubagents", title: "Compact idle subagents" }]);
+    const row = findNode(
+        panel,
+        (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-idleCompactSubagents"
+    );
+    assert.ok(row, "the Compact idle subagents settingsRow exists");
+    const compactionList = findNode(
+        panel,
+        (node) => node.kind === "settingsList" && props(node).title === "Compaction"
+    );
+    assert.ok(compactionList, "the Compaction settingsList exists");
+    assert.ok(
+        findNode(
+            compactionList,
+            (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-idleCompactSubagents"
+        ),
+        "the Compact idle subagents row sits in the Compaction section"
+    );
+    const sidebarRow = findNode(
+        panel,
+        (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-sidebar"
+    );
+    assert.equal(row.args[1].kind, sidebarRow.args[1].kind, "the switch row matches the other switch rows");
+    assert.equal(props(row).title, "Compact idle subagents");
+    assert.equal(props(row).description, "Allow idle compaction on subagents");
+    assert.equal(props(row).description.endsWith("."), false, "the description has no trailing period");
+    const switchProps = switchNode(panel, "Compact idle subagents");
+    assert.equal(switchProps.checked, false, "the switch defaults off");
+    assert.equal(switchProps.disabled, false);
+
+    const onHost = setupHost({ settings: { idleCompactSubagents: true } });
+    loadPlugin().setup(onHost.ctx);
+    const onOpened = await openSettingsPage(onHost);
+    assert.equal(switchNode(onOpened.panel, "Compact idle subagents").checked, true, "server true checks the switch");
+
+    const missingHost = setupHost();
+    delete missingHost.remote.settings.idleCompactSubagents;
+    loadPlugin().setup(missingHost.ctx);
+    const missingOpened = await openSettingsPage(missingHost);
+    assert.equal(
+        switchNode(missingOpened.panel, "Compact idle subagents").checked,
+        false,
+        "a missing key is treated as off"
+    );
+
+    const truthyHost = setupHost({ settings: { idleCompactSubagents: "true" } });
+    loadPlugin().setup(truthyHost.ctx);
+    const truthyOpened = await openSettingsPage(truthyHost);
+    assert.equal(
+        switchNode(truthyOpened.panel, "Compact idle subagents").checked,
+        false,
+        "a non-boolean true value is treated as off"
+    );
+});
+
+test("Compact idle subagents switch writes through setSetting and updates state", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+    switchNode(panel, "Compact idle subagents").onChange({ checked: true });
+    await settle();
+    let writes = rpcCalls(host.calls, "setSetting");
+    assert.equal(writes.length, 1, "the switch posts setSetting once");
+    assert.equal(writes[0].method, "POST");
+    assert.deepEqual(writes[0].input, { key: "idleCompactSubagents", value: true });
+    let reloaded = host.ctx.settingsPage.render(view, {});
+    assert.equal(switchNode(reloaded, "Compact idle subagents").checked, true, "the switch shows the saved value");
+    switchNode(reloaded, "Compact idle subagents").onChange({ checked: false });
+    await settle();
+    writes = rpcCalls(host.calls, "setSetting");
+    assert.equal(writes.length, 2, "toggling back posts setSetting once");
+    assert.deepEqual(writes[1].input, { key: "idleCompactSubagents", value: false });
+    reloaded = host.ctx.settingsPage.render(view, {});
+    assert.equal(switchNode(reloaded, "Compact idle subagents").checked, false);
+    assert.equal(host.remote.settings.idleCompactSubagents, false);
+});
+
+test("Compact idle subagents switch respects the disabled guard", async () => {
+    const noSessionHost = setupHost({ noSession: true });
+    loadPlugin().setup(noSessionHost.ctx);
+    const noSessionView = createView();
+    noSessionHost.ctx.settingsPage.render(noSessionView, {});
+    await settle();
+    const noSessionPanel = noSessionHost.ctx.settingsPage.render(noSessionView, {});
+    const disabledSwitch = switchNode(noSessionPanel, "Compact idle subagents");
+    assert.equal(disabledSwitch.disabled, true, "no routed session disables the switch");
+    disabledSwitch.onChange({ checked: true });
+    await settle();
+    assert.equal(rpcCalls(noSessionHost.calls, "setSetting").length, 0, "a disabled switch writes nothing");
+
+    const busyHost = setupHost({ holdSet: true });
+    loadPlugin().setup(busyHost.ctx);
+    const opened = await openSettingsPage(busyHost);
+    switchNode(opened.panel, "Sidebar").onChange({ checked: false });
+    await flush();
+    const busyPanel = busyHost.ctx.settingsPage.render(opened.view, {});
+    const busySwitch = switchNode(busyPanel, "Compact idle subagents");
+    assert.equal(busySwitch.disabled, true, "a busy page disables the switch");
+    busySwitch.onChange({ checked: true });
+    await flush();
+    assert.equal(rpcCalls(busyHost.calls, "setSetting").length, 1, "an overlapping switch write is ignored");
+    busyHost.remote.releaseSet();
+    await settle();
+    assert.equal(busyHost.remote.settings.idleCompactSubagents, false, "the ignored write leaves state unchanged");
+});
+
+test("Compact subagents at threshold switch defaults off and reflects only server true", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { panel } = await openSettingsPage(host);
+    const entries = host.ctx.settingsPage.entries.filter(
+        (entry) => entry.id === "context-watch-setting-compactSubagents"
+    );
+    assert.deepEqual(entries, [
+        { id: "context-watch-setting-compactSubagents", title: "Compact subagents at threshold" },
+    ]);
+    const row = findNode(
+        panel,
+        (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-compactSubagents"
+    );
+    assert.ok(row, "the Compact subagents at threshold settingsRow exists");
+    const thresholdsList = findNode(
+        panel,
+        (node) => node.kind === "settingsList" && props(node).title === "Thresholds"
+    );
+    assert.ok(thresholdsList, "the Thresholds settingsList exists");
+    assert.ok(
+        findNode(
+            thresholdsList,
+            (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-compactSubagents"
+        ),
+        "the Compact subagents at threshold row sits in the Thresholds section"
+    );
+    const compactionList = findNode(
+        panel,
+        (node) => node.kind === "settingsList" && props(node).title === "Compaction"
+    );
+    assert.ok(compactionList, "the Compaction settingsList exists");
+    assert.equal(
+        findNode(
+            compactionList,
+            (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-compactSubagents"
+        ),
+        null,
+        "the Compact subagents at threshold row is not in the Compaction section"
+    );
+    assert.ok(
+        !findNode(
+            thresholdsList,
+            (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-idleCompactSubagents"
+        ),
+        "the idle subagent switch stays in the Compaction section"
+    );
+    const sidebarRow = findNode(
+        panel,
+        (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-sidebar"
+    );
+    assert.equal(row.args[1].kind, sidebarRow.args[1].kind, "the switch row matches the other switch rows");
+    assert.equal(props(row).title, "Compact subagents at threshold");
+    assert.equal(props(row).description, "Allow threshold warnings and compaction on subagents");
+    assert.equal(props(row).description.endsWith("."), false, "the description has no trailing period");
+    const switchProps = switchNode(panel, "Compact subagents at threshold");
+    assert.equal(switchProps.checked, false, "the switch defaults off");
+    assert.equal(switchProps.disabled, false);
+
+    const onHost = setupHost({ settings: { compactSubagents: true } });
+    loadPlugin().setup(onHost.ctx);
+    const onOpened = await openSettingsPage(onHost);
+    assert.equal(
+        switchNode(onOpened.panel, "Compact subagents at threshold").checked,
+        true,
+        "server true checks the switch"
+    );
+
+    const missingHost = setupHost();
+    delete missingHost.remote.settings.compactSubagents;
+    loadPlugin().setup(missingHost.ctx);
+    const missingOpened = await openSettingsPage(missingHost);
+    assert.equal(
+        switchNode(missingOpened.panel, "Compact subagents at threshold").checked,
+        false,
+        "a missing key is treated as off"
+    );
+
+    const truthyHost = setupHost({ settings: { compactSubagents: "true" } });
+    loadPlugin().setup(truthyHost.ctx);
+    const truthyOpened = await openSettingsPage(truthyHost);
+    assert.equal(
+        switchNode(truthyOpened.panel, "Compact subagents at threshold").checked,
+        false,
+        "a non-boolean true value is treated as off"
+    );
+});
+
+test("Compact subagents at threshold switch writes through setSetting and updates state", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+    switchNode(panel, "Compact subagents at threshold").onChange({ checked: true });
+    await settle();
+    let writes = rpcCalls(host.calls, "setSetting");
+    assert.equal(writes.length, 1, "the switch posts setSetting once");
+    assert.equal(writes[0].method, "POST");
+    assert.deepEqual(writes[0].input, { key: "compactSubagents", value: true });
+    let reloaded = host.ctx.settingsPage.render(view, {});
+    assert.equal(
+        switchNode(reloaded, "Compact subagents at threshold").checked,
+        true,
+        "the switch shows the saved value"
+    );
+    switchNode(reloaded, "Compact subagents at threshold").onChange({ checked: false });
+    await settle();
+    writes = rpcCalls(host.calls, "setSetting");
+    assert.equal(writes.length, 2, "toggling back posts setSetting once");
+    assert.deepEqual(writes[1].input, { key: "compactSubagents", value: false });
+    reloaded = host.ctx.settingsPage.render(view, {});
+    assert.equal(switchNode(reloaded, "Compact subagents at threshold").checked, false);
+    assert.equal(host.remote.settings.compactSubagents, false);
+});
+
+test("Compact subagents at threshold switch respects the disabled guard", async () => {
+    const noSessionHost = setupHost({ noSession: true });
+    loadPlugin().setup(noSessionHost.ctx);
+    const noSessionView = createView();
+    noSessionHost.ctx.settingsPage.render(noSessionView, {});
+    await settle();
+    const noSessionPanel = noSessionHost.ctx.settingsPage.render(noSessionView, {});
+    const disabledSwitch = switchNode(noSessionPanel, "Compact subagents at threshold");
+    assert.equal(disabledSwitch.disabled, true, "no routed session disables the switch");
+    disabledSwitch.onChange({ checked: true });
+    await settle();
+    assert.equal(rpcCalls(noSessionHost.calls, "setSetting").length, 0, "a disabled switch writes nothing");
+
+    const busyHost = setupHost({ holdSet: true });
+    loadPlugin().setup(busyHost.ctx);
+    const opened = await openSettingsPage(busyHost);
+    switchNode(opened.panel, "Sidebar").onChange({ checked: false });
+    await flush();
+    const busyPanel = busyHost.ctx.settingsPage.render(opened.view, {});
+    const busySwitch = switchNode(busyPanel, "Compact subagents at threshold");
+    assert.equal(busySwitch.disabled, true, "a busy page disables the switch");
+    busySwitch.onChange({ checked: true });
+    await flush();
+    assert.equal(rpcCalls(busyHost.calls, "setSetting").length, 1, "an overlapping switch write is ignored");
+    busyHost.remote.releaseSet();
+    await settle();
+    assert.equal(busyHost.remote.settings.compactSubagents, false, "the ignored write leaves state unchanged");
 });
 
 test("busy guard blocks overlapping switch and Save writes", async () => {
@@ -1285,6 +1563,8 @@ test("no routed session disables the controls and explains why", async () => {
     assert.ok(shown.includes("Open a session to change Context Watch settings."), "the no-session hint shows");
     assert.equal(switchNode(panel, "Sidebar").disabled, true);
     assert.equal(switchNode(panel, "Verbose logging").disabled, true);
+    assert.equal(switchNode(panel, "Compact idle subagents").disabled, true);
+    assert.equal(switchNode(panel, "Compact subagents at threshold").disabled, true);
     assert.equal(compactTrigger(panel).disabled, true, "the compact model picker is disabled without a session");
     assert.equal(fieldNode(panel, "Idle compact minutes").disabled, true);
     assert.equal(button(idleByModelBlock(panel), "Add").disabled, true, "the idle model Add button is disabled without a session");

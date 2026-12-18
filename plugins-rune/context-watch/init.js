@@ -26,7 +26,7 @@ function errorText(error) {
 
 function settingOn(settings, key) {
     if (settings && settings[key] !== undefined) return settings[key] === true;
-    return key !== "verbose";
+    return key !== "verbose" && key !== "idleCompactSubagents" && key !== "compactSubagents";
 }
 
 function editorText(value) {
@@ -185,6 +185,16 @@ module.exports = plugin.defineWindow((ctx) => {
     const idleRowMinutesField = {
         title: "Minutes",
         nonNegative: true,
+    };
+    const idleCompactSubagentsSetting = {
+        key: "idleCompactSubagents",
+        title: "Compact idle subagents",
+        note: "Allow idle compaction on subagents",
+    };
+    const compactSubagentsSetting = {
+        key: "compactSubagents",
+        title: "Compact subagents at threshold",
+        note: "Allow threshold warnings and compaction on subagents",
     };
     const numberFields = [idleCompactMinutesField].concat(numericFields);
     const messageField = {
@@ -839,10 +849,16 @@ module.exports = plugin.defineWindow((ctx) => {
                 ui.settingsList({ title: "Compaction", w: "full" }, [
                     compactRow(),
                     fieldRow(idleCompactMinutesField),
+                    switchRow(idleCompactSubagentsSetting),
                     idleByModelBlock(),
                 ])
             );
-            children.push(ui.settingsList({ title: "Thresholds", w: "full" }, numericFields.map(fieldRow)));
+            children.push(
+                ui.settingsList(
+                    { title: "Thresholds", w: "full" },
+                    numericFields.map(fieldRow).concat([switchRow(compactSubagentsSetting)])
+                )
+            );
             const messageError = s && s.fieldErrors ? s.fieldErrors.message : null;
             const messageBlock = [
                 ui.text(messageField.title, { size: 13, weight: "semibold", wrap: true }),
@@ -899,12 +915,14 @@ module.exports = plugin.defineWindow((ctx) => {
             { id: "context-watch-setting-verbose", title: "Verbose logging" },
             { id: "context-watch-setting-compactModel", title: "Compact model" },
             { id: "context-watch-setting-idleCompactMinutes", title: "Idle compact minutes" },
+            { id: "context-watch-setting-idleCompactSubagents", title: "Compact idle subagents" },
             { id: "context-watch-setting-idleCompactByModel", title: "Idle compact by model" },
             { id: "context-watch-setting-warnPercent", title: "Warn percent" },
             { id: "context-watch-setting-warnTokens", title: "Warn tokens" },
             { id: "context-watch-setting-windowTokens", title: "Window tokens" },
             { id: "context-watch-setting-rearmPercent", title: "Rearm percent" },
             { id: "context-watch-setting-rearmTokens", title: "Rearm tokens" },
+            { id: "context-watch-setting-compactSubagents", title: "Compact subagents at threshold" },
             { id: "context-watch-setting-message", title: "Message" },
         ],
         render: (v) => renderSettings(v),
