@@ -321,9 +321,14 @@ test("loads getSettings values and shows them in switches and fields", async () 
     assert.deepEqual(calls[0].input, {});
     assert.deepEqual(
         rowIds(panel),
-        host.ctx.settingsPage.entries.map((entry) => entry.id),
-        "rendered row ids match the search entries"
+        host.ctx.settingsPage.entries.map((entry) => entry.id).filter((id) => id !== "context-watch-setting-message"),
+        "rendered settingsRow ids match the search entries except Message, which is a full-width block"
     );
+    const messageBlock = findNode(
+        panel,
+        (node) => node.kind === "col" && props(node).key === "setting-context-watch-setting-message"
+    );
+    assert.ok(messageBlock, "the Message full-width block carries the setting-context-watch-setting-message search key");
     assert.equal(switchNode(panel, "Sidebar").checked, true);
     assert.equal(switchNode(panel, "Verbose logging").checked, false);
     assert.equal(compactSelect(panel).value, "", "compactModel defaults to no override");
@@ -340,29 +345,63 @@ test("loads getSettings values and shows them in switches and fields", async () 
     }
 });
 
-test("the Message field and error wrapper carry grow/shrink/minW flex props", async () => {
+test("the Message editor sits in a full-width block outside any settingsRow slot", async () => {
     const host = setupHost();
     loadPlugin().setup(host.ctx);
     const { view, panel } = await openSettingsPage(host);
     const message = fieldNode(panel, "Message");
-    assert.equal(message.grow, 1, "the Message field carries grow: 1 in the rendered tree");
-    assert.equal(message.shrink, true, "the Message field carries shrink: true in the rendered tree");
+    assert.equal(message.w, "full", "the Message field carries w: full in the rendered tree");
+    assert.equal(message.multiline, true, "the Message field stays multiline");
+    assert.equal(message.minH, 96, "the Message field keeps minH: 96");
     assert.equal(message.minW, 0, "the Message field carries minW: 0 in the rendered tree");
+
+    const settingsRows = [];
+    walk(panel, (node) => {
+        if (node.kind === "settingsRow") settingsRows.push(node);
+    });
+    for (const row of settingsRows) {
+        const inside = findNode(row, (node) => node.kind === "field" && props(node).label === "Message");
+        assert.ok(!inside, "no settingsRow slot contains the Message field (row " + props(row).id + ")");
+    }
+    assert.ok(
+        !findNode(panel, (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-message"),
+        "there is no Message settingsRow"
+    );
+
+    const list = findNode(panel, (node) => node.kind === "settingsList" && props(node).title === "Message");
+    assert.ok(list, "the Message settingsList exists");
+    const block = findNode(
+        list,
+        (node) => node.kind === "col" && props(node).key === "setting-context-watch-setting-message"
+    );
+    assert.ok(block, "the Message block lives inside the Message settingsList");
+    assert.equal(props(block).w, "full", "the Message block is full width");
+    assert.ok(
+        findNode(block, (node) => node.kind === "field" && props(node).label === "Message"),
+        "the Message block contains the editor"
+    );
+    const blockTexts = texts(block);
+    assert.ok(blockTexts.includes("Message"), "the Message block shows its title as text");
+    assert.ok(
+        blockTexts.includes("Template for the warning injected into the session."),
+        "the Message block shows the description as full-width text"
+    );
 
     fieldNode(panel, "Message").editor.SetText("   ");
     button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
     await settle();
     const withError = host.ctx.settingsPage.render(view, {});
-    const row = findNode(
+    const errorBlock = findNode(
         withError,
-        (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-message"
+        (node) => node.kind === "col" && props(node).key === "setting-context-watch-setting-message"
     );
-    assert.ok(row, "the Message row exists in the error state");
-    const wrapper = findNode(row, (node) => node.kind === "col");
-    assert.ok(wrapper, "the Message error wrapper exists");
-    assert.equal(props(wrapper).grow, 1, "the Message error wrapper carries grow: 1 in the rendered tree");
-    assert.equal(props(wrapper).shrink, true, "the Message error wrapper carries shrink: true in the rendered tree");
-    assert.equal(props(wrapper).minW, 0, "the Message error wrapper carries minW: 0 in the rendered tree");
+    assert.ok(errorBlock, "the Message block exists in the error state");
+    assert.equal(props(errorBlock).w, "full", "the Message block stays full width in the error state");
+    assert.ok(
+        texts(errorBlock).includes("Message must be a non-empty string."),
+        "the validation error renders inside the Message block"
+    );
+    assert.equal(fieldNode(withError, "Message").invalid, true, "the Message field is invalid in the error state");
 });
 
 test("compact model defaults to Same as session model and lists provider-qualified models", async () => {
