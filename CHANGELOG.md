@@ -1,3 +1,33 @@
+## [0.16.24](https://github.com/FAZuH/agent/compare/v0.16.23...v0.16.24) (2026-12-18)
+
+
+### Features
+
+* **agent:** align orchestrator prompt with delegation and parallel work ([2317547](https://github.com/FAZuH/agent/commit/23175470927e3058ba970031259001dea2853a43))
+* **command:** add orchestrate reminder command ([8033b7c](https://github.com/FAZuH/agent/commit/8033b7caecfc5fa52283de880cc9ffc0f364cdc1))
+* **ocv2:** add isolated Rune settings screenshot tool ([602895b](https://github.com/FAZuH/agent/commit/602895b373c08c306e98c2c8cd7d437dcde5a2be))
+* **plugin:** add Announce settings page ([8790378](https://github.com/FAZuH/agent/commit/8790378880c68b8239de06ffb90d2246a72f6bfc))
+* **plugin:** add compact model selector to context-watch settings ([e91fb0d](https://github.com/FAZuH/agent/commit/e91fb0dbb57096223edff6b7dbabdc38d4bf2ba5))
+* **plugin:** add Context Watch settings page ([37dff3d](https://github.com/FAZuH/agent/commit/37dff3d8f952a51e5bea6b5f941d6882b56d096c))
+* **plugin:** add mail-watches command to agent-mail ([2aac542](https://github.com/FAZuH/agent/commit/2aac5421d9c2fec30f5d4413320fb2dd477ac12c))
+* **plugin:** add opencode-context-watch submodule ([d561f52](https://github.com/FAZuH/agent/commit/d561f527b25f80928db2d5dc5dde25d7bd2688c2))
+* **plugin:** allow pausing Prompts Discord notifications ([4c5d084](https://github.com/FAZuH/agent/commit/4c5d084d90aaaf9805bfb1b154d9cd9df81265f4))
+* **plugin:** block zubot-jr issue and PR creation in github-bot MCP bridge ([11c39a5](https://github.com/FAZuH/agent/commit/11c39a5127a20c46489c3b13150ebfcff2b98bf4))
+* **plugin:** target recently active and working sessions in global announcements ([acf373c](https://github.com/FAZuH/agent/commit/acf373c84ae64a24dcdcde614f4c0ddc50afa65e))
+* **script:** add agents tag to sync tags.conf ([ac4f50a](https://github.com/FAZuH/agent/commit/ac4f50a0a4f1e51564bd2a3523425f329824681d))
+
+
+### Bug Fixes
+
+* **agent:** allow compact_context in every agent definition ([691cac6](https://github.com/FAZuH/agent/commit/691cac6a2c6f52e26134821eb22a02ce89d1fcbe))
+* **plugin:** keep context-watch Message editor inside its settings card ([e6b49ed](https://github.com/FAZuH/agent/commit/e6b49ed76b1efd35d5d9ee70e1de17fc0ccad54e))
+* **plugin:** remove name parameter from mail_register ([579d946](https://github.com/FAZuH/agent/commit/579d946d4b0aca12dccb2f60dce4865c47a68784))
+* **plugin:** render context-watch Message editor as full-width block ([a11243a](https://github.com/FAZuH/agent/commit/a11243a9d854eedd1940e8a363018c7e6c162a3c)), closes [#116](https://github.com/FAZuH/agent/issues/116) [#116](https://github.com/FAZuH/agent/issues/116)
+* **script:** bridge github-bot MCP over shared streamable HTTP container ([a67e92a](https://github.com/FAZuH/agent/commit/a67e92a61b35ff28441e778d53820c6ccfe36040))
+* **script:** initialize submodules in the deploy clone ([851c343](https://github.com/FAZuH/agent/commit/851c343c911cc9832e16d0bdc857863e449f0910))
+* **script:** refresh changed executables on sync deploy ([389f719](https://github.com/FAZuH/agent/commit/389f7195b3e71665f57b48f0659edd4717ed69f2))
+* **scripts:** disable MCP Apps form deferral in github-bot-mcp ([a37ded1](https://github.com/FAZuH/agent/commit/a37ded1177d876f4a1280c5591c5b16b141a2ad5))
+
 ## [0.16.23](https://github.com/FAZuH/agent/compare/v0.16.22...v0.16.23) (2026-12-17)
 
 
