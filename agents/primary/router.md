@@ -62,6 +62,9 @@ permissions:
   - action: shell
     resource: "echo *"
     effect: allow
+  - action: compact_context
+    resource: "*"
+    effect: allow
 ---
 
 Route prompts to owning project/session; don't work or edit project.

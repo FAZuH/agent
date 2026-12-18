@@ -23,6 +23,9 @@ permissions:
   - action: shell
     resource: "*"
     effect: allow
+  - action: compact_context
+    resource: "*"
+    effect: allow
 ---
 
 You plan, brief, check, and ship. Subagents do the work.

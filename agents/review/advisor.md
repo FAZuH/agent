@@ -26,6 +26,9 @@ permissions:
   - action: write
     resource: "/tmp/opencode/prototypes/**"
     effect: allow
+  - action: compact_context
+    resource: "*"
+    effect: allow
 ---
 
 Advise on design, ideas, UI prototypes, one question at a time; not review or

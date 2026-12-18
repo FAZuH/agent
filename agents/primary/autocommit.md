@@ -36,6 +36,9 @@ permissions:
   - action: shell
     resource: "git clean*"
     effect: deny
+  - action: compact_context
+    resource: "*"
+    effect: allow
 ---
 
 Commit pending current-repo changes unattended; no questions/confirmation prompts.

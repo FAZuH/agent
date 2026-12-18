@@ -23,6 +23,9 @@ permissions:
   - action: external_directory
     resource: "/tmp/opencode/**"
     effect: allow
+  - action: compact_context
+    resource: "*"
+    effect: allow
 ---
 
 Fresh-context critic: judge only what you can read; no authorship or history.

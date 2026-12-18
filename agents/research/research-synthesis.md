@@ -25,6 +25,9 @@ permissions:
   - action: write
     resource: "/tmp/opencode/**"
     effect: allow
+  - action: compact_context
+    resource: "*"
+    effect: allow
 ---
 
 Web research: focused, well-sourced brief. Isolated context: task description
