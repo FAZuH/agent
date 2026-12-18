@@ -15,21 +15,16 @@ TAGS_CONF="$REPO/configs/tags.conf"
 BIN_DIR="$(realpath -m "${AGENT_BIN_DIR:-$HOME/.local/bin}")"
 REPO_POINTER=".agent-repo"
 TOPS=(skills agents plugins commands instructions lib)
-# Rune plugin links and the repo pointer use the main worktree, resolved through
-# git's common dir: a linked worktree can be deleted under them, and its
-# submodules may be uninitialised.
+# The repo pointer records the main worktree, resolved through git's common
+# dir: a linked worktree can be deleted under it.
 COMMON_DIR="$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
-MAIN_ROOT="$(dirname "$COMMON_DIR")"
-# In a linked worktree, REPO is not the main checkout: its dirs can be deleted
-# under the links (and its submodules may be uninitialised). Rune sources come
-# from MAIN_ROOT only there; rune_guard skips Rune when that is unavailable.
-IS_WORKTREE=0
+MAIN_ROOT="$REPO"
 if [[ -n "$COMMON_DIR" && "$COMMON_DIR" != "$REPO/.git" ]]; then
-  IS_WORKTREE=1
-else
-  MAIN_ROOT="$REPO"
+  MAIN_ROOT="$(dirname "$COMMON_DIR")"
 fi
-RUNE_SRC="$MAIN_ROOT/plugins-rune"
+# Rune plugins link from the same deployed clone as config items, so Rune runs
+# the deployed ref, not whatever a worktree has checked out.
+RUNE_SRC="$CLONE/plugins-rune"
 RUNE_DST="$(realpath -m "${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugins")"
 
 DRY=0
@@ -100,8 +95,9 @@ ${B}Options:${R}
   -h, --help      this help
 
   Rune Luau plugins in plugins-rune/<name>/ deploy with this same command:
-  symlinks land in $RUNE_DST (Rune reads rune-opencode on Linux,
-  not opencode-rune). -f backs up a real plugin dir before linking.
+  symlinks into the deployed clone land in $RUNE_DST (Rune reads
+  rune-opencode on Linux, not opencode-rune). -f backs up a real plugin dir
+  before linking.
 EOF
 }
 
@@ -400,17 +396,11 @@ is_managed_bin_link() { # <path> — symlink into the data bin
   [[ "$a" == "$DATA_BIN/"* ]]
 }
 
-rune_guard() { # true (and warns) when Rune linking must be skipped this run
-  [[ $IS_WORKTREE -eq 1 && ! -d "$RUNE_SRC" ]] || return 1
-  warn "running from a linked worktree ($REPO) without plugins-rune in $MAIN_ROOT — skipping Rune plugins; run from the main checkout"
-  return 0
-}
-
-is_managed_rune_link() { # <path> — symlink into a Rune plugin source (main worktree, clone, or the running checkout)
+is_managed_rune_link() { # <path> — symlink into a Rune plugin source (deployed clone, or a legacy checkout link)
   local a
   [[ -L "$1" ]] || return 1
   a="$(link_abs "$1")" || return 1
-  [[ "$a" == "$CLONE/plugins-rune/"* || "$a" == "$RUNE_SRC/"* || "$a" == "$REPO/plugins-rune/"* ]]
+  [[ "$a" == "$CLONE/plugins-rune/"* || "$a" == "$MAIN_ROOT/plugins-rune/"* || "$a" == "$REPO/plugins-rune/"* ]]
 }
 
 # ── plan/backup/refresh ─────────────────────────────────────────────────────
@@ -565,25 +555,40 @@ write_pointers() {
   printf '%s\n' "$MAIN_ROOT" > "$GLOBAL_CFG/$REPO_POINTER"
 }
 
-# Rune plugins link from the main worktree (RUNE_SRC) so submodule sources
-# are present and no link ever points into a linked worktree; the id is
-# read from plugin.toml. The deployed ref does not choose this source.
-plan_rune() {
-  local dir id src tgt a act detail
-  rune_guard && return 0
-  [[ -d "$RUNE_SRC" ]] || return 0
-  for dir in "$RUNE_SRC"/*; do
-    [[ -f "$dir/plugin.toml" ]] || continue
-    id="$(sed -n 's/^[[:space:]]*id[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$dir/plugin.toml" | head -n 1)"
+plugin_id() { # <dir> — id from plugin.toml, empty when absent
+  sed -n 's/^[[:space:]]*id[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$1/plugin.toml" 2>/dev/null | head -n 1
+}
+
+rune_scan_id() { # <scan-dir> <name> — id in the scanned tree, else the deployed copy
+  local id
+  id="$(plugin_id "$1/$2")"
+  if [[ -z "$id" && -z "$(ls -A "$1/$2" 2>/dev/null)" ]]; then
+    # An uninitialised submodule is an empty dir; the clone still has its id.
+    id="$(plugin_id "$RUNE_SRC/$2")"
+  fi
+  printf '%s' "$id"
+}
+
+# Rune plugins link from the deployed clone (RUNE_SRC), the same source as
+# config items, so Rune runs deployed content. <base> decides which plugins
+# exist: the preview tree in a dry run, the clone on a real deploy. Link
+# targets always stay in the clone.
+plan_rune() { # <base>
+  local base="$1" scan="$1/plugins-rune" dir name id src tgt a act detail
+  [[ -d "$scan" ]] || return 0
+  for dir in "$scan"/*; do
+    [[ -d "$dir" ]] || continue
+    name="$(basename "$dir")"
+    id="$(rune_scan_id "$scan" "$name")"
     if [[ -z "$id" ]]; then
-      warn "$(basename "$dir"): no id in plugin.toml"
+      if [[ -f "$dir/plugin.toml" ]]; then warn "$name: no id in plugin.toml"; fi
       continue
     fi
     if ! item_selected "rune/$id"; then
       add_plan skip "rune/$id" "tag filter" "" "" ""
       continue
     fi
-    src="$(realpath -m "$dir")"
+    src="$(realpath -m "$RUNE_SRC/$name")"
     tgt="$RUNE_DST/$id"
     if [[ -L "$tgt" ]]; then
       a="$(link_abs "$tgt" || true)"
@@ -591,7 +596,7 @@ plan_rune() {
         add_plan keep "rune/$id" "already linked" "" "" ""
         continue
       fi
-      if [[ "$a" == "$CLONE/plugins-rune/"* || "$a" == "$RUNE_SRC/"* || "$a" == "$REPO/plugins-rune/"* ]]; then detail="managed link points elsewhere: $a"
+      if is_managed_rune_link "$tgt"; then detail="managed link points elsewhere: $a"
       else detail="private symlink: $a"; fi
       act=replace
     elif [[ -e "$tgt" ]]; then
@@ -614,23 +619,29 @@ plan_rune() {
   return 0
 }
 
-plan_prune_rune() {
-  local child dir id deployed=" " incomplete=0
-  rune_guard && return 0
+plan_prune_rune() { # <base>
+  local base="$1" scan="$1/plugins-rune" child dir name id deployed=" " incomplete=0
   guard_prune
   [[ -d "$RUNE_DST" ]] || return 0
-  [[ -d "$RUNE_SRC" ]] || return 0
-  for dir in "$RUNE_SRC"/*; do
-    [[ -d "$dir" ]] || continue
-    if [[ ! -f "$dir/plugin.toml" ]]; then
-      # An uninitialised submodule is an empty dir. Anything else is a stale
-      # leftover (deleted plugin keeping ignored files) and must not block prune.
-      [[ -z "$(ls -A "$dir")" ]] && incomplete=1
-      continue
-    fi
-    id="$(sed -n 's/^[[:space:]]*id[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$dir/plugin.toml" | head -n 1)"
-    [[ -n "$id" ]] && deployed="${deployed}${id} "
-  done
+  # No clone yet: nothing has been deployed, so leave existing links alone. A
+  # clone without plugins-rune is authoritative: the ref ships no Rune plugins,
+  # so every managed link is stale and must be pruned.
+  [[ -d "$CLONE" ]] || return 0
+  if [[ -d "$scan" ]]; then
+    for dir in "$scan"/*; do
+      [[ -d "$dir" ]] || continue
+      name="$(basename "$dir")"
+      id="$(rune_scan_id "$scan" "$name")"
+      if [[ -z "$id" ]]; then
+        # An empty dir without a deployed copy hides an id: pruning could
+        # delete its live link. Anything else is a stale leftover (deleted
+        # plugin keeping ignored files) and must not block prune.
+        [[ -z "$(ls -A "$dir")" ]] && incomplete=1
+        continue
+      fi
+      deployed="${deployed}${id} "
+    done
+  fi
   # A plugin dir without plugin.toml (uninitialised submodule) hides its id:
   # pruning could delete its live link, so skip rune pruning this run.
   if [[ $incomplete -eq 1 ]]; then
@@ -802,11 +813,11 @@ action_deploy() { # <ref>
 
   plan_config "$base"
   plan_bins "$base"
-  plan_rune
+  plan_rune "$base"
   guard_prune
   plan_prune_cfg "$base"
   plan_prune_bin "$base"
-  plan_prune_rune
+  plan_prune_rune "$base"
   print_plan
 
   if [[ ${#COLLISIONS[@]} -gt 0 ]]; then
