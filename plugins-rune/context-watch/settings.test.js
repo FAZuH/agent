@@ -145,17 +145,17 @@ function compactSelect(tree) {
     return props(node);
 }
 
-function idleByModelRow(tree) {
-    const row = findNode(
+function idleByModelBlock(tree) {
+    const block = findNode(
         tree,
-        (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-idleCompactByModel"
+        (node) => node.kind === "col" && props(node).key === "setting-context-watch-setting-idleCompactByModel"
     );
-    assert.ok(row, "the Idle compact by model row exists");
-    return row;
+    assert.ok(block, "the Idle compact by model full-width block exists");
+    return block;
 }
 
 function idleRows(tree) {
-    const row = idleByModelRow(tree);
+    const row = idleByModelBlock(tree);
     const selects = [];
     const fields = [];
     const removes = [];
@@ -352,8 +352,10 @@ test("loads getSettings values and shows them in switches and fields", async () 
     assert.deepEqual(calls[0].input, {});
     assert.deepEqual(
         rowIds(panel),
-        host.ctx.settingsPage.entries.map((entry) => entry.id).filter((id) => id !== "context-watch-setting-message"),
-        "rendered settingsRow ids match the search entries except Message, which is a full-width block"
+        host.ctx.settingsPage.entries
+            .map((entry) => entry.id)
+            .filter((id) => id !== "context-watch-setting-message" && id !== "context-watch-setting-idleCompactByModel"),
+        "rendered settingsRow ids match the search entries except the full-width Message and Idle compact by model blocks"
     );
     const messageBlock = findNode(
         panel,
@@ -435,6 +437,55 @@ test("the Message editor sits in a full-width block outside any settingsRow slot
         "the validation error renders inside the Message block"
     );
     assert.equal(fieldNode(withError, "Message").invalid, true, "the Message field is invalid in the error state");
+});
+
+test("the idle compact by model block sits in a full-width block outside any settingsRow slot", async () => {
+    const host = setupHost({ settings: { idleCompactByModel: { "openai/gpt-5-mini": 10 } } });
+    loadPlugin().setup(host.ctx);
+    const { panel } = await openSettingsPage(host);
+    const settingsRows = [];
+    walk(panel, (node) => {
+        if (node.kind === "settingsRow") settingsRows.push(node);
+    });
+    for (const row of settingsRows) {
+        const inside = findNode(
+            row,
+            (node) => node.kind === "col" && props(node).key === "setting-context-watch-setting-idleCompactByModel"
+        );
+        assert.ok(!inside, "no settingsRow slot contains the idle model block (row " + props(row).id + ")");
+    }
+    assert.ok(
+        !findNode(panel, (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-idleCompactByModel"),
+        "there is no Idle compact by model settingsRow"
+    );
+    assert.ok(
+        host.ctx.settingsPage.entries.some((entry) => entry.id === "context-watch-setting-idleCompactByModel"),
+        "the search entry id is unchanged"
+    );
+
+    const list = findNode(panel, (node) => node.kind === "settingsList" && props(node).title === "Compaction");
+    assert.ok(list, "the Compaction settingsList exists");
+    const block = findNode(
+        list,
+        (node) => node.kind === "col" && props(node).key === "setting-context-watch-setting-idleCompactByModel"
+    );
+    assert.ok(block, "the idle model block lives inside the Compaction settingsList");
+    assert.equal(props(block).w, "full", "the idle model block is full width");
+    assert.equal(props(block).gap, 8, "the idle model block uses the Message-style gap");
+    assert.equal(props(block).py, 20, "the idle model block uses the Message-style vertical padding");
+    const blockTexts = texts(block);
+    assert.ok(blockTexts.includes("Idle compact by model"), "the block shows its title as text");
+    assert.ok(
+        blockTexts.includes(
+            "Per-model idle compaction overrides in minutes; 0 disables that model and missing models fall back to Idle compact minutes."
+        ),
+        "the block shows its description as full-width text"
+    );
+    assert.ok(
+        findNode(block, (node) => node.kind === "button" && props(node).text === "Add"),
+        "the block contains the Add button"
+    );
+    assert.ok(findNode(block, (node) => node.kind === "select"), "the block contains the model select");
 });
 
 test("compact model defaults to Same as session model and lists provider-qualified models", async () => {
@@ -762,7 +813,7 @@ test("no routed session disables the controls and explains why", async () => {
     assert.equal(switchNode(panel, "Verbose logging").disabled, true);
     assert.equal(compactSelect(panel).disabled, true, "the compact model select is disabled without a session");
     assert.equal(fieldNode(panel, "Idle compact minutes").disabled, true);
-    assert.equal(button(idleByModelRow(panel), "Add").disabled, true, "the idle model Add button is disabled without a session");
+    assert.equal(button(idleByModelBlock(panel), "Add").disabled, true, "the idle model Add button is disabled without a session");
     assert.equal(fieldNode(panel, "Warn percent").disabled, true);
     assert.equal(fieldNode(panel, "Message").disabled, true);
     assert.equal(button(panel, "Save").disabled, true);
@@ -851,7 +902,7 @@ test("idle compact by model add, select, edit, remove, and Save sends the whole 
     assert.equal(idleRows(panel).length, 1);
 
     let before = changed.Version();
-    button(idleByModelRow(panel), "Add").onPress();
+    button(idleByModelBlock(panel), "Add").onPress();
     assert.ok(changed.Version() > before, "Add fires the changed signal");
     panel = host.ctx.settingsPage.render(view, {});
     let rows = idleRows(panel);
@@ -893,7 +944,7 @@ test("idle compact by model validation blocks Save with field and section errors
     const blankHost = setupHost();
     loadPlugin().setup(blankHost.ctx);
     let opened = await openSettingsPage(blankHost);
-    button(idleByModelRow(opened.panel), "Add").onPress();
+    button(idleByModelBlock(opened.panel), "Add").onPress();
     let panel = blankHost.ctx.settingsPage.render(opened.view, {});
     idleRows(panel)[0].minutes.editor.SetText("7");
     button(panel, "Save").onPress();
@@ -905,7 +956,7 @@ test("idle compact by model validation blocks Save with field and section errors
     const duplicateHost = setupHost({ settings: { idleCompactByModel: { "openai/gpt-5-mini": 10 } } });
     loadPlugin().setup(duplicateHost.ctx);
     opened = await openSettingsPage(duplicateHost);
-    button(idleByModelRow(opened.panel), "Add").onPress();
+    button(idleByModelBlock(opened.panel), "Add").onPress();
     panel = duplicateHost.ctx.settingsPage.render(opened.view, {});
     idleRows(panel)[1].select.onChange({ value: "openai/gpt-5-mini" });
     idleRows(panel)[1].minutes.editor.SetText("12");
@@ -973,7 +1024,7 @@ test("Save sends only changed idle keys and skips an unchanged map", async () =>
     const { view } = await openSettingsPage(host);
     let panel = host.ctx.settingsPage.render(view, {});
     fieldNode(panel, "Idle compact minutes").editor.SetText("0");
-    button(idleByModelRow(panel), "Add").onPress();
+    button(idleByModelBlock(panel), "Add").onPress();
     panel = host.ctx.settingsPage.render(view, {});
     idleRows(panel)[1].select.onChange({ value: "anthropic/claude-sonnet" });
     idleRows(panel)[1].minutes.editor.SetText("7");
@@ -1011,12 +1062,12 @@ test("busy guard blocks idle row edits and writes", async () => {
     assert.equal(busyRows[0].select.disabled, true);
     assert.equal(busyRows[0].minutes.disabled, true);
     assert.equal(busyRows[0].remove.disabled, true);
-    assert.equal(button(idleByModelRow(busy), "Add").disabled, true);
+    assert.equal(button(idleByModelBlock(busy), "Add").disabled, true);
     assert.equal(button(busy, "Save").disabled, true);
     const before = changed.Version();
     busyRows[0].select.onChange({ value: "anthropic/claude-sonnet" });
     busyRows[0].remove.onPress();
-    button(idleByModelRow(busy), "Add").onPress();
+    button(idleByModelBlock(busy), "Add").onPress();
     await flush();
     assert.equal(changed.Version(), before, "busy row handlers are ignored");
     assert.equal(rpcCalls(host.calls, "setSetting").length, 1, "busy row handlers do not write");

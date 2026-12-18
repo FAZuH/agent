@@ -546,7 +546,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 );
             };
             const idleEditable = () => !!s && !!s.settings && !s.busy;
-            const idleByModelRow = () => {
+            const idleByModelBlock = () => {
                 const rows = s && s.idleRows ? s.idleRows : [];
                 const rowErrors = (s && s.idleErrors && s.idleErrors.rows) || {};
                 const sectionErrors = (s && s.idleErrors && s.idleErrors.section) || [];
@@ -624,14 +624,15 @@ module.exports = plugin.defineWindow((ctx) => {
                     ],
                     sectionErrorNodes
                 );
-                return ui.settingsRow(
-                    {
-                        id: "context-watch-setting-idleCompactByModel",
-                        title: "Idle compact by model",
-                        description:
+                return ui.col(
+                    { key: "setting-context-watch-setting-idleCompactByModel", w: "full", gap: 8, py: 20 },
+                    [
+                        ui.text("Idle compact by model", { size: 13, weight: "semibold", wrap: true }),
+                        ui.text(
                             "Per-model idle compaction overrides in minutes; 0 disables that model and missing models fall back to Idle compact minutes.",
-                    },
-                    ui.col({ gap: 8, w: "full" }, controls)
+                            { size: 13, color: "text-weak", wrap: true }
+                        ),
+                    ].concat(controls)
                 );
             };
             const children = [];
@@ -664,7 +665,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 ui.settingsList({ title: "Compaction", w: "full" }, [
                     compactRow(),
                     fieldRow(idleCompactMinutesField),
-                    idleByModelRow(),
+                    idleByModelBlock(),
                 ])
             );
             children.push(ui.settingsList({ title: "Thresholds", w: "full" }, numericFields.map(fieldRow)));
