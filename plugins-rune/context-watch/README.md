@@ -9,20 +9,46 @@ session the controls are disabled.
 
 - **General**: `sidebar` (show Context Watch in the TUI sidebar) and
   `verbose` (log every context warning).
-- **Compaction**: `compactModel`, a dropdown of the enabled models from the
-  Rune `Models` service, labelled `Provider · Model`. The default **Same as
-  session model** stores `null` (no override); a model selection stores
-  `{ providerID, id }`, keeping an existing `variant` when the same model is
-  selected. A configured model missing from the catalog stays as a fallback
-  option, and the list refreshes when the model catalog changes.
+- **Compaction**:
+  - `compactModel`, a nested model picker menu of the enabled models from the
+    Rune `Models` service: the menu shows provider submenus in built-in
+    provider order with model leaf titles, and only the trigger shows
+    `Provider · Model`. The default **Same as session model** stores `null`
+    (no override), and picking the current value writes nothing. Selecting a
+    different model stores `{ providerID, id }` without a `variant`;
+    re-picking the current model keeps its existing `variant`. A configured
+    model missing from the catalog stays as a fallback leaf, and the menu
+    refreshes when the model catalog changes.
+  - `idleCompactMinutes`, a number (default `5`) that compacts an idle session
+    after this many minutes; `0` disables idle auto-compaction. It accepts
+    non-negative numbers and rejects blank or negative values.
+  - `idleCompactSubagents` (**Compact idle subagents**), a switch (default
+    off) that allows idle auto-compaction on subagent sessions; when off,
+    subagent sessions are skipped.
+  - `idleCompactByModel`, per-model overrides in minutes keyed by
+    `providerID/id`. Each row pairs a provider-grouped model picker with a
+    minutes field; `0` disables idle compaction for that model and a model
+    missing from the map falls back to `idleCompactMinutes`. Rows can be added
+    or removed, a stored key missing from the catalog stays as a fallback leaf,
+    and Save sends the whole map as one `setSetting`. An empty model, duplicate
+    model, or blank/negative minutes blocks Save with an inline error inside
+    its column or a section error.
+  - Numeric fields and model pickers use a 220 pt column to match built-in
+    Settings inputs; the Message editor stays full-width multiline.
 - **Thresholds**: `warnPercent`, `warnTokens`, `windowTokens`,
   `rearmPercent`, and `rearmTokens`. Blank `warnPercent`, `warnTokens`,
   or `windowTokens` stores `null` (disabled band or model window); rearm
   fields require positive numbers.
+  - `compactSubagents` (**Compact subagents at threshold**), a switch
+    (default off). Off: subagent sessions get no threshold warnings and
+    `compact_context` is disabled for them; on: subagent sessions behave like
+    root sessions. Host OpenCode auto-compaction is outside plugin control.
 - **Message**: the warning template, with `{usage}`, `{percent}`,
   `{tokens}`, and `{window}` placeholders.
 
 `compactModel` applies only to the manual `compact_context` flow; host
-threshold auto-compaction keeps the session's normal model. Switches and the
-compact model dropdown save immediately. The Save button sends only the fields
+threshold auto-compaction keeps the session's normal model. Idle
+auto-compaction compacts an idle session without sending a continue message.
+Switches and the compact model picker save immediately. `idleCompactMinutes`
+and `idleCompactByModel` save with the Save button, which sends only the fields
 that changed.
