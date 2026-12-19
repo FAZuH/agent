@@ -1,3 +1,21 @@
+## [0.16.25](https://github.com/FAZuH/agent/compare/v0.16.24...v0.16.25) (2026-12-19)
+
+
+### Features
+
+* **plugin:** add idle auto-compaction master switch ([f3eae4d](https://github.com/FAZuH/agent/commit/f3eae4d913ed5d4198738ef7a92d250652663038))
+* **plugin:** add idle compaction settings to context-watch page ([7fcf1e3](https://github.com/FAZuH/agent/commit/7fcf1e3813784c70fc8cfa7d74c29f2f77ecbd67)), closes [#122](https://github.com/FAZuH/agent/issues/122)
+* **plugin:** add subagent compaction toggles to context-watch settings ([63e0d32](https://github.com/FAZuH/agent/commit/63e0d3270f42995153b0f5dd7197b33be99c0b30))
+* **plugin:** use window-analytics icon for context-watch settings ([ce51314](https://github.com/FAZuH/agent/commit/ce51314a39ffe93d1851929248c4b9e6f9008e8d)), closes [#123](https://github.com/FAZuH/agent/issues/123)
+* **skill:** vendor show-me external skill ([1142869](https://github.com/FAZuH/agent/commit/1142869ce2c5bec8db88958538eed4605f1b8675))
+
+
+### Bug Fixes
+
+* **plugin:** align context-watch settings with built-in fields and pickers ([613ba43](https://github.com/FAZuH/agent/commit/613ba4390dd926d1d18020f7591fcdc3bd6fee86))
+* **plugin:** give idle compact by model a full-width settings block ([f4c0d27](https://github.com/FAZuH/agent/commit/f4c0d2784213792ba5ae1ba00bf54b20af145545))
+* **script:** source Rune plugin links from the deployed clone ([510514a](https://github.com/FAZuH/agent/commit/510514a5c2363d20eae6005e8af67e09b93cf999))
+
 ## [0.16.24](https://github.com/FAZuH/agent/compare/v0.16.23...v0.16.24) (2026-12-18)
 
 
