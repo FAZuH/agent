@@ -61,12 +61,6 @@ EOF
 info() { printf '  %s\n' "$1"; }
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 
-agent_installed() {
-  local listing
-  listing="$(cargo install --list 2>/dev/null || true)"
-  grep -Eq '^agent v[^ ]+ ' <<<"$listing" && grep -Fq "($ROOT/scripts):" <<<"$listing"
-}
-
 remove_sync_files() {
   if ((DRY_RUN)); then
     bash "$ROOT/sync.sh" remove -n
@@ -96,22 +90,6 @@ remove_instructions_config() {
     info "stopped $GLOBAL_CONFIG loading $INSTRUCTIONS_GLOB"
   else
     info "could not edit $GLOBAL_CONFIG; it may still load $INSTRUCTIONS_GLOB"
-  fi
-}
-
-remove_agent_package() {
-  if ! command -v cargo >/dev/null 2>&1; then
-    info 'cargo is unavailable; kept the local agent package'
-    return
-  fi
-  if ! agent_installed; then
-    info "local agent package is not installed from $ROOT/scripts; kept"
-    return
-  fi
-  if ((DRY_RUN)); then
-    info 'would uninstall local Cargo package agent (octask)'
-  else
-    cargo uninstall agent
   fi
 }
 
@@ -198,7 +176,6 @@ if ((REMOVE_INSTRUCTIONS)); then
 else
   info "kept the global config's instructions entry; pass --instructions to remove it"
 fi
-remove_agent_package
 if ((REMOVE_EXTERNAL_PACKAGES)); then
   remove_external_packages
 fi

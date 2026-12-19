@@ -199,7 +199,6 @@ flowchart LR
 - **skill-doctor**: audit skill links, name collisions, and drift from the source.
 - **external-skills**: install, update, or remove upstream-owned skills.
 - **papercuts** (not a skill): the friction log — CLI + MCP, pinned in `install.sh`.
-- **scheduled-task**, **scheduled-agent**: systemd user timers and the restricted agents they run.
 - **omarchy-plugin-install**: install an Omarchy shell plugin end to end.
 - **short-simple**: short, simple words; brief and concise.
 - **writing-for-agents**: structure for skills, agent definitions, and `AGENTS.md`.
@@ -267,12 +266,5 @@ flowchart LR
 
 Work that continues without you at the keyboard.
 
-```mermaid
-flowchart LR
-  T[scheduled-task] --> A[scheduled-agent]
-  A --> N[notes]
-```
-
-- **scheduled-agent**: a deny-by-default agent definition, so a timer cannot do more than it was given.
 - **offload**: move the heavy build or the agent batch to a remote machine first.
 

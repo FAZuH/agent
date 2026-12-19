@@ -17,7 +17,7 @@
 ### Requirements
 
 - OpenCode v2 on your `PATH`.
-- `git`, `cargo`, `npx`, `python3`, `jq`, and `gh`. The `jq` scripts
+- `git`, `npx`, `python3`, `jq`, and `gh`. The `jq` scripts
   back the OpenCode v2 skills; `gh` backs every PR, issue, and release skill.
 - `ffmpeg` only for the bonus install.
 
@@ -61,7 +61,6 @@ From this repository, with no upstream:
 - `plugins-rune/<name>/` as symlinks into Rune's plugin dir
   (`~/.local/share/rune-opencode/plugins/` on Linux), pointing into the deployed
   clone.
-- The Rust package `agent`, giving you `octask`.
 
 In these managed directories a symlink belongs to the repository and a real file
 or directory belongs to this machine. Never hand-edit a deployed copy in the
@@ -143,8 +142,8 @@ the npm pins because a newer CLI cannot remove what it did not write.
 ```
 
 The default removes the sync-managed skills, agents, plugins, commands,
-instructions, scripts, and vendored skills, and uninstalls the local `agent`
-Cargo package. It keeps OpenCode, operating-system packages, and the checkout.
+instructions, scripts, and vendored skills. It keeps OpenCode,
+operating-system packages, and the checkout.
 It also keeps the global config's `instructions` entry, so a reinstall needs no
 re-wiring. Add `--external-packages` to remove `bgrun` too, `--external-skills`
 to remove legacy global copies that an older installer wrote (plus the REA

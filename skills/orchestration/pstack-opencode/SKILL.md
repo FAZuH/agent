@@ -162,7 +162,7 @@ Automations live in this session's project and show in the Desktop
 Automations view. Creating one is an unattended action: name its trigger,
 action, and expiry in the reply, and set `expires` on every heartbeat. A job
 that must outlive OpenCode or run on the machine without a session belongs to
-@scheduled-task (systemd), not an automation.
+the host's own scheduler (systemd user timers), not an automation.
 
 ## Cursor-only features
 
