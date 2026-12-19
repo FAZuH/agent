@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sync smoke tests for sync.sh: fresh-home dry run, prune convergence after a
-# deleted item keeps ignored files, the Rune worktree guard, and redeploy
-# idempotence for flattened skills and agents.
+# deleted item keeps ignored files, Rune links and dry-run planning from the
+# deploy ref, and redeploy idempotence for flattened skills and agents.
 #
 # Builds a throwaway fixture repo under a temp dir; never touches the real
 # HOME or config. Run from anywhere: tests/sync-smoke.sh
@@ -29,12 +29,14 @@ run_sync() { # <home> <repo> <tmpdir> <args...>
 # ── fixture repo ────────────────────────────────────────────────────────────
 FIX="$WORK/repo"
 mkdir -p "$FIX/plugins/opencode-agent-mail" "$FIX/plugins/keeper" \
-         "$FIX/plugins-rune/good" "$FIX/skills/cat/alpha" "$FIX/lib/tool"
+         "$FIX/plugins-rune/good" "$FIX/plugins-rune/extra" \
+         "$FIX/skills/cat/alpha" "$FIX/lib/tool"
 cp "$SYNC_SH" "$FIX/sync.sh"
 chmod +x "$FIX/sync.sh"
 printf 'x\n' > "$FIX/plugins/opencode-agent-mail/plugin.ts"
 printf 'x\n' > "$FIX/plugins/keeper/plugin.ts"
 printf 'id = "good"\n' > "$FIX/plugins-rune/good/plugin.toml"
+printf 'id = "extra"\n' > "$FIX/plugins-rune/extra/plugin.toml"
 printf 'x\n' > "$FIX/skills/cat/alpha/SKILL.md"
 printf 'x\n' > "$FIX/lib/tool/lib.ts"
 git -C "$FIX" init -q -b main
@@ -67,25 +69,48 @@ if grep -Eq '^  prune +plugins/opencode-agent-mail' <<<"$out"; then pass "delete
 if [[ ! -e "$CFG/plugins/opencode-agent-mail" && ! -L "$CFG/plugins/opencode-agent-mail" ]]; then pass "stale link removed"; else bad "stale link still present"; fi
 if [[ -L "$CFG/plugins/keeper" ]]; then pass "kept plugin untouched"; else bad "kept plugin lost"; fi
 
-# ── case 3: deploy from a linked worktree must not link Rune into it ────────
+# ── case 3: Rune links come from the deploy clone, not a worktree ──────────
 WT="$WORK/wt"
 git -C "$FIX" worktree add -q "$WT" -b wt-branch
-mv "$FIX/plugins-rune" "$WORK/plugins-rune-hidden"
 H3="$WORK/h3"
 mkdir -p "$H3"
+RUNE3="$H3/.local/share/rune-opencode/plugins"
+CLONE3="$H3/.local/share/fazuh-agent/config"
 out="$(run_sync "$H3" "$WT" "$WORK/tmp" deploy main)" && rc=0 || rc=$?
 if [[ $rc -eq 0 ]]; then pass "worktree deploy exits 0"; else bad "worktree deploy exits $rc"; printf '%s\n' "$out"; fi
-if grep -q 'skipping Rune' <<<"$out"; then pass "worktree deploy warns and skips Rune"; else bad "no Rune skip warning in a worktree"; printf '%s\n' "$out"; fi
-dangling=0
-if [[ -d "$H3/.local/share/rune-opencode/plugins" ]]; then
-  for l in "$H3/.local/share/rune-opencode/plugins"/*; do
-    [[ -L "$l" ]] || continue
-    t="$(readlink -f "$l")"
-    [[ "$t" == "$WT/"* ]] && dangling=1
-  done
+if [[ -L "$RUNE3/good" && "$(readlink -f "$RUNE3/good")" == "$CLONE3/plugins-rune/good" ]]; then
+  pass "Rune plugin linked from the deploy clone"
+else
+  bad "Rune plugin not linked from the deploy clone"; printf '%s\n' "$out"
 fi
-if [[ $dangling -eq 0 ]]; then pass "no Rune link into the worktree"; else bad "Rune link points into the worktree"; fi
 if [[ "$(cat "$H3/.config/opencode/.agent-repo" 2>/dev/null)" == "$FIX" ]]; then pass "repo pointer records the main checkout"; else bad "repo pointer does not record the main checkout"; fi
+out="$(run_sync "$H3" "$WT" "$WORK/tmp" deploy main)" && rc=0 || rc=$?
+if grep -Eq '^  keep +rune/good ' <<<"$out"; then pass "redeploy keeps the Rune link"; else bad "redeploy does not keep the Rune link"; printf '%s\n' "$out"; fi
+ln -sfn "$FIX/plugins-rune/good" "$RUNE3/good"
+out="$(run_sync "$H3" "$WT" "$WORK/tmp" deploy main)" && rc=0 || rc=$?
+if grep -Eq '^  replace +rune/good +managed link points elsewhere' <<<"$out"; then
+  pass "legacy worktree Rune link planned as replace"
+else
+  bad "legacy worktree Rune link not replaced as managed"; printf '%s\n' "$out"
+fi
+if [[ "$(readlink -f "$RUNE3/good")" == "$CLONE3/plugins-rune/good" ]]; then pass "legacy Rune link repointed at the clone"; else bad "legacy Rune link not repointed"; fi
+git -C "$FIX" rm -rq plugins-rune/good
+git -C "$FIX" -c user.name=t -c user.email=t@example.invalid commit -qm drop-rune
+out="$(run_sync "$H3" "$WT" "$WORK/tmp" deploy main)" && rc=0 || rc=$?
+if grep -Eq '^  prune +rune/good ' <<<"$out" && [[ ! -L "$RUNE3/good" ]]; then
+  pass "Rune plugin removed from the ref is pruned"
+else
+  bad "Rune plugin removed from the ref is not pruned"; printf '%s\n' "$out"
+fi
+git -C "$FIX" rm -rq plugins-rune/extra
+git -C "$FIX" -c user.name=t -c user.email=t@example.invalid commit -qm drop-all-rune
+out="$(run_sync "$H3" "$WT" "$WORK/tmp" deploy main)" && rc=0 || rc=$?
+if [[ ! -d "$CLONE3/plugins-rune" ]]; then pass "deploy clone has no plugins-rune"; else bad "plugins-rune still present in the clone"; fi
+if grep -Eq '^  prune +rune/extra ' <<<"$out" && [[ ! -L "$RUNE3/extra" ]]; then
+  pass "dropping all Rune plugins prunes managed links"
+else
+  bad "managed Rune link orphaned when plugins-rune is dropped"; printf '%s\n' "$out"
+fi
 
 # ── case 4: redeploy must keep flattened skills and agents ──────────────────
 # Sources are <top>/<category>/<name>, links are <top>/<name>.
@@ -212,6 +237,51 @@ if [[ -L "$H7/.config/opencode/plugins/watch" && -f "$H7/.config/opencode/plugin
   pass "submodule plugin linked with contents"
 else
   bad "submodule plugin missing or linked empty"; printf '%s\n' "$out"
+fi
+
+# ── case 8: dry run plans Rune from the ref preview, not the clone ──────────
+FIX8="$WORK/repo8"
+mkdir -p "$FIX8/plugins-rune/old" "$FIX8/skills/cat/alpha"
+cp "$SYNC_SH" "$FIX8/sync.sh"
+chmod +x "$FIX8/sync.sh"
+printf 'id = "old"\n' > "$FIX8/plugins-rune/old/plugin.toml"
+printf 'x\n' > "$FIX8/skills/cat/alpha/SKILL.md"
+git -C "$FIX8" init -q -b main
+git -C "$FIX8" add -A
+git -C "$FIX8" -c user.name=t -c user.email=t@example.invalid commit -qm fixture
+H8="$WORK/h8"
+mkdir -p "$H8"
+RUNE8="$H8/.local/share/rune-opencode/plugins"
+CLONE8="$H8/.local/share/fazuh-agent/config"
+out="$(run_sync "$H8" "$FIX8" "$WORK/tmp" deploy main)" && rc=0 || rc=$?
+[[ $rc -eq 0 ]] || { bad "Rune preview fixture deploy exits $rc"; printf '%s\n' "$out"; }
+git -C "$FIX8" rm -rq plugins-rune/old
+mkdir -p "$FIX8/plugins-rune/new"
+printf 'id = "new"\n' > "$FIX8/plugins-rune/new/plugin.toml"
+git -C "$FIX8" add -A
+git -C "$FIX8" -c user.name=t -c user.email=t@example.invalid commit -qm swap-rune
+out="$(run_sync "$H8" "$FIX8" "$WORK/tmp" deploy -n main)" && rc=0 || rc=$?
+[[ $rc -eq 0 ]] || { bad "Rune preview dry run exits $rc"; printf '%s\n' "$out"; }
+if grep -Eq '^  prune +rune/old ' <<<"$out"; then
+  pass "dry run prunes a Rune plugin dropped from the ref"
+else
+  bad "dry run kept a Rune plugin dropped from the ref"; printf '%s\n' "$out"
+fi
+if grep -Eq '^  keep +rune/old ' <<<"$out"; then
+  bad "dry run reports a stale keep for a dropped Rune plugin"
+else
+  pass "dry run has no stale keep for a dropped Rune plugin"
+fi
+if grep -Eq '^  create +rune/new ' <<<"$out" && grep -Fq -- "-> $CLONE8/plugins-rune/new" <<<"$out"; then
+  pass "dry run creates a Rune plugin added to the ref"
+else
+  bad "dry run misses a Rune plugin added to the ref"; printf '%s\n' "$out"
+fi
+out="$(run_sync "$H8" "$FIX8" "$WORK/tmp" deploy main)" && rc=0 || rc=$?
+if [[ -L "$RUNE8/new" && ! -L "$RUNE8/old" ]]; then
+  pass "Rune preview plan converges on deploy"
+else
+  bad "Rune preview plan did not converge"; printf '%s\n' "$out"
 fi
 
 exit "$fail"
