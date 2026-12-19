@@ -1,5 +1,5 @@
 ---
-name: ship-issue
+name: ship
 description: >-
   Ship work from an idea or GitHub issue(s) to a merged PR: plan, file
   issue(s), open worktree(s), implement, PR closing the issue(s), merge on
@@ -8,7 +8,7 @@ description: >-
   worktree with no issue at the front.
 ---
 
-# Ship issue
+# Ship
 
 State `start=<plan|issue|worktree|pr> stop=<issues|local|pr|merged>` before any work.
 Named words win ("make a github issue" → `stop=issues`; "don't push" →
