@@ -2,7 +2,7 @@
 
 # Development helper script
 # Usage: ./dev.sh [command1] [command2] ...
-#   commands: format | lint | test | docs | demo | all | help
+#   commands: docs | help
 #   plus any commands provided by modules (scripts/dev-*.sh, dev/*.sh, dev-*.sh)
 #   Multiple commands can be specified and will execute left to right
 
@@ -10,7 +10,6 @@ set -e
 
 # Resolve script directory so module discovery works from any CWD
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CARGO_MANIFEST="$SCRIPT_DIR/scripts/Cargo.toml"
 
 # Colors for output
 RED='\033[0;31m'
@@ -54,27 +53,6 @@ dev_desc() {
 
 # --- Core commands ---
 
-cmd_format() {
-    inf "Formatting code..."
-    cargo +nightly fmt --manifest-path "$CARGO_MANIFEST" --all
-    scs "Formatting completed"
-}
-dev_desc format "Format code with \"cargo +nightly fmt --manifest-path scripts/Cargo.toml --all\""
-
-cmd_lint() {
-    inf "Linting code..."
-    cargo clippy --manifest-path "$CARGO_MANIFEST" --workspace --all-targets --all-features --no-deps --fix --allow-dirty
-    scs "Linting completed"
-}
-dev_desc lint "Run linter with \"cargo clippy --manifest-path scripts/Cargo.toml --workspace --all-targets --all-features --fix --allow-dirty\""
-
-cmd_test() {
-    inf "Running tests..."
-    cargo test --manifest-path "$CARGO_MANIFEST" --workspace --all-targets --all-features --no-fail-fast
-    scs "Tests completed"
-}
-dev_desc test "Run tests with \"cargo test --manifest-path scripts/Cargo.toml --workspace --all-targets --all-features\""
-
 cmd_docs() {
     inf "Compiling Mermaid diagrams..."
 
@@ -114,42 +92,6 @@ cmd_docs() {
     scs "Mermaid diagrams compiled to docs/diagrams/"
 }
 dev_desc docs "Compile Mermaid diagrams to images"
-
-cmd_demo() {
-    inf "Building release binary..."
-    cargo build --manifest-path "$CARGO_MANIFEST" --release
-    scs "Release build completed"
-
-    inf "Creating wrapper script..."
-    local wrapper_dir="/tmp/tomo-demo-bin"
-    mkdir -p "$wrapper_dir"
-    cat > "$wrapper_dir/tomo" << SCRIPT
-#!/usr/bin/env bash
-exec "$SCRIPT_DIR/scripts/target/release/tomo" --config-path /tmp/tomo-demo "\$@"
-SCRIPT
-    chmod +x "$wrapper_dir/tomo"
-    export PATH="$wrapper_dir:$PATH"
-    trap "rm -rf $wrapper_dir" EXIT
-    scs "Wrapper created at $wrapper_dir/tomo"
-
-    if ! command -v vhs &> /dev/null; then
-        wrn "vhs not found. Install it: https://github.com/charmbracelet/vhs"
-    fi
-
-    inf "Running demo tape..."
-    vhs scripts/demo.tape
-    scs "Demo tape completed"
-}
-dev_desc demo "Build release, alias, and run vhs demo tape"
-
-cmd_all() {
-    inf "Running all tasks..."
-    cmd_format
-    cmd_lint
-    cmd_test
-    scs "All tasks completed"
-}
-dev_desc all "Run format, lint, and test in sequence"
 
 # --- Module discovery ---
 # Source order is precedence: last-loaded wins. The synced baseline
@@ -198,13 +140,7 @@ EOF
 Multiple commands can be specified and will execute sequentially from left to right.
 
 Examples:
-  ./dev.sh format                  # Format code
-  ./dev.sh lint                    # Run linter
-  ./dev.sh test                    # Run tests
   ./dev.sh docs                    # Compile Mermaid diagrams
-  ./dev.sh demo                    # Build release, alias, and run demo tape
-  ./dev.sh format lint             # Format then lint
-  ./dev.sh all                     # Run format, lint, and test
 
 EOF
 }
@@ -217,9 +153,6 @@ execute_command() {
     case "$command" in
         help)
             show_help
-            ;;
-        all)
-            cmd_all
             ;;
         *)
             if declare -F "$fn" &>/dev/null; then
