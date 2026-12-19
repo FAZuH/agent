@@ -2,9 +2,9 @@
 set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-# rustup keeps cargo outside the default PATH, and a non-login shell — ssh, a
-# systemd timer, CI — never sources the profile that adds it. A self-installed
-# OpenCode sits in the same spot, so look there too before giving up on both.
+# bgrun and papercuts install into ~/.cargo/bin, which a non-login shell —
+# ssh, a systemd timer, CI — never has on PATH. A self-installed OpenCode sits
+# in another spot, so look there too before giving up.
 if [[ -d "$HOME/.cargo/bin" ]]; then
   export PATH="$HOME/.cargo/bin:$PATH"
 fi
@@ -274,7 +274,6 @@ required_packages() {
   cat <<'PACKAGES'
 opencode::the harness every skill runs in
 git::the install itself
-cargo::octask
 curl:pacman -S curl:downloading bgrun and papercuts release binaries
 npx::rea-agents and scripts/update-external-skills
 python3::install.sh, skill-doctor
@@ -325,7 +324,6 @@ deployed_present() { # <path>
 # broken or partial setup, so check them all.
 installed_items() {
   cat <<ITEMS
-octask:scheduled-task
 bgrun:the bgrun skill and CLI
 papercuts:the friction log CLI and MCP server
 skills:$HOME/.config/opencode/skills
@@ -453,9 +451,8 @@ step "Installing required tools"
 install_release_binary bgrun "$BGRUN_VERSION" "$BGRUN_SHA256"
 install_release_binary papercuts "$PAPERCUTS_VERSION" "$PAPERCUTS_SHA256"
 
-step "Installing repository packages"
+step "Initializing submodules"
 git -C "$ROOT" submodule update --init
-cargo install --path "$ROOT/scripts"
 
 step "Deploying OpenCode configuration"
 if ((BONUS == 1)); then
