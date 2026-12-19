@@ -4,7 +4,7 @@ Personal OpenCode setup. This repo is the source of truth. In the managed
 config dirs a symlink is repo-managed; a real file is machine-private.
 `sync.sh deploy` promotes the local `deploy` branch into an XDG clone and links
 each item into `~/.config/opencode/`; script executables are linked from
-`~/.local/bin/`. `install.sh` installs the Rust `agent` package.
+`~/.local/bin/`.
 
 OpenCode hot-reloads most components; never tell the user to restart after a change. Restart only a component verified not to reload.
 
@@ -12,11 +12,6 @@ OpenCode hot-reloads most components; never tell the user to restart after a cha
 
 - Check install health: `./install.sh --check` (read-only, exits 1 when a
   required item is missing). Do not run plain `./install.sh` unless asked.
-- Format, lint, test: `./dev.sh all`, or `./dev.sh format lint test`. CI runs
-  from `scripts/`: `cargo +nightly fmt --all -- --check`,
-  `cargo clippy --all-features --all-targets --no-deps -- -D warnings`, then
-  `cargo test --workspace --all-features --no-fail-fast`.
-- Single Rust test: `cargo test --manifest-path scripts/Cargo.toml -p <crate> <name>`.
 - Router tests: `python3 scripts/route_test.py`.
 - Skill reference graph: `cd skills/meta/skill-doctor && python3 scripts/build_graph.py`.
 - `./dev.sh docs` compiles Mermaid diagrams and may `npm install -g
@@ -63,10 +58,9 @@ OpenCode hot-reloads most components; never tell the user to restart after a cha
 - `plugins/<name>/` are OpenCode v2 plugins sharing `plugins/package.json`.
   `node_modules/` is gitignored, so run `bun install --frozen-lockfile` in
   `plugins/` after a fresh clone.
-- `scripts/` is a Rust workspace (`scripts/Cargo.toml`, crates under
-  `scripts/crates/`) plus Python helpers. Each executable is copied into
-  `${XDG_DATA_HOME:-$HOME/.local/share}/fazuh-agent/bin/` and linked from
-  `~/.local/bin/`. Executables in `.github/scripts/` deploy the same way, but
+- `scripts/` holds Python helpers and repo-owned tooling. Each executable is
+  copied into `${XDG_DATA_HOME:-$HOME/.local/share}/fazuh-agent/bin/` and linked
+  from `~/.local/bin/`. Executables in `.github/scripts/` deploy the same way, but
   `scripts/` is the home for repo-owned tooling.
 - `docs/skills.md` and `docs/agents.md` are hand-maintained indexes: update
   them when adding, renaming, or removing a skill or agent.
