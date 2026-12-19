@@ -80,7 +80,7 @@ gh api "repos/$repo/pulls/<pr>" --jq '.merged_by.login'   # expect zubot-jr[bot]
 gh pr view <pr> --json state,mergedAt,mergeCommit
 ```
 
-After the merge, delete the remote branch if it still exists; tolerate an already-deleted branch. Local branch deletion belongs to @ship-issue's cleanup once its worktree is gone:
+After the merge, delete the remote branch if it still exists; tolerate an already-deleted branch. Local branch deletion belongs to @ship's cleanup once its worktree is gone:
 
 ```sh
 branch="$(gh pr view <pr> --json headRefName --jq .headRefName)"

@@ -1,0 +1,63 @@
+---
+name: ship
+description: Ship work from an idea or GitHub issue(s) to a merged PR
+---
+
+# Ship
+
+## Options
+
+Set by `key=value` or plain words ("with issues", "no worktree"). State the
+resolved set in one line before any work.
+
+| Option | Values | Default | Effect |
+| --- | --- | --- | --- |
+| `issues` | on / off | off | on: file and label issues, PR closes them, closeout runs |
+| `worktree` | on / off | on | off: work in the current tree on a feature branch |
+| `start` | plan / issue / worktree / pr | first missing artifact | where to enter |
+| `stop` | plan / issues / local / pr / merged | merged | where to end |
+
+- `start=issue` or `stop=issues` ("make a github issue") turns `issues` on.
+- `stop=local` ("don't push") ends before any push.
+- `stop=issues` needs `issues=on`.
+
+## Steps
+
+1. **Find state.** `git worktree list`, `gh pr view`, and `gh issue view` when
+   issues are on. Resume at the first missing step; never duplicate an issue,
+   worktree, or PR. Read the repo's AGENTS.md for base branch and CI. With
+   issues on: skip a `ready-for-agent` issue with open blockers; claim
+   existing issues via @issue-lifecycle.
+2. **Plan** (`start=plan`). Read and write the plan to `spec.md` in a @scratch
+   workspace in the main checkout. Independent units get separate branches;
+   parts of one feature share one branch and one PR. Confirm a new or large
+   unit list with @plan-confirm. A worktree reads the spec by its 
+   main-checkout path.
+3. **File issues** (`issues=on`) with @issue-create, one per unit; record
+   numbers. `stop=issues` ends here. Otherwise label each via
+   @issue-lifecycle.
+4. **Branch.** `worktree=on`: @worktree create per independent unit.
+   `worktree=off`: create a feature branch in the current tree; never work on
+   the default branch.
+5. **Implement.** Run repo checks, then @verify-change and record its
+   evidence. A follow-up found here becomes a new unit (an issue when issues
+   are on), not scope creep. `stop=local` ends here: report branch, path,
+   checks, evidence; no push.
+6. **Ship** (`stop=pr|merged`):
+   1. @pr-create, with `Closes #N` per resolved issue when issues are on.
+   2. @pr-watchmerge (watch CI, merge, closeout). `stop=pr` stops before the
+      merge and keeps the worktree.
+   3. `worktree=on`: @worktree close.
+   4. `git branch -d <branch>` from the main tree (`worktree=off`: switch to
+      the base branch first). Delete the remote branch only if it still
+      exists. Never delete the default branch or an unmerged branch.
+
+## Rules
+
+- No `prompt_user` gate for opening a PR, merging on green, or closeout. Stop
+  on red CI, a draft PR, a non-trivial conflict, or a hold.
+- No @verify-change evidence, no step 6.
+- @report-hygiene before publishing any issue or PR.
+- With issues on: never close a worktree before issue closeout, or merge
+  before `Closes #N` names every resolved issue.
+- Report the stop point actually reached.
