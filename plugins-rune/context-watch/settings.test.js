@@ -419,6 +419,7 @@ test("registers the settings page, search entries, and command", () => {
             "context-watch-setting-sidebar",
             "context-watch-setting-verbose",
             "context-watch-setting-compactModel",
+            "context-watch-setting-idleCompact",
             "context-watch-setting-idleCompactMinutes",
             "context-watch-setting-idleCompactSubagents",
             "context-watch-setting-idleCompactByModel",
@@ -469,6 +470,7 @@ test("loads getSettings values and shows them in switches and fields", async () 
     assert.ok(messageBlock, "the Message full-width block carries the setting-context-watch-setting-message search key");
     assert.equal(switchNode(panel, "Sidebar").checked, true);
     assert.equal(switchNode(panel, "Verbose logging").checked, false);
+    assert.equal(switchNode(panel, "Idle auto-compaction").checked, true);
     assert.equal(switchNode(panel, "Compact idle subagents").checked, false);
     assert.equal(switchNode(panel, "Compact subagents at threshold").checked, false);
     assert.equal(compactTriggerLabel(panel), "Same as session model", "compactModel defaults to no override");
@@ -1045,6 +1047,7 @@ test("page and row descriptions are short and have no trailing period", async ()
         "context-watch-setting-sidebar": "Show Context Watch in the sidebar",
         "context-watch-setting-verbose": "Log every context warning",
         "context-watch-setting-compactModel": "Model for manual compaction",
+        "context-watch-setting-idleCompact": "Compact idle sessions after the timeout",
         "context-watch-setting-idleCompactMinutes": "Minutes idle before compacting; 0 disables",
         "context-watch-setting-idleCompactSubagents": "Allow idle compaction on subagents",
         "context-watch-setting-warnPercent": "Context window fraction that warns; blank disables",
@@ -1613,6 +1616,117 @@ test("blank and negative idle compact minutes are rejected client-side", async (
     assert.equal(rpcCalls(host.calls, "setSetting").length, 0, "a blank value sends no RPC");
     shown = texts(host.ctx.settingsPage.render(view, {})).join("\n");
     assert.ok(shown.includes("Idle compact minutes must be a number greater than or equal to 0."), "the blank error shows");
+});
+
+test("Idle auto-compaction switch is checked only when idleCompactMinutes is above 0", async () => {
+    const zeroHost = setupHost({ settings: { idleCompactMinutes: 0 } });
+    loadPlugin().setup(zeroHost.ctx);
+    assert.equal(
+        switchNode((await openSettingsPage(zeroHost)).panel, "Idle auto-compaction").checked,
+        false,
+        "0 leaves the switch unchecked"
+    );
+
+    const defaultHost = setupHost();
+    loadPlugin().setup(defaultHost.ctx);
+    assert.equal(
+        switchNode((await openSettingsPage(defaultHost)).panel, "Idle auto-compaction").checked,
+        true,
+        "the default 5 checks the switch"
+    );
+
+    const tunedHost = setupHost({ settings: { idleCompactMinutes: 55 } });
+    loadPlugin().setup(tunedHost.ctx);
+    assert.equal(
+        switchNode((await openSettingsPage(tunedHost)).panel, "Idle auto-compaction").checked,
+        true,
+        "a tuned 55 checks the switch"
+    );
+});
+
+test("missing or non-numeric idleCompactMinutes leaves the Idle auto-compaction switch unchecked", async () => {
+    const missingHost = setupHost();
+    delete missingHost.remote.settings.idleCompactMinutes;
+    loadPlugin().setup(missingHost.ctx);
+    assert.equal(
+        switchNode((await openSettingsPage(missingHost)).panel, "Idle auto-compaction").checked,
+        false,
+        "a missing key is unchecked"
+    );
+
+    const textHost = setupHost({ settings: { idleCompactMinutes: "5" } });
+    loadPlugin().setup(textHost.ctx);
+    assert.equal(
+        switchNode((await openSettingsPage(textHost)).panel, "Idle auto-compaction").checked,
+        false,
+        "a non-number is unchecked"
+    );
+});
+
+test("Idle auto-compaction switch writes 5 from 0 or off, and preserves a tuned value", async () => {
+    const host = setupHost({ settings: { idleCompactMinutes: 0 } });
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+    switchNode(panel, "Idle auto-compaction").onChange({ checked: true });
+    await settle();
+    let writes = rpcCalls(host.calls, "setSetting");
+    assert.deepEqual(
+        writes.map((call) => call.input),
+        [{ key: "idleCompactMinutes", value: 5 }],
+        "turning on from 0 writes the documented default"
+    );
+    let reloaded = host.ctx.settingsPage.render(view, {});
+    assert.equal(switchNode(reloaded, "Idle auto-compaction").checked, true, "the switch shows the saved value");
+    assert.equal(fieldNode(reloaded, "Idle compact minutes").editor.Text(), "5", "the minutes field follows");
+
+    switchNode(reloaded, "Idle auto-compaction").onChange({ checked: false });
+    await settle();
+    writes = rpcCalls(host.calls, "setSetting");
+    assert.equal(writes.length, 2, "turning off posts setSetting once");
+    assert.deepEqual(writes[1].input, { key: "idleCompactMinutes", value: 0 }, "turning off writes 0");
+    reloaded = host.ctx.settingsPage.render(view, {});
+    assert.equal(switchNode(reloaded, "Idle auto-compaction").checked, false);
+    assert.equal(fieldNode(reloaded, "Idle compact minutes").editor.Text(), "0");
+
+    const tunedHost = setupHost({ settings: { idleCompactMinutes: 55 } });
+    loadPlugin().setup(tunedHost.ctx);
+    const tuned = await openSettingsPage(tunedHost);
+    switchNode(tuned.panel, "Idle auto-compaction").onChange({ checked: true });
+    await settle();
+    assert.equal(rpcCalls(tunedHost.calls, "setSetting").length, 0, "turning on a tuned value writes nothing");
+    assert.equal(tunedHost.remote.settings.idleCompactMinutes, 55, "the tuned value is preserved");
+});
+
+test("Idle auto-compaction search entry matches its rendered row id and sits before the minutes entry", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { panel } = await openSettingsPage(host);
+    const row = findNode(
+        panel,
+        (node) => node.kind === "settingsRow" && props(node).title === "Idle auto-compaction"
+    );
+    assert.ok(row, "the Idle auto-compaction settingsRow exists");
+    const entry = host.ctx.settingsPage.entries.find((item) => item.title === "Idle auto-compaction");
+    assert.deepEqual(entry, { id: props(row).id, title: "Idle auto-compaction" }, "the search entry matches the row id");
+    assert.equal(
+        host.ctx.settingsPage.entries.indexOf(entry) + 1,
+        host.ctx.settingsPage.entries.findIndex((item) => item.id === "context-watch-setting-idleCompactMinutes"),
+        "the entry sits next to the minutes entry"
+    );
+    const compactionList = findNode(
+        panel,
+        (node) => node.kind === "settingsList" && props(node).title === "Compaction"
+    );
+    assert.ok(compactionList, "the Compaction settingsList exists");
+    assert.deepEqual(
+        rowIds(compactionList).slice(0, 3),
+        [
+            "context-watch-setting-compactModel",
+            "context-watch-setting-idleCompact",
+            "context-watch-setting-idleCompactMinutes",
+        ],
+        "the switch row sits immediately before the minutes field"
+    );
 });
 
 test("existing idleCompactByModel map loads into rows with provider menus and fallback", async () => {

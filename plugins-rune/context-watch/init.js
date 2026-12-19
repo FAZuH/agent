@@ -173,6 +173,12 @@ module.exports = plugin.defineWindow((ctx) => {
             editor: rearmTokensEditor,
         },
     ];
+    const idleCompactToggleSetting = {
+        id: "idleCompact",
+        key: "idleCompactMinutes",
+        title: "Idle auto-compaction",
+        note: "Compact idle sessions after the timeout",
+    };
     const idleCompactMinutesField = {
         key: "idleCompactMinutes",
         title: "Idle compact minutes",
@@ -675,16 +681,48 @@ module.exports = plugin.defineWindow((ctx) => {
                 );
             const switchRow = (setting) =>
                 ui.settingsRow(
-                    { id: "context-watch-setting-" + setting.key, title: setting.title, description: setting.note },
+                    {
+                        id: "context-watch-setting-" + (setting.id || setting.key),
+                        title: setting.title,
+                        description: setting.note,
+                    },
                     ui.switch({
-                        checked: settingOn(s && s.settings, setting.key),
+                        checked: setting.checked ? setting.checked() : settingOn(s && s.settings, setting.key),
                         disabled: disabled,
                         label: setting.title,
-                        onChange: (event) => {
-                            task.spawn(() => writeSetting(key, sid, directory, setting.key, event.checked));
-                        },
+                        onChange:
+                            setting.onChange ||
+                            ((event) => {
+                                task.spawn(() => writeSetting(key, sid, directory, setting.key, event.checked));
+                            }),
                     })
                 );
+            const idleCompactValue = () => {
+                const value = s && s.settings ? s.settings.idleCompactMinutes : undefined;
+                return typeof value === "number" && value > 0 ? value : 0;
+            };
+            const idleCompactSwitchRow = () =>
+                switchRow({
+                    id: idleCompactToggleSetting.id,
+                    key: idleCompactToggleSetting.key,
+                    title: idleCompactToggleSetting.title,
+                    note: idleCompactToggleSetting.note,
+                    checked: () => idleCompactValue() > 0,
+                    onChange: (event) => {
+                        if (event.checked && idleCompactValue() > 0) return;
+                        const value = event.checked ? 5 : 0;
+                        task.spawn(async () => {
+                            const saved = await writeSetting(
+                                key,
+                                sid,
+                                directory,
+                                idleCompactToggleSetting.key,
+                                value
+                            );
+                            if (saved) idleCompactMinutesEditor.SetText(String(value));
+                        });
+                    },
+                });
             const fieldRow = (field) => {
                 const error = s && s.fieldErrors ? s.fieldErrors[field.key] : null;
                 const control = [
@@ -848,6 +886,7 @@ module.exports = plugin.defineWindow((ctx) => {
             children.push(
                 ui.settingsList({ title: "Compaction", w: "full" }, [
                     compactRow(),
+                    idleCompactSwitchRow(),
                     fieldRow(idleCompactMinutesField),
                     switchRow(idleCompactSubagentsSetting),
                     idleByModelBlock(),
@@ -914,6 +953,7 @@ module.exports = plugin.defineWindow((ctx) => {
             { id: "context-watch-setting-sidebar", title: "Sidebar" },
             { id: "context-watch-setting-verbose", title: "Verbose logging" },
             { id: "context-watch-setting-compactModel", title: "Compact model" },
+            { id: "context-watch-setting-idleCompact", title: "Idle auto-compaction" },
             { id: "context-watch-setting-idleCompactMinutes", title: "Idle compact minutes" },
             { id: "context-watch-setting-idleCompactSubagents", title: "Compact idle subagents" },
             { id: "context-watch-setting-idleCompactByModel", title: "Idle compact by model" },
