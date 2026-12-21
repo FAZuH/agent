@@ -20,6 +20,7 @@ Other options:
 
 - `wake`: resume idle sessions on news. Default `true`.
 - `pollIntervalMs`: default `5000`.
+- `retryMs`: how long a tool call waits for a board that is down or restarting, default `20000`. Reads and posts are repeated; claiming or finishing a task is not.
 - `channel`: the project channel. Default: the name of the repository's main checkout, so all worktrees share one.
 
 The token must stand for one principal. Every session is a profile under it, because Board assigns tasks only inside one principal.
