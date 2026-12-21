@@ -28,12 +28,12 @@ run_sync() { # <home> <repo> <tmpdir> <args...>
 
 # ── fixture repo ────────────────────────────────────────────────────────────
 FIX="$WORK/repo"
-mkdir -p "$FIX/plugins/opencode-agent-mail" "$FIX/plugins/keeper" \
+mkdir -p "$FIX/plugins/opencode-agent-board" "$FIX/plugins/keeper" \
          "$FIX/plugins-rune/good" "$FIX/plugins-rune/extra" \
          "$FIX/skills/cat/alpha" "$FIX/lib/tool"
 cp "$SYNC_SH" "$FIX/sync.sh"
 chmod +x "$FIX/sync.sh"
-printf 'x\n' > "$FIX/plugins/opencode-agent-mail/plugin.ts"
+printf 'x\n' > "$FIX/plugins/opencode-agent-board/plugin.ts"
 printf 'x\n' > "$FIX/plugins/keeper/plugin.ts"
 printf 'id = "good"\n' > "$FIX/plugins-rune/good/plugin.toml"
 printf 'id = "extra"\n' > "$FIX/plugins-rune/extra/plugin.toml"
@@ -48,7 +48,7 @@ H1="$WORK/h1"
 mkdir -p "$H1"
 out="$(run_sync "$H1" "$FIX" "$H1/missing-tmp" deploy -n main)" && rc=0 || rc=$?
 if [[ $rc -eq 0 ]]; then pass "fresh-home dry run exits 0"; else bad "fresh-home dry run exits $rc"; printf '%s\n' "$out"; fi
-if grep -q 'plugins/opencode-agent-mail' <<<"$out"; then pass "fresh-home dry run plans the mail plugin"; else bad "fresh-home dry run missing planned items"; printf '%s\n' "$out"; fi
+if grep -q 'plugins/opencode-agent-board' <<<"$out"; then pass "fresh-home dry run plans the board plugin"; else bad "fresh-home dry run missing planned items"; printf '%s\n' "$out"; fi
 
 # ── case 2: deleted plugin keeps ignored files -> must prune ────────────────
 H2="$WORK/h2"
@@ -57,16 +57,16 @@ out="$(run_sync "$H2" "$FIX" "$WORK/tmp" deploy main)" && rc=0 || rc=$?
 [[ $rc -eq 0 ]] || { bad "first real deploy exits $rc"; printf '%s\n' "$out"; }
 CFG="$H2/.config/opencode"
 CLONE="$H2/.local/share/fazuh-agent/config"
-if [[ -L "$CFG/plugins/opencode-agent-mail" ]]; then pass "mail plugin linked"; else bad "mail plugin not linked"; fi
+if [[ -L "$CFG/plugins/opencode-agent-board" ]]; then pass "board plugin linked"; else bad "board plugin not linked"; fi
 # Leftover ignored files in the clone, then delete the plugin upstream.
-mkdir -p "$CLONE/plugins/opencode-agent-mail/node_modules/dep"
-printf 'x\n' > "$CLONE/plugins/opencode-agent-mail/node_modules/dep/index.js"
-git -C "$FIX" rm -rq plugins/opencode-agent-mail
+mkdir -p "$CLONE/plugins/opencode-agent-board/node_modules/dep"
+printf 'x\n' > "$CLONE/plugins/opencode-agent-board/node_modules/dep/index.js"
+git -C "$FIX" rm -rq plugins/opencode-agent-board
 git -C "$FIX" -c user.name=t -c user.email=t@example.invalid commit -qm drop-plugin
 out="$(run_sync "$H2" "$FIX" "$WORK/tmp" deploy main)" && rc=0 || rc=$?
 if [[ $rc -eq 0 ]]; then pass "redeploy exits 0"; else bad "redeploy exits $rc"; printf '%s\n' "$out"; fi
-if grep -Eq '^  prune +plugins/opencode-agent-mail' <<<"$out"; then pass "deleted plugin planned as prune"; else bad "deleted plugin not pruned (leftover dir treated as live)"; printf '%s\n' "$out"; fi
-if [[ ! -e "$CFG/plugins/opencode-agent-mail" && ! -L "$CFG/plugins/opencode-agent-mail" ]]; then pass "stale link removed"; else bad "stale link still present"; fi
+if grep -Eq '^  prune +plugins/opencode-agent-board' <<<"$out"; then pass "deleted plugin planned as prune"; else bad "deleted plugin not pruned (leftover dir treated as live)"; printf '%s\n' "$out"; fi
+if [[ ! -e "$CFG/plugins/opencode-agent-board" && ! -L "$CFG/plugins/opencode-agent-board" ]]; then pass "stale link removed"; else bad "stale link still present"; fi
 if [[ -L "$CFG/plugins/keeper" ]]; then pass "kept plugin untouched"; else bad "kept plugin lost"; fi
 
 # ── case 3: Rune links come from the deploy clone, not a worktree ──────────
