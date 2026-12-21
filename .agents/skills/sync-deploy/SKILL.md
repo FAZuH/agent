@@ -51,6 +51,21 @@ differs from the ref's: treat that as **stop** unless you are testing a change.
    The second plan is the proof. Checking that a few links resolve misses the
    ones that are gone.
 
+4. Reload updated plugins. When the deploy changed files under `plugins/<name>`
+   and the link already existed, OpenCode keeps running the old code. Re-create
+   the link:
+
+   ```sh
+   l=~/.config/opencode/plugins/<name>; t=$(readlink "$l"); rm "$l" && ln -s "$t" "$l"
+   ```
+
+   Done when the new behaviour shows in a tool result. A new link needs nothing.
+
+Under `-t`, `prune` covers only items the tag still selects. An item dropped
+from the tag and deleted from the repo in one change leaves a dangling link
+that the plan never lists: the `find` above shows it, over ssh on tagged nodes.
+`rm` that link.
+
 ## Recovery
 
 Links went missing: plan first. A plan of `create` rows with no `prune` is safe

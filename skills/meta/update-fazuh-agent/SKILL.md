@@ -103,7 +103,9 @@ the checkout once to create it. Never fall back to a guessed directory.
 
 ## Restart rule
 
-OpenCode v2 hot-reloads most components. Deploy never restarts the service. A
+OpenCode v2 hot-reloads most components. Deploy never restarts the service.
+An updated plugin whose link already existed keeps running the old code: `rm`
+and `ln -s` its link in `~/.config/opencode/plugins`. No restart needed. A
 plugin that does not appear at all is the restart case. Plugin `setup()` re-runs
 on edit, but old closures keep firing until restart. A newly added instruction
 link enters a running server's glob snapshot only after the config changes next.

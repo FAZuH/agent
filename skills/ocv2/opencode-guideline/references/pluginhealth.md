@@ -47,6 +47,9 @@ Gotchas 1 to 4 (plain serve lists nothing, global-location-only endpoints, proje
    v2.0.3 an edit to `plugins/<name>/src/<file>.ts`, not the entry, was live
    with no restart (marker string in the tool's own output). Each changed file
    fires its own `msg="loading plugin"`.
+   Not for a symlinked plugin dir: when `plugins/<name>` links elsewhere
+   (a `sync.sh` deploy) and only the target files change, the old code keeps
+   running (seen on 2.6). `rm` and `ln -s` the link; a new link loads at once.
    No hot-reload: config-entry (`"plugins": [...]`) and
    npm-installed plugins, which need a restart. A deploy that seems to do
    nothing means suspect a stale clone (`./sync.sh diff`), a
