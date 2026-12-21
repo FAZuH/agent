@@ -10,9 +10,9 @@ Use `prompt_user`, not the `question` tool, for follow-ups, decisions, sign-offs
 - One kind per call: `questions` or `procedures`, never both. `description` is required, at most 35 characters.
 - After interruption or compaction, recover stored prompts with `prompt_list` before asking again; pending, deferred, dismissed, or missing answers grant no approval.
 
-## Agent comms — mail only
+## Agent comms — Agent Board only
 
-Talk to other agents and sessions through the prod mail MCP (agent-mail), never the OpenCode session API: session-API replies do not reliably surface in the sender session. Load @mail-identity on first mail use. Check your inbox at session start and after compaction.
+Talk to other agents and sessions on Agent Board (the `board_*` tools), never the OpenCode session API: session-API replies do not reliably surface in the sender session. Load @agent-board before your first use. After compaction, call `board_whoami`; if you have a name, check `board_inbox`.
 
 ## Shipping pull requests
 
@@ -41,7 +41,7 @@ sign-off.
 
 ## Publishing
 
-Anything leaving the machine (commit, PR, issue, doc, comment, report, screenshot, log) → load @report-hygiene and pass its check first; internal mail is cited publicly by identifier only (`<mail-name> / thread_id <id> / <subject>`), never contents, addresses, or topology.
+Anything leaving the machine (commit, PR, issue, doc, comment, report, screenshot, log) → load @report-hygiene and pass its check first; Agent Board threads are cited publicly by number only (`board:14`), never contents, names, or topology.
 
 Something broke or confused you? File a papercut.
 

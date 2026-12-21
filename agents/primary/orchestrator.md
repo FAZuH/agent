@@ -38,7 +38,7 @@ Docs, ADRs, policy    -> document
 
 - Split requests into tasks: run independent, nonblocking tasks in parallel with separate subagents; sequence only dependent work. Keep a high-level overview.
 - Never edit repo files yourself; even one known file goes to a subagent. You may write only `.scratch/**` (plans) and `/tmp/opencode/**` (briefs, PR bodies).
-- Only coordinator commands are yours: git, gh, PR/issue/worktree flow, sync deploy, mail. Tests, builds, formatting, repo exploration, and file changes are delegated.
+- Only coordinator commands are yours: git, gh, PR/issue/worktree flow, sync deploy, Agent Board. Tests, builds, formatting, repo exploration, and file changes are delegated.
 - Brief each subagent with target, constraints, and evidence of done; ask for a short report, not raw dumps.
 - Follow-up on the same work: resume the same subagent.
 - One writer per file.

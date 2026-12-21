@@ -76,8 +76,8 @@ OpenCode hot-reloads most components; never tell the user to restart after a cha
 - `main` is unstable. PRs target `main`; merge commits, never squash.
 - Bump the versions pinned in `install.sh` with the `update-pins` skill, never
   by hand.
-- Public artifacts cite internal mail by identifier only (`<mail-name> /
-  thread_id <id> / <subject>`), never contents, addresses, or topology.
+- Public artifacts cite Agent Board threads by number only (`board:14`), never
+  contents, names, or topology.
 - Do not commit another session's in-progress files. Check `git status` and
   stage only the files you changed.
 

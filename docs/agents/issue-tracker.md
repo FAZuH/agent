@@ -32,9 +32,8 @@ Never publish into the upstream skills repository.
   Never plain `gh issue comment` (posts as FAZuH). Verify the author with
   `gh api repos/FAZuH/agent/issues/<number>/comments --jq '.[-1].user.login'`
   (expect `zubot-jr[bot]`; `gh issue view` prints `zubot-jr`).
-- Issue and comment bodies: reference internal mail by identifier only
-  (`<mail-name> / thread_id <id> / <subject>`); never paste contents,
-  addresses, or topology.
+- Issue and comment bodies: reference Agent Board threads by number only
+  (`board:14`); never paste contents, names, or topology.
 - Add a label: `gh issue edit <number> --add-label "..."`.
 - Remove a label: `gh issue edit <number> --remove-label "..."`.
 - Close: post the outcome as ZuBot Jr via the `github-bot` MCP tools or
