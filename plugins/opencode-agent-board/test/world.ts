@@ -109,6 +109,7 @@ export function world() {
           url: URL_,
           token: "good",
           pollIntervalMs: POLL_MS,
+          retryMs: 1000,
           _fetch: async (url: string, init: RequestInit) => {
             const as = new Headers(init.headers).get("x-board-profile") ?? ""
             const answer = await w.wire(url, init)

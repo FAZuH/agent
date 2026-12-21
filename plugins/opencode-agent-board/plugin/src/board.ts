@@ -81,6 +81,8 @@ export class BoardClient {
   constructor(
     private readonly config: BoardConfig,
     private readonly send: Fetch = (url, init) => fetch(url, init),
+    /** How long a call waits for a board that is down before it fails. */
+    private readonly retryMs = 0,
   ) {}
 
   private async once(as: string, method: string, path: string, body: unknown, token: string): Promise<Response> {
@@ -96,7 +98,24 @@ export class BoardClient {
     })
   }
 
-  private async request<T>(as: string, method: string, path: string, body?: unknown): Promise<T> {
+  // Restarting the board takes seconds, and the agent whose reply fails then may
+  // not get another turn to send it. Only reads and writes that carry an id are
+  // repeated: anything else may have gone through the first time.
+  private async request<T>(as: string, method: string, path: string, body?: Record<string, unknown>): Promise<T> {
+    const repeatable = method === "GET" || body?.id !== undefined
+    const until = performance.now() + this.retryMs
+    for (let wait = 250; ; wait = Math.min(wait * 2, 4000)) {
+      try {
+        return await this.attempt<T>(as, method, path, body)
+      } catch (error) {
+        const down = isOutage(error) && (error as BoardError).status !== 401
+        if (!repeatable || !down || performance.now() + wait > until) throw error
+      }
+      await new Promise((resolve) => setTimeout(resolve, wait))
+    }
+  }
+
+  private async attempt<T>(as: string, method: string, path: string, body?: Record<string, unknown>): Promise<T> {
     const token = this.config.token()
     if (!this.config.url || !token) throw new Error(SETUP)
     const response = await this.once(as, method, path, body, token).catch((error) => {
@@ -108,7 +127,13 @@ export class BoardClient {
       json = JSON.parse(answer)
     } catch {
       // A proxy in front answers HTML when the board is down.
-      throw new BoardError(response.status, "not_json", `Agent Board answered ${response.status} and no JSON`)
+      throw new BoardError(
+        response.status,
+        "not_json",
+        response.status >= 500
+          ? `Agent Board is down or restarting (HTTP ${response.status}). Try again in a minute.`
+          : `Agent Board answered ${response.status} and no JSON`,
+      )
     }
     if (response.ok) return json as T
     const { code, message, hint } = (json as { error?: { code?: string; message?: string; hint?: string } }).error ?? {}
@@ -132,16 +157,10 @@ export class BoardClient {
     return this.request(as, "POST", path, body)
   }
 
-  // Posts a message or a task. The id makes a second try safe, so an answer
+  // Posts a message or a task. The id makes another try safe, so an answer
   // lost on the way does not become a duplicate.
-  async write<T>(as: string, path: "/messages" | "/tasks", body: Record<string, unknown>): Promise<T> {
-    const sent = { ...body, id: randomUUID() }
-    try {
-      return await this.post<T>(as, path, sent)
-    } catch (error) {
-      if (!isOutage(error) || (error as BoardError).status === 401) throw error
-      return this.post<T>(as, path, sent)
-    }
+  write<T>(as: string, path: "/messages" | "/tasks", body: Record<string, unknown>): Promise<T> {
+    return this.post<T>(as, path, { ...body, id: randomUUID() })
   }
 
   // Every agent is a profile under one principal; `space` is that principal's handle.

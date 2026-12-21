@@ -419,11 +419,44 @@ test("while the board is down one session asks per sweep, and news comes once it
   }
   await until(() => asked.length >= 3)
   expect(new Set(asked.slice(1))).toEqual(new Set([me]))
-  expect(plugin.call("ses_a", "board_inbox")).rejects.toThrow("Agent Board answered 502 and no JSON")
+  expect(plugin.call("ses_a", "board_inbox")).rejects.toThrow("Agent Board is down")
 
   w.wire = w.serve
   await boss.post(`${at} back again`)
   expect((await w.told(1))[0].description).toBe("boss: back again")
+})
+
+test("a call made while the board restarts waits for it, and a long outage says so", async () => {
+  const { w, boss, plugin } = await pair({ retryMs: 5000 })
+  let refused = 0
+  const down: typeof w.serve = async () => {
+    refused++
+    return new Response("<h1>502 Bad Gateway</h1>", { status: 502 })
+  }
+  w.wire = down
+  const posting = plugin.call("ses_a", "board_post", { text: "Sent during a restart", to: "boss" })
+  await until(() => refused >= 3)
+  w.wire = w.serve
+  const posted = await posting
+  expect((await boss.unread()).map((item) => item.thread)).toEqual([posted.metadata.thread])
+  await plugin.close()
+
+  const hasty = await w.open({ retryMs: 0 })
+  w.wire = down
+  expect(hasty.call("ses_a", "board_inbox")).rejects.toThrow("Agent Board is down or restarting (HTTP 502). Try again in a minute.")
+})
+
+test("a claim is not repeated by itself: the first one may have gone through", async () => {
+  const { w, boss, plugin } = await pair({ retryMs: 5000 })
+  const { task } = await boss.call<{ task: { id: string } }>("POST", "/tasks", { channel: "work", text: "Count" })
+  let claims = 0
+  w.wire = async (url, init) => {
+    if (!url.endsWith("/claim")) return w.serve(url, init)
+    claims++
+    return new Response("<h1>502 Bad Gateway</h1>", { status: 502 })
+  }
+  expect(plugin.call("ses_a", "board_task", { action: "claim", id: task.id })).rejects.toThrow("Agent Board is down")
+  expect(claims).toBe(1)
 })
 
 test("a post whose answer is lost is sent again without a duplicate", async () => {

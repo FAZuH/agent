@@ -15,13 +15,15 @@ const server = Plugin.define({
   async setup(ctx) {
     const options = ctx.options as Record<string, unknown>
     const pollIntervalMs = option("pollIntervalMs", options.pollIntervalMs, 5000, (value) => typeof value === "number" && Number.isFinite(value) && value > 0)
+    const retryMs = option("retryMs", options.retryMs, 20_000, (value) => typeof value === "number" && Number.isFinite(value) && value >= 0)
     const wake = option("wake", options.wake, true, (value) => typeof value === "boolean")
     const channel = option<string | undefined>("channel", options.channel, undefined, (value) => typeof value === "string" && value !== "")
     const send = option<Fetch | undefined>("_fetch", options._fetch, undefined, (value) => typeof value === "function")
 
-    const client = new BoardClient(readConfig(options), send)
-    const watcher = await startWatcher(ctx, client, { wake, pollIntervalMs })
-    await addTools(ctx, client, watcher, channel)
+    const config = readConfig(options)
+    // The watcher asks again at its next poll; only an agent's own call waits.
+    const watcher = await startWatcher(ctx, new BoardClient(config, send), { wake, pollIntervalMs })
+    await addTools(ctx, new BoardClient(config, send, retryMs), watcher, channel)
     watcher.start()
     return async () => watcher.stop()
   },
