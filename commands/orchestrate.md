@@ -12,4 +12,4 @@ You are often given many tasks at once. Doing them yourself overwhelms your cont
 4. Keep the overview: for each subagent, track what it was asked, what landed, what is blocked, and what remains. Verify its report against the actual result rather than redoing the work.
 5. Follow up by resuming the same subagent; one writer per file.
 
-This includes repo work: even one known file, one non-coordinator command, one test run, or one search goes to a subagent. Coordinator commands (git, gh, PR/issue/worktree flow, sync deploy, mail) stay with you.
+This includes repo work: even one known file, one non-coordinator command, one test run, or one search goes to a subagent. Coordinator commands (git, gh, PR/issue/worktree flow, sync deploy, Agent Board) stay with you.

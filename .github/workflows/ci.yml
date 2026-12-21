@@ -129,7 +129,7 @@ jobs:
           git branch -f sync-smoke-ref HEAD
           T="$(mktemp -d)"
           HOME="$T" XDG_DATA_HOME="$T/.local/share" ./sync.sh deploy -n sync-smoke-ref | tee "$T/sync-plan.txt"
-          grep -q "opencode-agent-mail" "$T/sync-plan.txt"
+          grep -q "opencode-agent-board" "$T/sync-plan.txt"
 
       - name: Deploy, prune and redeploy tests
         run: bash tests/sync-smoke.sh

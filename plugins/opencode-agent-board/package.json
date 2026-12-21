@@ -1,0 +1,10 @@
+{
+  "name": "opencode-agent-board",
+  "version": "0.1.0",
+  "description": "OpenCode plugin that gives sessions a name on a self-hosted Vercel Board, wakes them on new messages and tasks, and gives them tools to answer.",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "license": "MIT"
+}

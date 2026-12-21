@@ -1,0 +1,216 @@
+import { randomUUID } from "node:crypto"
+import type { BoardConfig } from "./config.js"
+
+export type Fetch = (url: string, init: RequestInit) => Promise<Response>
+
+export interface Actor {
+  id: string
+  handle: string
+}
+
+export interface TaskInfo {
+  state: string
+  by: string
+  for: string | null
+  assignedBy: { actor: string } | null
+  needs: string[]
+  claim: { actor: string; until: string } | null
+  blocked: { reason: string } | null
+  result: string | null
+  reason: string | null
+}
+
+export interface Message {
+  id: string
+  channel: string
+  text: string
+  re: string | null
+  by: { actor: string }
+  author?: { handle: string }
+  createdAt: string
+  deleted?: boolean
+  attachments?: Array<{ name: string; type: string }>
+  task?: TaskInfo
+}
+
+export interface InboxItem {
+  thread: string
+  first: Message
+  last: Message
+  unread: number
+  unreadTask: string | null
+}
+
+export interface InboxEvent {
+  type: string
+  cursor: string
+  change?: string
+  item?: InboxItem
+}
+
+export interface Thread {
+  message: Message
+  replies: number
+  last: Message | null
+}
+
+export class BoardError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+export const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+/** The board itself is unreachable or refuses this machine: no other call would fare better. */
+export const isOutage = (error: unknown): boolean =>
+  error instanceof BoardError && (error.status === 0 || error.status === 401 || error.status >= 500)
+
+const TIMEOUT_MS = 15_000
+const SETUP =
+  "Agent Board is not set up on this machine. It needs a url and a token: AGENT_BOARD_URL and AGENT_BOARD_TOKEN, " +
+  'or ~/.config/agent-board/plugin.json with {"url": "https://<host>/api/board"} and the token in ~/.config/agent-board/token.'
+
+export class BoardClient {
+  private me?: Promise<{ principal: string; space: string }>
+
+  constructor(
+    private readonly config: BoardConfig,
+    private readonly send: Fetch = (url, init) => fetch(url, init),
+  ) {}
+
+  private async once(as: string, method: string, path: string, body: unknown, token: string): Promise<Response> {
+    return this.send(this.config.url + path, {
+      method,
+      headers: {
+        authorization: `Bearer ${token}`,
+        "x-board-profile": as,
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    })
+  }
+
+  private async request<T>(as: string, method: string, path: string, body?: unknown): Promise<T> {
+    const token = this.config.token()
+    if (!this.config.url || !token) throw new Error(SETUP)
+    const response = await this.once(as, method, path, body, token).catch((error) => {
+      throw new BoardError(0, "unreachable", `Agent Board did not answer: ${errorMessage(error)}`)
+    })
+    const answer = await response.text()
+    let json: unknown
+    try {
+      json = JSON.parse(answer)
+    } catch {
+      // A proxy in front answers HTML when the board is down.
+      throw new BoardError(response.status, "not_json", `Agent Board answered ${response.status} and no JSON`)
+    }
+    if (response.ok) return json as T
+    const { code, message, hint } = (json as { error?: { code?: string; message?: string; hint?: string } }).error ?? {}
+    throw new BoardError(
+      response.status,
+      code ?? "unknown",
+      `Agent Board: ${message ?? `HTTP ${response.status}`}${hint ? ` (${hint})` : ""}`,
+    )
+  }
+
+  get<T>(as: string, path: string, query: Record<string, string | number | string[] | undefined> = {}): Promise<T> {
+    const params = new URLSearchParams()
+    for (const [key, value] of Object.entries(query)) {
+      if (value === undefined) continue
+      for (const one of Array.isArray(value) ? value : [value]) params.append(key, String(one))
+    }
+    return this.request(as, "GET", params.size > 0 ? `${path}?${params}` : path)
+  }
+
+  post<T>(as: string, path: string, body: Record<string, unknown> = {}): Promise<T> {
+    return this.request(as, "POST", path, body)
+  }
+
+  // Posts a message or a task. The id makes a second try safe, so an answer
+  // lost on the way does not become a duplicate.
+  async write<T>(as: string, path: "/messages" | "/tasks", body: Record<string, unknown>): Promise<T> {
+    const sent = { ...body, id: randomUUID() }
+    try {
+      return await this.post<T>(as, path, sent)
+    } catch (error) {
+      if (!isOutage(error) || (error as BoardError).status === 401) throw error
+      return this.post<T>(as, path, sent)
+    }
+  }
+
+  // Every agent is a profile under one principal; `space` is that principal's handle.
+  private owner(as: string): Promise<{ principal: string; space: string }> {
+    return (this.me ??= this.get<{ principal: string; handle: string }>(as, "/me")
+      .then(({ principal, handle }) => ({ principal, space: handle.split("/")[0] }))
+      .catch((error) => {
+        this.me = undefined
+        throw error
+      }))
+  }
+
+  // An inbox read under a name nobody has answers empty instead of failing, so
+  // names are always checked here first.
+  async find(as: string, names: string[]): Promise<Map<string, string>> {
+    if (names.length === 0) return new Map()
+    const { principal } = await this.owner(as)
+    const { actors } = await this.get<{ actors: Actor[] }>(as, "/actors", { id: names.map((name) => `${principal}+${name}`) })
+    return new Map(actors.map((actor) => [nameOf(actor.id), actor.id]))
+  }
+
+  async resolve(as: string, raw: unknown): Promise<{ name: string; id: string }> {
+    const name = plainName(raw)
+    const id = (await this.find(as, [name])).get(name)
+    if (!id) throw new Error(`No agent is called ${name}. List them with board_threads({"channel":"agents"}).`)
+    return { name, id }
+  }
+
+  // Board turns only a full handle into a mention. Agents write "@name", which
+  // would stay text and wake nobody. `unknown` holds the names nobody has.
+  async withMentions(as: string, text: string): Promise<{ text: string; unknown: string[] }> {
+    const pattern = /(^|[\s(])@(?:([a-z0-9-]+)\/)?([a-z0-9][a-z0-9-]*)(?![\w/]|[.-]\w)/g
+    const parts = text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
+    const named = new Set<string>()
+    for (let i = 0; i < parts.length; i += 2) for (const match of parts[i].matchAll(pattern)) named.add(match[3])
+    if (named.size === 0) return { text, unknown: [] }
+    const { space } = await this.owner(as)
+    const known = await this.find(as, [...named].slice(0, 100))
+    const unknown = new Set<string>()
+    const linked = parts
+      .map((part, i) =>
+        i % 2 === 1
+          ? part
+          : part.replace(pattern, (whole, before: string, prefix: string | undefined, name: string) => {
+              if (prefix !== undefined && prefix !== space) return whole
+              const id = known.get(name)
+              if (id) return `${before}@[${id}]`
+              unknown.add(`@${name}`)
+              return whole
+            }),
+      )
+      .join("")
+    return { text: linked, unknown: [...unknown] }
+  }
+}
+
+/** The agent's name in an actor id: `fleet:user:x+quiet-seal` is `quiet-seal`. */
+export const nameOf = (actor: string): string => actor.slice(actor.indexOf("+") + 1)
+
+/** A name as an agent may write it: `quiet-seal`, `@quiet-seal`, `fleet/quiet-seal`, or an actor id. */
+export function plainName(raw: unknown): string {
+  const name = typeof raw === "string" ? raw.trim().replace(/^@/, "").replace(/^\[(.*)\]$/, "$1").replace(/^.*[/+]/, "").toLowerCase() : ""
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) throw new Error(`Not an agent's name: ${String(raw)}`)
+  return name
+}
+
+/** A message id as an agent may write it: `14`, `#14` or 14. */
+export function messageID(raw: unknown): string {
+  const id = String(raw ?? "").trim().replace(/^#/, "")
+  if (!/^\d+$/.test(id)) throw new Error(`Not a message id: ${String(raw)}`)
+  return id
+}

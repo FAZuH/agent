@@ -4,7 +4,7 @@ One file per user-facing feature. Read the matching one before driving.
 
 | Feature | Changed paths | Needs server |
 | --- | --- | --- |
-| [Mail notices](mail-notices.md) | `plugins/opencode-agent-mail/` | yes |
+| [Agent Board](agent-board.md) | `plugins/opencode-agent-board/`, `skills/orchestration/agent-board/` | yes |
 | [Sync deploy](sync-deploy.md) | `sync.sh`, `configs/tags.conf`, `tests/sync-smoke.sh` | no |
 | [Skills, agents, commands](skills-agents-commands.md) | `skills/`, `agents/`, `commands/` | yes |
 | [Prompts](prompt.md) | `plugins/prompt/` | yes |

@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "runner": "vitest",
+  "outDir": "tests/tear-regressions",
+  "pins": [
+    {
+      "id": "watcher-reject-position",
+      "kind": "property",
+      "file": "test/watcher.tear.ts",
+      "token": "tpbt1_VFBCVAEBrRWyGHg5Xm4DAAAKAAAAAQACAAAFDAAAAAEAAgAAAwwAAAABAAIAreaecA",
+      "test": "watcher-notices"
+    },
+    {
+      "id": "watcher-reject-resume-cap",
+      "kind": "property",
+      "file": "test/watcher.tear.ts",
+      "token": "tpbt1_VFBCVAEBAxkeFdZKI4UDAAAKAAAAAgECAAAKAAAADAAAAAIBAgADDAAAAwwAAAACAQIAAAwAxB5Fjw",
+      "test": "watcher-notices"
+    },
+    {
+      "id": "watcher-reject-ring",
+      "kind": "property",
+      "file": "test/watcher.tear.ts",
+      "token": "tpbt1_VFBCVAEBAxkeFdZKI4UDAAEKAAAAAgECAAAKAAAADAAAAAIBAgAKDAAAAwwAAAABAAIAulnv4A",
+      "test": "watcher-notices"
+    },
+    {
+      "id": "watcher-restored-board",
+      "kind": "property",
+      "file": "test/watcher.tear.ts",
+      "token": "tpbt1_VFBCVAEBsxiADk5zZUMCAAAKAAAAAgECAAkKAAAADAAAAAIBAgAEDAAI49iY",
+      "test": "watcher-notices"
+    },
+    {
+      "id": "watcher-read-before-poll",
+      "kind": "property",
+      "file": "test/watcher.tear.ts",
+      "token": "tpbt1_VFBCVAEBz8JOkh6xdQ4DAAAKAAAAAQACAAACDAAAAAEAAgAAAwwAAAABAAIAmsTAxQ",
+      "test": "watcher-notices"
+    }
+  ]
+}

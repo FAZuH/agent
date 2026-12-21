@@ -1,0 +1,83 @@
+export const MAX_NOTIFIED_IDS = 200
+
+export interface Mailbox {
+  name: string
+  // Board's inbox cursor: opaque, and null until the first read.
+  cursor: string | null
+}
+
+export interface Claim {
+  task: string
+  epoch: number
+  // Shown once, by the claim. Every later write by the holder needs it.
+  token: string
+  until: string
+  lease: number
+}
+
+export interface SessionState extends Mailbox {
+  channel: string
+  intro?: string
+  wakes: number
+  // What this session was already told, newest last. The cursor covers the
+  // normal path; the ring covers replays after the cursor is rebuilt.
+  notified: string[]
+  // Other names this session reads for, such as its old one after a lost state.
+  watches: Mailbox[]
+  claims: Claim[]
+}
+
+export interface State {
+  sessions: Record<string, SessionState>
+}
+
+export function hasNotified(entry: { notified: string[] }, key: string): boolean {
+  return entry.notified.includes(key)
+}
+
+export function markNotified(entry: { notified: string[] }, key: string): void {
+  if (entry.notified.includes(key)) return
+  entry.notified.push(key)
+  if (entry.notified.length > MAX_NOTIFIED_IDS) entry.notified.splice(0, entry.notified.length - MAX_NOTIFIED_IDS)
+}
+
+const record = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
+const cursorOf = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null)
+
+/** What storage held, keeping only entries this version understands. */
+export function parseState(raw: unknown): State {
+  const sessions: State["sessions"] = {}
+  for (const [sessionID, value] of Object.entries(record(record(raw).sessions))) {
+    const entry = record(value)
+    if (typeof entry.name !== "string" || typeof entry.channel !== "string") continue
+    sessions[sessionID] = {
+      name: entry.name,
+      channel: entry.channel,
+      ...(typeof entry.intro === "string" ? { intro: entry.intro } : {}),
+      cursor: cursorOf(entry.cursor),
+      // A restart re-arms the budget: an idle session that had spent it would
+      // never wake, so it could never earn it back.
+      wakes: 0,
+      notified: list(entry.notified)
+        .filter((key): key is string => typeof key === "string")
+        .slice(-MAX_NOTIFIED_IDS),
+      watches: list(entry.watches).flatMap((value) => {
+        const watch = record(value)
+        return typeof watch.name === "string" ? [{ name: watch.name, cursor: cursorOf(watch.cursor) }] : []
+      }),
+      claims: list(entry.claims).flatMap((value) => {
+        const { task, epoch, token, until, lease } = record(value)
+        return typeof task === "string" &&
+          typeof epoch === "number" &&
+          typeof token === "string" &&
+          typeof until === "string" &&
+          typeof lease === "number"
+          ? [{ task, epoch, token, until, lease }]
+          : []
+      }),
+    }
+  }
+  return { sessions }
+}
