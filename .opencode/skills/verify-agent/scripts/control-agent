@@ -182,9 +182,9 @@ def link_items(config):
             (config / kind / source.name).symlink_to(source)
 
 
-def stop_mail(pid):
+def stop_board(pid):
     try:
-        if b"fake-mail.ts" in Path(f"/proc/{pid}/cmdline").read_bytes():
+        if b"private-board.ts" in Path(f"/proc/{pid}/cmdline").read_bytes():
             os.kill(pid, signal.SIGTERM)
     except OSError:
         pass
@@ -201,12 +201,12 @@ def launch(args):
     RUN.mkdir(parents=True, exist_ok=True)
     evidence = EVIDENCE_BASE / time.strftime("%Y%m%d-%H%M%S")
     evidence.mkdir(parents=True, exist_ok=True)
-    port, mail_port = args.port or free_port(), free_port()
-    mail = subprocess.Popen(
-        ["bun", str(SKILL / "scripts" / "fake-mail.ts")],
-        env={**os.environ, "FAKE_MAIL_PORT": str(mail_port)},
+    port, board_port = args.port or free_port(), free_port()
+    board = subprocess.Popen(
+        ["bun", str(SKILL / "scripts" / "private-board.ts")],
+        env={**os.environ, "BOARD_PORT": str(board_port), "BOARD_MODULES": str(REPO / "plugins")},
         stdout=subprocess.DEVNULL,
-        stderr=(evidence / "fake-mail.log").open("w"),
+        stderr=(evidence / "private-board.log").open("w"),
         start_new_session=True,
     )
     env = {
@@ -214,11 +214,10 @@ def launch(args):
         "OPENCODE_BIN": binary,
         "ISOLATED_SERVICE_PLUGINS": plugins,
         "ISOLATED_SERVICE_LIBS": " ",
-        # The mail plugin reads real config from HOME: override every source.
-        "AGENT_MAIL_URL": f"http://127.0.0.1:{mail_port}/mcp/",
-        "AGENT_MAIL_BEARER_TOKEN": "verify",
-        "AGENT_MAIL_PLUGIN_CONFIG": "/dev/null",
-        "AGENT_MAIL_CONFIG": "/dev/null",
+        # The board plugin reads real config from HOME: override every source.
+        "AGENT_BOARD_URL": f"http://127.0.0.1:{board_port}/api/board",
+        "AGENT_BOARD_TOKEN": "verify",
+        "AGENT_BOARD_CONFIG": "/dev/null",
     }
     # Would point the prompt plugin at real state, Discord webhook included.
     env.pop("OPENCODE_PROMPT_STATE_HOME", None)
@@ -226,12 +225,12 @@ def launch(args):
         [str(ISOLATED), "start", "--root", str(SERVER), "--port", str(port)], env=env, capture_output=True, text=True
     )
     if started.returncode:
-        stop_mail(mail.pid)
+        stop_board(board.pid)
         die(f"isolated-service failed: {started.stderr.strip()}")
     run = {
         "port": port,
-        "mail_port": mail_port,
-        "mail_pid": mail.pid,
+        "board_port": board_port,
+        "board_pid": board.pid,
         "model": model,
         "binary": binary,
         "plugins": plugins.split(),
@@ -243,7 +242,7 @@ def launch(args):
         settle(run)
     except BaseException:
         subprocess.run([str(ISOLATED), "stop", "--root", str(SERVER)], capture_output=True)
-        stop_mail(mail.pid)
+        stop_board(board.pid)
         shutil.rmtree(RUN, ignore_errors=True)
         raise
     record(run, "launch", json.dumps(run))
@@ -332,12 +331,33 @@ def reload(args):
     record(run, "reload", "plugins disposed; a location loads again when next used")
 
 
-def mail_push(args):
+def ask_board(run, method, path, body=None, headers=None):
+    asked = urllib.request.Request(
+        f"http://127.0.0.1:{run['board_port']}{path}",
+        method=method,
+        data=None if body is None else body.encode(),
+        headers=headers or {},
+    )
+    try:
+        with urllib.request.urlopen(asked, timeout=10) as response:
+            return response.read().decode()
+    except urllib.error.HTTPError as error:
+        return error.read().decode()
+
+
+def board_push(args):
     run = load()
-    with urllib.request.urlopen(f"http://127.0.0.1:{run['mail_port']}/push", data=b"", timeout=10) as response:
-        sent = response.read().decode()
-    record(run, "mail-push", sent)
+    sent = ask_board(run, "POST", "/push" + (f"?only={args.only}" if args.only else ""), "")
+    record(run, "board-push", sent)
     print(sent)
+
+
+def board_call(args):
+    run = load()
+    headers = {"authorization": "Bearer verify", "x-board-profile": args.as_name, "content-type": "application/json"}
+    answer = ask_board(run, args.method, "/api/board" + args.path, args.body, headers)
+    record(run, f"board {args.method} {args.path} as {args.as_name}", f"{args.body or ''}\n{answer}")
+    print(answer)
 
 
 def stop(args):
@@ -348,7 +368,7 @@ def stop(args):
     stopped = subprocess.run([str(ISOLATED), "stop", "--root", str(SERVER)], capture_output=True, text=True)
     if stopped.returncode:
         die(f"isolated-service stop failed, run kept: {stopped.stderr.strip()}")
-    stop_mail(run["mail_pid"])
+    stop_board(run["board_pid"])
     shutil.rmtree(RUN)
     print(f"stopped; evidence kept in {run['evidence']}")
 
@@ -378,7 +398,15 @@ def main():
     command("wait", wait, session)
     command("messages", messages, session)
     command("get", get, (("path",), {}), (("--dir",), {}))
-    command("mail-push", mail_push)
+    command("board-push", board_push, (("--only",), {"help": "name one agent instead of all"}))
+    command(
+        "board",
+        board_call,
+        (("method",), {"choices": ["GET", "POST"]}),
+        (("path",), {"help": "such as /messages; see Board's HTTP reference"}),
+        (("body",), {"nargs": "?", "help": "JSON"}),
+        (("--as",), {"dest": "as_name", "default": "verifier"}),
+    )
     command("reload", reload)
     command("stop", stop)
     args = parser.parse_args()

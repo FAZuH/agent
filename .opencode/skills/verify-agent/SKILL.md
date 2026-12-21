@@ -31,7 +31,7 @@ $C launch
 ```
 
 Starts a private server (own config, data, state, port) on the live service's
-binary, plus a fake Agent Mail server. It returns once the model is listed and
+binary, plus a private Agent Board: a real `@vercel/board` in memory. It returns once the model is listed and
 every agent and skill is loaded, after about 15 s, and prints the evidence
 directory.
 
@@ -72,7 +72,8 @@ still exits 0 and shows only there.
 | `wait S` | Block until the session is idle. |
 | `messages S` | One JSON message per line, newest first. |
 | `get PATH [--dir D]` | GET any server route, after the location has loaded; `/openapi.json` lists them. |
-| `mail-push` | Send one new mail to every identity the fake server holds. |
+| `board-push [--only NAME]` | Post one thread that names every agent on the private board. |
+| `board METHOD PATH [JSON] [--as NAME]` | Any Board API call as a peer, default `verifier`: answer, edit, create tasks. |
 | `reload` | Dispose all plugin instances. A location loads again when next used. |
 
 ## Evidence
@@ -80,13 +81,14 @@ still exits 0 and shows only there.
 Each command appends to `drive.log` in the evidence directory
 (`~/.local/state/verify-agent/<time>/`); `stop` adds the server logs.
 
-- Drive the path a user takes: prompt, command, incoming mail. Do not call
+- Drive the path a user takes: prompt, command, incoming message. Do not call
   plugin functions directly.
 - Record the state before the action and after it, with `messages`, so both
   land in `drive.log`.
 - For a fix, show the failure on the old code too: `git stash`, or a second
   worktree at the base commit with its own `VERIFY_AGENT_RUN`.
-- The mail server is fake. A pass says nothing about the real Agent Mail server.
+- The private board is the real software without the production server's token
+  checks and ingress. A pass says nothing about those.
 
 ## Cleanup
 
@@ -101,7 +103,7 @@ settings, and keeps the evidence.
 ## Helpers
 
 - `scripts/control-agent`: the harness. `$C <command> -h` for flags.
-- `scripts/fake-mail.ts`: fake Agent Mail server, started and stopped by the harness.
+- `scripts/private-board.ts`: the private Agent Board, started and stopped by the harness.
 - `skills/ocv2/rune-ui-verify/scripts/isolated-settings-screenshot.sh`: isolated
   offscreen capture for Rune plugin settings pages; see
   [Rune settings GUI](features/rune-settings-gui.md) and
@@ -112,8 +114,7 @@ settings, and keeps the evidence.
 
 - The sandbox also loads `~/.agents/skills`, so a skill listed there is not proof
   this checkout provides it.
-- MCP servers from the live config are not loaded: a woken real model has full
-  tools but no agent-mail MCP.
+- MCP servers from the live config are not loaded.
 - `announce`: do not drive. It shells out to `opencode2 api`, which may reach the
   live server.
 - `desktop-ask`: do not drive. It acts on the real desktop.
