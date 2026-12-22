@@ -97,7 +97,7 @@ flowchart LR
   H --> V[Verify]
 ```
 
-- **playbooks**: the feature, bug-fix, and needs-design state diagrams the build steps follow.
+- **playbooks**: the feature, bug-fix, needs-design, and review-pr state diagrams the build steps follow.
 - **poteto-mode**: playbooks for other work, such as refactoring; load **pstack-opencode** first.
 - **tdd**: the failing test first, when a cheap local test exists (pstack).
 - **test-guidelines**: what a focused, deterministic, meaningful test looks like.
