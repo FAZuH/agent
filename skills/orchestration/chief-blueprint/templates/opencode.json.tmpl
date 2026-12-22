@@ -1,0 +1,17 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": ["./.opencode/optmem/MEMORY.md"],
+  "mcp": {
+    "optmem": {
+      "type": "local",
+      "command": [{{optmem_mcp}}, "--init"],
+      "cwd": ".",
+      "environment": {
+        "OPTMEM_CONFIG": "./.opencode/optmem/config.toml",
+        "OPTMEM_INSTRUCTION_PATH": "./.opencode/optmem/MEMORY.md",
+        "MEMORY_DIR": "./.opencode/optmem/memory"
+      },
+      "enabled": true
+    }
+  }
+}

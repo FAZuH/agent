@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Create the workspace of a chief agent: only what is missing, nothing changed.
+
+Usage: blueprint [DIR]     DIR defaults to the current directory
+"""
+
+import datetime
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
+OPTMEM = "https://github.com/FAZuH/optmem-rs"
+
+
+def keep_out_of_commits(root, paths):
+    """Hide the paths from Git through the clone's own exclude file."""
+    def git(*args):
+        done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+        return done.stdout.rstrip("\n") if done.returncode == 0 else None
+
+    prefix = git("rev-parse", "--show-prefix")
+    if prefix is None:
+        return
+    exclude = root / git("rev-parse", "--git-path", "info/exclude")
+    text = exclude.read_text() if exclude.exists() else ""
+    lines = ["/" + re.sub(r"([\\*?\[\] ])", r"\\\1", prefix + path) for path in paths]
+    new = [line for line in lines if line not in text.splitlines()]
+    if new:
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        gap = "" if not text or text.endswith("\n") else "\n"
+        exclude.write_text(text + gap + "\n".join(new) + "\n")
+        print(f"git     {len(new)} paths added to {exclude}")
+    tracked = git("ls-files", "--", *paths)
+    if tracked:
+        print("WARNING Git already tracks these, so they can still be committed:", *tracked.splitlines(), sep="\n  ")
+
+
+def main(args):
+    if len(args) > 1 or (args and args[0].startswith("-")):
+        print(__doc__.strip(), file=sys.stderr)
+        return 0 if args[0] in ("-h", "--help") else 2
+    root = Path(args[0] if args else ".").resolve()
+    today = datetime.date.today().isoformat()
+    optmem_mcp = shutil.which("optmem-mcp")
+    values = {
+        "name": root.name,
+        "date": today,
+        "optmem_mcp": json.dumps(optmem_mcp),
+        "storage_dir": json.dumps(str(root / ".opencode/optmem/memory"), ensure_ascii=False),
+    }
+
+    files = {
+        "AGENTS.md": "AGENTS.md",
+        "todo/0_TODO.md": "todo.md",
+        "docs/agents-roster.md": "agents-roster.md",
+    }
+    if not list(root.glob("todo/*_DONE.md")):
+        files[f"todo/{today}_DONE.md"] = "done.md"
+    if optmem_mcp:
+        files[".opencode/opencode.json"] = "opencode.json"
+        files[".opencode/optmem/config.toml"] = "optmem.toml"
+
+    # First, so that nothing private is ever visible to Git.
+    root.mkdir(parents=True, exist_ok=True)
+    keep_out_of_commits(root, ["AGENTS.md", "todo/", "docs/agents-roster.md", ".scratch/", ".opencode/opencode.json", ".opencode/optmem/"])
+
+    (root / ".scratch").mkdir(exist_ok=True)
+    for path, template in files.items():
+        target = root / path
+        if target.exists() or target.is_symlink():
+            print(f"keep    {path}")
+            continue
+        text = (TEMPLATES / f"{template}.tmpl").read_text()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(re.sub(r"\{\{(\w+)\}\}", lambda match: values[match[1]], text))
+        print(f"create  {path}")
+
+    if not optmem_mcp:
+        print(f"WARNING no memory: optmem-mcp is not on PATH. Install it from {OPTMEM} and run this again.")
+    elif "optmem" not in (root / ".opencode/opencode.json").read_text():
+        print("WARNING no memory: .opencode/opencode.json was there already and has no optmem server.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
