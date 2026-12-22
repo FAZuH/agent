@@ -39,6 +39,7 @@ function makeHost(overrides: Partial<Host> = {}) {
     },
     status: async () => ({ busy: false, idleAt: promptTime + 900 }),
     context: async () => [
+      { type: "user", id: "msg_prompt", time: { created: promptTime + 20 } },
       {
         type: "assistant",
         time: { created: promptTime + 800 },
@@ -248,6 +249,50 @@ describe("copy the answer", () => {
     if (result.ok) return
     expect(result.type).toBe("timeout")
     expect(copies).toEqual([])
+  })
+
+  const user = (id: string, at: number) => ({ type: "user", id, time: { created: at } })
+  const reply = (at: number, value: string) => ({
+    type: "assistant",
+    time: { created: at },
+    content: [{ type: "text", text: value }],
+  })
+
+  test("skips the turn that was still running when the screenshot queued", async () => {
+    let reads = 0
+    const { host, copies, promptTime } = makeHost()
+    // Turn A ends after the prompt was admitted, and the session looks idle
+    // before the queued screenshot is taken up.
+    host.context = async () => {
+      const turnA = [user("msg_a", promptTime - 900), reply(promptTime + 100, "answer to A")]
+      return ++reads < 3 ? turnA : [...turnA, user("msg_prompt", promptTime + 200), reply(promptTime + 300, "screen")]
+    }
+    const result = await copyAnswer(host, "ses_target", promptTime, "msg_prompt")
+    expect(result.ok).toBe(true)
+    expect(copies).toEqual(["screen"])
+  })
+
+  test("leaves a later turn's answer to that turn", async () => {
+    const { host, copies, promptTime } = makeHost()
+    host.context = async () => [
+      user("msg_prompt", promptTime),
+      reply(promptTime + 100, "screen"),
+      user("msg_next", promptTime + 200),
+      reply(promptTime + 300, "something else"),
+    ]
+    await copyAnswer(host, "ses_target", promptTime, "msg_prompt")
+    expect(copies).toEqual(["screen"])
+  })
+
+  test("reads past a message sent before the model answered", async () => {
+    const { host, copies, promptTime } = makeHost()
+    host.context = async () => [
+      user("msg_prompt", promptTime),
+      user("msg_steer", promptTime + 50),
+      reply(promptTime + 100, "screen"),
+    ]
+    await copyAnswer(host, "ses_target", promptTime, "msg_prompt")
+    expect(copies).toEqual(["screen"])
   })
 
   test("reports a clipboard that took nothing", async () => {

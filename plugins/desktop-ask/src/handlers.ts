@@ -73,12 +73,11 @@ function directoryOf(session: { directory?: string } | undefined, fallback: stri
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 /**
- * Wait for the turn that started at `since` to finish, then put its answer on
- * the clipboard. The idle timestamp lags a queued message, so a turn still
- * waiting behind another one has no answer after `since` and the loop keeps
- * polling instead of copying the other turn's text.
+ * Wait for the answer to the prompt `messageID`, admitted at `since`, then put
+ * it on the clipboard. A prompt queued behind another turn is not in the
+ * transcript yet, so the loop keeps polling instead of copying that turn's text.
  */
-export async function copyAnswer(host: Host, sessionID: string, since: number): Promise<CopyResult> {
+export async function copyAnswer(host: Host, sessionID: string, since: number, messageID?: string): Promise<CopyResult> {
   const interval = host.copyPollMs ?? 500
   const deadline = Date.now() + (host.copyTimeoutMs ?? 180_000)
 
@@ -88,7 +87,7 @@ export async function copyAnswer(host: Host, sessionID: string, since: number): 
 
     if (!status.busy && (status.idleAt ?? 0) > since) {
       try {
-        const answer = answerFrom(await host.context(sessionID), since)
+        const answer = answerFrom(await host.context(sessionID), since, messageID)
         if (answer) {
           return host.copy(answer)
             ? { ok: true, text: answer }
@@ -222,7 +221,7 @@ export function createHandlers(host: Host) {
 
       if (input.copy !== false) {
         const since = sent?.created ?? host.now().getTime()
-        void copyAnswer(host, next.sessionID, since).then((result) => host.onCopy?.(result))
+        void copyAnswer(host, next.sessionID, since, sent?.id).then((result) => host.onCopy?.(result))
       }
 
       return {
