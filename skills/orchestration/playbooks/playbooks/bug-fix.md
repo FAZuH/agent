@@ -1,0 +1,36 @@
+# Bug fix
+
+```mermaid
+flowchart TD
+  start([bug report]) --> repro["reproduce<br/>on the real app"]:::sub
+  repro --> seen{seen it?}
+  seen -->|no| ask["not reproduced<br/>say what was tried, ask one question"]:::user
+  ask -->|new facts| repro
+  ask -->|user drops it| stop([close or leave it])
+  seen -->|yes| proof["record the proof<br/>on the issue, if there is one"]:::main
+  proof --> cause["find the cause<br/>rule out until one is left"]:::sub
+  cause --> fix["fix<br/>failing test first, smallest change"]:::sub
+  fix --> verify["verify<br/>the same steps again"]:::sub
+  verify -->|still broken| cause
+  verify --> review["review<br/>Standards + Spec"]:::sub
+  review -->|needs fix| fix
+  review -->|needs decision| cause
+  review --> ship["ship<br/>@ship"]:::main
+  classDef main fill:#86efac,stroke:#16a34a,color:#052e16
+  classDef sub fill:#fca5a5,stroke:#dc2626,color:#450a0a
+  classDef user fill:#fde68a,stroke:#d97706,color:#451a03
+```
+
+- **reproduce**: ask for the exact steps and their output or a screenshot. Use
+  the repo's `verify-<app>` skill when it has one. A bug that comes and goes:
+  loop it under load, or write a @tear model.
+- **record the proof**: say how strong it is. `real run`: seen in the real app.
+  `simulated`: seen against a mock. `from the code`: read, never seen. Only the
+  first two count as reproduced.
+- **find the cause**: each step rules something out with a run, not with
+  reading. Two failed fixes built on the same idea: load
+  `principle-attack-the-premise`.
+- **fix**: in a @worktree, never on the default branch. Every changed line
+  follows from the cause. Where a cheap test exists, the subagent shows it
+  failing before the fix and passing after.
+- **verify**: put before and after next to each other in the PR.

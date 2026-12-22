@@ -1,0 +1,38 @@
+---
+name: playbooks
+description: >-
+  Playbooks for common kinds of work, each a state diagram with the rules it
+  cannot show. Triggers: a feature or refactor, a bug fix, a rough idea or
+  `needs-design` issue, choosing a playbook for a task.
+---
+
+# playbooks
+
+Pick one playbook and read only that file. A small task needs none.
+
+| Work | File |
+| --- | --- |
+| New or changed behaviour | `playbooks/feature.md` |
+| Something is broken | `playbooks/bug-fix.md` |
+| A rough idea, a `needs-design` issue | `playbooks/needs-design.md` |
+
+For other work use the playbook in @poteto-mode's `playbooks/`, after loading
+@pstack-opencode: `investigation`, `refactoring`, `prototype`, `perf-issue`,
+`visual-parity`, `multi-phase-plan`.
+
+## Run one
+
+- Copy the states into the todo list. Follow the arrows, including the ones
+  that go back.
+- `main` states (green) are yours, `sub` states (red) go to a subagent, `user`
+  states (yellow) wait for the user.
+- Leave a state when you have seen its proof: output, a screenshot, a diff. A
+  subagent saying "done" is not proof.
+- Skip a state that does not apply and say so in the report.
+- A question for the user goes through `prompt_user`. Work that does not depend
+  on the answer continues.
+
+## Write one
+
+One diagram, then only the rules it cannot show, in about 40 lines. Use the
+same three classes. Add a row above and in the `orchestrator` agent.
