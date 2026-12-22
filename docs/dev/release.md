@@ -1,13 +1,31 @@
 # Release
 
-A push to `release` starts a release. The workflow does not build anything: it
-generates the changelog from conventional commits, commits `CHANGELOG.md` and
-the version files as `chore(release): vX.Y.Z [skip ci]`, tags the commit,
-publishes a GitHub Release, then syncs the version bump to `main`.
+Releases are manual: run the Release workflow (Actions -> Release -> Run
+workflow) from `main` and choose the bump (`patch`, `minor` or `major`). A
+dispatch from any other ref does nothing. There is no push trigger and no
+`release` branch.
 
-The version is the latest `v*` tag bumped by `.github/.config.cjs`: a
-`chore!(minor)` commit makes a minor release, `chore!(major)` a major one, and
-everything else is a patch. The preview script is documented in
+The workflow does not build anything. It:
+
+1. dispatches the repository's CI (`ci.yml`) on `main` and waits; a failed
+   run stops the release;
+2. computes the next `vX.Y.Z` tag and changelog from the commits since the
+   last `v*` tag, bumped by the chosen input;
+3. commits `CHANGELOG.md` and the version files as
+   `chore(release): vX.Y.Z [skip ci]`, tags the commit and pushes only the
+   tag;
+4. publishes the GitHub Release and the Discord post;
+5. pushes a `chore/release-vX.Y.Z` branch and opens a PR back to `main`.
+
+The ruleset rejects direct pushes to `main`, so the release commit reaches
+`main` through that PR. Merge it with a merge commit: a squash or rebase
+leaves the tagged commit out of `main`'s history, and the next release refuses
+to start while the latest tag is not reachable from `main`. The same guard
+blocks a second dispatch while the release PR is still open.
+
+`release-preview.cjs` without `--bump` uses `.github/.config.cjs` `whatBump`
+instead: a `chore!(minor)` commit makes a minor release, `chore!(major)` a
+major one, and everything else is a patch. The preview script is documented in
 `docs/dev/commit-changelog.md`.
 
 ## Version files
@@ -74,8 +92,9 @@ missing list prints a notice and exits 0.
 
 ## ZuBot Jr app token
 
-A protected `main` ruleset rejects pushes from the workflow token. Release
-workflows create a GitHub App token instead when the repository has both
+The release workflow needs a GitHub App token to push the release branch and
+open the PR back to `main`: a PR opened with the workflow token does not start
+CI, so its required checks would never run. The repository needs both
 secrets:
 
 - `APP_ID` - the App ID. ZuBot Jr is `6260445`.
@@ -86,9 +105,6 @@ gh secret set APP_ID --body 6260445
 gh secret set APP_PRIVATE_KEY < zubot-jr.private-key.pem
 ```
 
-The app must be installed on the repository, and its installation must
-bypass the ruleset: `actor_id` `6260445`, `actor_type` `Integration`,
-`bypass_mode` `always`. Add it through the rulesets API.
-
-Without both secrets the workflow falls back to the workflow token. Pushes
-to a protected `main` then fail.
+The app must be installed on the repository with contents and pull requests
+write access. The workflow fails when either secret is missing. The release
+never pushes `main` directly, so the app needs no ruleset bypass.

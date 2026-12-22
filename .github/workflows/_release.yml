@@ -3,6 +3,10 @@ name: Release
 on:
   workflow_call:
     inputs:
+      bump:
+        description: 'Version bump: patch, minor or major'
+        required: true
+        type: string
       release-name:
         description: 'Display name for the release (defaults to the repository name)'
         required: false
@@ -11,23 +15,49 @@ on:
     outputs:
       tag:
         description: 'The release tag that was created'
-        value: ${{ jobs.publish-changelog.outputs.tag }}
+        value: ${{ jobs.publish.outputs.tag }}
     secrets:
       DISCORD_RELEASE_WEBHOOK_URL:
         required: false
       APP_ID:
-        required: false
+        required: true
       APP_PRIVATE_KEY:
-        required: false
+        required: true
 
 concurrency:
-  group: release-job-${{ github.ref }}
+  group: release-${{ github.ref }}
   cancel-in-progress: false
-  queue: max
 
 jobs:
+  tests:
+    name: Run CI
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch CI on main and wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          before=$(gh run list --repo "$REPO" --workflow ci.yml --branch main --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // 0')
+          gh workflow run ci.yml --repo "$REPO" --ref main
+          run=""
+          for _ in $(seq 1 30); do
+            run=$(gh run list --repo "$REPO" --workflow ci.yml --branch main --event workflow_dispatch --limit 5 --json databaseId --jq "[.[] | select(.databaseId > ${before})][0].databaseId // empty")
+            [ -n "$run" ] && break
+            sleep 2
+          done
+          if [ -z "$run" ]; then
+            echo "::error::the CI run for main did not start"
+            exit 1
+          fi
+          gh run watch "$run" --repo "$REPO" --exit-status --compact
+
   changelog:
     name: Generate Changelog
+    needs: tests
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.changelog.outputs.tag }}
@@ -35,61 +65,70 @@ jobs:
       changelog: ${{ steps.changelog.outputs.changelog }}
       mode: ${{ steps.changelog.outputs.mode }}
     steps:
-      - name: Checkout
+      - name: Checkout main
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           fetch-tags: true
 
       - name: Fetch All Tags
         run: git fetch --tags --force origin '+refs/tags/*:refs/tags/*'
 
+      # A release tag that is not reachable from main means its release PR is
+      # still open or was squashed: releasing again would rebuild the same
+      # version and repeat changelog entries. Refuse with a clear error.
+      - name: Check the previous release is on main
+        run: |
+          last=$(git tag -l 'v*' --sort=-version:refname | head -n 1)
+          if [ -n "$last" ] && ! git merge-base --is-ancestor "$last" HEAD; then
+            echo "::error::$last is not reachable from main: its release PR is still open or was merged without a merge commit. Merge it with a merge commit before releasing again."
+            exit 1
+          fi
+
       - name: Install changelog dependencies
         run: npm ci --prefix .github --no-audit --no-fund
 
       - name: Generate Changelog (dry run)
         id: changelog
-        run: node .github/scripts/release-preview.cjs --github-output "$GITHUB_OUTPUT"
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          case "$BUMP" in
+            patch|minor|major) ;;
+            *) echo "::error::bump must be patch, minor or major, got '$BUMP'"; exit 1 ;;
+          esac
+          node .github/scripts/release-preview.cjs --bump "$BUMP" --github-output "$GITHUB_OUTPUT"
 
-  publish-changelog:
-    name: Publish Changelog Commit
+  publish:
+    name: Publish Release
     needs: changelog
     if: ${{ needs.changelog.outputs.skipped != 'true' }}
     outputs:
       tag: ${{ steps.changelog.outputs.tag }}
-      changelog-body: ${{ steps.changelog.outputs.changelog }}
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.changelog.outputs.tag }}
+      BRANCH: chore/release-${{ needs.changelog.outputs.tag }}
     steps:
-      # The pushes below land on release and main. On a protected main the
-      # ZuBot Jr app token bypasses the ruleset; without the APP_ID and
-      # APP_PRIVATE_KEY secrets this falls back to the workflow token.
-      - name: Check GitHub App credentials
-        id: app-creds
-        env:
-          APP_ID: ${{ secrets.APP_ID }}
-          APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
-        run: |
-          if [ -n "$APP_ID" ] && [ -n "$APP_PRIVATE_KEY" ]; then
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-          fi
-
+      # The release PR back to main must trigger CI, and events caused by the
+      # workflow token do not start workflows. Use the ZuBot Jr app token for
+      # the tag/branch push and the PR.
       - name: Create GitHub App token
         id: app-token
-        if: ${{ steps.app-creds.outputs.configured == 'true' }}
         uses: actions/create-github-app-token@v3
         with:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
-      - name: Checkout
+      - name: Checkout main
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: true
-          token: ${{ steps.app-token.outputs.token || github.token }}
+          token: ${{ steps.app-token.outputs.token }}
 
       - name: Fetch All Tags
         run: git fetch --tags --force origin '+refs/tags/*:refs/tags/*'
@@ -99,7 +138,9 @@ jobs:
 
       - name: Write release changelog
         id: changelog
-        run: node .github/scripts/release-preview.cjs --write-changelog --github-output "$GITHUB_OUTPUT"
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: node .github/scripts/release-preview.cjs --write-changelog --bump "$BUMP" --github-output "$GITHUB_OUTPUT"
 
       - name: Check the release tag matches the preview
         run: |
@@ -109,19 +150,16 @@ jobs:
           fi
 
       - name: Update version files
-        run: node .github/scripts/version-files.cjs --write --version "${{ needs.changelog.outputs.tag }}" --paths-output "$RUNNER_TEMP/version-files.txt"
+        run: node .github/scripts/version-files.cjs --write --version "$TAG" --paths-output "$RUNNER_TEMP/version-files.txt"
 
-      - name: Clean stale artifacts and push release
+      - name: Commit and tag the release
+        id: commit
         run: |
           git config user.name "faz-bot"
           git config user.email "mail@fazuh.com"
-          TAG="${{ steps.changelog.outputs.tag }}"
           # Stamp the tag into manifest.json so the plugin marketplace, which
           # reads the manifest rather than the tag, stops advertising the
-          # previous release. The commit below carries it into the tagged
-          # commit, so the version and the tag can never disagree. Only plugin
-          # repos have a manifest; the if keeps the step honest if the file is
-          # absent.
+          # previous release. Only plugin repos have a manifest.
           if [ -f manifest.json ]; then
             node -e '
               const fs = require("fs")
@@ -139,56 +177,42 @@ jobs:
           git add CHANGELOG.md
           if [ -s "$RUNNER_TEMP/version-files.txt" ]; then while IFS= read -r f; do git add -- "$f"; done < "$RUNNER_TEMP/version-files.txt"; fi
           git commit -m "chore(release): $TAG [skip ci]"
-          # main can be merged into release manually mid-run. Rebase so the branch
-          # update is not rejected, and push branch and tag together so a tag can
-          # never land without its commit. A merge landing after the fetch still
-          # fails the run, loudly and without moving the tag.
-          git fetch origin release
-          git rebase origin/release
-          if [ -n "$TAG" ]; then
-            git tag -f "$TAG"
+          git tag -f "$TAG"
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::tag $TAG already exists on origin"
+            exit 1
           fi
-          # Push only this tag: --tags also pushes every other local tag, and
-          # one already on origin rejects the whole atomic push, branch
-          # included. An existing tag at this commit lets the branch push
-          # retry alone; at another commit, stop instead of moving a
-          # published tag.
-          if [ -n "$TAG" ] && git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
-            remote_tag=$(git ls-remote --tags origin "refs/tags/$TAG" | cut -f1)
-            if [ "$remote_tag" != "$(git rev-parse "$TAG")" ]; then
-              echo "::error::$TAG already exists on origin at $remote_tag, not at the release commit: move or delete it deliberately, then re-run."
-              exit 1
-            fi
-            echo "$TAG is already on origin at this commit; pushing the release branch only."
-            git push --atomic origin release
-          else
-            git push --atomic origin release ${TAG:+"$TAG"}
-          fi
+          # Push only this tag: the branch reaches main through the PR below.
+          git push origin "refs/tags/$TAG"
+          echo "timestamp=$(git show -s --format=%cI HEAD)" >> "$GITHUB_OUTPUT"
 
-  release-github:
-    name: Release to GitHub
-    needs: [changelog, publish-changelog]
-    if: |
-      always() &&
-      needs.changelog.outputs.skipped != 'true' &&
-      needs.changelog.result == 'success' &&
-      needs.publish-changelog.result == 'success'
-    runs-on: ubuntu-latest
-    env:
-      RELEASE_BODY: ${{ needs.changelog.outputs.mode != 'manual' && needs.changelog.outputs.changelog || needs.publish-changelog.outputs.changelog-body }}
-    steps:
-      - name: Create Release
+      - name: Create GitHub Release
         id: release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ needs.publish-changelog.outputs.tag }}
-          body: ${{ env.RELEASE_BODY }}
+          tag_name: ${{ steps.changelog.outputs.tag }}
+          body: ${{ steps.changelog.outputs.changelog }}
+
+      - name: Open the release PR back to main
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          git push origin "HEAD:refs/heads/$BRANCH"
+          body=$(mktemp)
+          cat > "$body" <<EOF
+          Brings the release commit for $TAG back to main: CHANGELOG.md and the version files.
+
+          Merge with a merge commit (do not squash or rebase): the next release requires $TAG to be reachable from main.
+          EOF
+          gh pr create --repo "$REPO" --base main --head "$BRANCH" --title "chore(release): $TAG" --body-file "$body"
+          rm -f "$body"
 
       - name: Prepare Discord post
         id: discord
         env:
           WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
-          BODY: ${{ env.RELEASE_BODY }}
+          BODY: ${{ steps.changelog.outputs.changelog }}
         run: |
           if [ -z "$WEBHOOK_URL" ]; then
             echo "enabled=false" >> "$GITHUB_OUTPUT"
@@ -214,57 +238,7 @@ jobs:
         with:
           webhook-url: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
           embed-color: "9498256"
-          embed-title: "${{ inputs.release-name || github.event.repository.name }} ${{ needs.publish-changelog.outputs.tag }}"
+          embed-title: "${{ inputs.release-name || github.event.repository.name }} ${{ needs.changelog.outputs.tag }}"
           embed-description: ${{ steps.discord.outputs.description }}
           embed-url: ${{ steps.release.outputs.url }}
-          embed-timestamp: ${{ github.event.head_commit.timestamp }}
-
-  sync-main:
-    name: Sync Version Bump to Main
-    needs: [changelog, publish-changelog, release-github]
-    if: |
-      always() &&
-      needs.changelog.outputs.skipped != 'true' &&
-      needs.publish-changelog.result == 'success' &&
-      needs.release-github.result == 'success'
-    runs-on: ubuntu-latest
-    steps:
-      # Same app credentials as the publish job: on a protected main the app
-      # token is the bypass actor. This job runs after the GitHub Release, so
-      # a failed push leaves the release published; fix the ruleset and
-      # re-run only this job.
-      - name: Check GitHub App credentials
-        id: app-creds
-        env:
-          APP_ID: ${{ secrets.APP_ID }}
-          APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
-        run: |
-          if [ -n "$APP_ID" ] && [ -n "$APP_PRIVATE_KEY" ]; then
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Create GitHub App token
-        id: app-token
-        if: ${{ steps.app-creds.outputs.configured == 'true' }}
-        uses: actions/create-github-app-token@v3
-        with:
-          app-id: ${{ secrets.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
-
-      - name: Checkout release
-        uses: actions/checkout@v4
-        with:
-          ref: release
-          fetch-depth: 0
-          token: ${{ steps.app-token.outputs.token || github.token }}
-
-      - name: Sync version bump to main
-        run: |
-          git config user.name "faz-bot"
-          git config user.email "mail@fazuh.com"
-          git fetch origin main
-          git checkout -B main origin/main
-          git merge origin/release --no-edit -m "chore(release): sync version bump to main [skip ci]"
-          git push origin main
+          embed-timestamp: ${{ steps.commit.outputs.timestamp }}
