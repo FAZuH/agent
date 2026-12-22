@@ -11,6 +11,8 @@ export const EXTENSION = "io.modelcontextprotocol/events"
 export const PROTOCOL = "2026-07-28"
 export const EVENT_NAME = "board.event"
 export const SERVER_INFO = { name: "agent-board-events", version: "0.1.0", title: "Agent Board events" }
+/** The Board profile the events server reads as, under the plugin's principal. */
+export const PROFILE = "agent-board"
 
 export interface WatchArgs {
   /** Thread or task id: a message id such as "184", or a thread key. */
@@ -76,7 +78,10 @@ export function createEventsServer(options: EventsServerOptions) {
     if (channel) query.set("channel", channel)
     const token = options.token()
     const response = await doFetch(`${options.url}/events?${query}`, {
-      headers: token ? { authorization: `Bearer ${token}` } : {},
+      headers: {
+        "x-board-profile": PROFILE,
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
       signal,
     })
     if (!response.ok) throw new Error(`board /events answered ${response.status}`)
