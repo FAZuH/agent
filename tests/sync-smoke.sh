@@ -441,6 +441,7 @@ check "--no-mcp deploys" test "$rc" -eq 0
 check "--no-mcp writes no config" test ! -e "$(oc_json "$H")"
 write_conf "$H" 'mcp=off'
 svc "$H" deploy main
+check "mcp=off deploys" test "$rc" -eq 0
 check "mcp=off writes no config" test ! -e "$(oc_json "$H")"
 
 H="$(new_home)"
@@ -516,6 +517,10 @@ check "deploy with piped output does not ask" unsaid 'First run'
 check "and deploys" test "$rc" -eq 0
 pty_run "$H" -- bash -c 'set -o pipefail; ./sync.sh setup | cat'
 check "setup with piped output fails" test "$rc" -ne 0
+pty_run "$H" -- bash -c './sync.sh deploy main </dev/null'
+check "deploy with no input terminal does not ask" unsaid 'First run'
+pty_run "$H" -- bash -c './sync.sh setup </dev/null'
+check "setup with no input terminal fails" said 'setup needs a terminal'
 pty_sync "$H" -- setup -n
 check "setup has no dry run" said 'no dry run'
 check "and setup -n writes nothing" test ! -e "$(conf_of "$H")"
@@ -530,6 +535,7 @@ check "and deploy uses them" has "$(oc_json "$H")" \
   '.mcp.servers.papercuts.headers.Authorization == "Bearer {file:~/.config/fazuh-agent/secrets/mcp/papercuts_token}"'
 pty_sync "$H" -- deploy main
 if grep -q 'First run' <<<"$out"; then bad "second deploy asks again"; else pass "second deploy does not ask"; fi
+check "and succeeds" test "$rc" -eq 0
 
 pty_sync "$H" '' '' 'https://one.example.com/api/board' '' -- setup
 check "setup keeps a value on Enter" grep -qx 'papercuts_url=https://one.example.com/mcp' "$(conf_of "$H")"
