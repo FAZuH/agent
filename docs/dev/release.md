@@ -5,9 +5,10 @@ generates the changelog from conventional commits, commits `CHANGELOG.md` and
 the version files as `chore(release): vX.Y.Z [skip ci]`, tags the commit,
 publishes a GitHub Release, then syncs the version bump to `main`.
 
-The version is the latest `v*` tag bumped by the commits since it: `feat`
-minor, `fix` patch, `!` or `BREAKING CHANGE` major (`.github/.config.cjs`). The
-preview script is documented in `docs/dev/commit-changelog.md`.
+The version is the latest `v*` tag bumped by `.github/.config.cjs`: a
+`chore!(minor)` commit makes a minor release, `chore!(major)` a major one, and
+everything else is a patch. The preview script is documented in
+`docs/dev/commit-changelog.md`.
 
 ## Version files
 
