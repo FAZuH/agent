@@ -423,7 +423,8 @@ export default {
             (current) => Boolean(current.answeredAt) || current.reportingAt != null,
             (current) => ({
               ...current,
-              answers: { ...(current.answers ?? {}), ...answers },
+              // Only a released delivery leaves earlier answers: they were never sent.
+              answers,
               answeredAt: Date.now(),
               revision: (current.revision ?? 0) + 1,
             }),
