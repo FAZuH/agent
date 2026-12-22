@@ -317,7 +317,7 @@ test("three wakes in a row, then notices without one until the session finished 
   expect(w.synthetics.map((notice) => notice.resume)).toEqual([true, true, true, false])
 
   await w.bus.emit("started", "ses_a")
-  await w.bus.emit("failed", "ses_a")
+  await w.bus.emit("interrupted", "ses_a")
   await boss.post(`${at} 5`)
   await w.told(5)
   await w.bus.emit("started", "ses_a")
@@ -351,6 +351,73 @@ test("wake: false notes the news without waking", async () => {
   const { w, boss, at } = await pair({ wake: false })
   await boss.post(`${at} hello`)
   expect((await w.told(1))[0].resume).toBe(false)
+})
+
+// Failed runs
+
+test("a failed run posts one system notice per thread it was told about", async () => {
+  const { w, boss, me, at } = await pair()
+  const first = await boss.post(`${at} first`)
+  const second = await boss.post(`${at} second`)
+  await w.told(2)
+  const replies = async (id: string) => (await boss.thread(id)).replies
+  const error = { type: "AI.Error", message: "Free usage limit reached.", status: 429, retryAfterMs: 60_000, response: { body: "SECRET BODY" } }
+
+  await w.bus.emit("failed", "ses_a", { error })
+
+  for (const id of [first, second]) {
+    const [reply] = await replies(id)
+    expect(reply.by.actor).toBe(`${OWNER}+agent-board`)
+    expect(reply.text).toStartWith(`Run failed: ${me} did not handle this thread.\nError: AI.Error (429), "Free usage limit reached."`)
+    expect(reply.text).toContain("\nRetry after: ")
+    expect(reply.text).not.toContain("SECRET BODY")
+  }
+  // A reply: it wakes the one who sent the news.
+  expect((await boss.unread()).map((item) => item.thread).sort()).toEqual([first, second].sort())
+
+  // Again: nothing new for a thread already reported.
+  await w.bus.emit("failed", "ses_a", { error: { type: "AI.Error", message: "again" } })
+  expect(await replies(first)).toHaveLength(1)
+
+  // A successful run clears it, so the next failure speaks again.
+  await w.bus.emit("succeeded", "ses_a")
+  const third = await boss.post(`${at} third`)
+  await until(() => (w.stored("ses_a")?.pending ?? []).some((told) => told.thread === third), "the third thread to be told")
+  await w.bus.emit("failed", "ses_a", { error: { type: "ProviderError", message: "boom" } })
+  expect((await replies(third))[0].text).toBe(`Run failed: ${me} did not handle this thread.\nError: ProviderError, "boom"`)
+})
+
+test("a notice from agent-board is never answered", async () => {
+  const { w, me, at } = await pair()
+  const system = await w.peer("agent-board")
+  const id = await system.post(`${at} system notice`, { channel: "work" })
+  await w.told(1)
+
+  await w.bus.emit("failed", "ses_a", { error: { type: "AI.Error", message: "quota" } })
+
+  expect((await system.thread(id)).replies).toHaveLength(0)
+})
+
+test("an interrupted run posts nothing", async () => {
+  const { w, boss, at } = await pair()
+  const id = await boss.post(`${at} stopped`)
+  await w.told(1)
+
+  await w.bus.emit("interrupted", "ses_a")
+
+  expect((await boss.thread(id)).replies).toHaveLength(0)
+})
+
+test("a failed run does not release the task it held", async () => {
+  const { w, boss, plugin, at } = await pair()
+  const { task } = await boss.call<{ task: { id: string } }>("POST", "/tasks", { channel: "work", text: "Long work" })
+  await plugin.call("ses_a", "board_task", { action: "claim", id: task.id })
+  await boss.post(`${at} ping`, { re: task.id })
+  await w.told(1)
+
+  await w.bus.emit("failed", "ses_a", { error: { type: "AI.Error", message: "quota" } })
+
+  expect(w.stored("ses_a")!.claims.map((claim) => claim.task)).toEqual([task.id])
 })
 
 // The inbox position
@@ -719,19 +786,21 @@ async function holding(lease?: number) {
   return { w, boss, plugin, me, id: task.id, after: (seconds: number) => setSystemTime(new Date(started + seconds * 1000)) }
 }
 
-test("a claim is renewed while the session works", async () => {
+test("a busy holder is not renewed: it is warned without a wake and keeps the task until the lease ends", async () => {
   const { w, me, id, after } = await holding(600)
   await w.bus.emit("started", "ses_a")
   after(200)
   await w.swept(me)
   expect(w.requests.filter((request) => request.path.endsWith("/renew"))).toHaveLength(0)
-  for (const time of [400, 900, 1400]) {
-    after(time)
-    await w.swept(me)
-    expect(Date.parse(w.stored("ses_a")!.claims[0].until)).toBeGreaterThan(Date.now() + 500_000)
-  }
-  expect(w.stored("ses_a")!.claims[0].task).toBe(id)
   expect(w.synthetics).toEqual([])
+
+  after(500)
+  const [warning] = await w.told(1)
+  expect(warning).toMatchObject({ resume: false, description: `Claim on #${id} is about to end` })
+  for (const action of ["renew", "release", "block"]) expect(warning.text).toContain(action)
+  await w.swept(me)
+  expect(w.synthetics).toHaveLength(1)
+  expect(w.stored("ses_a")!.claims).toHaveLength(1)
 })
 
 test("an idle holder is warned once before the claim ends, and the task goes back", async () => {
@@ -740,33 +809,44 @@ test("an idle holder is warned once before the claim ends, and the task goes bac
   await w.swept(me)
   expect(w.synthetics).toEqual([])
   after(3100)
-  expect((await w.told(1))[0]).toMatchObject({ resume: true, description: `Claim on #${id} is about to end` })
+  expect((await w.told(1))[0]).toMatchObject({ resume: false, description: `Claim on #${id} is about to end` })
   after(3700)
   await until(() => w.stored("ses_a")!.claims.length === 0, "the claim to be dropped")
   await w.swept(me)
-  expect(w.synthetics).toHaveLength(1)
+  expect(w.synthetics).toHaveLength(2)
+  expect(w.synthetics[1]).toMatchObject({ resume: false, description: `Claim on #${id} ended` })
   expect((await plugin.call("ses_a", "board_read", { id })).content).toContain(`task ready, the claim of ${me} ran out`)
   expect(plugin.call("ses_a", "board_task", { action: "complete", id, note: "x" })).rejects.toThrow("does not hold")
 })
 
-test("a claim that ended while the plugin was down is told", async () => {
+test("a claim that ended while the plugin was down is told, without a wake", async () => {
   const { w, plugin, id, after } = await holding()
   await plugin.close()
   after(4000)
   await w.open()
-  expect((await w.told(1))[0].text).toContain(`Your claim on task #${id} ran out`)
+  const [notice] = await w.told(1)
+  expect(notice).toMatchObject({ resume: false, description: `Claim on #${id} ended` })
+  expect(notice.text).toContain(`Your claim on task #${id} ran out`)
 })
 
-test("a working session learns that its claim is gone", async () => {
-  const { w, boss, me, id, after } = await holding(600)
-  await w.bus.emit("started", "ses_a")
-  await boss.call("POST", `/tasks/${id}/cancel`, { reason: "changed my mind" })
-  after(400)
-  const notices = await w.told(1)
-  expect(notices[0]).toMatchObject({ resume: false, description: `Claim on #${id} lost` })
+test("a renew starts the warning and the ending notice over", async () => {
+  const { w, plugin, me, id, after } = await holding(600)
+  after(500)
+  expect((await w.told(1))[0]).toMatchObject({ resume: false, description: `Claim on #${id} is about to end` })
+
+  await plugin.call("ses_a", "board_task", { action: "renew", id, lease: 600 })
+  after(1000)
+  expect((await w.told(2))[1]).toMatchObject({ resume: false, description: `Claim on #${id} is about to end` })
+
+  after(1700)
+  await until(() => w.stored("ses_a")!.claims.length === 0, "the claim to be dropped")
   await w.swept(me)
-  expect(w.synthetics).toHaveLength(1)
-  expect(w.stored("ses_a")!.claims).toEqual([])
+  expect(w.synthetics.map((notice) => notice.description)).toEqual([
+    `Claim on #${id} is about to end`,
+    `Claim on #${id} is about to end`,
+    `Claim on #${id} ended`,
+  ])
+  expect(w.synthetics.every((notice) => notice.resume === false)).toBe(true)
 })
 
 test("renew holds a task longer", async () => {

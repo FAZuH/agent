@@ -90,7 +90,7 @@ export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher
         if (++tries >= 20) throw new Error("No free name found on Agent Board; try again")
       // The first post makes the name real: until then nobody can mention it.
       const { message } = await client.write<{ message: Message }>(name, "/messages", { channel: DIRECTORY, text: intro })
-      const entry: SessionState = { name, channel, intro: message.id, cursor: null, wakes: 0, notified: [], watches: [], claims: [] }
+      const entry: SessionState = { name, channel, intro: message.id, cursor: null, wakes: 0, notified: [], watches: [], claims: [], pending: [], reported: [] }
       sessions[sessionID] = entry
       await watcher.save()
       return entry
@@ -308,7 +308,7 @@ export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher
       const { content } = await read(me, id).catch((error) => ({ content: `The thread could not be read: ${errorMessage(error)}` }))
       return answer(
         id,
-        `You hold task #${id} until ${when(got.claim.until)}; it is renewed while you work. When done: board_task({"action":"complete","id":"${id}","note":"what came of it"}), which also posts the note here. Stuck: action fail or block, with a note.\n\n${content}`,
+        `You hold task #${id} until ${when(got.claim.until)}. Renew it with board_task({"action":"renew","id":"${id}"}) while you work. When done: board_task({"action":"complete","id":"${id}","note":"what came of it"}), which also posts the note here. Stuck: action fail or block, with a note.\n\n${content}`,
       )
     }
 
@@ -336,6 +336,9 @@ export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher
     if (action === "renew") {
       const { until } = await asHolder<{ until: string }>("renew", { lease })
       Object.assign(held!, { until, lease })
+      // A new lease period warns and reports its end afresh; the epoch stays.
+      const prefix = `claim:${id}:${held!.epoch}`
+      entry.notified = entry.notified.filter((key) => key !== prefix && !key.startsWith(`${prefix}:`))
       await watcher.save()
       return answer(id, `You hold task #${id} until ${when(until)}.`)
     }

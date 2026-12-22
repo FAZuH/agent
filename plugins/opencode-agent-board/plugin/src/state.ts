@@ -15,6 +15,12 @@ export interface Claim {
   lease: number
 }
 
+export interface ToldThread {
+  thread: string
+  // Who sent the latest news in it.
+  from: string
+}
+
 export interface SessionState extends Mailbox {
   channel: string
   intro?: string
@@ -25,6 +31,11 @@ export interface SessionState extends Mailbox {
   // Other names this session reads for, such as its old one after a lost state.
   watches: Mailbox[]
   claims: Claim[]
+  // Threads told since the last successful run, latest news per thread: a
+  // failed run owes each of them an answer.
+  pending: ToldThread[]
+  // Threads a failed run already reported. A successful run clears it.
+  reported: string[]
 }
 
 export interface State {
@@ -77,6 +88,11 @@ export function parseState(raw: unknown): State {
           ? [{ task, epoch, token, until, lease }]
           : []
       }),
+      pending: list(entry.pending).flatMap((value) => {
+        const told = record(value)
+        return typeof told.thread === "string" && typeof told.from === "string" ? [{ thread: told.thread, from: told.from }] : []
+      }),
+      reported: list(entry.reported).filter((id): id is string => typeof id === "string"),
     }
   }
   return { sessions }

@@ -1,7 +1,7 @@
 // Fake of ctx.event: one bus shared by every plugin instance in a test.
 export interface ExecutionEvent {
   type: string
-  data: { sessionID: string }
+  data: { sessionID: string; error?: unknown }
 }
 
 export function eventBus() {
@@ -42,8 +42,8 @@ export function eventBus() {
   }
 
   /** Resolves once every subscriber has handled the event. */
-  const emit = async (outcome: "started" | "succeeded" | "failed" | "interrupted", sessionID: string) => {
-    const event = { type: `session.execution.${outcome}`, data: { sessionID } }
+  const emit = async (outcome: "started" | "succeeded" | "failed" | "interrupted", sessionID: string, data: { error?: unknown } = {}) => {
+    const event = { type: `session.execution.${outcome}`, data: { sessionID, ...data } }
     await Promise.all([...subscribers].map((push) => push(event)))
   }
 
