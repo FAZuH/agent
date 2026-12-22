@@ -1,0 +1,37 @@
+# Feature
+
+```mermaid
+flowchart TD
+  start([request or ready-for-agent issue]) --> map["map<br/>where it lives, what it touches"]:::sub
+  map --> plan["plan<br/>shape, files, done when"]:::main
+  plan --> choice{open choice?}
+  choice -->|a run can settle it| proto["prototype<br/>throwaway"]:::sub
+  proto --> plan
+  choice -->|only the user can| ask["ask"]:::user
+  ask --> plan
+  choice -->|none| build["implement<br/>one subagent per independent part"]:::sub
+  build --> verify["verify<br/>tests, then the real thing"]:::sub
+  verify -->|fails| build
+  verify --> review["review<br/>Standards + Spec"]:::sub
+  review -->|needs fix| build
+  review -->|needs decision| plan
+  review --> ship["ship<br/>@ship"]:::main
+  classDef main fill:#86efac,stroke:#16a34a,color:#052e16
+  classDef sub fill:#fca5a5,stroke:#dc2626,color:#450a0a
+  classDef user fill:#fde68a,stroke:#d97706,color:#451a03
+```
+
+- **map**: `explore`. Skip it when you know the code. Claim an issue with
+  @issue-lifecycle first.
+- **plan**: write `spec.md` in a @scratch folder. It ends with "done when": things
+  a reviewer can check. A change across module borders: load `architect`.
+- **implement**: in a @worktree, never on the default branch. Parts of one
+  feature share it; parts that touch the same file go one after another. A rule
+  that can be tested cheaply gets its test first.
+- **verify**: @verify-change. Anything visible needs a before and an after
+  picture.
+- **review**: a fresh `review` subagent gets the diff and the spec, not your
+  opinion of them. Check each finding yourself before you send it back.
+- **needs fix**: resume the subagent that wrote the code. Verify again after
+  every fix.
+- The same finding comes back a third time: the plan is wrong. Go to **plan**.

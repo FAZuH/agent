@@ -35,9 +35,9 @@ attach before/after screenshots. Pull requests only, not issues.
 Merges auto-apply: no confirmation gate for comments, reviews, or merges.
 Open the PR with `gh` as FAZuH, merge as soon as required checks are green
 (merge commit, never squash), and close out resolved issues without asking.
-Stop only on red CI, a draft PR, non-trivial conflicts, or an explicit FAZuH
-hold. Routine merges and closures need no `prompt_user`
-sign-off.
+Stop only on red CI, a draft PR, non-trivial conflicts, or a hold: the label
+`ready-for-human` on the PR, or FAZuH saying so. Routine merges and closures
+need no `prompt_user` sign-off.
 
 ## Publishing
 

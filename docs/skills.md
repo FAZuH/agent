@@ -20,6 +20,7 @@ path-derived, so the category directory never reaches the installed name.
 
 - ⭐ **[routing](../skills/orchestration/routing/SKILL.md)**: Route a prompt to the project and session that should own it, then dispatch an orchestrator.
 - ⭐ **[agent-board](../skills/orchestration/agent-board/SKILL.md)**: Message other agents and hand over tasks on Agent Board.
+- ⭐ **[playbooks](../skills/orchestration/playbooks/SKILL.md)**: State diagrams for common work: feature, bug fix, needs-design. The orchestrator loads the one that fits.
 - **[pstack-opencode](../skills/orchestration/pstack-opencode/SKILL.md)**: Map pstack's Cursor tools, subagents, models, and paths to OpenCode; harness rules win.
 - **[offload](../skills/orchestration/offload/SKILL.md)**: Move builds, checks, and agent batches to remote machines.
 - **[worktree](../skills/orchestration/worktree/SKILL.md)**: Isolate work on a branch, then finish or close its worktree.
