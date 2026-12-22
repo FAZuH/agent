@@ -148,17 +148,22 @@ jobs:
           if [ -n "$TAG" ]; then
             git tag -f "$TAG"
           fi
-          git push --atomic origin release --tags
-
-      - name: Sync version bump to main
-        run: |
-          git config user.name "faz-bot"
-          git config user.email "mail@fazuh.com"
-          git fetch origin release
-          git fetch origin main
-          git checkout -B main origin/main
-          git merge origin/release --no-edit -m "chore(release): sync version bump to main [skip ci]"
-          git push origin main
+          # Push only this tag: --tags also pushes every other local tag, and
+          # one already on origin rejects the whole atomic push, branch
+          # included. An existing tag at this commit lets the branch push
+          # retry alone; at another commit, stop instead of moving a
+          # published tag.
+          if [ -n "$TAG" ] && git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            remote_tag=$(git ls-remote --tags origin "refs/tags/$TAG" | cut -f1)
+            if [ "$remote_tag" != "$(git rev-parse "$TAG")" ]; then
+              echo "::error::$TAG already exists on origin at $remote_tag, not at the release commit: move or delete it deliberately, then re-run."
+              exit 1
+            fi
+            echo "$TAG is already on origin at this commit; pushing the release branch only."
+            git push --atomic origin release
+          else
+            git push --atomic origin release ${TAG:+"$TAG"}
+          fi
 
   release-github:
     name: Release to GitHub
@@ -179,12 +184,87 @@ jobs:
           tag_name: ${{ needs.publish-changelog.outputs.tag }}
           body: ${{ env.RELEASE_BODY }}
 
+      - name: Prepare Discord post
+        id: discord
+        env:
+          WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
+          BODY: ${{ env.RELEASE_BODY }}
+        run: |
+          if [ -z "$WEBHOOK_URL" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+          # Discord rejects an embed description over 4096 characters, and a
+          # real changelog is longer than that.
+          description="$BODY"
+          if [ "${#description}" -gt 4095 ]; then
+            description="${description:0:4095}…"
+          fi
+          delimiter="DISCORD_DESCRIPTION_$RANDOM"
+          {
+            echo "description<<$delimiter"
+            printf '%s\n' "$description"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Post Release on Discord
+        if: ${{ steps.discord.outputs.enabled == 'true' }}
         uses: tsickert/discord-webhook@v6.0.0
         with:
           webhook-url: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
           embed-color: "9498256"
           embed-title: "${{ inputs.release-name || github.event.repository.name }} ${{ needs.publish-changelog.outputs.tag }}"
-          embed-description: ${{ env.RELEASE_BODY }}
+          embed-description: ${{ steps.discord.outputs.description }}
           embed-url: ${{ steps.release.outputs.url }}
           embed-timestamp: ${{ github.event.head_commit.timestamp }}
+
+  sync-main:
+    name: Sync Version Bump to Main
+    needs: [changelog, publish-changelog, release-github]
+    if: |
+      always() &&
+      needs.changelog.outputs.skipped != 'true' &&
+      needs.publish-changelog.result == 'success' &&
+      needs.release-github.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      # Same app credentials as the publish job: on a protected main the app
+      # token is the bypass actor. This job runs after the GitHub Release, so
+      # a failed push leaves the release published; fix the ruleset and
+      # re-run only this job.
+      - name: Check GitHub App credentials
+        id: app-creds
+        env:
+          APP_ID: ${{ secrets.APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+        run: |
+          if [ -n "$APP_ID" ] && [ -n "$APP_PRIVATE_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create GitHub App token
+        id: app-token
+        if: ${{ steps.app-creds.outputs.configured == 'true' }}
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Checkout release
+        uses: actions/checkout@v4
+        with:
+          ref: release
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token || github.token }}
+
+      - name: Sync version bump to main
+        run: |
+          git config user.name "faz-bot"
+          git config user.email "mail@fazuh.com"
+          git fetch origin main
+          git checkout -B main origin/main
+          git merge origin/release --no-edit -m "chore(release): sync version bump to main [skip ci]"
+          git push origin main
