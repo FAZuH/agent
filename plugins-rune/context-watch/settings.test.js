@@ -1065,7 +1065,7 @@ test("page and row descriptions are short and have no trailing period", async ()
         "context-watch-setting-verbose": "Log every context warning",
         "context-watch-setting-compactModel": "Model for manual compaction",
         "context-watch-setting-idleCompact": "Compact idle sessions after the timeout",
-        "context-watch-setting-idleCompactMinutes": "Minutes idle before compacting; 0 disables",
+        "context-watch-setting-idleCompactMinutes": "Minutes, or auto to follow the cache lifetime; 0 disables",
         "context-watch-setting-idleCompactSubagents": "Allow idle compaction on subagents",
         "context-watch-setting-warnPercent": "Context window fraction that warns; blank disables",
         "context-watch-setting-warnTokens": "Token count that warns; blank disables",
@@ -1599,7 +1599,7 @@ test("idle compact minutes saves 0 through setSetting", async () => {
     loadPlugin().setup(host.ctx);
     const { view, panel } = await openSettingsPage(host);
     const field = fieldNode(panel, "Idle compact minutes");
-    assert.equal(field.placeholder, "5");
+    assert.equal(field.placeholder, "auto");
     field.editor.SetText("0");
     button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
     await settle();
@@ -1612,6 +1612,28 @@ test("idle compact minutes saves 0 through setSetting", async () => {
     assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Idle compact minutes").editor.Text(), "0");
 });
 
+test("auto idle compact minutes shows, saves, and turns the switch on", async () => {
+    const host = setupHost({ settings: { idleCompactMinutes: "auto" } });
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+    assert.equal(fieldNode(panel, "Idle compact minutes").editor.Text(), "auto");
+    assert.equal(switchNode(panel, "Idle auto-compaction").checked, true);
+    button(panel, "Save").onPress();
+    await settle();
+    assert.equal(rpcCalls(host.calls, "setSetting").length, 0, "an unchanged auto value sends no RPC");
+
+    fieldNode(panel, "Idle compact minutes").editor.SetText("7");
+    button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
+    await settle();
+    fieldNode(panel, "Idle compact minutes").editor.SetText(" auto ");
+    button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
+    await settle();
+    assert.deepEqual(
+        rpcCalls(host.calls, "setSetting").map((call) => call.input.value),
+        [7, "auto"]
+    );
+});
+
 test("blank and negative idle compact minutes are rejected client-side", async () => {
     const host = setupHost();
     loadPlugin().setup(host.ctx);
@@ -1622,7 +1644,7 @@ test("blank and negative idle compact minutes are rejected client-side", async (
     assert.equal(rpcCalls(host.calls, "setSetting").length, 0, "a negative value sends no RPC");
     let shown = texts(host.ctx.settingsPage.render(view, {})).join("\n");
     assert.ok(
-        shown.includes("Idle compact minutes must be a number greater than or equal to 0."),
+        shown.includes("Idle compact minutes must be auto or a number greater than or equal to 0."),
         "the non-negative error shows"
     );
     assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Idle compact minutes").invalid, true);
@@ -1632,7 +1654,7 @@ test("blank and negative idle compact minutes are rejected client-side", async (
     await settle();
     assert.equal(rpcCalls(host.calls, "setSetting").length, 0, "a blank value sends no RPC");
     shown = texts(host.ctx.settingsPage.render(view, {})).join("\n");
-    assert.ok(shown.includes("Idle compact minutes must be a number greater than or equal to 0."), "the blank error shows");
+    assert.ok(shown.includes("Idle compact minutes must be auto or a number greater than or equal to 0."), "the blank error shows");
 });
 
 test("Idle auto-compaction switch is checked only when idleCompactMinutes is above 0", async () => {
@@ -1680,7 +1702,7 @@ test("missing or non-numeric idleCompactMinutes leaves the Idle auto-compaction 
     );
 });
 
-test("Idle auto-compaction switch writes 5 from 0 or off, and preserves a tuned value", async () => {
+test("Idle auto-compaction switch writes auto from 0 or off, and preserves a tuned value", async () => {
     const host = setupHost({ settings: { idleCompactMinutes: 0 } });
     loadPlugin().setup(host.ctx);
     const { view, panel } = await openSettingsPage(host);
@@ -1689,12 +1711,12 @@ test("Idle auto-compaction switch writes 5 from 0 or off, and preserves a tuned 
     let writes = rpcCalls(host.calls, "setSetting");
     assert.deepEqual(
         writes.map((call) => call.input),
-        [{ key: "idleCompactMinutes", value: 5 }],
+        [{ key: "idleCompactMinutes", value: "auto" }],
         "turning on from 0 writes the documented default"
     );
     let reloaded = host.ctx.settingsPage.render(view, {});
     assert.equal(switchNode(reloaded, "Idle auto-compaction").checked, true, "the switch shows the saved value");
-    assert.equal(fieldNode(reloaded, "Idle compact minutes").editor.Text(), "5", "the minutes field follows");
+    assert.equal(fieldNode(reloaded, "Idle compact minutes").editor.Text(), "auto", "the minutes field follows");
 
     switchNode(reloaded, "Idle auto-compaction").onChange({ checked: false });
     await settle();

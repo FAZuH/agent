@@ -67,6 +67,7 @@ function modelRef(value, current) {
 }
 
 function fieldErrorMessage(field, nonNegative) {
+    if (field.auto) return field.title + " must be auto or a number greater than or equal to 0.";
     return field.title + (nonNegative
         ? " must be a number greater than or equal to 0."
         : " must be a positive number.");
@@ -76,6 +77,7 @@ function parseField(field, raw) {
     const text = raw.trim();
     if (field.nullable && text === "") return { ok: true, value: null };
     const nonNegative = field.nonNegative === true;
+    if (field.auto && text === "auto") return { ok: true, value: "auto" };
     if (text === "") return { ok: false, error: fieldErrorMessage(field, nonNegative) };
     const value = Number(text);
     const valid = Number.isFinite(value) && (nonNegative ? value >= 0 : value > 0);
@@ -199,10 +201,11 @@ module.exports = plugin.defineWindow((ctx) => {
     const idleCompactMinutesField = {
         key: "idleCompactMinutes",
         title: "Idle compact minutes",
-        note: "Minutes idle before compacting; 0 disables",
-        placeholder: "5",
+        note: "Minutes, or auto to follow the cache lifetime; 0 disables",
+        placeholder: "auto",
         nullable: false,
         nonNegative: true,
+        auto: true,
         editor: idleCompactMinutesEditor,
     };
     const idleRowMinutesField = {
@@ -714,9 +717,9 @@ module.exports = plugin.defineWindow((ctx) => {
                             }),
                     })
                 );
-            const idleCompactValue = () => {
+            const idleCompactOn = () => {
                 const value = s && s.settings ? s.settings.idleCompactMinutes : undefined;
-                return typeof value === "number" && value > 0 ? value : 0;
+                return value === "auto" || (typeof value === "number" && value > 0);
             };
             const idleCompactSwitchRow = () =>
                 switchRow({
@@ -724,10 +727,10 @@ module.exports = plugin.defineWindow((ctx) => {
                     key: idleCompactToggleSetting.key,
                     title: idleCompactToggleSetting.title,
                     note: idleCompactToggleSetting.note,
-                    checked: () => idleCompactValue() > 0,
+                    checked: idleCompactOn,
                     onChange: (event) => {
-                        if (event.checked && idleCompactValue() > 0) return;
-                        const value = event.checked ? 5 : 0;
+                        if (event.checked && idleCompactOn()) return;
+                        const value = event.checked ? "auto" : 0;
                         task.spawn(async () => {
                             const saved = await writeSetting(
                                 key,
