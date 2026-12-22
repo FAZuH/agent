@@ -60,7 +60,9 @@ labels), `add_issue_comment`, `update_issue_comment`,
 `add_comment_to_pending_review`, `add_reply_to_pull_request_comment`,
 `pull_request_review_write`, `issue_read`, `pull_request_read`, list/search
 tools, `sub_issue_write`, `get_label`, `update_pull_request`,
-`update_pull_request_branch`, and `merge_pull_request`. `issue_write` stays
+`update_pull_request_branch`, and `merge_pull_request`. Merging still fails when
+`zubot-token` gives a token without `contents: write`, which is what it should do
+without `--merge`: merges go through [`pr-land`](../scripts/pr-land). `issue_write` stays
 listed by `tools/list` because updates and closes remain allowed.
 
 ## Prerequisites

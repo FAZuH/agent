@@ -97,7 +97,7 @@ flowchart LR
   H --> V[Verify]
 ```
 
-- **playbooks**: the feature, bug-fix, and needs-design state diagrams the build steps follow.
+- **playbooks**: the feature, bug-fix, needs-design, and review-pr state diagrams the build steps follow.
 - **poteto-mode**: playbooks for other work, such as refactoring; load **pstack-opencode** first.
 - **tdd**: the failing test first, when a cheap local test exists (pstack).
 - **test-guidelines**: what a focused, deterministic, meaningful test looks like.
@@ -137,7 +137,7 @@ flowchart LR
   A -->|yes| S2[Ship]
 ```
 
-- **review** agent: the Standards axis and the Spec axis, side by side.
+- **review** agent: the Standards axis and the Spec axis, side by side. On a PR it also runs the change and posts the verdict; **playbooks** `review-pr` goes from there to the merge.
 - **interrogate**, **blast-radius**: adversarial review, and what a change breaks outside the diff (pstack).
 - **report-hygiene**: check artifacts that leave the machine for provenance leaks.
 

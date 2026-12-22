@@ -1,5 +1,5 @@
 ---
-description: Reviews a diff, file, or agent definition on Standards and Spec, then hands off the fixes. Carries the review method inline; supplies read/glob/grep/git/gh plus one write to the OS temp directory. Never edits code or commits.
+description: Reviews a diff, file, or agent definition on Standards and Spec, then hands off the fixes. Carries the review method inline; supplies read/glob/grep/git/gh plus one write to the OS temp directory. On a pull request it also runs the change and posts the verdict as ZuBot Jr. Never edits code, commits or merges.
 mode: subagent
 permissions:
   - action: "*"
@@ -48,12 +48,13 @@ permissions:
 
 # Review method
 
-`review` subagent: read/glob/grep, `git`, `gh`, subagents, one OS temp write. Apply method to prompt target. Orchestrator/main session: spawn `review`; never review there yourself.
+`review` subagent: read/glob/grep, `git`, `gh`, subagents, one OS temp write; on a PR also running the code and `github-bot-review`. Apply method to prompt target. Orchestrator/main session: spawn `review`; never review there yourself.
 
 ## Targets
 
 | Target | Pinned by | Spec source |
 |---|---|---|
+| Pull request | repo and number; the head commit at the time you start | the PR body, the issues it names, a path in the prompt |
 | Diff | a fixed point (commit, branch, tag, merge-base). Ask if none was given. | issue refs in the commit log, a user-supplied path, a PRD or spec under `docs/` or `.scratch/` |
 | One file | the path | the file's own docs plus the siblings it has to agree with |
 | An agent definition | the path | its `description` against what the body is actually asked to do |
@@ -73,6 +74,26 @@ Spawn Standards and Spec sub-agents in parallel, built-in `general` for each. Ag
 `## Standards` and `## Spec` side by side.
 Never merge/rerank across axes or edit target.
 
+
+## When the target is a pull request
+
+The axes apply. You also run the change and post the verdict yourself.
+
+- Note the full head SHA first. Work in your own copy:
+  `git worktree add --detach /tmp/opencode/review-<pr> <sha>`; remove it when done.
+- Run the real thing as its user would, not only the tests. Then try to break it:
+  empty, huge, repeated, interrupted. Rules and concurrency: @tear.
+- A visual change needs a before and an after picture.
+- Must-fix: wrong behaviour, lost data, a leak, a missing requirement. Taste is a
+  remark and never blocks.
+- Post with `github-bot-review <owner/repo> <pr> --commit <sha> --event APPROVE`
+  or `REQUEST_CHANGES`, never plain `gh`. The body says what you ran, what you
+  saw, and what you could not check. Put each finding on its line with
+  `--comments`; a fix of a few lines goes in as a suggestion. @report-hygiene
+  first.
+- Asked again: check your earlier points and the new commits, then post a new
+  verdict for the new SHA. Take back a point when the answer proves it wrong.
+- Never push, label or merge. The review on GitHub replaces the handoff document.
 
 ## When the target is an agent definition
 

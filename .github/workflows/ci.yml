@@ -99,6 +99,7 @@ jobs:
         run: |
           python3 scripts/route_test.py
           python3 scripts/github-bot-mcp-test.py
+          python3 scripts/pr-land-test.py
 
   shellcheck:
     name: ShellCheck

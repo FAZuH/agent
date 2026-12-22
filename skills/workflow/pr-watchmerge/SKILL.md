@@ -1,7 +1,7 @@
 ---
 name: pr-watchmerge
 description: >-
-  Watch a PR's CI checks to completion, merge as soon as they pass, then close
+  Watch a PR's CI checks to completion, merge it once reviewed and green, then close
   out the issues the PR resolved. Triggers: watch the PR and merge, merge once
   green, watch CI then merge. Not PR creation or review.
 ---
@@ -17,7 +17,7 @@ Reads and CI checks use `gh` as FAZuH; merges go out as ZuBot Jr.
 
 ### 1. Identify the PR and its checks
 
-Resolve the PR first. Merges never use plain `gh pr merge` (which is FAZuH and picks the current branch's PR); pass the PR number explicitly.
+Resolve the PR first. Pass its number explicitly from here on.
 
 Check CI checks and runs:
 
@@ -59,39 +59,22 @@ Check whether the PR can be merged: `gh pr view <pr> --json mergeable` (MERGEABL
 - A **simple** conflict: resolve by hand or `git checkout --theirs/--ours` per file, keep both sides' logic, commit, push, then merge.
 - **Non-trivial** (changes behavior, needs judgment, intent unclear): do NOT guess. Report with details and wait.
 
-### 4. Merge if green
-
-First run `gh pr view <pr> --json labels`. With `ready-for-human` on it, stop: report the PR green and leave the merge to the user.
-
-If every check/run is green (SUCCESS) and the PR is mergeable, merge immediately. No user confirmation is needed before merging when every check is green.
-
-Merge as ZuBot Jr using the `github-bot` MCP merge tool, or mint a token with `zubot-token` and call `GH_TOKEN="$token" gh api`. Never plain `gh pr merge` (acts as FAZuH). Merge with a merge commit (`merge_method=merge`), never squash, and pass the PR number explicitly. Resolve the current repo once:
+### 4. Merge with `pr-land`
 
 ```sh
 repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
-token="$(zubot-token)"
-GH_TOKEN="$token" gh api --method PUT "repos/$repo/pulls/<pr>/merge" \
-  -f merge_method=merge
+pr-land "$repo" <pr>
 ```
 
-Verify the merge actor is `zubot-jr[bot]` via REST and the PR reads merged:
+It merges as ZuBot Jr with a merge commit and deletes the remote branch. No user confirmation is needed. It refuses, and says why, unless the latest commit has ZuBot Jr's approval and green checks, and the PR has no `ready-for-human` label:
 
-```sh
-repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
-gh api "repos/$repo/pulls/<pr>" --jq '.merged_by.login'   # expect zubot-jr[bot]
-gh pr view <pr> --json state,mergedAt,mergeCommit
-```
+- No approval, or one for an older commit: follow `review-pr` in @playbooks.
+- `ready-for-human`: report the PR ready and leave the merge to the user.
+- Never merge another way: not `gh pr merge`, not the API, not an MCP tool.
 
-After the merge, delete the remote branch if it still exists; tolerate an already-deleted branch. Local branch deletion belongs to @ship's cleanup once its worktree is gone:
+Local branch deletion belongs to @ship's cleanup once its worktree is gone.
 
-```sh
-branch="$(gh pr view <pr> --json headRefName --jq .headRefName)"
-if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
-  git push origin --delete "$branch"
-fi
-```
-
-Any check **failed**: do NOT merge. Report the failing run/check and let the user decide. Red CI merges only on explicit user override.
+Any check **failed**: do NOT merge. Report the failing run or check. Only the user merges on red CI.
 
 ### 5. Close out the issues it resolved
 
@@ -109,12 +92,12 @@ report "no issues to close" explicitly instead.
 - 1. identify the PR and its checks
 - 2. watch the runs to completion -> 1
 - 3. resolve conflicts (if any) -> 1
-- 4. merge if green -> 2, 3
+- 4. merge with pr-land -> 2, 3
 - 5. close out the issues it resolved -> 4
 
 ## Safety rules
 
-- Never merge on failing checks. Merge only when every run is green, or the PR has no checks.
+- Merge only through `pr-land`. Its refusal is final until the reason is gone.
 - No confirmation gate: merging on green needs no user confirmation and no `prompt_user` sign-off. Stop only on red CI, a draft PR, a non-trivial conflict, a hold (label `ready-for-human`, or the user said so), or unmet branch-protection/admin conditions.
 - Draft PR: stop and surface the blocker, never force-merge.
 - Conflicts: resolve only simple, behavior-preserving ones. Non-trivial or ambiguous: report and wait, never guess.
