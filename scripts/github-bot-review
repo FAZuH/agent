@@ -2,24 +2,29 @@
 # Post a pull request review as ZuBot Jr, minting a fresh installation token
 # per call, so it never depends on an MCP server's hour-old token.
 #
-# Usage: github-bot-review <owner/repo> <pr-number> [--event EVENT] (--body TEXT | --body-file FILE)
-#   EVENT: COMMENT (default), APPROVE or REQUEST_CHANGES
+# Usage: see usage() below, or --help.
 # Needs gh on PATH and a token mint: ZUBOT_TOKEN_HELPER or zubot-token on PATH.
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: github-bot-review <owner/repo> <pr-number> [--event EVENT] (--body TEXT | --body-file FILE)
+Usage: github-bot-review <owner/repo> <pr-number> [--event EVENT] [--commit SHA]
+                         [--comments FILE] (--body TEXT | --body-file FILE)
   EVENT: COMMENT (default), APPROVE or REQUEST_CHANGES
+  SHA:   the full commit that was reviewed; needed for APPROVE and REQUEST_CHANGES
+  FILE:  JSON list of inline comments: [{"path", "line", "body"}], optionally
+         "start_line". A ```suggestion block in a body is a suggested edit.
 EOF
 }
 
-repo="" pr="" event="COMMENT" body="" body_file=""
+repo="" pr="" event="COMMENT" body="" body_file="" commit="" comments="/dev/null"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --event) event="${2:?}"; shift 2 ;;
     --body) body="${2:?}"; shift 2 ;;
     --body-file) body_file="${2:?}"; shift 2 ;;
+    --commit) commit="${2:?}"; shift 2 ;;
+    --comments) comments="${2:?}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *)
       if [[ -z "$repo" ]]; then repo="$1"
@@ -35,13 +40,27 @@ done
 [[ -n "$body" ]] || { usage >&2; exit 2; }
 case "$event" in COMMENT|APPROVE|REQUEST_CHANGES) ;; *) usage >&2; exit 2 ;; esac
 
+# A verdict without a commit would count for whatever was pushed last.
+[[ "$event" == COMMENT || -n "$commit" ]] || { echo "github-bot-review: $event needs --commit" >&2; exit 2; }
+[[ -z "$commit" || "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "github-bot-review: --commit needs the full SHA" >&2; exit 2; }
+
 mint="${ZUBOT_TOKEN_HELPER:-$(command -v zubot-token 2>/dev/null || true)}"
 if [ -z "$mint" ] || [ ! -x "$mint" ]; then
   echo "github-bot-review: set ZUBOT_TOKEN_HELPER or put zubot-token on PATH" >&2
   exit 1
 fi
 
-payload="$(BODY="$body" EVENT="$event" python3 -c 'import json, os; print(json.dumps({"body": os.environ["BODY"], "event": os.environ["EVENT"]}))')"
+payload="$(BODY="$body" EVENT="$event" COMMIT="$commit" python3 - "$comments" <<'EOF'
+import json, os, sys
+
+review = {"body": os.environ["BODY"], "event": os.environ["EVENT"]}
+if os.environ["COMMIT"]:
+    review["commit_id"] = os.environ["COMMIT"]
+with open(sys.argv[1], encoding="utf-8") as file:
+    review["comments"] = json.loads(file.read() or "[]")
+print(json.dumps(review))
+EOF
+)"
 token="$("$mint")"
 response="$(printf '%s' "$payload" | GH_TOKEN="$token" gh api --method POST "repos/$repo/pulls/$pr/reviews" --input -)"
 printf '%s\n' "$response" | python3 -c 'import json, sys; r = json.load(sys.stdin); print("review {} {}: {}".format(r["id"], r["state"], r["html_url"]))'
