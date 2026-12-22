@@ -50,8 +50,12 @@ export default {
             })
             const sid: string = created?.id ?? created?.data?.id ?? created?.sessionID
             if (!sid) return { content: "dispatch failed: session create returned no id." }
-            await mark(sid, { parentID, sessionID: sid, task: text.slice(0, 200), at: Date.now() })
-            await ctx.session.prompt({ sessionID: sid, text })
+            try {
+              await mark(sid, { parentID, sessionID: sid, task: text.slice(0, 200), at: Date.now() })
+              await ctx.session.prompt({ sessionID: sid, text })
+            } catch (error) {
+              return { content: `dispatch failed: ${message(error)} (session \`${sid}\` was created)` }
+            }
             return { content: `Dispatched to background subagent \`${sid}\`.\nTask: ${text.slice(0, 200)}` }
           } catch (error) {
             return { content: `dispatch failed: ${error instanceof Error ? error.message : String(error)}` }
