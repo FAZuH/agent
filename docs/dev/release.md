@@ -12,7 +12,7 @@ The workflow does not build anything. It:
 2. computes the next `vX.Y.Z` tag and changelog from the commits since the
    last `v*` tag, bumped by the chosen input;
 3. commits `CHANGELOG.md` and the version files as
-   `chore(release): vX.Y.Z [skip ci]`, tags the commit and pushes only the
+   `chore(release): vX.Y.Z`, tags the commit and pushes only the
    tag;
 4. publishes the GitHub Release and the Discord post;
 5. pushes a `chore/release-vX.Y.Z` branch and opens a PR back to `main`.

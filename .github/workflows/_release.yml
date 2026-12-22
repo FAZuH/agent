@@ -154,7 +154,7 @@ jobs:
           git rm --cached -rf --ignore-unmatch node_modules/ version.json
           git add CHANGELOG.md
           if [ -s "$RUNNER_TEMP/version-files.txt" ]; then while IFS= read -r f; do git add -- "$f"; done < "$RUNNER_TEMP/version-files.txt"; fi
-          git commit -m "chore(release): $TAG [skip ci]"
+          git commit -m "chore(release): $TAG"
           git tag -f "$TAG"
           if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
             echo "::error::tag $TAG already exists on origin"
