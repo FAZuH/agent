@@ -16,7 +16,7 @@ Load @terse before trimming and @writing-for-agents before restructuring.
 
 - Rules the code cannot state: never hand-edit a deployed file, bump pins with the skill, one logical change per commit, where new work goes.
 - Commands the agent runs: check, test, lint, build. One block.
-- Read-first pointers: design doc, domain model, ADRs, per-area docs, each saying when to read it.
+- Read-first pointers: architecture doc, domain model, ADRs, per-area docs, each saying when to read it.
 - Pointers to branching skills: issue tracker, triage labels, domain docs.
 
 The test for every line: does it change what an agent does, versus its default? If not, cut it.
@@ -25,7 +25,7 @@ The test for every line: does it change what an agent does, versus its default? 
 
 Move it, do not shorten it:
 
-- How the code works: architecture, runtime facts, event ordering, API shapes, module maps → `docs/design.md`.
+- How the code works: architecture, runtime facts, event ordering, API shapes, module maps → `docs/dev/architecture.md`.
 - Setup, install, deploy, repository layout → `docs/installation.md`.
 - Settings, keys, defaults → `docs/configuration.md`.
 - Anything `docs/` already says: link it, never repeat it.
