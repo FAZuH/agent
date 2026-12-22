@@ -133,6 +133,7 @@ test("events/stream pushes a matching Board event with the subscription id", asy
   // A fresh watch starts at the Board's head: no after, the channel goes to the Board.
   expect(scripted.calls[0]).toBe("https://board.test/api/board/events?wait=20&channel=agent")
   expect(scripted.headers[0].authorization).toBe("Bearer secret-token")
+  expect(scripted.headers[0]["x-board-profile"]).toBe("agent-board")
   expect(scripted.calls.join(" ")).not.toContain("secret-token")
 })
 

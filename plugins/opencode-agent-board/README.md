@@ -63,7 +63,7 @@ The plugin also registers a small MCP server, `agent-board`, that offers one eve
 | `channel` | a channel path; a trailing `/` includes its subtree |
 | `type` | an event type: exact (`task.completed`), a prefix with `*` (`task.*`), or a comma-separated list |
 
-It is spawned as `<opencode binary> run events-server.ts` with the Board URL and token in its environment; the token is never an argument. A new watch starts at the Board's head; a resumed one carries on from the cursor OpenCode passes it. The server is `plugin/src/events-server.ts`.
+It is spawned as `<opencode binary> run events-server.ts` with the Board URL and token in its environment; the token is never an argument. It reads the Board as the profile `agent-board` under the plugin's principal. A new watch starts at the Board's head; a resumed one carries on from the cursor OpenCode passes it. The server is `plugin/src/events-server.ts`.
 
 To watch:
 
