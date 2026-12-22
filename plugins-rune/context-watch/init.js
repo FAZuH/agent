@@ -1066,7 +1066,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 ];
             }
             return ui.col(
-                { w: "full", gap: 8, p: 16 },
+                { w: "full", gap: 8, px: 16, py: 16 },
                 body.concat([
                     ui.row({ gap: 8, wrap: true }, [
                         ui.button({
