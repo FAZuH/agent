@@ -394,7 +394,7 @@ def compacted(tag):
 
 
 def scenario_idle_compacts(where):
-    """A turn above 200k tokens is compacted once after the idle timeout."""
+    """A turn above the default 200k min-token floor is compacted once after the idle timeout."""
     session = new_session(where)
     turn(session, f"idle-compacts tokens={HIGH}")
     assert compacted("idle-compacts") == 0, "compacted before the timeout"
@@ -405,7 +405,7 @@ def scenario_idle_compacts(where):
 
 
 def scenario_small_context(where):
-    """A turn below 200k tokens is never compacted."""
+    """A turn below the default 200k min-token floor is never compacted."""
     session = new_session(where)
     turn(session, f"small-context tokens={LOW}")
     pause()
