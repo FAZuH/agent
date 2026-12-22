@@ -137,7 +137,7 @@ flowchart LR
   A -->|yes| S2[Ship]
 ```
 
-- **review** agent: the Standards axis and the Spec axis, side by side.
+- **review** agent: the Standards axis and the Spec axis, side by side. On a PR it also runs the change and posts the verdict; **playbooks** `review-pr` goes from there to the merge.
 - **interrogate**, **blast-radius**: adversarial review, and what a change breaks outside the diff (pstack).
 - **report-hygiene**: check artifacts that leave the machine for provenance leaks.
 
