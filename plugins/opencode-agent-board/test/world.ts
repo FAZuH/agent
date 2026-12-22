@@ -181,6 +181,15 @@ export function world() {
     stored: (sessionID: string): SessionState | undefined =>
       (storage.get("state.v1") as { sessions: Record<string, SessionState> } | undefined)?.sessions[sessionID],
 
+    /** What a name follows in its inbox, as the board answers it. */
+    async follows(name: string) {
+      const response = await serve(`${URL_}/me/inbox/follows?limit=100`, {
+        method: "GET",
+        headers: { authorization: "Bearer good", "x-board-profile": name },
+      })
+      return (await response.json()) as { follows: Array<{ channel?: string; thread?: string; by?: string; at?: string }>; older?: string }
+    },
+
     /** Waits until `name`'s inbox was polled twice more: whatever a sweep would say about the present, it has said. */
     async swept(name: string): Promise<void> {
       const polls = () => requests.filter((request) => request.as === name && request.path.startsWith("/me/inbox/events")).length

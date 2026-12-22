@@ -56,6 +56,14 @@ export interface Thread {
   last: Message | null
 }
 
+/** One thing an inbox follows: a channel or a thread, and how it came to. */
+export interface Follow {
+  channel?: string
+  thread?: string
+  by?: string
+  at?: string
+}
+
 export class BoardError extends Error {
   constructor(
     readonly status: number,
@@ -193,10 +201,27 @@ export class BoardClient {
     return new Map(actors.map((actor) => [nameOf(actor.id), actor.id]))
   }
 
+  // What this name follows in its inbox: channels, then threads, every page.
+  async followings(as: string): Promise<Follow[]> {
+    const all: Follow[] = []
+    let before: string | undefined
+    for (;;) {
+      const page = await this.get<{ follows: Follow[]; older?: string | null }>(as, "/me/inbox/follows", { limit: 100, before })
+      all.push(...page.follows)
+      // The same `older` again would loop forever on a board that repeats it.
+      if (!page.older || page.older === before) return all
+      before = page.older
+    }
+  }
+
   // Channels this name follows in its inbox.
   async follows(as: string): Promise<string[]> {
-    const { follows } = await this.get<{ follows: Array<{ channel?: string }> }>(as, "/me/inbox/follows")
-    return follows.flatMap((follow) => follow.channel ?? [])
+    return (await this.followings(as)).flatMap((follow) => follow.channel ?? [])
+  }
+
+  async unfollow(as: string, target: { channel: string } | { thread: string }): Promise<boolean> {
+    const { unfollowed } = await this.post<{ unfollowed?: boolean }>(as, "/me/inbox/unfollow", target)
+    return unfollowed === true
   }
 
   async resolve(as: string, raw: unknown): Promise<{ name: string; id: string }> {

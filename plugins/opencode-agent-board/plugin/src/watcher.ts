@@ -434,6 +434,17 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
       return undefined
     },
 
+    // Leaves the Board: the entry and everything this process keeps about it.
+    // The claims go with it, unreturned: their leases end on their own.
+    async leave(sessionID: string): Promise<Claim[]> {
+      const entry = sessions[sessionID]
+      if (!entry) return []
+      const claims = [...entry.claims]
+      forget(sessionID)
+      await save()
+      return claims
+    },
+
     // A name belongs to one session: two sessions polling one inbox would each
     // get every notice. A session the server no longer has is dropped first, so
     // a closed session never blocks its name forever.

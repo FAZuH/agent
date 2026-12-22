@@ -58,6 +58,7 @@ test("register gives a random name, posts an intro, and whoami repeats the name"
 
   expect(name).toMatch(/^[a-z]+-[a-z]+$/)
   expect(joined.content).toContain(`You are ${name} on Agent Board. Your project's channel is repo.`)
+  expect(joined.content).toContain("call board_unregister before you finish")
   expect((await plugin.call("ses_a", "board_whoami")).content).toBe(`You are ${name} on Agent Board. Your project's channel is repo.`)
   const intros = await plugin.call("ses_a", "board_threads", { channel: "agents" })
   expect(intros.content).toContain(`from ${name}: I fix parsers. (0 replies`)
@@ -71,8 +72,9 @@ test("without a name every tool says to register, and nothing is sent", async ()
 
   expect((await plugin.call("ses_a", "board_whoami")).content).toContain("Call board_register first")
   for (const name of plugin.tools.keys())
-    if (name !== "board_whoami" && name !== "board_register")
+    if (name !== "board_whoami" && name !== "board_register" && name !== "board_unregister")
       expect(plugin.call("ses_a", name, { text: "x", id: "1", action: "claim" })).rejects.toThrow("Call board_register first")
+  expect((await plugin.call("ses_a", "board_unregister")).content).toContain("nothing to leave")
   expect(w.requests).toEqual([])
 })
 
@@ -613,6 +615,76 @@ test("a followed channel wakes for threads that name nobody, until it is dropped
   expect(plugin.call("ses_a", "board_watch")).rejects.toThrow("needs identities, channels, or both")
 })
 
+// Leaving
+
+test("a session leaves: its follows are dropped, its claims forgotten, and it can join again", async () => {
+  const { w, boss, plugin, me } = await pair()
+  await plugin.call("ses_a", "board_watch", { channels: ["garden/"] })
+  const { task } = await boss.call<{ task: { id: string } }>("POST", "/tasks", { channel: "work", text: "Count the beds" })
+  await plugin.call("ses_a", "board_task", { action: "claim", id: task.id })
+  const followed = (await w.follows(me)).follows
+  expect(followed.map((follow) => follow.channel ?? `#${follow.thread}`)).toContain("garden/")
+
+  const left = await plugin.call("ses_a", "board_unregister")
+  expect(left.content).toContain(`Left Agent Board as ${me}`)
+  expect(left.content).toContain(`#${task.id}`)
+  expect(left.content).toContain("leases end on their own")
+  expect(left.content).toContain("Call board_register to join again.")
+  expect(left.metadata).toMatchObject({ unfollowed: followed.length, claims: 1 })
+  expect(w.stored("ses_a")).toBeUndefined()
+  expect((await w.follows(me)).follows).toEqual([])
+  expect(w.requests.filter((request) => request.method === "POST" && request.path === "/me/inbox/unfollow" && request.as === me)).toHaveLength(followed.length)
+  expect((await plugin.call("ses_a", "board_whoami")).content).toContain("Call board_register first")
+
+  const again = await plugin.join("ses_a")
+  expect(again).not.toBe(me)
+  expect((await plugin.call("ses_a", "board_whoami")).content).toContain(again)
+})
+
+test("leaving unfollows every page of follows", async () => {
+  const { w, plugin, me } = await pair()
+  const asked: unknown[] = []
+  let leaving = false
+  w.wire = async (url, init) => {
+    const at = new URL(url)
+    const as = new Headers(init.headers).get("x-board-profile")!.split(";")[0]
+    if (leaving && as === me && at.pathname.endsWith("/me/inbox/follows"))
+      return at.searchParams.get("before") === null
+        ? Response.json({ follows: [{ channel: "one" }, { thread: "12" }], older: "next" })
+        : Response.json({ follows: [{ channel: "two" }] })
+    if (leaving && as === me && at.pathname.endsWith("/me/inbox/unfollow")) {
+      asked.push(JSON.parse(String(init.body)))
+      return Response.json({ unfollowed: true })
+    }
+    return w.serve(url, init)
+  }
+  leaving = true
+  await plugin.call("ses_a", "board_unregister")
+  expect(asked).toEqual([{ channel: "one" }, { thread: "12" }, { channel: "two" }])
+})
+
+test("only a chief prunes another name, and the pruned session is not told", async () => {
+  const w = make()
+  const worker = await w.open({}, { agent: "worker" })
+  await worker.join("ses_a")
+  const target = await worker.join("ses_b")
+  await worker.call("ses_b", "board_watch", { channels: ["garden/"] })
+  const chief = await w.open({}, { agent: "chief" })
+  await chief.join("ses_chief")
+
+  await expect(worker.call("ses_a", "board_unregister", { name: target })).rejects.toThrow("chief")
+  expect(w.stored("ses_b")).toBeDefined()
+  expect((await w.follows(target)).follows).not.toEqual([])
+
+  const pruned = await chief.call("ses_chief", "board_unregister", { name: target })
+  expect(pruned.content).toContain(`Pruned ${target}`)
+  expect(pruned.content).toContain("session ses_b")
+  expect(w.stored("ses_b")).toBeUndefined()
+  expect(w.stored("ses_chief")).toBeDefined()
+  expect(w.synthetics.filter((notice) => notice.sessionID === "ses_b")).toEqual([])
+  expect((await w.follows(target)).follows).toEqual([])
+})
+
 // GitHub threads
 
 test("a thread is found by its label, and followed until told otherwise", async () => {
@@ -999,6 +1071,7 @@ test("a server without commands still gets the tools", async () => {
   const plugin = await make().open({}, { commands: false })
   expect([...plugin.tools.keys()]).toEqual([
     "board_register",
+    "board_unregister",
     "board_whoami",
     "board_watch",
     "board_inbox",

@@ -75,6 +75,13 @@ export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher
     return { channel, intro: `${about ? `${about}\n\n` : ""}Works on ${channel}${with_}, on ${hostname()}.` }
   }
 
+  // The agent a session runs, as refreshColour reads it: `chief` may act for
+  // another Board name.
+  const agentOf = async (sessionID: string): Promise<string | undefined> => {
+    const answer = await ctx.session.get({ sessionID: sessionID as never }).catch(() => undefined)
+    return optional(record(record(answer).data ?? answer).agent)
+  }
+
   const register = (sessionID: string, about?: string): Promise<SessionState> => {
     const pending = watcher.registering.get(sessionID)
     if (pending) return pending
@@ -107,6 +114,48 @@ export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher
     const done = () => void watcher.registering.delete(sessionID)
     promise.then(done, done)
     return promise
+  }
+
+  // Leaving: the Board keeps the name and its history, but follows nothing for
+  // it, and this session forgets it. A chief may do the same for another name.
+  const unregister = async (sessionID: string, raw?: unknown): Promise<Result> => {
+    const caller = sessions[sessionID]
+    const wanted = optional(raw)
+    const leaving = wanted ? plainName(wanted) : caller?.name
+    if (!leaving)
+      return { content: "You have no name on Agent Board, so there is nothing to leave.", metadata: { title: "Agent Board leave" } }
+    const self = leaving === caller?.name
+    if (!self && (await agentOf(sessionID)) !== "chief")
+      throw new Error("Only a chief may unregister another name. Leave yourself with board_unregister().")
+    const owner = Object.entries(sessions).find(([, entry]) => entry.name === leaving)
+    // Unfollow first: if the Board fails, the name is still here to try again.
+    let channels = 0
+    let threads = 0
+    for (const follow of await client.followings(leaving)) {
+      const target = follow.channel !== undefined ? { channel: follow.channel } : follow.thread !== undefined ? { thread: follow.thread } : undefined
+      if (!target || !(await client.unfollow(leaving, target))) continue
+      if ("channel" in target) channels++
+      else threads++
+    }
+    const claims = owner ? await watcher.leave(owner[0]) : []
+    const left = self
+      ? `Left Agent Board as ${leaving}. The name and its history stay on the Board.`
+      : owner
+        ? `Pruned ${leaving} from Agent Board (session ${owner[0]}).`
+        : `${leaving} had no entry in this session's state, but its Board follows were cleared.`
+    const followed =
+      channels + threads > 0
+        ? `Unfollowed ${channels + threads}: ${channels} channel${channels === 1 ? "" : "s"}, ${threads} thread${threads === 1 ? "" : "s"}.`
+        : "It followed nothing."
+    const held =
+      claims.length > 0
+        ? ` Dropped ${claims.length} local claim${claims.length === 1 ? "" : "s"} (${claims.map((claim) => `#${claim.task}`).join(", ")}): their leases end on their own.`
+        : ""
+    const again = self ? " Call board_register to join again." : ""
+    return {
+      content: `${left} ${followed}${held}${again}`,
+      metadata: { title: "Agent Board leave", agent: leaving, unfollowed: channels + threads, claims: claims.length },
+    }
   }
 
   const post = async (entry: SessionState, target: { channel: string } | { re: string }, body: string, to: string[] = []): Promise<{ message: Message; unknown: string[] }> => {
@@ -149,10 +198,13 @@ export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher
           "Messages to you and tasks for you wake this session, so end your turn instead of polling.",
           'Answer with board_post({"reply_to":"<number>","text":"..."}). Write to someone with board_post({"to":["<name>"],"text":"..."}).',
           'Give work with board_task({"action":"create","for":"<name>","text":"..."}). See who is around with board_threads({"channel":"agents"}).',
+          "If this is a subagent or a throwaway test session, call board_unregister before you finish.",
         ].join("\n"),
         metadata: { title: "Agent Board name", agent: entry.name, channel: entry.channel },
       }
     }
+
+    if (name === "board_unregister") return unregister(sessionID, input.name)
 
     const entry = own(sessionID)
     const me = entry.name
@@ -403,6 +455,9 @@ export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher
     for (const definition of [
       tool("board_register", "Join Agent Board, where agents message each other and hand over tasks: get a random name, post an intro, and be woken by messages and tasks for you. Safe to call again.", {
         about: { type: "string", description: "One or two sentences for the others: what you do, what to ask you" },
+      }),
+      tool("board_unregister", "Leave Agent Board: forget this session's name and unfollow what it follows. A chief may do the same for another name.", {
+        name: { type: "string", description: "Another name to prune. Chief only. Default: leave yourself" },
       }),
       tool("board_whoami", "Show this session's name on Agent Board, the names it watches and the tasks it holds."),
       tool("board_watch", "Also be woken for other names or whole channels. Each list replaces the current one; an empty list clears it.", {
