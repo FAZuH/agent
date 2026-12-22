@@ -53,6 +53,7 @@ path-derived, so the category directory never reaches the installed name.
 - **[gui-test-guidelines](../skills/dev/gui-test-guidelines/SKILL.md)**: Write reliable GUI, browser, and accessibility tests.
 - **[improve-architecture-oop](../skills/dev/improve-architecture-oop/SKILL.md)**: Apply the OOP vocabulary to architecture analysis and reports.
 - **[logging-guidelines](../skills/dev/logging-guidelines/SKILL.md)**: Emit one wide event per unit of work, with high-cardinality context, redaction, injection-safe fields, trace correlation, and sampling.
+- **[mcp-audit](../skills/dev/mcp-audit/SKILL.md)**: Audit or design an MCP server's tool surface so agents pick the right tool.
 - **[oop](../skills/dev/oop/SKILL.md)**: Use standard OOP and architecture vocabulary.
 - **[readme](../skills/dev/readme/SKILL.md)**: Standardize README structure and house style.
 - **[rust-idioms](../skills/dev/rust-idioms/SKILL.md)**: Apply type-driven Rust design patterns.
