@@ -7,6 +7,9 @@
 - `sync-plan`: `deploy -n` lists what would change.
 - `sync-redeploy`: a second deploy changes nothing.
 - `sync-prune`: only items deleted from the ref are unlinked.
+- `sync-services`: `deploy` ensures the papercuts MCP entry and the Agent Board
+  address, and `setup` saves them. Smoke case 10 drives both with stub CLIs on a
+  pseudo-terminal.
 
 ## How to get to it (user POV)
 

@@ -28,6 +28,11 @@ OpenCode hot-reloads most components; never tell the user to restart after a cha
 - `./sync.sh list` shows managed links beside private entries; `./sync.sh diff [ref]`
   compares the clone with the promoted ref; `./sync.sh remove` unlinks managed
   items only.
+- `deploy` also ensures the papercuts MCP entry in the global `opencode.json`
+  and writes the Agent Board address. Addresses come from the machine-private
+  `~/.config/fazuh-agent/sync.conf`, written by `./sync.sh setup`. `--no-mcp` or
+  `mcp=off` leaves `opencode.json` alone. A deploy with no terminal never
+  prompts.
 - Rune plugins live in `plugins-rune/<name>/` (Luau or JavaScript source; some
   folders are git submodules) and are part of the normal
   `./sync.sh` deploy: `deploy` links them into Rune's data dir, `list` shows

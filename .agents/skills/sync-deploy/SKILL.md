@@ -32,6 +32,9 @@ differs from the ref's: treat that as **stop** unless you are testing a change.
    - `prune`: the ref deleted or renamed the item. Confirm it is gone:
      `git ls-tree -r --name-only deploy | grep '/<name>'` prints nothing.
    - `replace`, `collision`: read the detail column.
+   - `mcp/papercuts`, `board/plugin.json`: a row other than `keep` or `skip`
+     edits the machine's service config, not a link. `-f` replaces the whole
+     MCP entry, so never add it to get past one of these without the user.
 
    An unexplained row means **stop**, report the plan to the user, and deploy
    nothing. A `prune` of an item that still exists in the ref is a bug in
@@ -42,7 +45,7 @@ differs from the ref's: treat that as **stop** unless you are testing a change.
 2. `./sync.sh deploy`
 
 3. Verify. Plan again: done when it shows only `keep` (and `skip` under
-   `-t`/`-x`), and this prints nothing:
+   `-t`/`-x`/`--no-mcp`), and this prints nothing:
 
    ```sh
    find ~/.config/opencode/{skills,agents,plugins,commands} -maxdepth 1 -xtype l
