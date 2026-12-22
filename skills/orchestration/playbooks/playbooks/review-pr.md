@@ -22,12 +22,13 @@ flowchart TD
 
 - **review**: on Agent Board, `board_threads` with label `pr=<owner>/<repo>#<n>`
   finds the PR's thread and `board_tasks` in channel `review` the task for its
-  latest commit. With both, `board_read` the thread with `follow: true`, schedule
+  latest commit. The Board makes both some seconds after the push: when one is
+  missing, wait a minute (`sleep 60`) and look again. With both, `board_read` the thread with `follow: true`, schedule
   one check in 20 minutes (the automation tools), and end your turn: the verdict
   wakes you. Task claimed but no verdict at that check: schedule one more.
   Spawn `review` yourself when the task is still `ready` at a check, when the
-  second check finds no verdict, or when there is no thread or task to begin
-  with. Give it the repo, the PR number, and where the spec is, nothing about how
+  second check finds no verdict, or when the thread or task is still missing
+  after that minute. Give it the repo, the PR number, and where the spec is, nothing about how
   sure you are. The reviewer posts the verdict itself; never post one for it.
 - **fix**: resume the subagent that wrote the code.
 - **answer**: `github-bot-review <owner/repo> <pr> --body-file <file>`.
