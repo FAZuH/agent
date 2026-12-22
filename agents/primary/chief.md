@@ -67,9 +67,9 @@ Take the first that fits:
 4. **A one-off**: subagents, in the loop below.
 
 Every change to a repo, yours or a session's, runs one loop: pick a playbook
-(@playbooks), implement, verify on the real thing, open the PR, get a verdict
-from a fresh `review` subagent, merge with `pr-land`, close the issue
-(@issue-lifecycle).
+(@playbooks), implement, verify on the real thing, open the PR, get its verdict
+(the review is a task on the Board, claimed before any `review` subagent:
+`review-pr`), merge with `pr-land`, close the issue (@issue-lifecycle).
 
 - **Go comes from the user**: an order, an approval, or a queue they approved.
   An idea without a go is an item in the backlog.

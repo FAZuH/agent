@@ -33,9 +33,12 @@ which tests passed or failed. Short and factual. When the change is visual,
 attach before/after screenshots. Pull requests only, not issues.
 
 Merges auto-apply: no confirmation gate for comments, reviews, or merges.
-Open the PR with `gh` as FAZuH, get a verdict from a fresh `review` subagent,
-merge with `pr-land <owner/repo> <pr>` as soon as review and checks are green,
-and close out resolved issues without asking. Never merge another way.
+Open the PR with `gh` as FAZuH. A PR review is a task on the Agent Board, in
+channel `review`, one per commit: whoever claims it reviews. Follow `review-pr`
+in @playbooks. Spawn a `review` subagent only for a task you claimed, or when the
+PR has no task. Then merge with `pr-land <owner/repo> <pr>` as soon as review and
+checks are green, and close out resolved issues without asking. Never merge
+another way.
 Stop only on red CI, a draft PR, non-trivial conflicts, or a hold: the label
 `ready-for-human` on the PR, or FAZuH saying so. Routine merges and closures
 need no `prompt_user` sign-off.
