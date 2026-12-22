@@ -72,6 +72,7 @@ path-derived, so the category directory never reaches the installed name.
 - ⭐ **[update-fazuh-agent](../skills/meta/update-fazuh-agent/SKILL.md)**: Update the installed setup from the agent repository: pull, promote, deploy, verify.
 - **[sync-deploy](../.agents/skills/sync-deploy/SKILL.md)**: Deploy with `sync.sh` safely: read the whole plan, stop on an unexplained prune, verify with a second plan.
 - **[verify-agent](../.opencode/skills/verify-agent/SKILL.md)**: Prove a change to plugins, skills, agents, commands, or `sync.sh` on a private OpenCode server with a private Agent Board.
+- **[verify-context-watch](../.opencode/skills/verify-context-watch/SKILL.md)**: Prove a Context Watch change end to end on a private OpenCode server with a mock model.
 - **[update-pins](../.agents/skills/update-pins/SKILL.md)**: Move pinned versions forward after checking each remote: the `skills` CLI in `scripts/update-external-skills` and `uninstall.sh`, plus bgrun, ffmpeg, and REA in `install.sh`.
 - **[external-skills](../skills/meta/external-skills/SKILL.md)**: Vendor upstream-owned skills under `skills/external/` and `skills/bonus/` with committed locks. Refresh and check them with the pinned CLI helper.
 - ⭐ **[skill-doctor](../skills/meta/skill-doctor/SKILL.md)**: Audit skill references, names, collisions, and source drift.
