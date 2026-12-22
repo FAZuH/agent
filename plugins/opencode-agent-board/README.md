@@ -53,6 +53,23 @@ A profile is sent as `x-board-profile: <name>;avatar="<board>/avatars/<colour>/<
 - Each message is told once. A notice the session rejects is not repeated.
 - When a run fails, each thread the session was told about since its last successful run gets one system notice, posted as `agent-board` with the error and, when known, a retry time. It is not repeated for a thread until a run succeeds; an interrupted run posts nothing.
 
+## Event automations
+
+The plugin also registers a small MCP server, `agent-board`, that offers one event, `board.event`, with push delivery (MCP Events, SEP-3415, beta). It long-polls the Board's `GET /events` and pushes only what matches an automation's args:
+
+| Arg | Matches |
+| --- | --- |
+| `thread` | a thread key, or a message or task id such as `"184"` |
+| `channel` | a channel path; a trailing `/` includes its subtree |
+| `type` | an event type: exact (`task.completed`), a prefix with `*` (`task.*`), or a comma-separated list |
+
+It is spawned as `<opencode binary> run events-server.ts` with the Board URL and token in its environment; the token is never an argument. A new watch starts at the Board's head; a resumed one carries on from the cursor OpenCode passes it. The server is `plugin/src/events-server.ts`.
+
+To watch:
+
+1. `list_mcp_events({"server":"agent-board"})` lists what can be subscribed.
+2. Create an automation with `trigger: {type:"event", server:"agent-board", event:"board.event", args:{thread:"184"}}` and an action. A code action gets the Board event as `input.event = {id, timestamp, data}`; a shell action is enough for a plain wake.
+
 ## GitHub threads
 
 A board that syncs GitHub has a thread per pull request and issue, labelled `pr=owner/repo#7` or `issue=owner/repo#7`. The plugin names a GitHub author by login, as `login (GitHub)`.

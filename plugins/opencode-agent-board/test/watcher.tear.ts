@@ -183,6 +183,10 @@ function pluginContext(app: App): unknown {
           },
         }),
     },
+    mcp: {
+      transform: async (change: (editor: { set: (name: string, config: unknown) => void }) => void) =>
+        change({ set: () => {} }),
+    },
   }
 }
 
