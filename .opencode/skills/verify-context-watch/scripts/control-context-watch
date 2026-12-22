@@ -542,6 +542,34 @@ def show_model(args):
         print(f"{time.strftime('%H:%M:%S', time.localtime(row['at']))} {row['kind']:<10} {last}")
 
 
+def panel(args):
+    """Screenshot the Rune countdown panel against this run, offscreen."""
+    run = load()
+    script = RUN / "panel-script.json"
+    # The capture script opens Settings first; leave it, then run the command.
+    script.write_text(
+        json.dumps(
+            [
+                {"t": 3.0, "type": "key", "name": "Escape"},
+                {"t": 3.6, "type": "key", "name": "k", "cmd": True},
+                {"t": 4.3, "type": "type", "text": "Context Watch countdown"},
+                {"t": 5.2, "type": "key", "name": "Enter"},
+            ]
+        )
+    )
+    # The password is this run's throwaway one, never the live service's.
+    password = json.loads((SERVER / "service.json").read_text())["password"]
+    page = "fazuh-context-watch.fazuh-context-watch"
+    capture = REPO / "skills" / "ocv2" / "rune-ui-verify" / "scripts" / "isolated-settings-screenshot.sh"
+    out = Path(args.out or Path(run["evidence"]) / "panel.png").resolve()
+    command_line = [str(capture), "--plugin-dir", str(REPO / "plugins-rune" / "context-watch"), "--page", page]
+    command_line += ["--server", f"http://127.0.0.1:{run['port']}", "--password", password]
+    command_line += ["--extra-script", str(script), "--width", "1600", "--height", "900", "--at", "12", "--out", str(out)]
+    if args.app:
+        command_line += ["--app", args.app]
+    sys.exit(subprocess.run(command_line).returncode)
+
+
 def stop(args):
     run = stop_run() or die(f"no run at {RUN}")
     print(f"stopped; evidence kept in {run['evidence']}")
@@ -568,6 +596,12 @@ def main():
     command("rpc", show_rpc, (("method",), {}), (("input",), {"nargs": "?", "default": "{}"}), where)
     command("messages", show_messages, session)
     command("model-log", show_model)
+    command(
+        "panel",
+        panel,
+        (("--out",), {"help": "PNG path; default in the evidence directory"}),
+        (("--app",), {"help": "Rune binary; default as isolated-settings-screenshot.sh"}),
+    )
     command("stop", stop)
     command("serve-mock", serve_mock, (("port",), {"type": int}), (("log",), {}))
     command("record-events", record_events, (("port",), {"type": int}), (("log",), {}))
