@@ -65,10 +65,10 @@ tools, `sub_issue_write`, `get_label`, `update_pull_request`,
 without `--merge`: merges go through [`pr-land`](../scripts/pr-land). `issue_write` stays
 listed by `tools/list` because updates and closes remain allowed.
 
-In this repository GitHub enforces the same rule: the ruleset on `main` wants one
-approval and the six CI checks, and a push that changes code cancels the
-approval. ZuBot Jr's approval counts. Nobody bypasses the ruleset, ZuBot Jr
-included, so nothing can push to `main` directly.
+In this repository GitHub enforces the same rule: the ruleset on `main`, set with
+@gh-deploy, wants one approval and the six CI checks, and a push that changes
+code cancels the approval. ZuBot Jr's approval counts. Nobody bypasses the
+ruleset, ZuBot Jr included, so nothing can push to `main` directly.
 
 ## Prerequisites
 
