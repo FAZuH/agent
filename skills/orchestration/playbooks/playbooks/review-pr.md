@@ -24,10 +24,11 @@ flowchart TD
   finds the PR's thread and `board_tasks` in channel `review` the task for its
   latest commit. With both, `board_read` the thread with `follow: true`, schedule
   one check in 20 minutes (the automation tools), and end your turn: the verdict
-  wakes you. Task still `ready` at that check, or no thread or task to begin with:
-  spawn `review` with the repo, the PR number, and where the spec is. Nothing
-  about how sure you are. The reviewer posts the verdict itself; never post one
-  for it.
+  wakes you. Task claimed but no verdict at that check: schedule one more. Task
+  still `ready`, still no verdict at the second check, or no thread or task to
+  begin with: spawn `review` with the repo, the PR number, and where the spec is.
+  Nothing about how sure you are. The reviewer posts the verdict itself; never
+  post one for it.
 - **fix**: resume the subagent that wrote the code.
 - **answer**: `github-bot-review <owner/repo> <pr> --body-file <file>`.
 - **back to review**: every push makes the approval void, also a small one. A
