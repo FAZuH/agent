@@ -287,6 +287,7 @@ const DEFAULT_SETTINGS = {
     message: "Context {usage} is above {percent} ({tokens}/{window}).",
     compactModel: null,
     idleCompactMinutes: 5,
+    idleCompactMinTokens: 200000,
     idleCompactSubagents: false,
     idleCompactByModel: {},
     compactSubagents: false,
@@ -438,6 +439,7 @@ test("registers the settings page, search entries, and command", () => {
             "context-watch-setting-compactModel",
             "context-watch-setting-idleCompact",
             "context-watch-setting-idleCompactMinutes",
+            "context-watch-setting-idleCompactMinTokens",
             "context-watch-setting-idleCompactSubagents",
             "context-watch-setting-idleCompactByModel",
             "context-watch-setting-warnPercent",
@@ -492,6 +494,7 @@ test("loads getSettings values and shows them in switches and fields", async () 
     assert.equal(switchNode(panel, "Compact subagents at threshold").checked, false);
     assert.equal(compactTriggerLabel(panel), "Same as session model", "compactModel defaults to no override");
     assert.equal(fieldNode(panel, "Idle compact minutes").editor.Text(), "5");
+    assert.equal(fieldNode(panel, "Idle compact min tokens").editor.Text(), "200000");
     assert.equal(idleRows(panel).length, 0, "idle compact by model starts with no rows");
     assert.equal(fieldNode(panel, "Warn percent").editor.Text(), "0.77");
     assert.equal(fieldNode(panel, "Warn tokens").editor.Text(), "150000");
@@ -951,6 +954,7 @@ test("numeric fields align to the built-in 220 pt column and keep errors inside 
     const { view, panel } = await openSettingsPage(host);
     const numericIds = [
         "context-watch-setting-idleCompactMinutes",
+        "context-watch-setting-idleCompactMinTokens",
         "context-watch-setting-warnPercent",
         "context-watch-setting-warnTokens",
         "context-watch-setting-windowTokens",
@@ -1066,6 +1070,7 @@ test("page and row descriptions are short and have no trailing period", async ()
         "context-watch-setting-compactModel": "Model for manual compaction",
         "context-watch-setting-idleCompact": "Compact idle sessions after the timeout",
         "context-watch-setting-idleCompactMinutes": "Minutes, or auto to follow the cache lifetime; 0 disables",
+        "context-watch-setting-idleCompactMinTokens": "Minimum context tokens that arm idle compaction; default 200000",
         "context-watch-setting-idleCompactSubagents": "Allow idle compaction on subagents",
         "context-watch-setting-warnPercent": "Context window fraction that warns; blank disables",
         "context-watch-setting-warnTokens": "Token count that warns; blank disables",
@@ -1587,6 +1592,7 @@ test("no routed session disables the controls and explains why", async () => {
     assert.equal(switchNode(panel, "Compact subagents at threshold").disabled, true);
     assert.equal(compactTrigger(panel).disabled, true, "the compact model picker is disabled without a session");
     assert.equal(fieldNode(panel, "Idle compact minutes").disabled, true);
+    assert.equal(fieldNode(panel, "Idle compact min tokens").disabled, true);
     assert.equal(button(idleByModelBlock(panel), "Add").disabled, true, "the idle model Add button is disabled without a session");
     assert.equal(fieldNode(panel, "Warn percent").disabled, true);
     assert.equal(fieldNode(panel, "Message").disabled, true);
@@ -1610,6 +1616,80 @@ test("idle compact minutes saves 0 through setSetting", async () => {
         "0 is accepted and saved as a number"
     );
     assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Idle compact minutes").editor.Text(), "0");
+});
+
+test("idle compact min tokens defaults to 200000 and saves through setSetting", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+    const entries = host.ctx.settingsPage.entries.filter(
+        (entry) => entry.id === "context-watch-setting-idleCompactMinTokens"
+    );
+    assert.deepEqual(entries, [
+        { id: "context-watch-setting-idleCompactMinTokens", title: "Idle compact min tokens" },
+    ]);
+    const compactionList = findNode(
+        panel,
+        (node) => node.kind === "settingsList" && props(node).title === "Compaction"
+    );
+    assert.ok(compactionList, "the Compaction settingsList exists");
+    assert.deepEqual(
+        rowIds(compactionList).slice(0, 4),
+        [
+            "context-watch-setting-compactModel",
+            "context-watch-setting-idleCompact",
+            "context-watch-setting-idleCompactMinutes",
+            "context-watch-setting-idleCompactMinTokens",
+        ],
+        "the min tokens field sits immediately after the minutes field"
+    );
+
+    const field = fieldNode(panel, "Idle compact min tokens");
+    assert.equal(field.placeholder, "200000");
+    assert.equal(field.editor.Text(), "200000");
+    button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
+    await settle();
+    assert.equal(rpcCalls(host.calls, "setSetting").length, 0, "the default sends no RPC");
+
+    fieldNode(panel, "Idle compact min tokens").editor.SetText("150000");
+    button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
+    await settle();
+    let writes = rpcCalls(host.calls, "setSetting");
+    assert.deepEqual(
+        writes.map((call) => call.input),
+        [{ key: "idleCompactMinTokens", value: 150000 }],
+        "a changed min tokens value saves as a number"
+    );
+    assert.equal(host.remote.settings.idleCompactMinTokens, 150000);
+    let reloaded = host.ctx.settingsPage.render(view, {});
+    assert.equal(fieldNode(reloaded, "Idle compact min tokens").editor.Text(), "150000");
+    button(reloaded, "Save").onPress();
+    await settle();
+    assert.equal(rpcCalls(host.calls, "setSetting").length, 1, "an unchanged value sends no RPC");
+
+    fieldNode(reloaded, "Idle compact min tokens").editor.SetText("0");
+    button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
+    await settle();
+    writes = rpcCalls(host.calls, "setSetting");
+    assert.equal(writes.length, 2, "0 is accepted and saves once");
+    assert.deepEqual(writes[1].input, { key: "idleCompactMinTokens", value: 0 });
+    assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Idle compact min tokens").editor.Text(), "0");
+});
+
+test("blank, negative, and non-numeric idle compact min tokens are rejected client-side", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+    const expected = "Idle compact min tokens must be a number greater than or equal to 0.";
+    for (const raw of ["", "-1", "abc", "Infinity"]) {
+        fieldNode(host.ctx.settingsPage.render(view, {}), "Idle compact min tokens").editor.SetText(raw);
+        button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
+        await settle();
+        assert.equal(rpcCalls(host.calls, "setSetting").length, 0, raw + " sends no RPC");
+        const shown = texts(host.ctx.settingsPage.render(view, {})).join("\n");
+        assert.ok(shown.includes(expected), raw + " shows the non-negative error");
+        assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Idle compact min tokens").invalid, true);
+    }
 });
 
 test("auto idle compact minutes shows, saves, and turns the switch on", async () => {
