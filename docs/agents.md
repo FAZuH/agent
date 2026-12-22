@@ -9,6 +9,7 @@ orchestrator routes work to.
 
 - ⭐ **[router](../agents/primary/router.md)**: routes a prompt with no named project to the project and session that should own it, then dispatches an orchestrator.
 - ⭐ **[orchestrator](../agents/primary/orchestrator.md)**: routes work to the subagents below.
+- ⭐ **[chief](../agents/primary/chief.md)**: coordinates several projects from its own workspace: hands tasks to the sessions that own them, and keeps backlog, roster and memory.
 - **[autocommit](../agents/primary/autocommit.md)**: commits pending changes, auto-discovering the repository's commit convention.
 - **[chat](../agents/primary/chat.md)**: exploration and general discussion.
 
