@@ -17,18 +17,46 @@
 ### Requirements
 
 - OpenCode v2 on your `PATH`.
-- `git`, `npx`, `python3`, `jq`, and `gh`. The `jq` scripts
-  back the OpenCode v2 skills; `gh` backs every PR, issue, and release skill.
+- `git`, `curl`, `npx`, `python3`, `jq`, `gh`, `zele`, and `bun`. The `jq`
+  scripts back the OpenCode v2 skills; `gh` backs every PR, issue, and release
+  skill; `zele` backs the email skill; `bun` installs the plugin dependencies,
+  so a deploy stops without it.
 - `ffmpeg` only for the bonus install.
+- Docker and `zubot-token` only for the `github-bot` MCP server. See
+  [GitHub Bot MCP](docs/github-bot-mcp.md).
 
 `install.sh` checks these commands. It never installs operating-system packages
 and never calls `sudo`, so install anything missing first and rerun it.
 
 It also reports the tools a skill calls on some paths only (`mmdc`,
 `pandoc`, `pdflatex`, `xelatex`, `pdftotext`, `pdftoppm`,
-`pdfinfo`, `rga`, `uv`, `clamscan`, `bun`, `opencode2`), with the package that
+`pdfinfo`, `rga`, `uv`, `clamscan`, `opencode2`), with the package that
 provides each. Those are notes, not failures: every skill that uses one has a
 documented fallback, so the install continues.
+
+### Before you deploy
+
+`./sync.sh deploy` needs a local `deploy` branch. `install.sh` creates it from
+`HEAD` when it is missing. Without `install.sh`, run `git branch deploy`.
+
+Server addresses are private to your machine, so the repository holds none.
+
+| Server | What to have ready | With no address |
+| --- | --- | --- |
+| Papercuts MCP | URL and token file | deploy adds a local `papercuts mcp` server |
+| Agent Board | API URL and token file | the plugin's settings are left alone |
+
+Put each token in its own file that only you can read:
+
+```bash
+mkdir -p ~/.config/fazuh-agent/secrets/mcp
+(umask 077; read -rs t; printf %s "$t" > ~/.config/fazuh-agent/secrets/mcp/papercuts_token)
+```
+
+The first deploy at a terminal asks for the addresses and saves them in
+`~/.config/fazuh-agent/sync.conf`. A deploy with no terminal never asks. Run
+`./sync.sh setup` to change the answers, or copy
+[`configs/sync.conf.example`](configs/sync.conf.example) there by hand.
 
 ### Check first
 
@@ -49,7 +77,8 @@ cd agent
 ./install.sh
 ```
 
-It installs every item below.
+It installs every item below. Add `--no-mcp` to leave OpenCode's MCP config
+alone.
 
 From this repository, with no upstream:
 
@@ -153,8 +182,9 @@ registration), or `--instructions` to drop the entry.
 
 ```bash
 ./install.sh                 # once
-git switch deploy            # local promotion branch
+git switch deploy            # local promotion branch, created by install.sh
 ./sync.sh deploy             # promote and link
+./sync.sh setup              # optional: change the server addresses
 ./install.sh --extra-instructions  # optional: preload paths in configs/extra-instructions.conf
 ```
 
@@ -170,6 +200,16 @@ links beside private entries, `diff` compares the clone with the promoted
 branch, and `remove` unlinks managed items. Use `-t` to filter by
 `configs/tags.conf`, `-x` to exclude tagged items, `-n` for a dry run, and `-f` to adopt
 colliding real entries. Run `./sync.sh --help` for the full command set.
+
+`deploy` also makes sure the global OpenCode config has the papercuts MCP
+server. It creates a missing entry with `opencode mcp add` and keeps a matching
+one. An entry that differs from `sync.conf` is a collision: deploy writes
+nothing until you pass `-f`. `-f` replaces the whole entry, and the plan row
+names the fields that are lost, such as `disabled`. If `opencode mcp add`
+itself fails, deploy finishes everything else and warns. With an Agent Board address
+set, deploy writes it to `~/.config/agent-board/plugin.json` the same way. Use
+`--no-mcp` for one run, or `mcp=off` in `sync.conf`, to leave `opencode.json`
+alone. `list`, `diff`, `remove`, and `uninstall.sh` do not touch these entries.
 
 `sync.sh deploy -n` materializes the promoted `deploy` ref in a temporary tree.
 Its table shows what promotion ships, not what the working tree holds. A

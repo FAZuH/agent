@@ -1,0 +1,17 @@
+# Service settings for ./sync.sh. Copy to ~/.config/fazuh-agent/sync.conf and
+# chmod 600, or let ./sync.sh setup write it. Keep real addresses out of git.
+# Plain key=value lines. The file is parsed, never sourced.
+
+# off: deploy leaves opencode.json alone, the same as --no-mcp.
+mcp=on
+
+# Papercuts MCP server. Blank: run `papercuts mcp` on this machine.
+# papercuts_url=https://papercuts.example.com/mcp
+papercuts_url=
+# File that holds the bearer token. OpenCode reads it; sync.sh does not.
+papercuts_token_file=~/.config/fazuh-agent/secrets/mcp/papercuts_token
+
+# Agent Board API. Blank: sync.sh leaves the plugin's settings alone.
+# board_url=https://board.example.com/api/board
+board_url=
+board_token_file=~/.config/agent-board/token

@@ -7,6 +7,9 @@
 - `sync-plan`: `deploy -n` lists what would change.
 - `sync-redeploy`: a second deploy changes nothing.
 - `sync-prune`: only items deleted from the ref are unlinked.
+- `sync-services`: `deploy` ensures the papercuts MCP entry and the Agent Board
+  address, and `setup` saves them. Smoke case 10 drives both with stub CLIs on a
+  pseudo-terminal.
 
 ## How to get to it (user POV)
 
@@ -22,7 +25,8 @@ bash tests/sync-smoke.sh          # working-tree sync.sh, throwaway HOME and rep
 ```
 
 Pass: the smoke test exits 0, and every plan row that is not `keep` is explained
-by the commits being deployed. To show the plan wrote nothing, compare this
+by the commits being deployed. The exceptions are `mcp/papercuts` and
+`board/plugin.json`: they follow this machine's `sync.conf` and service config. To show the plan wrote nothing, compare this
 before and after:
 
 ```sh
@@ -32,7 +36,8 @@ find ~/.config/opencode/{skills,agents,plugins,commands,instructions,lib} \
 ```
 
 This covers every link target `sync.sh` manages: the config tops, bin links,
-and Rune plugin links.
+and Rune plugin links. For the service config, compare `sha256sum` of
+`opencode.json`, `agent-board/plugin.json`, and `sync.conf` too.
 
 A new plan or prune path needs a smoke case that deploys twice.
 
