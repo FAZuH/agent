@@ -3,7 +3,9 @@ name: readme
 description: >-
   Standardize a README.md to FAZuH's house style: centered title, tagline,
   nav; Installation, Preview, Usage on top; Docs, License at the bottom.
-  Triggers: README structure, house style, new repo README.
+  Trims a README to user-only content, moving dev material to docs/.
+  Triggers: README structure, house style, new repo README, README cleanup,
+  too-long README.
 ---
 
 # readme
@@ -77,10 +79,13 @@ Keep the README free of:
 
 - Exhaustive CLI tables (`get`/`set` key lists, full flag matrices)
 - Full `config.toml` dumps with every knob annotated
+- Settings or options tables listing every key and default: move them to `docs/configuration.md` and leave a one-line pointer
+- How it works internally: event flow, runtime contracts, module maps. Move them to `docs/design.md`
 - Service/systemd unit prose and credential plumbing details (details belong in `docs/`)
 - Logging architecture or code-layout deep dives
 - Long troubleshooting FAQ
 - Long setup steps inlined in Installation: use a `Setup` section or a `docs/` link instead
+- AGENTS.md or CONTEXT.md material: those are agent docs, not user docs
 
 ### `docs/`: user guides
 
@@ -115,6 +120,13 @@ Architecture, internals, and contributor-facing material:
 
 Never inline this material into the README. Link it from **Docs** with human titles, like user guides.
 
+## Rewriting an existing README
+
+1. Inventory every section and ask: does a user need this to install or use it?
+2. Move each no into `docs/` first (`docs/<topic>.md` for users, `docs/dev/` for contributors), then delete it from the README.
+3. Leave a Docs pointer for every moved file.
+4. Re-check the outline and every link after the cut.
+
 ## Docs section style
 
 - Use human-friendly titles as link text, never raw paths.
@@ -127,6 +139,7 @@ Never inline this material into the README. Link it from **Docs** with human tit
 - [ ] Outline links resolve to real headings; slugs are correct, so no stale `Preview` link when empty and `Setup` appears only when the section exists.
 - [ ] Sections follow Installation → [Setup] → [Preview] → Usage → … → Docs → License (Setup only if long, Preview omitted when empty).
 - [ ] Installation contains only download & install; long setup lives in `Setup` or as a one-line `docs/` pointer.
+- [ ] Every section passes the user test: needed to install or use it.
 - [ ] README stays under ~150 lines; long-form content moved to `docs/` or `docs/dev/`.
 - [ ] Docs links use human titles, not path titles.
 - [ ] No dev-docs content (architecture, logging, protocol details) remains in README.

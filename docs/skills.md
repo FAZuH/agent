@@ -57,7 +57,8 @@ path-derived, so the category directory never reaches the installed name.
 - **[logging-guidelines](../skills/dev/logging-guidelines/SKILL.md)**: Emit one wide event per unit of work, with high-cardinality context, redaction, injection-safe fields, trace correlation, and sampling.
 - **[mcp-audit](../skills/dev/mcp-audit/SKILL.md)**: Audit or design an MCP server's tool surface so agents pick the right tool.
 - **[oop](../skills/dev/oop/SKILL.md)**: Use standard OOP and architecture vocabulary.
-- **[readme](../skills/dev/readme/SKILL.md)**: Standardize README structure and house style.
+- **[agentsmd](../skills/dev/agentsmd/SKILL.md)**: Keep AGENTS.md to agent rules and pointers, with code docs in docs/.
+- **[readme](../skills/dev/readme/SKILL.md)**: Standardize README structure and house style, user-only content.
 - **[rust-idioms](../skills/dev/rust-idioms/SKILL.md)**: Apply type-driven Rust design patterns.
 - **[rust-tea](../skills/dev/rust-tea/SKILL.md)**: Design Rust UIs with TEA/MVU architecture.
 - **[secrets-argv](../skills/dev/secrets-argv/SKILL.md)**: Keep secrets out of process arguments, history, logs, and transcripts.
