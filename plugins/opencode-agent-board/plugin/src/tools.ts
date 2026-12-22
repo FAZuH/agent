@@ -338,7 +338,7 @@ export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher
       Object.assign(held!, { until, lease })
       // A new lease period warns and reports its end afresh; the epoch stays.
       const prefix = `claim:${id}:${held!.epoch}`
-      entry.notified = entry.notified.filter((key) => !key.startsWith(prefix))
+      entry.notified = entry.notified.filter((key) => key !== prefix && !key.startsWith(`${prefix}:`))
       await watcher.save()
       return answer(id, `You hold task #${id} until ${when(until)}.`)
     }
