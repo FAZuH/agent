@@ -17,10 +17,17 @@ globalThis.task = {
         return promise;
     },
     delay: (seconds, run) => {
+        run.delaySeconds = seconds;
         delayed.push(run);
     },
 };
 const delayed = [];
+
+function takeDelay(seconds) {
+    const index = delayed.findIndex((run) => run.delaySeconds === seconds);
+    assert.ok(index >= 0, "a " + seconds + " second timer is pending");
+    return delayed.splice(index, 1)[0];
+}
 
 function flush() {
     return new Promise((resolve) => setImmediate(resolve));
@@ -340,6 +347,9 @@ function setupHost(options) {
         menuReject: opts.menuReject || null,
         snapshots: snapshotMap,
         snapshotErrors: Object.assign({}, opts.snapshotErrors || {}),
+        snapshotHook: opts.snapshotHook || null,
+        loadedLocations: opts.loadedLocations !== undefined ? opts.loadedLocations : null,
+        debugLocationFails: !!opts.debugLocationFails,
         sessionListOptions: [],
         tabCalls: [],
         tabResult: opts.tabResult !== undefined ? opts.tabResult : "tab_1",
@@ -352,6 +362,21 @@ function setupHost(options) {
             EncodeUri: (value) => encodeURIComponent(value),
             RequestAsync: async (method, path, body) => {
                 calls.push({ method, path, input: body && body.input });
+                if (path.includes("/api/debug/location")) {
+                    if (remote.debugLocationFails) return { ok: false, error: "location boom" };
+                    const dirs = [];
+                    const add = (directory) => {
+                        if (typeof directory !== "string" || directory.length === 0) return;
+                        if (!dirs.includes(directory)) dirs.push(directory);
+                    };
+                    if (remote.loadedLocations !== null) {
+                        for (const directory of remote.loadedLocations) add(directory);
+                    } else {
+                        add(session.directory);
+                        for (const directory of Object.keys(remote.snapshots)) add(directory);
+                    }
+                    return { ok: true, json: dirs.map((directory) => ({ directory })) };
+                }
                 if (path.includes("/context-watch/getSettings")) {
                     if (remote.failGetCount > 0) {
                         remote.failGetCount -= 1;
@@ -376,6 +401,9 @@ function setupHost(options) {
                 }
                 if (path.includes("/context-watch/snapshot")) {
                     const directory = pathDirectory(path);
+                    if (typeof remote.snapshotHook === "function") {
+                        await remote.snapshotHook(directory, remote, calls);
+                    }
                     const error = remote.snapshotErrors[directory];
                     if (error) return { ok: false, error: error };
                     const sessions = remote.snapshots[directory] || [];
@@ -2712,6 +2740,14 @@ test("session page follows context-watch events by reloading the snapshot", asyn
     ];
     host.remote.events["rpc.context-watch.activityChanged"]({ data: { sessionID: "ses_1", kind: "idle" } });
     await settle();
+    assert.equal(delayed.length, 1, "the event waits for one settle timer");
+    delayed.shift()();
+    await settle();
+    assert.equal(rpcCalls(host.calls, "snapshot").length, 1, "the event refresh is throttled just after a load");
+    assert.equal(delayed.length, 1, "a trailing refresh is scheduled once");
+    now += 1000;
+    delayed.shift()();
+    await settle();
     shown = texts(render()).join("\n");
     assert.ok(shown.includes("4:05"));
     assert.equal(rpcCalls(host.calls, "snapshot").length, 2);
@@ -3172,6 +3208,11 @@ test("the detail says when the session cannot be opened or is gone", async (t) =
     host.remote.snapshots["/repo"] = [];
     host.remote.events["rpc.context-watch.changed"]({ data: {} });
     await settle();
+    takeDelay(0.25)();
+    await settle();
+    assert.equal(rpcCalls(host.calls, "snapshot").length, 1, "the Global reload waits for its throttle window");
+    takeDelay(5)();
+    await settle();
     const panel = render();
     assert.ok(texts(panel).join("\n").includes("No snapshot for this session."));
     assert.ok(button(panel, "\u2190 Global"));
@@ -3189,9 +3230,218 @@ test("context-watch events refresh the Global page once per batch", async (t) =>
         host.remote.events["rpc.context-watch." + name]({ data: {} });
     }
     await settle();
+    assert.equal(delayed.length, 1, "events in one batch coalesce into one settle timer");
+    delayed.shift()();
+    await settle();
+    assert.equal(rpcCalls(host.calls, "snapshot").length, before, "a quick burst stays throttled");
+    assert.equal(delayed.length, 1, "one trailing refresh is queued");
+    delayed.shift()();
+    await settle();
     const panel = render();
-    assert.equal(rpcCalls(host.calls, "snapshot").length, before + 1, "events in one batch coalesce");
+    assert.equal(rpcCalls(host.calls, "snapshot").length, before + 1, "events in one batch trigger one snapshot");
     assert.equal(rowById(panel, "ses_1").time, "4:05");
+});
+
+test("global page fans out only to loaded locations, skipping historical directories", async (t) => {
+    const now = 5100000;
+    const sessions = [listedSession("ses_repo", "/repo"), listedSession("ses_other", "/other")];
+    const snapshots = {
+        "/repo": [
+            snapshotFixture({
+                sessionID: "ses_repo",
+                title: "Repo active",
+                directory: "/repo",
+                state: "busy",
+                context: full(30),
+            }),
+        ],
+        "/other": [
+            snapshotFixture({
+                sessionID: "ses_other",
+                title: "Other active",
+                directory: "/other",
+                state: "busy",
+                context: full(40),
+            }),
+        ],
+    };
+    for (let i = 0; i < 151; i++) {
+        const directory = "/old/" + i;
+        sessions.push(listedSession("ses_old_" + i, directory));
+        snapshots[directory] = [
+            snapshotFixture({
+                sessionID: "ses_old_" + i,
+                title: "Historical " + i,
+                directory,
+                state: "busy",
+                context: full(50),
+            }),
+        ];
+    }
+    const { host, render } = await openRows(t, now, sessions, snapshots, {
+        loadedLocations: ["/repo", "/other"],
+    });
+    const panel = render();
+    assert.deepEqual(snapshotDirs(host), ["/repo", "/other"], "only loaded locations are queried");
+    assert.equal(rpcCalls(host.calls, "snapshot").length, 2);
+    const debug = host.calls.filter((call) => call.path.includes("/api/debug/location"));
+    assert.equal(debug.length, 1, "the loaded location route is read once per load");
+    assert.equal(debug[0].method, "GET");
+    assert.equal(debug[0].path, "local:/api/debug/location");
+    assert.deepEqual(rowIdsOf(panel).sort(), ["ses_other", "ses_repo"]);
+    assert.ok(!texts(panel).join("\n").includes("Historical"));
+});
+
+test("global page falls back to the routed directory when loaded locations cannot be read", async (t) => {
+    const now = 5200000;
+    const { host, render } = await openRows(
+        t,
+        now,
+        [listedSession("ses_1", "/repo"), listedSession("ses_2", "/other")],
+        {
+            "/repo": [snapshotFixture({ state: "busy", context: full(30) })],
+            "/other": [
+                snapshotFixture({
+                    sessionID: "ses_2",
+                    title: "Other active",
+                    directory: "/other",
+                    state: "busy",
+                    context: full(40),
+                }),
+            ],
+        },
+        { debugLocationFails: true }
+    );
+    const panel = render();
+    assert.deepEqual(snapshotDirs(host), ["/repo"], "a failed lookup falls back to the routed directory only");
+    assert.equal(rpcCalls(host.calls, "snapshot").length, 1);
+    assert.ok(!texts(panel).join("\n").includes("Other active"));
+});
+
+test("global page keeps at most six snapshot requests in flight", async (t) => {
+    const now = 5300000;
+    const directories = [];
+    const sessions = [];
+    const snapshots = {};
+    for (let i = 0; i < 12; i++) {
+        const directory = "/work/" + i;
+        directories.push(directory);
+        sessions.push(listedSession("ses_" + i, directory));
+        snapshots[directory] = [
+            snapshotFixture({
+                sessionID: "ses_" + i,
+                title: "Active " + i,
+                directory,
+                state: "busy",
+                context: full(50),
+            }),
+        ];
+    }
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const waiters = [];
+    const { host, render } = await openRows(t, now, sessions, snapshots, {
+        loadedLocations: directories,
+        routedSession: sessions[0],
+        snapshotHook: async () => {
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise((resolve) => waiters.push(resolve));
+            inFlight -= 1;
+        },
+    });
+    assert.equal(waiters.length, 6, "the first wave fills the concurrency cap");
+    while (waiters.length > 0) {
+        const batch = waiters.splice(0);
+        for (const release of batch) release();
+        await settle();
+    }
+    const panel = render();
+    assert.equal(maxInFlight, 6, "snapshot fanout never exceeds the concurrency cap");
+    assert.equal(rpcCalls(host.calls, "snapshot").length, 12);
+    assert.equal(rowIdsOf(panel).length, 12);
+});
+
+test("global events during an in-flight load coalesce into one throttled follow-up", async (t) => {
+    const now = 5400000;
+    const { host, render, clock } = await openRows(t, now, [listedSession("ses_1", "/repo")], {
+        "/repo": [snapshotFixture()],
+    });
+    assert.equal(rpcCalls(host.calls, "snapshot").length, 1);
+    assert.equal(delayed.length, 0);
+    clock.now += 6000;
+    let held = 0;
+    const releases = [];
+    host.remote.snapshotHook = async () => {
+        held += 1;
+        await new Promise((resolve) => releases.push(resolve));
+    };
+    host.remote.events["rpc.context-watch.changed"]({ data: {} });
+    await settle();
+    assert.equal(delayed.length, 1, "the event waits for one settle timer");
+    delayed.shift()();
+    await settle();
+    assert.equal(rpcCalls(host.calls, "snapshot").length, 2);
+    assert.equal(releases.length, 1, "the refresh is now held in flight");
+    assert.equal(held, 1);
+    for (let i = 0; i < 3; i++) {
+        host.remote.events["rpc.context-watch.changed"]({ data: {} });
+        await settle();
+        assert.equal(delayed.length, 1);
+        delayed.shift()();
+        await settle();
+    }
+    assert.equal(rpcCalls(host.calls, "snapshot").length, 2, "no overlapping Global load starts");
+    assert.equal(releases.length, 1, "bursts do not stack snapshot work");
+    host.remote.snapshotHook = null;
+    releases.shift()();
+    await settle();
+    assert.equal(delayed.length, 1, "the follow-up waits for the throttle window");
+    assert.equal(rpcCalls(host.calls, "snapshot").length, 2);
+    delayed.shift()();
+    await settle();
+    assert.equal(rpcCalls(host.calls, "snapshot").length, 3, "one trailing refresh runs after the throttle window");
+    render();
+});
+
+test("session events during an in-flight load coalesce into one throttled follow-up", async (t) => {
+    const clock = { now: 5500000 };
+    t.mock.method(Date, "now", () => clock.now);
+    delayed.length = 0;
+    const { host, render } = await openPanel({ snapshots: [snapshotFixture()] });
+    assert.equal(rpcCalls(host.calls, "snapshot").length, 1);
+    assert.equal(delayed.length, 0);
+    clock.now += 2000;
+    let held = 0;
+    const releases = [];
+    host.remote.snapshotHook = async () => {
+        held += 1;
+        await new Promise((resolve) => releases.push(resolve));
+    };
+    host.remote.events["rpc.context-watch.activityChanged"]({ data: { sessionID: "ses_1", kind: "step" } });
+    await settle();
+    assert.equal(delayed.length, 1);
+    delayed.shift()();
+    await settle();
+    assert.equal(rpcCalls(host.calls, "snapshot").length, 2);
+    assert.equal(releases.length, 1);
+    for (let i = 0; i < 3; i++) {
+        host.remote.events["rpc.context-watch.changed"]({ data: {} });
+        await settle();
+        delayed.shift()();
+        await settle();
+    }
+    assert.equal(rpcCalls(host.calls, "snapshot").length, 2, "no overlapping Session load starts");
+    assert.equal(releases.length, 1, "bursts do not stack snapshot work");
+    assert.equal(held, 1);
+    host.remote.snapshotHook = null;
+    releases.shift()();
+    await settle();
+    assert.equal(delayed.length, 1, "the follow-up waits for the throttle window");
+    delayed.shift()();
+    await settle();
+    assert.equal(rpcCalls(host.calls, "snapshot").length, 3);
+    render();
 });
 
 test("an inactive panel does not tick", async (t) => {
