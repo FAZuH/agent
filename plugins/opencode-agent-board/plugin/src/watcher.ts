@@ -1,7 +1,7 @@
 import type { Plugin } from "@opencode/plugin"
 import { BoardError, errorMessage, isOutage, type BoardClient, type InboxEvent, type InboxItem } from "./board.js"
 import { describe, formatDigest, formatNotice, noticeOf, noticeOfEvent, when, type Notice } from "./format.js"
-import { hasNotified, markNotified, parseState, type Claim, type Mailbox, type SessionState, type State } from "./state.js"
+import { hasNotified, markNotified, parseState, type Claim, type Colour, type Mailbox, type SessionState, type State } from "./state.js"
 
 export const SOURCE = "agent-board"
 export const STATE_KEY = "state.v1"
@@ -94,6 +94,21 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
     delete sessions[sessionID]
     runtime.polled.delete(sessionID)
     runtime.busy.delete(sessionID)
+  }
+
+  // The avatar colour says what the session is: green for a chief, purple for
+  // one that watches the review channel, blue for the rest. Worked out once
+  // and kept; a name a session watches shows the session's colour too.
+  const refreshColour = async (sessionID: string, entry: SessionState): Promise<void> => {
+    const answer = await ctx.session.get({ sessionID: sessionID as never })
+    const info = ((answer as { data?: Record<string, unknown> }).data ?? answer) as Record<string, unknown>
+    const agent = typeof info.agent === "string" ? info.agent : undefined
+    const channels = await client.follows(entry.name)
+    const colour: Colour =
+      agent === "chief" ? "green" : channels.some((channel) => channel === "review" || channel.startsWith("review/")) ? "purple" : "blue"
+    entry.colour = colour
+    for (const watch of entry.watches) watch.colour = colour
+    await save()
   }
 
   // What a failed run has to answer for: every thread told since the last
@@ -272,6 +287,8 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
       forget(sessionID)
       return save()
     }
+    // A session registered before avatars existed gets one on its first poll.
+    if (!entry.colour) await refreshColour(sessionID, entry).catch(() => undefined)
     await poll(sessionID, entry, entry)
     runtime.polled.add(sessionID)
     await tendClaims(sessionID, entry)
@@ -406,6 +423,16 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
     isBusy: (sessionID: string): boolean => runtime.busy.has(sessionID),
     save,
     catchUp,
+    refreshColour,
+    // What the profile header sends for a name: its avatar colour, if known.
+    colourOf: (name: string): string | undefined => {
+      for (const entry of Object.values(sessions)) {
+        if (entry.name === name) return entry.colour
+        const watch = entry.watches.find((other) => other.name === name)
+        if (watch) return watch.colour ?? entry.colour
+      }
+      return undefined
+    },
 
     // A name belongs to one session: two sessions polling one inbox would each
     // get every notice. A session the server no longer has is dropped first, so

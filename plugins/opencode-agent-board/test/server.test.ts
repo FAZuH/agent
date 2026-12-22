@@ -483,7 +483,7 @@ test("while the board is down one session asks per sweep, and news comes once it
   await w.swept(other)
   let asked: string[] = []
   w.wire = async (_, init) => {
-    asked.push(new Headers(init.headers).get("x-board-profile")!)
+    asked.push(new Headers(init.headers).get("x-board-profile")!.split(";")[0]!.trim())
     return new Response("<h1>502 Bad Gateway</h1>", { status: 502 })
   }
   await until(() => asked.length >= 3)
@@ -588,7 +588,7 @@ test("a watch that keeps failing is dropped with a word, and the session's own m
   await w.peer("help-desk")
   await plugin.call("ses_a", "board_watch", { identities: ["help-desk"] })
   w.wire = async (url, init) =>
-    new Headers(init.headers).get("x-board-profile") === "help-desk"
+    new Headers(init.headers).get("x-board-profile")!.split(";")[0] === "help-desk"
       ? Response.json({ error: { code: "forbidden", message: "not yours" } }, { status: 403 })
       : w.serve(url, init)
 
@@ -649,6 +649,48 @@ test("a GitHub author is named by login, and cannot pass for an agent or for the
   expect(formatThread(message, [], "quiet-seal")).not.toContain("quiet-seal (GitHub) (you)")
   expect(formatThread(message, [], "quiet-seal")).toContain("[#1] quiet-seal (GitHub), ")
   expect(senderOf({ ...message, by: { actor: `${OWNER}+boss` }, author: { handle: "fleet/boss", kind: "agent" } })).toBe("boss")
+})
+
+// Avatars
+
+/** The whole x-board-profile header of the last request sent as `name`. */
+const profileOf = (w: ReturnType<typeof world>, name: string) => w.requests.filter((request) => request.as === name).at(-1)!.profile
+
+test("the profile carries a blue avatar by default", async () => {
+  const { w, boss, me } = await pair()
+  await w.swept(me)
+
+  expect(profileOf(w, me)).toBe(`${me};avatar="https://board.test/avatars/blue/${me}.svg"`)
+  // The board accepts and keeps it for the actor.
+  const { actors } = await boss.call<{ actors: Array<{ avatar: string | null }> }>("GET", `/actors?id=${encodeURIComponent(`${OWNER}+${me}`)}`)
+  expect(actors[0]!.avatar).toBe(`https://board.test/avatars/blue/${me}.svg`)
+})
+
+test("a chief is green", async () => {
+  const w = make()
+  const plugin = await w.open({}, { agent: "chief" })
+  const me = await plugin.join("ses_a")
+  await w.swept(me)
+
+  expect(profileOf(w, me)).toBe(`${me};avatar="https://board.test/avatars/green/${me}.svg"`)
+})
+
+test("a session that watches review is purple", async () => {
+  const { w, plugin, me } = await pair()
+  await plugin.call("ses_a", "board_watch", { channels: ["review"] })
+  await w.swept(me)
+
+  expect(profileOf(w, me)).toBe(`${me};avatar="https://board.test/avatars/purple/${me}.svg"`)
+})
+
+test("a session registered before avatars gets one on its first poll", async () => {
+  const { w, plugin, me } = await pair()
+  await plugin.close()
+  delete w.stored("ses_a")!.colour
+
+  await w.open()
+  await w.swept(me)
+  expect(profileOf(w, me)).toBe(`${me};avatar="https://board.test/avatars/blue/${me}.svg"`)
 })
 
 // Tasks

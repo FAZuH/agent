@@ -1,9 +1,18 @@
 export const MAX_NOTIFIED_IDS = 200
 
+// Green for a chief, purple for a session that watches the review channel,
+// blue for everybody else.
+export type Colour = "green" | "purple" | "blue"
+const COLOURS: readonly string[] = ["green", "purple", "blue"]
+const colourOrUndefined = (value: unknown): Colour | undefined =>
+  typeof value === "string" && COLOURS.includes(value) ? (value as Colour) : undefined
+
 export interface Mailbox {
   name: string
   // Board's inbox cursor: opaque, and null until the first read.
   cursor: string | null
+  // The colour of this name's avatar; absent until it is worked out.
+  colour?: Colour
 }
 
 export interface Claim {
@@ -63,10 +72,12 @@ export function parseState(raw: unknown): State {
   for (const [sessionID, value] of Object.entries(record(record(raw).sessions))) {
     const entry = record(value)
     if (typeof entry.name !== "string" || typeof entry.channel !== "string") continue
+    const colour = colourOrUndefined(entry.colour)
     sessions[sessionID] = {
       name: entry.name,
       channel: entry.channel,
       ...(typeof entry.intro === "string" ? { intro: entry.intro } : {}),
+      ...(colour ? { colour } : {}),
       cursor: cursorOf(entry.cursor),
       // A restart re-arms the budget: an idle session that had spent it would
       // never wake, so it could never earn it back.
@@ -76,7 +87,10 @@ export function parseState(raw: unknown): State {
         .slice(-MAX_NOTIFIED_IDS),
       watches: list(entry.watches).flatMap((value) => {
         const watch = record(value)
-        return typeof watch.name === "string" ? [{ name: watch.name, cursor: cursorOf(watch.cursor) }] : []
+        const watchColour = colourOrUndefined(watch.colour)
+        return typeof watch.name === "string"
+          ? [{ name: watch.name, cursor: cursorOf(watch.cursor), ...(watchColour ? { colour: watchColour } : {}) }]
+          : []
       }),
       claims: list(entry.claims).flatMap((value) => {
         const { task, epoch, token, until, lease } = record(value)

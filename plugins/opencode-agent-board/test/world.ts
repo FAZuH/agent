@@ -8,7 +8,8 @@ import type { InboxItem, Message } from "../plugin/src/board.ts"
 import type { SessionState } from "../plugin/src/state.ts"
 import { eventBus } from "./events.ts"
 
-const URL_ = "http://board.test/api/board"
+// https: the board only takes avatar URLs over https (http on localhost).
+const URL_ = "https://board.test/api/board"
 export const OWNER = "fleet:user:tester"
 export const POLL_MS = 5
 
@@ -45,7 +46,8 @@ export function world() {
     url: URL_,
     authenticate: async ({ credential }) => (credential === "good" ? { id: OWNER, kind: "person", handle: "fleet" } : null),
   })
-  const requests: Array<{ method: string; path: string; as: string }> = []
+  // `as` is the profile name, `profile` the whole x-board-profile header.
+  const requests: Array<{ method: string; path: string; as: string; profile: string }> = []
   const bus = eventBus()
   const storage = new Map<string, unknown>()
   const gone = new Set<string>()
@@ -95,7 +97,7 @@ export function world() {
       }
     },
 
-    async open(options: Record<string, unknown> = {}, { commands: withCommands = true, directory = "/work/repo" } = {}) {
+    async open(options: Record<string, unknown> = {}, { commands: withCommands = true, directory = "/work/repo", agent } = {}) {
       const tools = new Map<string, Tool>()
       const commands = new Map<string, { execute: (input: unknown) => Promise<Reply> }>()
       const registry = <T extends { name: string }>(into: Map<string, T>) => ({
@@ -111,9 +113,10 @@ export function world() {
           pollIntervalMs: POLL_MS,
           retryMs: 1000,
           _fetch: async (url: string, init: RequestInit) => {
-            const as = new Headers(init.headers).get("x-board-profile") ?? ""
+            const profile = new Headers(init.headers).get("x-board-profile") ?? ""
+            const as = profile.split(";")[0]!.trim()
             const answer = await w.wire(url, init)
-            requests.push({ method: init.method ?? "GET", path: url.slice(URL_.length), as })
+            requests.push({ method: init.method ?? "GET", path: url.slice(URL_.length), as, profile })
             return answer
           },
           ...options,
@@ -127,7 +130,7 @@ export function world() {
         session: {
           get: async ({ sessionID }: { sessionID: string }) => {
             if (gone.has(sessionID)) throw new Error(`Session not found: ${sessionID}`)
-            return { data: { location: { directory }, model: { providerID: "opencode", id: "test-model" } } }
+            return { data: { location: { directory }, model: { providerID: "opencode", id: "test-model" }, ...(agent ? { agent } : {}) } }
           },
           synthetic: async (input: Synthetic) => {
             synthetics.push(input)

@@ -21,9 +21,14 @@ const server = Plugin.define({
     const send = option<Fetch | undefined>("_fetch", options._fetch, undefined, (value) => typeof value === "function")
 
     const config = readConfig(options)
+    // The profile header asks this for a name's avatar colour. The clients are
+    // made before the watcher that knows the sessions, so it is bound after.
+    let colourOf: ((name: string) => string | undefined) | undefined
+    const profileColour = (name: string): string | undefined => colourOf?.(name)
     // The watcher asks again at its next poll; only an agent's own call waits.
-    const watcher = await startWatcher(ctx, new BoardClient(config, send), { wake, pollIntervalMs })
-    await addTools(ctx, new BoardClient(config, send, retryMs), watcher, channel)
+    const watcher = await startWatcher(ctx, new BoardClient(config, send, 0, profileColour), { wake, pollIntervalMs })
+    colourOf = (name) => watcher.colourOf(name)
+    await addTools(ctx, new BoardClient(config, send, retryMs, profileColour), watcher, channel)
     watcher.start()
     return async () => watcher.stop()
   },
