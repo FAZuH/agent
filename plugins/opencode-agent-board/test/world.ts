@@ -100,6 +100,22 @@ export function world() {
     async open(options: Record<string, unknown> = {}, { commands: withCommands = true, directory = "/work/repo", agent } = {}) {
       const tools = new Map<string, Tool>()
       const commands = new Map<string, { execute: (input: unknown) => Promise<Reply> }>()
+      const mcpServers = new Map<string, Record<string, any>>()
+      const mcp = {
+        transform: async (change: (editor: Record<string, any>) => void) => {
+          change({
+            list: () => [...mcpServers.entries()],
+            get: (name: string) => mcpServers.get(name),
+            set: (name: string, config: Record<string, any>) => void mcpServers.set(name, config),
+            update: (name: string, update: (config: Record<string, any>) => void) => {
+              const config = mcpServers.get(name)
+              if (config) update(config)
+            },
+            remove: (name: string) => void mcpServers.delete(name),
+          })
+          return { dispose: async () => {} }
+        },
+      }
       const registry = <T extends { name: string }>(into: Map<string, T>) => ({
         transform: async (change: (editor: { add: (value: T) => void }) => void) => {
           change({ add: (value) => void into.set(value.name, value) })
@@ -138,6 +154,7 @@ export function world() {
           },
         },
         tool: registry(tools),
+        mcp,
         ...(withCommands ? { command: registry(commands) } : {}),
       }
       const cleanup = (await plugin.setup(ctx as unknown as Plugin.Context)) as () => Promise<void>
@@ -150,6 +167,7 @@ export function world() {
       return {
         tools,
         commands,
+        mcpServers,
         close,
         call: (sessionID: string, name: string, input: Record<string, unknown> = {}): Promise<Reply> =>
           tools.get(name)!.execute(input, { sessionID }),

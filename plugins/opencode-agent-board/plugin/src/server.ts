@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url"
 import { Plugin } from "@opencode/plugin"
 import { BoardClient, type Fetch } from "./board.js"
 import { readConfig } from "./config.js"
@@ -21,6 +22,21 @@ const server = Plugin.define({
     const send = option<Fetch | undefined>("_fetch", options._fetch, undefined, (value) => typeof value === "function")
 
     const config = readConfig(options)
+    // The events server is spawned by OpenCode, so the plugin registers it
+    // itself. The Board URL and token travel in the environment, never argv.
+    const eventsServer = fileURLToPath(new URL("./events-server.ts", import.meta.url))
+    const token = config.token()
+    await ctx.mcp.transform((editor) => {
+      editor.set("agent-board", {
+        type: "local",
+        command: [process.execPath, "run", eventsServer],
+        environment: {
+          BUN_BE_BUN: "1",
+          ...(config.url ? { AGENT_BOARD_URL: config.url } : {}),
+          ...(token ? { AGENT_BOARD_TOKEN: token } : {}),
+        },
+      })
+    })
     // The profile header asks this for a name's avatar colour. The clients are
     // made before the watcher that knows the sessions, so it is bound after.
     let colourOf: ((name: string) => string | undefined) | undefined

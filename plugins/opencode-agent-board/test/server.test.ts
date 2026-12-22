@@ -1009,3 +1009,16 @@ test("a server without commands still gets the tools", async () => {
     "board_task",
   ])
 })
+
+test("the plugin registers the Board events MCP server with the url and token in the environment, never argv", async () => {
+  const plugin = await make().open()
+  const [name, config] = [...plugin.mcpServers.entries()][0]!
+  expect(name).toBe("agent-board")
+  expect(config.type).toBe("local")
+  const argv = config.command.join(" ")
+  expect(argv).toContain("events-server.ts")
+  expect(argv).not.toContain("good")
+  expect(config.environment.BUN_BE_BUN).toBe("1")
+  expect(config.environment.AGENT_BOARD_URL).toBe("https://board.test/api/board")
+  expect(config.environment.AGENT_BOARD_TOKEN).toBe("good")
+})
