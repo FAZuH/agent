@@ -57,8 +57,8 @@ The page reads the current settings with `getSettings` and writes each change
 through `setSetting`, scoped to the routed session's directory. With no routed
 session the controls are disabled.
 
-- **General**: `sidebar` (show Context Watch in the TUI sidebar) and
-  `verbose` (log every context warning).
+- **General**: `sidebar` (show the Idle Compact Rune side panel and the TUI
+  sidebar section) and `verbose` (log every context warning).
 - **Compaction**:
   - `compactModel`, a nested model picker menu of the enabled models from the
     Rune `Models` service: the menu shows provider submenus in built-in

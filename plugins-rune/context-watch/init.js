@@ -952,6 +952,35 @@ module.exports = plugin.defineWindow((ctx) => {
         return [output, null];
     }
 
+    let sidebarEnabled = true;
+    let sidebarLoaded = false;
+    let sidebarLoading = false;
+
+    function setSidebarEnabled(value) {
+        const next = typeof value === "boolean" ? value : true;
+        const changedValue = sidebarLoaded ? sidebarEnabled !== next : next !== true;
+        sidebarLoaded = true;
+        sidebarEnabled = next;
+        if (changedValue) changed.Fire();
+    }
+
+    function requestSidebarSetting() {
+        if (sidebarLoaded || sidebarLoading) return;
+        sidebarLoading = true;
+        const routed = Sessions && typeof Sessions.Routed === "function" ? Sessions.Routed() : null;
+        const directory = routed && typeof routed.directory === "string" ? routed.directory : "";
+        task.spawn(async () => {
+            try {
+                const [settings, err] = await rpc("getSettings", {}, directory);
+                if (!err && settings) setSidebarEnabled(settings.sidebar);
+            } catch {
+                // A missing server setting leaves the panel available.
+            } finally {
+                sidebarLoading = false;
+            }
+        });
+    }
+
     async function load(key, sid, directory) {
         const s = settingsState(key);
         s.generation += 1;
@@ -967,6 +996,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 return;
             }
             s.settings = settings;
+            setSidebarEnabled(settings.sidebar);
             s.fieldErrors = {};
             if (editorsKey === key) rebuildIdleDraft(s, settings);
         } catch (error) {
@@ -996,6 +1026,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 return false;
             }
             s.settings[settingKey] = value;
+            if (settingKey === "sidebar") setSidebarEnabled(value);
             return true;
         } catch (error) {
             s.error = errorText(error);
@@ -1697,7 +1728,14 @@ module.exports = plugin.defineWindow((ctx) => {
     for (const name of ["activityChanged", "idleChanged", "changed", "settingsChanged"]) {
         if (!Server || typeof Server.OnEvent !== "function") break;
         const signal = Server.OnEvent("rpc.context-watch." + name);
-        if (signal && typeof signal.Connect === "function") signal.Connect(() => scheduleEventRefresh());
+        if (signal && typeof signal.Connect === "function") {
+            signal.Connect((event) => {
+                if (name === "settingsChanged" && event && event.data && event.data.settings) {
+                    setSidebarEnabled(event.data.settings.sidebar);
+                }
+                scheduleEventRefresh();
+            });
+        }
     }
 
     function tick() {
@@ -2192,6 +2230,10 @@ module.exports = plugin.defineWindow((ctx) => {
         icon: "outline-eye",
         pane: "side",
         mobile: { title: "Idle Compact", order: 60, kind: "menu", icon: "outline-eye" },
+        enabled: () => {
+            requestSidebarSetting();
+            return sidebarEnabled;
+        },
         onFocus: (props) => {
             if (!props) return;
             if (panelPage === "global") {

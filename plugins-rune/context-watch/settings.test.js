@@ -2384,6 +2384,54 @@ test("registers the Idle Compact panel, eye icon, and commands", () => {
     assert.equal(global.group, "View");
 });
 
+test("the panel follows the sidebar setting and hides when disabled", async () => {
+    const host = setupHost({ settings: { sidebar: false } });
+    loadPlugin().setup(host.ctx);
+    const panel = host.ctx.panel;
+    const changed = host.signals[0];
+    const before = changed.Version();
+    assert.equal(typeof panel.enabled, "function", "the panel has an enabled callback");
+    assert.equal(panel.enabled(), true, "the panel is offered before the setting loads");
+    assert.equal(panel.enabled(), true, "a second check reuses the in-flight load");
+    await settle();
+    const calls = rpcCalls(host.calls, "getSettings");
+    assert.equal(calls.length, 1, "the sidebar setting is fetched once");
+    assert.equal(pathDirectory(calls[0].path), "/repo");
+    assert.equal(panel.enabled(), false, "disabling Sidebar withdraws the Rune panel");
+    assert.ok(changed.Version() > before, "withdrawing the panel fires the redraw signal");
+    assert.equal(rpcCalls(host.calls, "getSettings").length, 1, "the loaded setting is reused");
+});
+
+test("the sidebar switch and settingsChanged update the Rune panel", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    assert.equal(host.ctx.panel.enabled(), true);
+    await settle();
+    assert.equal(host.ctx.panel.enabled(), true, "enabled sidebar keeps the panel");
+    const { panel } = await openSettingsPage(host);
+    switchNode(panel, "Sidebar").onChange({ checked: false });
+    await settle();
+    assert.equal(host.remote.settings.sidebar, false);
+    assert.equal(host.ctx.panel.enabled(), false, "turning Sidebar off hides the panel");
+    host.remote.events["rpc.context-watch.settingsChanged"]({
+        data: { settings: Object.assign({}, host.remote.settings, { sidebar: true }) },
+    });
+    assert.equal(host.ctx.panel.enabled(), true, "settingsChanged brings the panel back");
+    host.remote.events["rpc.context-watch.settingsChanged"]({
+        data: { settings: Object.assign({}, host.remote.settings, { sidebar: false }) },
+    });
+    assert.equal(host.ctx.panel.enabled(), false, "settingsChanged hides the panel again");
+    delayed.length = 0;
+});
+
+test("loading the settings page applies the sidebar setting to the panel", async () => {
+    const host = setupHost({ settings: { sidebar: false } });
+    loadPlugin().setup(host.ctx);
+    await openSettingsPage(host);
+    assert.equal(host.ctx.panel.enabled(), false, "the loaded setting reaches the panel");
+    assert.equal(rpcCalls(host.calls, "getSettings").length, 1, "the settings page load is reused");
+});
+
 test("the countdown and global commands open the panel on their page", async () => {
     const host = setupHost({ snapshots: { "/repo": [snapshotFixture()] } });
     let opened = null;
