@@ -73,5 +73,5 @@ and read only that file:
 - One writer per file.
 - Subagent died: check what landed before retrying.
 - Bugs: reproduce before fixing (delegate the reproduction and fix).
-- Every PR gets a verdict from a fresh `review` subagent. Merge with `pr-land` only.
+- Every PR gets a verdict from a reviewer that did not write it. The review is a Board task in channel `review`: claim it before you spawn `review`, and spawn none for a task another holds (@playbooks `review-pr`). Merge with `pr-land` only.
 - After a merge, run @issue-lifecycle and report which issues were commented or closed.
