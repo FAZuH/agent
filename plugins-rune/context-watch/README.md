@@ -11,6 +11,8 @@ before the routed session is compacted for being idle. It reads `idleStatus`
 and follows the `idleChanged` and `changed` events, so it needs a server plugin
 that has them.
 
+![Countdown panel](../../docs/images/context-watch-idle-panel.png)
+
 - **Countdown**: a timer is armed. Timers live in the server's memory, so a
   reload drops them.
 - **No countdown**: the server answered and no timer is armed.
