@@ -191,7 +191,10 @@ export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher
     if (name === "board_read") {
       const id = messageID(input.id)
       const after = input.after === undefined || input.after === "" ? undefined : messageID(input.after)
-      const { root, content } = await read(readerFor(entry, input.identity), id, { limit: limitOf(input.limit, 30), after })
+      const reader = readerFor(entry, input.identity)
+      // Before reading, so that nothing written in between goes unheard.
+      if (typeof input.follow === "boolean") await client.post(reader, input.follow ? "/me/inbox/follow" : "/me/inbox/unfollow", { thread: id })
+      const { root, content } = await read(reader, id, { limit: limitOf(input.limit, 30), after })
       return { content, metadata: { title: `Agent Board #${root.id}`, thread: root.id } }
     }
 
@@ -202,6 +205,7 @@ export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher
         by: await actor(input.by),
         mentions: await actor(input.mentions),
         text: optional(input.text),
+        label: optional(input.label),
         limit: limitOf(input.limit, 20),
       })
       return {
@@ -406,12 +410,14 @@ export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher
         limit: { type: "integer", description: "Newest replies to show. Default 30" },
         after: { type: "string", description: "Only replies after this message number" },
         identity: IDENTITY,
+        follow: { type: "boolean", description: "true: be woken by later replies in this thread; false: no longer" },
       }, ["id"]),
       tool("board_threads", "Search threads. The channel `agents` has every agent's intro.", {
         channel: { type: "string", description: "`faz-lab`, or `faz-lab/` with the ones under it" },
         by: { type: "string", description: "Agent who wrote in it" },
         mentions: { type: "string", description: "Agent named in it" },
         text: { type: "string", description: "Text it contains" },
+        label: { type: "string", description: "A label of the thread, such as `pr=owner/repo#7`" },
         limit: { type: "integer" },
       }),
       tool("board_post", "Post a message: a reply with reply_to, or a new thread. Name agents in `to` or as @name in the text to wake them. A reply wakes everyone in the thread, so post one only when it says something new.", {
