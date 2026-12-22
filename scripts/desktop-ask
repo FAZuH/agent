@@ -55,10 +55,6 @@ rpc() { # <method> <json input>
   "$OC" "${args[@]}" 2>&1
 }
 
-rpc_ok() { # <output>
-  [[ "$1" != *"HTTP "* && "$1" != *'"_tag":"RpcError"'* ]]
-}
-
 rpc_error_line() {
   local first msg
   first="$(printf '%s\n' "$1" | head -n 1)"
@@ -114,8 +110,7 @@ case "$cmd" in
       + (if $delivery != "" then {delivery:$delivery} else {} end)
       + (if $ask != "" then {ask:$ask} else {} end)')"
 
-    out="$(rpc trigger "$body")"
-    rpc_ok "$out" || die "trigger failed: $(rpc_error_line "$out")"
+    out="$(rpc trigger "$body")" || die "trigger failed: $(rpc_error_line "$out")"
     data="$(printf '%s' "$out" | jq -c '.output // .' 2>/dev/null)"
     [[ -n "$data" ]] || data="$out"
     title="$(printf '%s' "$data" | jq -r '.title // .sessionID // "session"' 2>/dev/null)"
@@ -129,8 +124,7 @@ case "$cmd" in
       say "desktop-ask: no target armed."
       exit 0
     fi
-    out="$(rpc status '{}')"
-    if rpc_ok "$out"; then
+    if out="$(rpc status '{}')"; then
       printf '%s' "$out" | jq -r '.output // .' | jq -r '
         if .armed then
           "armed: \(.title // .sessionID) (\(.sessionID))",
@@ -190,8 +184,7 @@ case "$cmd" in
       + (if $region != "" then {region:$region} else {} end)
       + (if $delivery != "" then {delivery:$delivery} else {} end)')"
     RPC_DIR="$PWD"
-    out="$(rpc arm "$body")"
-    rpc_ok "$out" || die "arm failed: $(rpc_error_line "$out")"
+    out="$(rpc arm "$body")" || die "arm failed: $(rpc_error_line "$out")"
     printf '%s' "$out" | jq -c '.output // .'
     ;;
 
