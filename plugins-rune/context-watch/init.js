@@ -143,6 +143,7 @@ module.exports = plugin.defineWindow((ctx) => {
         Models.Changed.Connect(() => changed.Fire());
     }
     const idleCompactMinutesEditor = ctx.CreateEditor();
+    const idleCompactMinTokensEditor = ctx.CreateEditor();
     const warnPercentEditor = ctx.CreateEditor();
     const warnTokensEditor = ctx.CreateEditor();
     const windowTokensEditor = ctx.CreateEditor();
@@ -208,6 +209,15 @@ module.exports = plugin.defineWindow((ctx) => {
         auto: true,
         editor: idleCompactMinutesEditor,
     };
+    const idleCompactMinTokensField = {
+        key: "idleCompactMinTokens",
+        title: "Idle compact min tokens",
+        note: "Minimum context tokens that arm idle compaction; default 200000",
+        placeholder: "200000",
+        nullable: false,
+        nonNegative: true,
+        editor: idleCompactMinTokensEditor,
+    };
     const idleRowMinutesField = {
         title: "Minutes",
         nonNegative: true,
@@ -222,7 +232,7 @@ module.exports = plugin.defineWindow((ctx) => {
         title: "Compact subagents at threshold",
         note: "Allow threshold warnings and compaction on subagents",
     };
-    const numberFields = [idleCompactMinutesField].concat(numericFields);
+    const numberFields = [idleCompactMinutesField, idleCompactMinTokensField].concat(numericFields);
     const messageField = {
         key: "message",
         title: "Message",
@@ -908,6 +918,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     compactRow(),
                     idleCompactSwitchRow(),
                     fieldRow(idleCompactMinutesField),
+                    fieldRow(idleCompactMinTokensField),
                     switchRow(idleCompactSubagentsSetting),
                     idleByModelBlock(),
                 ])
@@ -1128,6 +1139,7 @@ module.exports = plugin.defineWindow((ctx) => {
             { id: "context-watch-setting-compactModel", title: "Compact model" },
             { id: "context-watch-setting-idleCompact", title: "Idle auto-compaction" },
             { id: "context-watch-setting-idleCompactMinutes", title: "Idle compact minutes" },
+            { id: "context-watch-setting-idleCompactMinTokens", title: "Idle compact min tokens" },
             { id: "context-watch-setting-idleCompactSubagents", title: "Compact idle subagents" },
             { id: "context-watch-setting-idleCompactByModel", title: "Idle compact by model" },
             { id: "context-watch-setting-warnPercent", title: "Warn percent" },

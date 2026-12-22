@@ -40,6 +40,9 @@ session the controls are disabled.
     model request to idle auto-compaction; `auto` follows the model's prompt
     cache lifetime and `0` disables idle auto-compaction. Blank and negative
     values are rejected.
+  - `idleCompactMinTokens` (default `200000`), the minimum context token count
+    above which a turn ending arms idle auto-compaction. Blank and negative
+    values are rejected.
   - `idleCompactSubagents` (**Compact idle subagents**), a switch (default
     off) that allows idle auto-compaction on subagent sessions; when off,
     subagent sessions are skipped.
@@ -67,6 +70,6 @@ session the controls are disabled.
 `compactModel` applies only to the manual `compact_context` flow; host
 threshold auto-compaction keeps the session's normal model. Idle
 auto-compaction compacts an idle session without sending a continue message.
-Switches and the compact model picker save immediately. `idleCompactMinutes`
-and `idleCompactByModel` save with the Save button, which sends only the fields
-that changed.
+Switches and the compact model picker save immediately. `idleCompactMinutes`,
+`idleCompactMinTokens`, and `idleCompactByModel` save with the Save button,
+which sends only the fields that changed.

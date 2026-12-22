@@ -1,8 +1,9 @@
 # Idle auto-compaction
 
 ## Sub-features
-A turn ending above 200k tokens arms a timer; it compacts once; new activity
-cancels it; other projects' plugin instances do not compact it again.
+A turn ending above the min-tokens setting (default 200,000) arms a timer; it
+compacts once; new activity cancels it; other projects' plugin instances do
+not compact it again.
 
 The timer counts from when the request was sent. `"auto"` follows the model's
 `cache.ttl`; a turn that outlasts it is not compacted. A running background
@@ -18,7 +19,8 @@ background-subagent`. By hand:
 `launch`, `new`, `prompt S "x tokens=250000"`, wait 10 s, `model-log`.
 
 ## Gotchas
-- 200k is fixed; a smaller `tokens=` never arms.
+- The token floor is the `idleCompactMinTokens` setting (default 200,000); a
+  smaller `tokens=` never arms.
 - Plugins load per location; a new location needs a request before it exists.
 - Every location's instance receives every session's events, but only one runs
   the `context` hook. A scenario about not compacting loads a second location.
