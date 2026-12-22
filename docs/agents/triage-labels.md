@@ -13,6 +13,7 @@ issues and pull requests; read each meaning against the object carrying it.
 | `needs-info` | `needs-info` | Reporter information is pending |
 | `ready-for-agent` | `ready-for-agent` | Fully specified for unattended agent work |
 | `ready-for-human` | `ready-for-human` | Human action is required; see below |
+| `needs-design` | `needs-design` | A rough idea waiting for the user's design choice; nobody starts it |
 | `in-progress` | `in-progress` | Claimed, work in flight; @issue-lifecycle owns applying/removing |
 | `planned` | `planned` | Spec pending; do not implement yet |
 | `wontfix` | `wontfix` | The issue or PR will not be worked on |
@@ -26,7 +27,24 @@ reviewing the issue before it can move to `ready-for-agent`.
 
 Opening a PR does not by itself mean `ready-for-human`. A PR may merge
 directly after verification and agent review pass. Use `ready-for-human` on
-a PR only when a human must act, review, or merge.
+a PR only when a human must act, review, or merge. It is a hold: no agent
+merges a PR that carries it.
+
+`needs-design` is the kind of `ready-for-human` where the open question is what
+to build. Use it alone on the issue. The PR that comes out of it gets
+`ready-for-human`. The `needs-design` playbook in @playbooks has the steps.
+
+### Work from other people
+
+Agents start by themselves only on issues and PRs that the maintainer opened,
+and only when the state label allows it.
+On anybody else's, the maintainer adds `ready-for-agent` to say an agent may
+work on it, or review it if it is a PR. A commit
+newer than the label was not allowed by it: treat the label as absent until the
+maintainer adds it again. An agent never adds it to somebody else's issue or PR.
+
+GitHub lets only people with triage access or more add a label. The exception
+is a label set by an issue template, so no template may set this one.
 
 ### Transitions
 
@@ -34,6 +52,7 @@ a PR only when a human must act, review, or merge.
 - `needs-info` → back to the chosen state when the reporter replies.
 - `ready-for-human` on an issue → `ready-for-agent` once a human has done the work or review.
 - `ready-for-agent` → `in-progress` when work starts (@issue-lifecycle); `in-progress` is removed on pause, drop, or hand-off.
+- `needs-design` → `ready-for-agent` once the issue holds the choice and the line that its PR gets `ready-for-human`.
 - `planned` → `ready-for-agent` or `ready-for-human` when its spec is ready.
 - `wontfix` is terminal; reopen only on new facts.
 
@@ -61,6 +80,7 @@ gh label create needs-triage --color F9D0C4
 gh label create needs-info --color 0052CC
 gh label create ready-for-agent --color C2E0C6
 gh label create ready-for-human --color 0052CC
+gh label create needs-design --color D4C5F9 --description "Rough idea; wait for the maintainer's design choice"
 gh label create wontfix --color ffffff --description "This will not be worked on"
 gh label create in-progress --color 1d76db --description "Work in progress"
 gh label create planned --color 0e8a16 --description "Spec pending; do not implement yet"

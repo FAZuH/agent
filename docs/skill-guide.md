@@ -91,13 +91,14 @@ Write the thing.
 
 ```mermaid
 flowchart LR
-  C[Context packet] --> T[poteto-mode feature or bug-fix playbook]
+  C[Context packet] --> T[feature or bug-fix playbook]
   T --> I[implement agent, tdd]
   I --> H[house rules]
   H --> V[Verify]
 ```
 
-- **poteto-mode**: the feature, bug-fix, and refactoring playbooks the build steps follow; load **pstack-opencode** first.
+- **playbooks**: the feature, bug-fix, and needs-design state diagrams the build steps follow.
+- **poteto-mode**: playbooks for other work, such as refactoring; load **pstack-opencode** first.
 - **tdd**: the failing test first, when a cheap local test exists (pstack).
 - **test-guidelines**: what a focused, deterministic, meaningful test looks like.
 - **rust-idioms**, **rust-tea**: type-driven Rust design, and TEA/MVU for Rust UIs.
@@ -120,7 +121,7 @@ flowchart LR
 ```
 
 - **gui-test-guidelines**: selectors, synchronization, visual and accessibility checks.
-- **poteto-mode** `bug-fix` and `perf-issue` playbooks: reproduce, binary-search the cause, verify on the same surface.
+- **playbooks** `bug-fix` and **poteto-mode** `perf-issue`: reproduce, binary-search the cause, verify on the same surface.
 - **principle-prove-it-works**: verify against the real artifact, not a proxy.
 - **create-verification-skill**: generate a project skill that drives the app the way a user does.
 
