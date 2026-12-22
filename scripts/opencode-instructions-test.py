@@ -87,6 +87,16 @@ class JsoncTest(unittest.TestCase):
         self.assertIn("// shipped rules", updated)
         self.assertEqual(oi.loads_jsonc(updated)["instructions"], ["keep/*.md"])
 
+    def test_remove_duplicate_entries(self):
+        for text in (
+            '{"instructions":["x","e","e"]}',
+            '{"instructions":["e","e","x"]}',
+            '{\n  "instructions": [\n    "x", // keep\n    "e",\n    "e"\n  ],\n}\n',
+        ):
+            updated = oi.remove(text, "e")
+            self.assertEqual(oi.loads_jsonc(updated)["instructions"], ["x"], text)
+            self.assertIn("instructions", updated)
+
     def test_a_block_comment_does_not_merge_tokens(self):
         with self.assertRaises(json.JSONDecodeError):
             oi.loads_jsonc("[1/*c*/2]")
