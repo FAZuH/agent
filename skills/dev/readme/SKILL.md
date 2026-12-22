@@ -17,9 +17,13 @@ Before writing or rewriting a README, load @report-hygiene and gate the text.
 ## Top pattern (exact)
 
 Every README starts with this exact header; the tagline is bold and repo-specific.
+The logo is optional: keep the `<img>` line only when the repo has a mark, and
+drop it (with its blank line) when it has none.
 
 ```md
 <div align="center">
+
+<img src="assets/logo.svg" alt="<repo> logo" width="128">
 
 # <repo>
 
@@ -48,6 +52,7 @@ Rules for the outline:
 - Keep the outline on as few lines as needed; `<br>` only past ~4 entries. The reference style (`pwr-bot`) uses: `Features · Discord Setup · Installation & Usage` on line 1, `Configuration · Command Registration · Notes and Tips` on line 2, `Bug Reports and Feature Requests · License` on line 3; adapt breaks to actual sections.
 - `href` must match the GitHub heading slug (lowercase, spaces → `-`). List only existing headings: no `Preview` link when omitted, `Setup` only when the section exists.
 - Title and tagline live in their own `<div align="center">` with a blank line after the opening `<div>` and before `</div>`. GitHub renders markdown inside HTML only with separating blank lines. Keep `# <repo>` as a markdown heading (not `<h1 align="center">`) so its anchor still generates.
+- Optional logo: above `# <repo>` in that same first `<div>`, `width="128"`, `alt="<repo> logo"`, with blank lines around it and the heading. Default asset path `assets/logo.svg`; `assets/icon.svg` is fine when the repo already names its mark icon. Plain `<img …>` or self-closing `<img … />`, whichever the repo uses.
 
 Example adapted from `pwr-bot`:
 
@@ -136,6 +141,7 @@ Never inline this material into the README. Link it from **Docs** with human tit
 ## Checklist before committing
 
 - [ ] Header block matches the top pattern exactly (centered title + bold tagline, `<hr>`, centered outline with ` ﻿ ` + `● `).
+- [ ] Optional logo, when present: above the title in the first centered `<div>`, `width="128"`, `alt="<repo> logo"`, blank lines around it; a README without one passes too.
 - [ ] Outline links resolve to real headings; slugs are correct, so no stale `Preview` link when empty and `Setup` appears only when the section exists.
 - [ ] Sections follow Installation → [Setup] → [Preview] → Usage → … → Docs → License (Setup only if long, Preview omitted when empty).
 - [ ] Installation contains only download & install; long setup lives in `Setup` or as a one-line `docs/` pointer.
