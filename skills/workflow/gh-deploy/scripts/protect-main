@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Let only reviewed, green pull requests into a repo's default branch.
+
+Usage: protect-main <owner/repo> [--check NAME]... [--bypass-app ID] [--dry-run]
+
+Creates the ruleset "main: reviewed and green", or replaces it. It wants one
+approval, cancels approvals when the code changes, allows merge commits only,
+and blocks deletion and force pushes. Other rulesets stay as they are.
+
+  --check NAME     a check that must pass; repeat for more
+  --bypass-app ID  a GitHub App that may skip the rule, for release pushes
+  --dry-run        show the rule and the checks of the last PRs, write nothing
+
+Exit: 0 done, 2 bad usage or a failed command, 3 GitHub enforces no rules here.
+Needs gh, logged in as an admin of the repo.
+"""
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+
+NAME = "main: reviewed and green"
+PRS = 10
+
+
+class CommandError(Exception):
+    pass
+
+
+def gh(*args, body=None):
+    done = subprocess.run(
+        ["gh", "api", *args, *(["--input", "-"] if body else [])],
+        input=json.dumps(body) if body else None, capture_output=True, text=True, check=False,
+    )
+    if done.returncode != 0:
+        raise CommandError(done.stderr.strip() or f"gh api {args[0]} failed")
+    return json.loads(done.stdout)
+
+
+def ruleset(checks, app):
+    rules = [
+        {"type": "deletion"},
+        {"type": "non_fast_forward"},
+        {"type": "pull_request", "parameters": {
+            "required_approving_review_count": 1,
+            "dismiss_stale_reviews_on_push": True,
+            "require_code_owner_review": False,
+            "require_last_push_approval": False,
+            "required_review_thread_resolution": False,
+            "allowed_merge_methods": ["merge"],
+        }},
+    ]
+    if checks:
+        rules.append({"type": "required_status_checks", "parameters": {
+            "strict_required_status_checks_policy": False,
+            "required_status_checks": [{"context": name} for name in checks],
+        }})
+    return {
+        "name": NAME, "target": "branch", "enforcement": "active",
+        "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+        "bypass_actors": [{"actor_id": app, "actor_type": "Integration", "bypass_mode": "always"}] if app else [],
+        "rules": rules,
+    }
+
+
+def seen_checks(repo):
+    """How many of the last PRs each check ran on."""
+    pulls = gh(f"repos/{repo}/pulls?state=all&per_page={PRS}")
+    seen = {}
+    for pull in pulls:
+        runs = gh(f"repos/{repo}/commits/{pull['head']['sha']}/check-runs?per_page=100")["check_runs"]
+        for name in {run["name"] for run in runs if run["conclusion"] != "skipped"}:
+            seen[name] = seen.get(name, 0) + 1
+    return seen, len(pulls)
+
+
+def main():
+    parser = argparse.ArgumentParser(usage=__doc__.split("\n\n")[1].removeprefix("Usage: "))
+    parser.add_argument("repo")
+    parser.add_argument("--check", action="append", default=[])
+    parser.add_argument("--bypass-app", type=int)
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo):
+        parser.error("the repo is <owner/repo>")
+    repo = args.repo
+
+    try:
+        existing = gh(f"repos/{repo}/rulesets?includes_parents=false&per_page=100")
+    except CommandError as error:
+        if "Upgrade to GitHub" not in str(error):
+            raise
+        print(f"protect-main: GitHub enforces no rules on {repo}: private, on a free plan", file=sys.stderr)
+        return 3
+
+    seen, total = seen_checks(repo)
+    unknown = [name for name in args.check if name not in seen]
+    if args.dry_run:
+        print(json.dumps(ruleset(args.check, args.bypass_app), indent=2))
+        print(f"\nChecks on the last {total} PRs:")
+        for name, count in sorted(seen.items(), key=lambda item: (-item[1], item[0])):
+            print(f"  {count}/{total}  {name}")
+        for other in existing:
+            print(f"Ruleset now: {other['name']} ({other['enforcement']})")
+    if unknown:
+        # GitHub would wait for it forever.
+        raise CommandError(f"no recent PR ran the check: {', '.join(unknown)}")
+    if args.dry_run:
+        return 0
+
+    old = next((rule["id"] for rule in existing if rule["name"] == NAME), None)
+    path = f"repos/{repo}/rulesets" + (f"/{old}" if old else "")
+    gh(path, "--method", "PUT" if old else "POST", body=ruleset(args.check, args.bypass_app))
+
+    branch = gh(f"repos/{repo}")["default_branch"]
+    print(f"protect-main: {'replaced' if old else 'created'} the rule on {repo}. GitHub now applies to {branch}:")
+    for rule in gh(f"repos/{repo}/rules/branches/{branch}?per_page=100"):
+        wants = rule.get("parameters", {})
+        detail = ", ".join(check["context"] for check in wants.get("required_status_checks", []))
+        if rule["type"] == "pull_request":
+            detail = f"{wants['required_approving_review_count']} approval"
+        print(f"  {rule['type']}" + (f": {detail}" if detail else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (CommandError, OSError) as error:
+        print(f"protect-main: {error}", file=sys.stderr)
+        sys.exit(2)
