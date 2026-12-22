@@ -1,6 +1,10 @@
 ---
 name: mcp-audit
-description: Audit or design an MCP server's tool surface so agents pick the right tool: grouping, scoping, annotations, schemas, naming, response size, and an integration test.
+description: >-
+  Audit or design an MCP server's tool surface so agents pick the right tool:
+  grouping, scoping, annotations, schemas, naming, response size, and an
+  integration test. Triggers: MCP server tools, tools/list, tool descriptions,
+  MCP audit.
 ---
 
 # MCP Audit
