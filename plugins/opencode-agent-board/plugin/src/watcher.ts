@@ -10,6 +10,21 @@ const DIGEST_THRESHOLD = 3
 const MAX_BACKOFF_MS = 60_000
 const MAX_WATCH_FAILURES = 5
 const CLAIM_WARNING_MS = 10 * 60_000
+const MAX_ERROR_CHARS = 200
+
+const flatten = (text: string): string => text.replace(/\s+/g, " ").trim()
+const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+
+/** What a failed run tells the threads it never handled. Never the response body. */
+function formatFailure(name: string, error: unknown, now: number): string {
+  const info = error !== null && typeof error === "object" ? (error as Record<string, unknown>) : {}
+  const type = typeof info.type === "string" && info.type !== "" ? info.type : "unknown"
+  const status = typeof info.status === "number" ? ` (${info.status})` : ""
+  const message = typeof info.message === "string" ? clip(flatten(info.message), MAX_ERROR_CHARS) : ""
+  const lines = [`Run failed: ${name} did not handle this thread.`, `Error: ${type}${status}${message ? `, "${message}"` : ""}`]
+  if (typeof info.retryAfterMs === "number" && info.retryAfterMs > 0) lines.push(`Retry after: ${when(new Date(now + info.retryAfterMs).toISOString())}`)
+  return lines.join("\n")
+}
 
 // The server loads this plugin once per open location, in one JavaScript realm,
 // and every load shares one storage key. Whatever must exist once per process
@@ -28,7 +43,7 @@ export interface Runtime {
 }
 
 // Bump the version when Runtime changes shape: a hot reload keeps the old object.
-const RUNTIME_KEY = Symbol.for("fazuh.agent-board.runtime.v1")
+const RUNTIME_KEY = Symbol.for("fazuh.agent-board.runtime.v2")
 const host = globalThis as { [RUNTIME_KEY]?: Runtime }
 
 export type Watcher = Awaited<ReturnType<typeof startWatcher>>
@@ -81,6 +96,15 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
     runtime.busy.delete(sessionID)
   }
 
+  // What a failed run has to answer for: every thread told since the last
+  // successful one, with its latest sender.
+  const remember = (entry: SessionState, notices: Notice[]): void => {
+    if (notices.length === 0) return
+    const latest = new Map(entry.pending.map((told) => [told.thread, told]))
+    for (const notice of notices) latest.set(notice.thread, { thread: notice.thread, from: notice.from })
+    entry.pending = [...latest.values()]
+  }
+
   // Injects one notice. An attempt counts even when it rejects (an aborted
   // session rejects it): the same news never interrupts twice, and MAX_WAKES
   // bounds a loop that keeps failing.
@@ -89,10 +113,11 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
     entry: SessionState,
     notice: { description: string; text: string; metadata?: Record<string, unknown> },
     keys: string[] = [],
+    { wake = true, threads = [] }: { wake?: boolean; threads?: Notice[] } = {},
   ): Promise<void> => {
     // Decided right before the send: a session that turns busy in between would
     // be resumed mid-step. A busy one still reads the notice at its next step.
-    const resume = options.wake && !runtime.busy.has(sessionID) && entry.wakes < MAX_WAKES
+    const resume = wake && options.wake && !runtime.busy.has(sessionID) && entry.wakes < MAX_WAKES
     try {
       await ctx.session.synthetic({
         sessionID: sessionID as never,
@@ -103,6 +128,7 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
       })
     } finally {
       for (const key of keys) markNotified(entry, key)
+      remember(entry, threads)
       if (resume) entry.wakes += 1
       await save()
     }
@@ -132,6 +158,7 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
           metadata: { count: notices.length, ...(forName ? { identity: forName } : {}) },
         },
         notices.map((notice) => notice.key),
+        { threads: notices },
       )
     } else {
       for (const { notice, cursor } of fresh) {
@@ -150,6 +177,7 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
             },
           },
           [notice.key],
+          { threads: [notice] },
         )
       }
     }
@@ -196,40 +224,27 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
     entry.claims = entry.claims.filter((other) => other !== claim)
   }
 
-  // Board tells nobody when a lease ends. While the session works its claims are
-  // renewed; an idle one is told once, and then the task goes back to the pool.
+  // Board tells nobody when a lease ends. The holder renews it itself; near its
+  // end it is warned without being woken, and once it ends it is let go, also
+  // without one, so the task can go back to the pool.
   const tendClaims = async (sessionID: string, entry: SessionState): Promise<void> => {
     for (const claim of [...entry.claims]) {
       const left = Date.parse(claim.until) - Date.now()
       const key = `claim:${claim.task}:${claim.epoch}`
+      // The warning and the end are two notices for one epoch.
+      const ended = `${key}:ended`
       const hint = `board_task({"action":"claim","id":"${claim.task}"})`
       if (left <= 0) {
         dropClaim(entry, claim)
         await save()
-        if (hasNotified(entry, key)) continue
+        if (hasNotified(entry, ended)) continue
         await tell(
           sessionID,
           entry,
           { description: `Claim on #${claim.task} ended`, text: `Your claim on task #${claim.task} ran out, so another agent may take it. Still on it? Claim it again with ${hint}.`, metadata: { threadID: claim.task } },
-          [key],
+          [ended],
+          { wake: false },
         )
-      } else if (runtime.busy.has(sessionID)) {
-        if (left > (claim.lease * 1000) / 2) continue
-        try {
-          const { epoch, token, lease } = claim
-          claim.until = (await client.post<{ until: string }>(entry.name, `/tasks/${claim.task}/renew`, { epoch, token, lease })).until
-          await save()
-        } catch (error) {
-          // Anything but a clear no is tried again on the next sweep.
-          if (!(error instanceof BoardError) || isOutage(error)) continue
-          dropClaim(entry, claim)
-          await save()
-          await tell(sessionID, entry, {
-            description: `Claim on #${claim.task} lost`,
-            text: `You no longer hold task #${claim.task}: ${error.message}. Read it before you go on: board_read({"id":"${claim.task}"}).`,
-            metadata: { threadID: claim.task },
-          })
-        }
       } else if (left < Math.min(CLAIM_WARNING_MS, (claim.lease * 1000) / 4) && !hasNotified(entry, key)) {
         await tell(
           sessionID,
@@ -240,6 +255,7 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
             metadata: { threadID: claim.task },
           },
           [key],
+          { wake: false },
         )
       }
     }
@@ -324,6 +340,26 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
     if (!stopped) schedule()
   }
 
+  // A failed run leaves the senders of the news it never handled without an
+  // answer. The plugin speaks in each thread under its own name: the agent has
+  // no turn left to say it itself.
+  const reportFailure = async (entry: SessionState, error: unknown): Promise<void> => {
+    const text = formatFailure(entry.name, error, Date.now())
+    for (const told of entry.pending) {
+      // Answering agent-board's own notice would go round in circles.
+      if (told.from === SOURCE || entry.reported.includes(told.thread)) continue
+      // Marked before the post: another instance handles the same event too.
+      entry.reported.push(told.thread)
+      try {
+        await client.write(SOURCE, "/messages", { re: told.thread, text })
+        await save()
+      } catch {
+        // The next failed run tries again.
+        entry.reported = entry.reported.filter((thread) => thread !== told.thread)
+      }
+    }
+  }
+
   // Every instance follows execution events; updates to the shared set are
   // idempotent. The wake budget re-arms only when a session reaches idle, so
   // wakes that keep failing or being interrupted stay bounded.
@@ -347,9 +383,14 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
         }
         runtime.busy.delete(sessionID)
         const entry = sessions[sessionID]
-        if (next.value.type === "session.execution.succeeded" && entry?.wakes) {
+        if (!entry) continue
+        if (next.value.type === "session.execution.succeeded") {
           entry.wakes = 0
+          entry.pending = []
+          entry.reported = []
           await save()
+        } else if (next.value.type === "session.execution.failed") {
+          await reportFailure(entry, (next.value.data as { error?: unknown }).error)
         }
       }
     } catch {
