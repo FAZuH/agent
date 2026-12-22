@@ -20,6 +20,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 
 REVIEWER_ID = 370127271  # zubot-jr[bot]
 HOLD_LABEL = "ready-for-human"
@@ -32,7 +33,7 @@ class CommandError(Exception):
     pass
 
 
-def reasons(pr, reviews):
+def reasons(pr, reviews, suites):
     """Why this PR may not merge. Empty when it may."""
     if pr["state"] != "OPEN":
         return [f"the PR is {pr['state'].lower()}"]
@@ -43,7 +44,8 @@ def reasons(pr, reviews):
     if HOLD_LABEL in [label["name"] for label in pr["labels"]]:
         found.append(f"label {HOLD_LABEL}: the user merges this one")
     if pr["mergeable"] != "MERGEABLE":
-        found.append(f"GitHub says it is {pr['mergeable'].lower()}")
+        again = ", run this again in a moment" if pr["mergeable"] == "UNKNOWN" else ""
+        found.append(f"GitHub says it is {pr['mergeable'].lower()}{again}")
 
     # GitHub returns reviews oldest first. Plain comments are not a verdict.
     verdicts = [
@@ -64,6 +66,13 @@ def reasons(pr, reviews):
         result = check.get("conclusion") or check.get("state") or check.get("status")
         if result not in PASSED:
             found.append(f"check {name}: {(result or 'unknown').lower()}")
+
+    # A workflow that fails to start has no check runs, so it is not in the list
+    # above. Other apps leave empty suites on healthy PRs; only Actions counts.
+    for suite in suites:
+        result = suite["conclusion"] or suite["status"] or "unknown"
+        if suite["app"]["slug"] == "github-actions" and not suite["latest_check_runs_count"] and result.upper() not in PASSED:
+            found.append(f"a workflow without any check: {result}")
     return found
 
 
@@ -83,7 +92,12 @@ def main(argv):
 
     pr = json.loads(run(["gh", "pr", "view", number, "-R", repo, "--json", FIELDS]))
     pages = json.loads(run(["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews?per_page=100"]))
-    found = reasons(pr, [review for page in pages for review in page])
+    suites = json.loads(run(["gh", "api", "--paginate", "--slurp", f"repos/{repo}/commits/{pr['headRefOid']}/check-suites?per_page=100"]))
+    found = reasons(
+        pr,
+        [review for page in pages for review in page],
+        [suite for page in suites for suite in page["check_suites"]],
+    )
     if found:
         print(f"pr-land: {repo}#{number} may not merge:")
         for reason in found:
@@ -104,7 +118,7 @@ def main(argv):
     print(f"pr-land: merged {repo}#{number} as {merged['sha'][:7]}")
 
     if not pr["isCrossRepository"]:
-        ref = f"repos/{repo}/git/refs/heads/{pr['headRefName']}"
+        ref = f"repos/{repo}/git/refs/heads/{urllib.parse.quote(pr['headRefName'])}"
         gone = subprocess.run(["gh", "api", "--method", "DELETE", ref], capture_output=True, text=True, check=False)
         print(f"pr-land: remote branch {pr['headRefName']} " + ("deleted" if gone.returncode == 0 else "was already gone or could not be deleted"))
     return 0
@@ -113,6 +127,6 @@ def main(argv):
 if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
-    except CommandError as error:
+    except (CommandError, OSError) as error:
         print(f"pr-land: {error}", file=sys.stderr)
         sys.exit(2)
