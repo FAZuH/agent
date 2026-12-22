@@ -85,14 +85,23 @@ export class BoardClient {
     private readonly send: Fetch = (url, init) => fetch(url, init),
     /** How long a call waits for a board that is down before it fails. */
     private readonly retryMs = 0,
+    /** The colour of a profile name's avatar, when it is known. */
+    private readonly colourOf?: (name: string) => string | undefined,
   ) {}
+
+  // The board renders and serves the avatars; a profile only names its colour.
+  private profile(as: string): string {
+    const colour = this.colourOf?.(as)
+    if (!colour || !this.config.url) return as
+    return `${as};avatar="${new URL(this.config.url).origin}/avatars/${colour}/${as}.svg"`
+  }
 
   private async once(as: string, method: string, path: string, body: unknown, token: string): Promise<Response> {
     return this.send(this.config.url + path, {
       method,
       headers: {
         authorization: `Bearer ${token}`,
-        "x-board-profile": as,
+        "x-board-profile": this.profile(as),
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -182,6 +191,12 @@ export class BoardClient {
     const { principal } = await this.owner(as)
     const { actors } = await this.get<{ actors: Actor[] }>(as, "/actors", { id: names.map((name) => `${principal}+${name}`) })
     return new Map(actors.map((actor) => [nameOf(actor.id), actor.id]))
+  }
+
+  // Channels this name follows in its inbox.
+  async follows(as: string): Promise<string[]> {
+    const { follows } = await this.get<{ follows: Array<{ channel?: string }> }>(as, "/me/inbox/follows")
+    return follows.flatMap((follow) => follow.channel ?? [])
   }
 
   async resolve(as: string, raw: unknown): Promise<{ name: string; id: string }> {

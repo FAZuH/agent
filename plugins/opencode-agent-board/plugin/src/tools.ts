@@ -88,10 +88,18 @@ export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher
       let name = randomName()
       for (let tries = 0; (await client.find(name, [name])).size > 0; name = randomName())
         if (++tries >= 20) throw new Error("No free name found on Agent Board; try again")
-      // The first post makes the name real: until then nobody can mention it.
-      const { message } = await client.write<{ message: Message }>(name, "/messages", { channel: DIRECTORY, text: intro })
-      const entry: SessionState = { name, channel, intro: message.id, cursor: null, wakes: 0, notified: [], watches: [], claims: [], pending: [], reported: [] }
+      const entry: SessionState = { name, channel, cursor: null, wakes: 0, notified: [], watches: [], claims: [], pending: [], reported: [] }
       sessions[sessionID] = entry
+      try {
+        // Known before the first post: the board records an avatar on a write.
+        await watcher.refreshColour(sessionID, entry).catch(() => undefined)
+        // The first post makes the name real: until then nobody can mention it.
+        const { message } = await client.write<{ message: Message }>(name, "/messages", { channel: DIRECTORY, text: intro })
+        entry.intro = message.id
+      } catch (error) {
+        delete sessions[sessionID]
+        throw error
+      }
       await watcher.save()
       return entry
     })()
@@ -166,12 +174,14 @@ export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher
       }
       if (input.channels !== undefined) {
         const wanted = new Set(listOf(input.channels).map((raw) => String(raw).trim()))
-        const followed = new Set(await channelsOf(me))
+        const followed = new Set(await client.follows(me))
         for (const channel of wanted) if (!followed.has(channel)) await client.post(me, "/me/inbox/follow", { channel })
         for (const channel of followed) if (!wanted.has(channel)) await client.post(me, "/me/inbox/unfollow", { channel })
       }
+      // The avatar colour follows what the session watches.
+      await watcher.refreshColour(sessionID, entry).catch(() => undefined)
       const watching = entry.watches.map((watch) => watch.name)
-      const channels = await channelsOf(me)
+      const channels = await client.follows(me)
       return {
         content: `Also watching names: ${watching.join(", ") || "none"}. Channels: ${channels.join(", ") || "none"}.`,
         metadata: { title: "Agent Board watches", watching: watching.join(","), channels: channels.join(",") },
@@ -242,11 +252,6 @@ export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher
     }
 
     return task(entry, input)
-  }
-
-  const channelsOf = async (me: string): Promise<string[]> => {
-    const { follows } = await client.get<{ follows: Array<{ channel?: string }> }>(me, "/me/inbox/follows")
-    return follows.flatMap((follow) => follow.channel ?? [])
   }
 
   const whoami = (sessionID: string): Result => {
