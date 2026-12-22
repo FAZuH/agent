@@ -54,6 +54,7 @@ PLAN_KIND=()
 PLAN_TGT=()
 PLAN_SRC=()
 COLLISIONS=()
+SVC_FAILED=()
 BASE_PLANNED=0
 BACKUP_DIR=""
 BACKUP_DEST=""
@@ -546,13 +547,11 @@ apply_plan() {
         ln -s "$DATA_BIN/$name" "$tgt"
         ok "linked ${PLAN_ITEM[i]}" ;;
       mcp)
-        write_papercuts_mcp
-        ok "configured ${PLAN_ITEM[i]}" ;;
+        if write_papercuts_mcp; then ok "configured ${PLAN_ITEM[i]}"
+        else SVC_FAILED+=("${PLAN_ITEM[i]}"); fi ;;
       board)
-        backup_copy "config/agent-board-plugin.json" "$BOARD_CFG"
-        python3 "$SERVICES_HELPER" board-write "$BOARD_CFG" "${SVC[board_url]}" "${SVC[board_token_file]:-}" \
-          || die "cannot write $BOARD_CFG"
-        ok "configured ${PLAN_ITEM[i]}" ;;
+        if write_board; then ok "configured ${PLAN_ITEM[i]}"
+        else SVC_FAILED+=("${PLAN_ITEM[i]}"); fi ;;
     esac
   done
   return 0
@@ -705,7 +704,10 @@ tool_path() { # <name> <fallback> — PATH, then where the installers put it
   [[ -x "$2" ]] && printf '%s\n' "$2"
 }
 
-load_sync_conf() {
+is_url() { [[ -z "$1" || "$1" =~ ^https?://[^[:space:]]+$ ]]; }
+is_token_path() { [[ -z "$1" || "$1" == /* || "$1" == '~/'* ]]; }
+
+load_sync_conf() { # [repair] — `repair` drops a bad value so setup can replace it
   SVC=()
   [[ -f "$SYNC_CONF" ]] || return 0
   local line key n=0
@@ -726,6 +728,18 @@ load_sync_conf() {
     on|off) ;;
     *) die "$SYNC_CONF: mcp must be on or off" ;;
   esac
+  local spec want
+  for spec in papercuts_url:is_url board_url:is_url \
+      papercuts_token_file:is_token_path board_token_file:is_token_path; do
+    key="${spec%:*}"
+    "${spec#*:}" "${SVC[$key]:-}" && continue
+    want="an http(s) URL"
+    [[ "$key" != *_token_file ]] || want="the path of the token file (/... or ~/...), not the token"
+    # The value is never printed: it may be a token pasted into the wrong line.
+    [[ "${1:-}" == repair ]] || die "$SYNC_CONF: $key must be $want — fix it or run ./sync.sh setup"
+    warn "$SYNC_CONF: $key must be $want — ignored"
+    unset "SVC[$key]"
+  done
 }
 
 save_sync_conf() {
@@ -753,23 +767,26 @@ ask() { # <key> <label> <default> <meaning-of-blank> — non-zero on end of inpu
   esac
 }
 
-ask_url() { # like ask, but only takes blank or an http(s) URL
-  local before="${SVC[$1]-$3}"
+ask_checked() { # <check> <complaint> <ask args...> — re-asks until the value passes
+  local check="$1" complaint="$2" before
+  shift 2
+  before="${SVC[$1]-$3}"
+  # A current value that fails the check cannot be offered, or Enter would loop.
+  "$check" "$before" || before=""
   while true; do
-    ask "$@" || return 1
-    [[ -z "${SVC[$1]}" || "${SVC[$1]}" =~ ^https?://[^[:space:]]+$ ]] && return 0
-    warn "enter an http:// or https:// URL, or - to leave it blank"
     SVC[$1]="$before"
+    ask "$@" || return 1
+    "$check" "${SVC[$1]}" && return 0
+    warn "$complaint"
   done
 }
+
+ask_url() { ask_checked is_url "enter an http:// or https:// URL, or - to leave it blank" "$@"; }
+ask_token() { ask_checked is_token_path "enter the path of the token file (/... or ~/...), not the token" "$@"; }
 
 check_token_file() { # <path>
   local path="$1" file mode
   [[ -n "$path" ]] || return 0
-  if [[ "$path" != /* && "$path" != '~/'* ]]; then
-    warn "use an absolute path or ~/ for the token file: $path"
-    return 0
-  fi
   file="${path/#\~\//$HOME/}"
   if [[ ! -f "$file" ]]; then
     warn "no token file yet — put the token in $path (mode 600)"
@@ -779,23 +796,41 @@ check_token_file() { # <path>
   [[ "$mode" == ?00 ]] || warn "other users can read $path (mode $mode) — run chmod 600"
 }
 
+ask_token_for() { # <url-key> <token-key> <label> <url-before> <current-url> <current-token> <default> <blank>
+  local default="$7" blank="$8"
+  # A blank saved without an address was never asked, so it is not an answer.
+  [[ -n "$4" || -n "${SVC[$2]:-}" ]] || unset "SVC[$2]"
+  # For the address already in use, never push a new token file: blank keeps the
+  # auth it has, which may be a literal header this script cannot name.
+  if [[ -n "$5" && "${SVC[$1]%/}" == "${5%/}" ]]; then
+    default="$6"
+    blank="keep the current one"
+  fi
+  ask_token "$2" "$3" "$default" "$blank" || return 1
+  check_token_file "${SVC[$2]}"
+}
+
 run_setup() { # asks for the settings and saves them; non-zero when cancelled
-  local url="" token="" board_url="" board_token=""
+  local url="" token="" have="" board_url="" board_token="" had blank
   # Current config values are the defaults, so Enter keeps what already works.
   if [[ -f "$SERVICES_HELPER" ]]; then
-    { read -r url; read -r token; } < <(python3 "$SERVICES_HELPER" mcp-get "$GLOBAL_CFG" papercuts 2>/dev/null) || true
+    { read -r url; read -r token; read -r have; } < <(python3 "$SERVICES_HELPER" mcp-get "$GLOBAL_CFG" papercuts 2>/dev/null) || true
     { read -r board_url; read -r board_token; } < <(python3 "$SERVICES_HELPER" board-get "$BOARD_CFG" 2>/dev/null) || true
   fi
   info "Enter keeps the value in [brackets], - clears it"
-  ask_url papercuts_url "Papercuts server URL" "$url" "blank: run it on this machine" || return 1
+  blank="blank: run it on this machine"
+  [[ -z "$have" ]] || blank="blank: keep the current entry"
+  had="${SVC[papercuts_url]:-}"
+  ask_url papercuts_url "Papercuts server URL" "$url" "$blank" || return 1
   if [[ -n "${SVC[papercuts_url]}" ]]; then
-    ask papercuts_token_file "Papercuts token file" "${token:-$PAPERCUTS_TOKEN_DEFAULT}" "no token" || return 1
-    check_token_file "${SVC[papercuts_token_file]}"
+    ask_token_for papercuts_url papercuts_token_file "Papercuts token file" \
+      "$had" "$url" "$token" "${token:-$PAPERCUTS_TOKEN_DEFAULT}" "no token" || return 1
   fi
+  had="${SVC[board_url]:-}"
   ask_url board_url "Agent Board URL" "$board_url" "blank: not managed" || return 1
   if [[ -n "${SVC[board_url]}" ]]; then
-    ask board_token_file "Agent Board token file" "${board_token:-$BOARD_TOKEN_DEFAULT}" "plugin default" || return 1
-    check_token_file "${SVC[board_token_file]}"
+    ask_token_for board_url board_token_file "Agent Board token file" \
+      "$had" "$board_url" "$board_token" "${board_token:-$BOARD_TOKEN_DEFAULT}" "plugin default" || return 1
   fi
   SVC[mcp]="${SVC[mcp]:-on}"
   save_sync_conf
@@ -886,11 +921,21 @@ write_papercuts_mcp() {
     args+=(-- "$(tool_path papercuts "$HOME/.cargo/bin/papercuts")" mcp)
   fi
   for file in opencode.json opencode.jsonc; do
-    backup_copy "config/$file" "$GLOBAL_CFG/$file"
+    backup_copy "config/$file" "$GLOBAL_CFG/$file" || return 1
   done
   # Point the CLI at the same config dir the links go to.
   XDG_CONFIG_HOME="$(dirname "$GLOBAL_CFG")" env -u OPENCODE_CONFIG_DIR -u OPENCODE_CONFIG \
-    "$opencode" "${args[@]}" </dev/null >/dev/null || die "opencode mcp add papercuts failed"
+    "$opencode" "${args[@]}" </dev/null >/dev/null
+}
+
+write_board() {
+  backup_copy "config/agent-board-plugin.json" "$BOARD_CFG" || return 1
+  python3 "$SERVICES_HELPER" board-write "$BOARD_CFG" "${SVC[board_url]}" "${SVC[board_token_file]:-}"
+}
+
+die_on_collisions() {
+  [[ ${#COLLISIONS[@]} -eq 0 ]] \
+    || die "collision at ${#COLLISIONS[@]} entry/entries: ${COLLISIONS[*]} — move them aside or pass --force"
 }
 
 # ── actions ──────────────────────────────────────────────────────────────────
@@ -1046,6 +1091,13 @@ action_deploy() { # <ref>
   step "Deploy → $GLOBAL_CFG (Rune → $RUNE_DST)"
   load_sync_conf
   first_run_setup
+  # Planned before the clone moves: linked items serve the clone, so a service
+  # collision found later would leave a refused deploy half applied.
+  plan_services
+  if [[ $DRY -eq 0 && ${#COLLISIONS[@]} -gt 0 ]]; then
+    print_plan
+    die_on_collisions
+  fi
   if [[ $DRY -eq 1 ]]; then
     info "dry run — plan only — no config, bin, Rune, or pointer writes"
     materialise_ref "$ref"
@@ -1064,12 +1116,9 @@ action_deploy() { # <ref>
   plan_prune_cfg "$base"
   plan_prune_bin "$base"
   plan_prune_rune "$base"
-  plan_services
   print_plan
 
-  if [[ ${#COLLISIONS[@]} -gt 0 ]]; then
-    die "collision at ${#COLLISIONS[@]} entry/entries: ${COLLISIONS[*]} — move them aside or pass --force"
-  fi
+  die_on_collisions
   if [[ $DRY -eq 1 ]]; then
     info "dry run complete — plan only — no config, bin, Rune, or pointer writes"
     return 0
@@ -1081,12 +1130,16 @@ action_deploy() { # <ref>
   info "clone: $CLONE"
   info "config: $GLOBAL_CFG"
   info "bin: $BIN_DIR"
+  if [[ ${#SVC_FAILED[@]} -gt 0 ]]; then
+    warn "not configured: ${SVC_FAILED[*]} — everything else is deployed; fix the error above and deploy again"
+  fi
   return 0
 }
 
 action_setup() {
   [[ -t 0 && -t 1 ]] || die "setup needs a terminal — edit $SYNC_CONF by hand (see configs/sync.conf.example)"
-  load_sync_conf
+  [[ $DRY -eq 0 ]] || die "setup has no dry run — it only writes $SYNC_CONF"
+  load_sync_conf repair
   step "Setup → $SYNC_CONF"
   run_setup || die "setup cancelled — nothing saved"
   info "run ./sync.sh deploy to apply"

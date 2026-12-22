@@ -35,6 +35,8 @@ cat > "$STUB/opencode" <<'EOF'
 #!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]
+if os.environ.get("STUB_FAIL"):
+    sys.exit("stub: mcp add failed")
 assert args[:2] == ["mcp", "add"] and "--global" in args, args
 path = os.path.join(os.environ["XDG_CONFIG_HOME"], "opencode", "opencode.json")
 if "--" in args:
@@ -52,14 +54,19 @@ EOF
 printf '#!/bin/sh\nexit 0\n' > "$STUB/papercuts"
 # Runs a command on a pseudo-terminal and answers its "[default]: " prompts.
 cat > "$STUB/pty-drive.py" <<'EOF'
-import os, pty, select, sys
+import os, pty, select, signal, sys
 split = sys.argv.index("--")
 answers, command = sys.argv[1:split], sys.argv[split + 1:]
 pid, fd = pty.fork()
 if pid == 0:
     os.execvp(command[0], command)
 output, sent = b"", 0
-while select.select([fd], [], [], 60)[0]:
+while True:
+    # A prompt that loops or waits fails the case instead of hanging the suite.
+    if not select.select([fd], [], [], 60)[0] or sent > 20:
+        os.kill(pid, signal.SIGKILL)
+        sys.stdout.write(output.decode(errors="replace")[-2000:] + "\npty-drive: stuck\n")
+        sys.exit(124)
     try:
         chunk = os.read(fd, 4096)
     except OSError:
@@ -388,14 +395,22 @@ write_conf() { mkdir -p "$(dirname "$(conf_of "$1")")"; printf '%s\n' "${@:2}" >
 svc() { # <home> <sync args...> — sets out and rc
   out="$(run_sync "$1" "$FIXS" "$WORK/tmp" "${@:2}" </dev/null)" && rc=0 || rc=$?
 }
-pty_sync() { # <home> <answers...> -- <sync args...> — sets out and rc
+pty_run() { # <home> <answers...> -- <command...> — sets out and rc
   local home="$1" answers=()
   shift
   while [[ "$1" != "--" ]]; do answers+=("$1"); shift; done
   shift
   out="$( cd "$FIXS" && env HOME="$home" XDG_DATA_HOME="$home/.local/share" TMPDIR="$WORK/tmp" \
-    python3 "$STUB/pty-drive.py" "${answers[@]}" -- ./sync.sh "$@" )" && rc=0 || rc=$?
+    python3 "$STUB/pty-drive.py" "${answers[@]}" -- "$@" )" && rc=0 || rc=$?
 }
+pty_sync() { # <home> <answers...> -- <sync args...>
+  local head=()
+  while [[ "$1" != "--" ]]; do head+=("$1"); shift; done
+  shift
+  pty_run "${head[@]}" -- ./sync.sh "$@"
+}
+said() { grep -qF -- "$1" <<<"$out"; }
+unsaid() { ! grep -qF -- "$1" <<<"$out"; }
 snapshot() { cp "$(oc_json "$1")" "$WORK/before.json" 2>/dev/null || printf 'missing\n' > "$WORK/before.json"; }
 check() { # <label> <command...>
   if "${@:2}" >/dev/null 2>&1; then pass "$1"; else bad "$1"; printf '%s\n' "$out"; fi
@@ -410,6 +425,8 @@ check "dry run writes no config" test ! -e "$(oc_json "$H")"
 
 svc "$H" deploy main
 check "deploy without a terminal exits 0" test "$rc" -eq 0
+check "and never asks" unsaid 'First run'
+check "and says why" said 'no terminal' 
 check "no address gives a local papercuts server" \
   has "$(oc_json "$H")" ".mcp.servers.papercuts.command == [\"$STUB/papercuts\", \"mcp\"]"
 check "no settings file is made without a terminal" test ! -e "$(conf_of "$H")"
@@ -420,6 +437,7 @@ check "redeploy leaves the config byte-identical" cmp "$WORK/before.json" "$(oc_
 
 H="$(new_home)"
 svc "$H" deploy --no-mcp main
+check "--no-mcp deploys" test "$rc" -eq 0
 check "--no-mcp writes no config" test ! -e "$(oc_json "$H")"
 write_conf "$H" 'mcp=off'
 svc "$H" deploy main
@@ -489,7 +507,18 @@ check "-f replaces it and keeps other keys" has "$(board_of "$H")" \
 H="$(new_home)"
 svc "$H" setup
 check "setup without a terminal fails" test "$rc" -ne 0
+check "because there is no terminal" said 'setup needs a terminal'
 check "and writes nothing" test ! -e "$(conf_of "$H")"
+
+# Half a terminal is not a terminal: the answers or the questions would be lost.
+pty_run "$H" -- bash -c 'set -o pipefail; ./sync.sh deploy main | cat'
+check "deploy with piped output does not ask" unsaid 'First run'
+check "and deploys" test "$rc" -eq 0
+pty_run "$H" -- bash -c 'set -o pipefail; ./sync.sh setup | cat'
+check "setup with piped output fails" test "$rc" -ne 0
+pty_sync "$H" -- setup -n
+check "setup has no dry run" said 'no dry run'
+check "and setup -n writes nothing" test ! -e "$(conf_of "$H")"
 
 H="$(new_home)"
 pty_sync "$H" 'not-a-url' 'https://one.example.com/mcp' '' '' -- deploy main
@@ -507,6 +536,7 @@ check "setup keeps a value on Enter" grep -qx 'papercuts_url=https://one.example
 check "setup adds a board address" grep -qx 'board_url=https://one.example.com/api/board' "$(conf_of "$H")"
 pty_sync "$H" '-' '-' -- setup
 check "setup clears a value on -" grep -qx 'papercuts_url=' "$(conf_of "$H")"
+check "and exits 0" test "$rc" -eq 0
 
 # A machine that is already configured: Enter through setup keeps what it has.
 H="$(new_home)"
@@ -517,5 +547,100 @@ pty_sync "$H" '' '' '' -- deploy main
 check "setup offers the current address" grep -qx 'papercuts_url=https://have.example.com/mcp' "$(conf_of "$H")"
 check "and the current token file" grep -qx 'papercuts_token_file=~/have' "$(conf_of "$H")"
 check "so the config is unchanged" cmp "$WORK/before.json" "$(oc_json "$H")"
+
+# Enter through setup must keep a working entry, whatever form its auth takes.
+for headers in '{"Authorization":"Bearer literal-value"}' '{}' '{"Authorization":"Bearer {env:PC_TOKEN}"}' \
+    '{"Authorization":"Bearer {file:relative/token}"}'; do
+  H="$(new_home)"
+  mkdir -p "$H/.config/opencode"
+  printf '{"mcp":{"servers":{"papercuts":{"type":"remote","url":"https://have.example.com/mcp","headers":%s}}}}\n' \
+    "$headers" > "$(oc_json "$H")"
+  snapshot "$H"
+  pty_sync "$H" '' '' '' -- deploy main
+  check "Enter keeps auth $headers" cmp "$WORK/before.json" "$(oc_json "$H")"
+  check "and deploy succeeds" test "$rc" -eq 0
+  svc "$H" deploy main
+  check "and so does the next unattended one" test "$rc" -eq 0
+done
+
+H="$(new_home)"
+mkdir -p "$H/.config/opencode"
+printf '{"mcp":{"servers":{"papercuts":{"type":"remote","url":"{env:PC_URL}"}}}}\n' > "$(oc_json "$H")"
+snapshot "$H"
+pty_sync "$H" '' '' -- deploy main
+check "an address that is not http(s) does not loop" test "$rc" -eq 0
+check "and is kept" cmp "$WORK/before.json" "$(oc_json "$H")"
+
+# A blank saved without an address is not an answer about the token.
+H="$(new_home)"
+write_conf "$H" 'papercuts_url=' 'papercuts_token_file='
+pty_sync "$H" 'https://one.example.com/mcp' '' '' -- setup
+check "a new address still gets the default token file" grep -qx \
+  'papercuts_token_file=~/.config/fazuh-agent/secrets/mcp/papercuts_token' "$(conf_of "$H")"
+
+# A token pasted where a path belongs.
+H="$(new_home)"
+pty_sync "$H" 'https://one.example.com/mcp' 'pasted-secret-value' '' '' -- deploy main
+check "a pasted token is asked again" said 'not the token'
+check "it shows only as the terminal echo of the typing" \
+  test "$(grep -c 'pasted-secret-value' <<<"$out")" -eq 1
+if grep -rqs pasted-secret-value "$H/.config"; then bad "pasted token was stored"; else pass "pasted token is not stored"; fi
+
+H="$(new_home)"
+write_conf "$H" 'papercuts_url=https://one.example.com/mcp' 'papercuts_token_file=pasted-secret-value'
+svc "$H" deploy main
+check "a token in sync.conf stops the deploy" test "$rc" -ne 0
+check "without printing it" unsaid 'pasted-secret-value'
+check "and writes no config" test ! -e "$(oc_json "$H")"
+pty_sync "$H" '' '' '' -- setup
+check "setup repairs it" grep -qx \
+  'papercuts_token_file=~/.config/fazuh-agent/secrets/mcp/papercuts_token' "$(conf_of "$H")"
+check "without printing it either" unsaid 'pasted-secret-value'
+
+# -f names what the replaced entry loses.
+H="$(new_home)"
+mkdir -p "$H/.config/opencode"
+printf '{"mcp":{"papercuts":{"type":"remote","url":"https://old.example.com/mcp","enabled":false,"headers":{"Authorization":"Bearer literal-value"}}}}\n' > "$(oc_json "$H")"
+write_conf "$H" 'papercuts_url=https://one.example.com/mcp'
+svc "$H" deploy -f -n main
+check "a dropped auth header is named" said 'the Authorization header'
+check "a dropped old-form field is named" said 'drops enabled'
+check "and its value is not printed" unsaid 'literal-value'
+
+# Agent Board token files follow their server.
+H="$(new_home)"
+mkdir -p "$H/.config/agent-board"
+printf '{"tokenFile":"~/my-board-token"}\n' > "$(board_of "$H")"
+write_conf "$H" 'mcp=off' 'board_url=https://one.example.com/api/board' 'board_token_file=~/.config/agent-board/token'
+svc "$H" deploy main
+check "a custom tokenFile without a url is a collision" row collision board/plugin.json
+check "and is kept" has "$(board_of "$H")" '.tokenFile == "~/my-board-token"'
+printf '{"url":"https://old.example.com/api/board","tokenFile":"~/old-token"}\n' > "$(board_of "$H")"
+write_conf "$H" 'mcp=off' 'board_url=https://one.example.com/api/board'
+svc "$H" deploy -f main
+check "a new address does not inherit the old token file" has "$(board_of "$H")" \
+  '. == {"url": "https://one.example.com/api/board"}'
+check "and the row says so" said 'drops tokenFile'
+
+# A failed write does not leave the deploy half done.
+H="$(new_home)"
+write_conf "$H" 'board_url=https://one.example.com/api/board'
+STUB_FAIL=1 svc "$H" deploy main
+check "a failed mcp add still deploys" test "$rc" -eq 0
+check "and is reported" said 'not configured: mcp/papercuts'
+check "the repo pointer is written" test -f "$H/.config/opencode/.agent-repo"
+check "the other service is written" test -f "$(board_of "$H")"
+
+# A service collision refuses the deploy before the clone moves.
+H="$(new_home)"
+svc "$H" deploy main
+clone_head() { git -C "$H/.local/share/fazuh-agent/config" rev-parse HEAD; }
+head_before="$(clone_head)"
+printf 'y\n' >> "$FIXS/skills/cat/alpha/SKILL.md"
+git -C "$FIXS" -c user.name=t -c user.email=t@example.invalid commit -qam change
+write_conf "$H" 'papercuts_url=https://one.example.com/mcp'
+svc "$H" deploy main
+check "a service collision stops the deploy" test "$rc" -ne 0
+check "before the clone moves" test "$(clone_head)" = "$head_before"
 
 exit "$fail"

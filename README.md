@@ -205,7 +205,8 @@ colliding real entries. Run `./sync.sh --help` for the full command set.
 server. It creates a missing entry with `opencode mcp add` and keeps a matching
 one. An entry that differs from `sync.conf` is a collision: deploy writes
 nothing until you pass `-f`. `-f` replaces the whole entry, and the plan row
-names the fields that are lost, such as `disabled`. With an Agent Board address
+names the fields that are lost, such as `disabled`. If `opencode mcp add`
+itself fails, deploy finishes everything else and warns. With an Agent Board address
 set, deploy writes it to `~/.config/agent-board/plugin.json` the same way. Use
 `--no-mcp` for one run, or `mcp=off` in `sync.conf`, to leave `opencode.json`
 alone. `list`, `diff`, `remove`, and `uninstall.sh` do not touch these entries.

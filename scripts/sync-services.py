@@ -9,7 +9,8 @@ Usage:
     sync-services.py board-write  <plugin.json> <url> <token-file>
 
 `*-status` prints "<action>\\t<detail>", where action is create, keep, differs
-or blocked. `*-get` prints the current url and token file on two lines.
+or blocked. `*-get` prints the current url and token file on two lines;
+`mcp-get` adds a third, "yes" when the entry exists.
 
 MCP entries are only read here: sync.sh writes them with `opencode mcp add`.
 Header values are never printed, because a literal one may be a token.
@@ -99,22 +100,32 @@ def mcp_status(config_dir: str, name: str, url: str, token_file: str):
     detail = f"{' and '.join(changed)} differ" + ("s" if len(changed) == 1 else "")
     if file_name == "opencode.jsonc" and os.path.isfile(os.path.join(config_dir, "opencode.json")):
         return "blocked", f"{detail}; opencode.jsonc overrides opencode.json, edit it by hand"
+    lost = lost_fields(entry, token_file)
+    if lost:
+        detail += f"; replacing drops {', '.join(lost)}"
     if legacy:
         detail += "; the old mcp.<name> entry stays and is ignored"
-    else:
-        lost = sorted(set(entry) - CLI_FIELDS)
-        if any(key.lower() != "authorization" for key in entry.get("headers") or {}):
-            lost.append("other headers")
-        if lost:
-            detail += f"; replacing drops {', '.join(lost)}"
     return "differs", detail
+
+
+def lost_fields(entry, token_file: str):
+    """What the new remote entry will not have."""
+    lost = sorted(key for key in set(entry) - CLI_FIELDS if not (key == "enabled" and entry[key] is True))
+    if any(key.lower() != "authorization" for key in entry.get("headers") or {}):
+        lost.append("other headers")
+    if authorization(entry) and not token_file:
+        lost.append("the Authorization header")
+    if "environment" in entry:
+        lost.append("environment")
+    return lost
 
 
 def mcp_get(config_dir: str, name: str):
     entry = find_entry(config_dir, name)[0]
+    exists = "" if entry is None else "yes"
     if not isinstance(entry, dict) or entry.get("type") != "remote":
-        return "", ""
-    return str(entry.get("url", "")), token_ref(entry)
+        return "", "", exists
+    return str(entry.get("url", "")), token_ref(entry), exists
 
 
 def load_board(path: str):
@@ -127,18 +138,25 @@ def load_board(path: str):
     return data
 
 
+def moved(data, url: str) -> bool:
+    old = str(data.get("url") or "")
+    return bool(old) and old.rstrip("/") != url.rstrip("/")
+
+
 def board_status(path: str, url: str, token_file: str):
     data = load_board(path)
-    if not data.get("url"):
-        return "create", url
-    changed = []
-    if str(data["url"]).rstrip("/") != url.rstrip("/"):
-        changed.append("url")
-    if token_file and not same_path(token_file, str(data.get("tokenFile") or DEFAULT_BOARD_TOKEN)):
-        changed.append("token file")
+    current = str(data.get("tokenFile") or "")
+    changed = ["url"] if moved(data, url) else []
+    # A custom tokenFile is a setting of its own, with or without a url.
+    if token_file and (data.get("url") or current):
+        if not same_path(token_file, current or DEFAULT_BOARD_TOKEN):
+            changed.append("token file")
     if not changed:
-        return "keep", "already configured"
-    return "differs", f"{' and '.join(changed)} differ" + ("s" if len(changed) == 1 else "")
+        return ("keep", "already configured") if data.get("url") else ("create", url)
+    detail = f"{' and '.join(changed)} differ" + ("s" if len(changed) == 1 else "")
+    if current and not token_file and moved(data, url):
+        detail += "; replacing drops tokenFile"
+    return "differs", detail
 
 
 def board_get(path: str):
@@ -148,12 +166,12 @@ def board_get(path: str):
 
 def board_write(path: str, url: str, token_file: str) -> None:
     data = load_board(path)
+    if token_file and not same_path(token_file, DEFAULT_BOARD_TOKEN):
+        data["tokenFile"] = token_file
+    elif token_file or moved(data, url):
+        # A token file belongs to its server: never carry it to another one.
+        data.pop("tokenFile", None)
     data["url"] = url
-    if token_file:
-        if same_path(token_file, DEFAULT_BOARD_TOKEN):
-            data.pop("tokenFile", None)
-        else:
-            data["tokenFile"] = token_file
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     # Written in place, so a symlinked plugin.json stays a symlink.
     with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as handle:
@@ -175,7 +193,7 @@ def main(argv) -> int:
     function = commands[argv[1]][0]
     try:
         result = function(*argv[2:])
-    except (OSError, ValueError, AttributeError) as error:
+    except (OSError, ValueError, AttributeError, TypeError) as error:
         print(f"{argv[2]}: {error}", file=sys.stderr)
         return 2
     if argv[1].endswith("-status"):
