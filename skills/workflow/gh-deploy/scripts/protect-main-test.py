@@ -19,7 +19,11 @@ path = sys.argv[2]
 if "--method" in sys.argv:
     with open(root + "/log", "a") as log:
         log.write(json.dumps([sys.argv[4], path, json.load(sys.stdin)]) + "\\n")
-    print("{{}}")
+    print(json.dumps({{"id": 9}}))
+elif state["garbage"]:
+    print("oops")
+elif "/rulesets/" in path:
+    print(json.dumps({{"rules": [{{"type": "deletion"}}, {{"type": "required_status_checks", "parameters": {{"required_status_checks": [{{"context": "Lint"}}]}}}}], "bypass_actors": [{{"actor_id": 42, "actor_type": "Integration"}}]}}))
 elif "/rulesets" in path:
     if state["private"]:
         sys.exit("gh: Upgrade to GitHub Pro or make this repository public (HTTP 403)")
@@ -37,11 +41,11 @@ else:
 
 
 class ProtectMain(unittest.TestCase):
-    def run_it(self, *args, rulesets=(), private=False):
+    def run_it(self, *args, rulesets=(), private=False, garbage=False):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
             (root / "state.json").write_text(json.dumps({
-                "private": private, "rulesets": list(rulesets),
+                "private": private, "garbage": garbage, "rulesets": list(rulesets),
                 "runs": {"s1": [["Tests", "success"], ["Docs", "skipped"]], "s2": [["Tests", "failure"], ["Docs", "success"]]},
             }))
             (root / "gh").write_text(FAKE.format(python=sys.executable))
@@ -70,10 +74,16 @@ class ProtectMain(unittest.TestCase):
         self.assertNotIn("required_status_checks", [rule["type"] for rule in body["rules"]])
 
     def test_dry_run_counts_checks_and_writes_nothing(self):
-        done, writes = self.run_it("o/r", "--dry-run")
+        done, writes = self.run_it("o/r", "--dry-run", rulesets=[{"id": 9, "name": NAME, "enforcement": "active"}])
         self.assertEqual((done.returncode, writes), (0, []))
         self.assertIn("2/2  Tests", done.stdout)
         self.assertIn("1/2  Docs", done.stdout)
+        for kept in ["id 9", "check: Lint", "may skip it: Integration 42"]:
+            self.assertIn(kept, done.stdout)
+
+    def test_answer_that_is_not_json(self):
+        done, _ = self.run_it("o/r", garbage=True)
+        self.assertEqual((done.returncode, "Traceback" in done.stderr), (2, False), done.stderr)
 
     def test_unknown_check_writes_nothing(self):
         done, writes = self.run_it("o/r", "--check", "Tets")
@@ -85,7 +95,7 @@ class ProtectMain(unittest.TestCase):
         self.assertEqual((done.returncode, writes), (3, []))
 
     def test_bad_usage(self):
-        for args in [[], ["repo"], ["o/r", "--bypass-app", "x"]]:
+        for args in [[], ["repo"], ["o/r", "--bypass-app", "x"], ["o/r", "--bypass-app", "0"], ["o/r", "--check", ""]]:
             self.assertEqual(self.run_it(*args)[0].returncode, 2, args)
 
 

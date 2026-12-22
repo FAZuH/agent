@@ -25,8 +25,8 @@ of the job: say what you push, do not ask for each one.
 - `gh auth status` shows the owner's account, `git status` is clean or has a
   commit plan. Git installs and CI see commits only.
 - `LICENSE` and `README.md` exist (@readme).
-- The user has chosen the visibility and the one-line description. This and the
-  secrets in step 7 are the only two things to ask.
+- The user has chosen the visibility and the one-line description. Later they are
+  needed only for leak findings, installing the review app, and secrets.
 
 ## 2. CI
 
@@ -49,7 +49,7 @@ and the history. It must pass, or the user accepts each finding.
 ```sh
 gh repo view <repo> --json name,visibility    # an interrupted create can leave it half done
 git commit --allow-empty -m "chore: initial publish [no ci]"
-gh repo create <repo> --public --description "<text>" --source . --remote origin
+gh repo create <repo> --<public|private> --description "<text>" --source . --remote origin
 git push -u origin main
 ```
 
@@ -64,10 +64,14 @@ git push -u origin main
 | Expected | By | Set it with |
 | --- | --- | --- |
 | Labels such as `ready-for-human`, `in-progress`, `needs-design` | `pr-land`, @issue-create, @issue-lifecycle | `gh label clone FAZuH/agent -R <repo>`; adds missing ones, changes none |
-| The review app is installed on the repo | reviews, `pr-land` | the check below; installing is the user's step |
+| The review app is installed on the repo | reviews, `pr-land` | the check below; only the user can install it |
 | Merge commits are allowed | `pr-land` | `gh repo edit <repo> --enable-merge-commit` |
 | `docs/dev/commit-scopes.md` | commits, PR titles | @commit-scopes; without it, no scopes |
 | `docs/dev/changelog.md` | @changelog | only for a hand-written changelog |
+
+Commit the new files and push them, or open a PR when `main` is already protected.
+
+The review app is installed when this prints the repo:
 
 ```sh
 GH_TOKEN="$(zubot-token)" gh api --paginate installation/repositories \
@@ -80,20 +84,29 @@ GH_TOKEN="$(zubot-token)" gh api --paginate installation/repositories \
 without an approval of the latest code, and any direct push. An approval by the
 review app counts. Do this last: from here on every change needs a PR.
 
-1. Look first. This writes nothing and lists the checks of the last PRs:
+1. **The review app is installed.** Run the check in step 5. No output: stop and
+   ask the user to install it. Nobody can approve their own PR, so without the app
+   no PR of the owner could merge.
+2. Look first. This writes nothing, and shows the rule in place and the checks of
+   the last PRs:
 
    ```sh
    scripts/protect-main <repo> --dry-run
    ```
 
-2. Choose the checks to require: those that ran on **every** PR. One that is
+3. Choose the checks to require: those that ran on **every** PR. One that is
    skipped by a path filter would block each PR it skips, forever. A new repo has
    no PR yet: apply the rule without checks, and again after the first PR.
-3. Does a workflow push to `main`, such as a release that commits the changelog?
-   `rg -n 'git push' .github/workflows`. If so, let the app it pushes as skip the
-   rule, or the release breaks: `--bypass-app <app id>`. `pr-land` still asks for
-   the review, and the owner's own `gh` still cannot go around it.
-4. Apply. The flags are the whole rule, so a second run replaces the first:
+4. **Does a workflow push to `main`**, such as a release that commits the
+   changelog? `rg -n 'git push' .github/workflows`, then see whose token it uses:
+   - A GitHub App's (`create-github-app-token`): add `--bypass-app <app id>`. The
+     id is on the app's settings page; ZuBot Jr's is `6260445`. `pr-land` still
+     asks for the review, and the owner's own `gh` still cannot go around it.
+   - `GITHUB_TOKEN` or a personal token: stop. GitHub cannot let the first skip
+     the rule, and the second would let the owner's `gh` skip it too. Move the push
+     to an app token first, or leave the repo without the rule and say so.
+5. Apply. The flags are the whole rule: a second run replaces the first, so repeat
+   the checks and the bypass you want to keep.
 
    ```sh
    scripts/protect-main <repo> --check "Tests" --check "Lint"
@@ -109,10 +122,16 @@ Done when the script prints the rules GitHub applies, and the next PR shows
 gh pr view <pr> -R <repo> --json reviewDecision,mergeStateStatus
 ```
 
+**Undo**, when the rule blocks something it should not. The script prints the id:
+
+```sh
+gh api --method DELETE repos/<repo>/rulesets/<id>
+```
+
 ## 7. Hand over and verify
 
-- Compare `rg -no 'secrets\.\w+' .github/workflows` with `gh secret list -R <repo>`.
-  Give the user a `gh secret set <NAME> -R <repo>` for each missing one, with
+- Compare `rg -oNI 'secrets\.\w+' .github/workflows | sort -u` with
+  `gh secret list -R <repo>`. `GITHUB_TOKEN` is always there and never listed. Give the user a `gh secret set <NAME> -R <repo>` for each missing one, with
   what stops working without it. Values never go on the command line
   (@secrets-argv).
 - `gh run list -R <repo>`: nothing ran for the first push.

@@ -36,7 +36,10 @@ def gh(*args, body=None):
     )
     if done.returncode != 0:
         raise CommandError(done.stderr.strip() or f"gh api {args[0]} failed")
-    return json.loads(done.stdout)
+    try:
+        return json.loads(done.stdout)
+    except json.JSONDecodeError as error:
+        raise CommandError(f"gh api {args[0]} did not answer with JSON") from error
 
 
 def ruleset(checks, app):
@@ -76,11 +79,31 @@ def seen_checks(repo):
     return seen, len(pulls)
 
 
+def app_id(text):
+    if not text.isdigit() or int(text) == 0:
+        raise argparse.ArgumentTypeError("an app id is a positive number")
+    return int(text)
+
+
+def describe(rule):
+    lines = []
+    for part in rule["rules"]:
+        wants = part.get("parameters", {})
+        if part["type"] == "required_status_checks":
+            lines += [f"check: {check['context']}" for check in wants["required_status_checks"]]
+        elif part["type"] == "pull_request":
+            lines.append(f"approvals: {wants['required_approving_review_count']}")
+        else:
+            lines.append(part["type"])
+    lines += [f"may skip it: {who['actor_type']} {who['actor_id']}" for who in rule.get("bypass_actors") or []]
+    return lines
+
+
 def main():
     parser = argparse.ArgumentParser(usage=__doc__.split("\n\n")[1].removeprefix("Usage: "))
     parser.add_argument("repo")
     parser.add_argument("--check", action="append", default=[])
-    parser.add_argument("--bypass-app", type=int)
+    parser.add_argument("--bypass-app", type=app_id)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo):
@@ -98,12 +121,14 @@ def main():
     seen, total = seen_checks(repo)
     unknown = [name for name in args.check if name not in seen]
     if args.dry_run:
-        print(json.dumps(ruleset(args.check, args.bypass_app), indent=2))
+        print(f"Would set \"{NAME}\":")
+        print("\n".join(f"  {line}" for line in describe(ruleset(args.check, args.bypass_app))))
         print(f"\nChecks on the last {total} PRs:")
         for name, count in sorted(seen.items(), key=lambda item: (-item[1], item[0])):
             print(f"  {count}/{total}  {name}")
-        for other in existing:
-            print(f"Ruleset now: {other['name']} ({other['enforcement']})")
+        for rule in existing:
+            print(f"\nRuleset now: \"{rule['name']}\", id {rule['id']}, {rule['enforcement']}")
+            print("\n".join(f"  {line}" for line in describe(gh(f"repos/{repo}/rulesets/{rule['id']}"))))
     if unknown:
         # GitHub would wait for it forever.
         raise CommandError(f"no recent PR ran the check: {', '.join(unknown)}")
@@ -112,16 +137,12 @@ def main():
 
     old = next((rule["id"] for rule in existing if rule["name"] == NAME), None)
     path = f"repos/{repo}/rulesets" + (f"/{old}" if old else "")
-    gh(path, "--method", "PUT" if old else "POST", body=ruleset(args.check, args.bypass_app))
+    saved = gh(path, "--method", "PUT" if old else "POST", body=ruleset(args.check, args.bypass_app))
 
     branch = gh(f"repos/{repo}")["default_branch"]
-    print(f"protect-main: {'replaced' if old else 'created'} the rule on {repo}. GitHub now applies to {branch}:")
-    for rule in gh(f"repos/{repo}/rules/branches/{branch}?per_page=100"):
-        wants = rule.get("parameters", {})
-        detail = ", ".join(check["context"] for check in wants.get("required_status_checks", []))
-        if rule["type"] == "pull_request":
-            detail = f"{wants['required_approving_review_count']} approval"
-        print(f"  {rule['type']}" + (f": {detail}" if detail else ""))
+    print(f"protect-main: {'replaced' if old else 'created'} the rule on {repo}, id {saved['id']}. GitHub now applies to {branch}:")
+    active = gh(f"repos/{repo}/rules/branches/{branch}?per_page=100")
+    print("\n".join(f"  {line}" for line in describe({"rules": active})))
     return 0
 
 
