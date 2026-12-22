@@ -5,7 +5,8 @@
 fire; saving a timeout of 0 drops armed timers.
 
 ## How to get to it (user POV)
-The Rune panel opened by `Context Watch countdown`.
+The Auto Compact panel's Session page, opened by `Context Watch countdown`,
+shows the armed timer through `snapshot`.
 
 ## Driving it with control-context-watch
 `$C check idle-status disable-disarms`. By hand: after a large turn,

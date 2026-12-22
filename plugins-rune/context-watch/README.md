@@ -1,22 +1,54 @@
 # Context Watch
 
-Settings page and idle countdown panel for the Context Watch server plugin.
-The page appears in Settings as **Context Watch** and the command
-`Context Watch settings` opens it.
+Settings page and **Auto Compact** side panel for the Context Watch server
+plugin. The settings page appears in Settings as **Context Watch** and the
+command `Context Watch settings` opens it; both the settings page and panel
+use the eye icon.
 
-## Idle compaction panel
+## Auto Compact panel
 
-The command `Context Watch countdown` opens a side panel showing the time left
-before the routed session is compacted for being idle. It reads `idleStatus`
-and follows the `idleChanged` and `changed` events, so it needs a server plugin
-that has them.
+The side panel is **Auto Compact** with two pages, switched by the Session and
+Global buttons in its header. Both pages read the server's `snapshot` RPC and
+reload when the server emits `activityChanged`, `idleChanged`, `changed`, or
+`settingsChanged`. Timers live in the server's memory, so a reload drops them.
+Refresh reloads the current page; Settings opens the Context Watch settings
+page.
 
-![Countdown panel](../../docs/images/context-watch-idle-panel.png)
+- **Session**: the routed session from the snapshot. It shows identity (title
+  or short session id, state, agent, model), context usage (tokens, window,
+  percent, a progress ring, warn threshold and band, over-band state, last
+  step), compaction state (compacting now with elapsed time and reason,
+  compaction starting, pending model override, or not compacting), the idle
+  auto-compaction timer (countdown, deadline/armed/last request times, timeout
+  minutes, minimum token floor and context tokens vs floor, or why no timer is
+  armed), and running subagents (title/agent, elapsed time, child idle
+  countdown when armed).
+- **Global**: every active session on this OpenCode server. It lists sessions
+  with `Sessions.List`, collects their directories plus the routed directory,
+  calls `snapshot` once per unique directory, and merges sessions by
+  `sessionID` preferring an armed idle timer and richer title, metadata,
+  context, compaction, and subagents. A directory error is ignored while
+  another directory answered; when every directory fails the page shows the
+  error. A session is active when it has an armed idle timer, active/starting
+  compaction or a pending model override, running subagents, context over the
+  warn band, or state `compacting`. An active child renders nested under its
+  active parent; a subagent summary is replaced by the child's full card when
+  both exist so it appears once; a child with no active parent appears as its
+  own card. Active cards keep the server's session order, then session id.
+- **Ticking**: one redraw per second while the panel is active and the visible
+  page has a positive idle countdown, compaction elapsed time, or running
+  subagent elapsed time. A hidden panel schedules none.
+- **States**: **No data** means the snapshot RPC failed. **No snapshot for
+  this session yet** means the snapshot answered without an entry for the
+  routed session. **No active timers on this server** is the Global empty
+  state. **No Auto Compact timer** names the floor and when Auto
+  Compact arms.
+- **Cannot be read** (not shown): true per-step compaction progress
+  percentage, queued inbox items, background shell/goal timers, and host
+  warming timers.
 
-- **Countdown**: a timer is armed. Timers live in the server's memory, so a
-  reload drops them.
-- **No countdown**: the server answered and no timer is armed.
-- **No data**: the server did not answer, for example an older plugin.
+Commands in the View group: `Context Watch countdown` opens the panel on the
+Session page, and `Context Watch global timers` opens it on the Global page.
 
 ## Settings page
 

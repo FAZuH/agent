@@ -125,11 +125,347 @@ function countdownText(ms) {
     return hours + ":" + String(minutes).padStart(2, "0") + ":" + seconds;
 }
 
-// Events may wrap their fields once, depending on the server build.
-function eventPayload(event) {
-    const data = (event && event.data) || {};
-    if (data.sessionID !== undefined) return data;
-    return data.properties || data.data || {};
+function finiteNumber(value) {
+    return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function tokenText(value) {
+    return Math.round(value).toLocaleString("en-US");
+}
+
+function shortSessionID(id) {
+    if (typeof id !== "string") return "";
+    if (id.length <= 16) return id;
+    return id.slice(0, 12) + "\u2026";
+}
+
+function clockText(ms) {
+    const date = new Date(ms);
+    const pad = (value) => String(value).padStart(2, "0");
+    return pad(date.getHours()) + ":" + pad(date.getMinutes()) + ":" + pad(date.getSeconds());
+}
+
+function stateLabel(state) {
+    if (state === "idle") return "Idle";
+    if (state === "busy") return "Busy";
+    if (state === "retry") return "Retry";
+    if (state === "compacting") return "Compacting";
+    return "Unknown";
+}
+
+function modelText(ref) {
+    if (!ref || typeof ref !== "object") return "";
+    if (typeof ref.providerID !== "string" || typeof ref.id !== "string") return "";
+    if (ref.providerID.length === 0 || ref.id.length === 0) return "";
+    const base = ref.providerID + "/" + ref.id;
+    if (typeof ref.variant === "string" && ref.variant.length > 0) return base + " (" + ref.variant + ")";
+    return base;
+}
+
+function contextPercent(context) {
+    if (!context || typeof context !== "object") return null;
+    const percent = finiteNumber(context.percent);
+    if (percent !== null) return Math.max(0, Math.min(100, percent));
+    const tokens = finiteNumber(context.tokens);
+    const window = finiteNumber(context.window);
+    if (tokens !== null && window !== null && window > 0) {
+        return Math.max(0, Math.min(100, (tokens / window) * 100));
+    }
+    return null;
+}
+
+function normalizeIdle(raw, receivedAt) {
+    const source = raw && typeof raw === "object" ? raw : {};
+    const idle = Object.assign({}, source, { armed: source.armed === true });
+    const minTokens = finiteNumber(source.minTokens);
+    idle.minTokens = minTokens !== null ? minTokens : 0;
+    if (idle.armed) {
+        const remaining = finiteNumber(source.remainingMs);
+        const deadline = finiteNumber(source.deadline);
+        if (remaining !== null) idle._endsAt = receivedAt + Math.max(0, remaining);
+        else if (deadline !== null && deadline > 0) idle._endsAt = deadline;
+    }
+    return idle;
+}
+
+function normalizeSubagent(raw, receivedAt) {
+    if (!raw || typeof raw !== "object" || typeof raw.sessionID !== "string" || raw.sessionID.length === 0) {
+        return null;
+    }
+    const sub = Object.assign({}, raw);
+    const started = finiteNumber(raw.startedAt);
+    const elapsed = finiteNumber(raw.elapsedMs);
+    if (started !== null) sub._startedAt = started;
+    else if (elapsed !== null) sub._startedAt = receivedAt - Math.max(0, elapsed);
+    sub.idle = normalizeIdle(raw.idle, receivedAt);
+    return sub;
+}
+
+function normalizeCompaction(raw) {
+    const source = raw && typeof raw === "object" ? raw : {};
+    return Object.assign({}, source, {
+        active: source.active === true,
+        attemptPending: source.attemptPending === true,
+    });
+}
+
+function normalizeSession(raw, receivedAt) {
+    if (!raw || typeof raw !== "object" || typeof raw.sessionID !== "string" || raw.sessionID.length === 0) {
+        return null;
+    }
+    const context = raw.context && typeof raw.context === "object" ? Object.assign({}, raw.context) : {};
+    const subagents = Array.isArray(raw.subagents)
+        ? raw.subagents.map((sub) => normalizeSubagent(sub, receivedAt)).filter(Boolean)
+        : [];
+    return Object.assign({}, raw, {
+        sessionID: raw.sessionID,
+        isSubagent: raw.isSubagent === true,
+        state: typeof raw.state === "string" && raw.state.length > 0 ? raw.state : "unknown",
+        context,
+        compaction: normalizeCompaction(raw.compaction),
+        idle: normalizeIdle(raw.idle, receivedAt),
+        subagents,
+        _receivedAt: receivedAt,
+    });
+}
+
+function idleRemaining(idle, now) {
+    if (!idle || idle.armed !== true) return null;
+    if (typeof idle._endsAt === "number" && idle._endsAt > 0) return Math.max(0, idle._endsAt - now);
+    const remaining = finiteNumber(idle.remainingMs);
+    if (remaining !== null) return Math.max(0, remaining);
+    const deadline = finiteNumber(idle.deadline);
+    if (deadline !== null && deadline > 0) return Math.max(0, deadline - now);
+    return null;
+}
+
+function subagentElapsed(sub, now) {
+    if (!sub || typeof sub !== "object") return null;
+    const started = finiteNumber(sub._startedAt);
+    if (started !== null) return Math.max(0, now - started);
+    const startedAt = finiteNumber(sub.startedAt);
+    if (startedAt !== null) return Math.max(0, now - startedAt);
+    const elapsed = finiteNumber(sub.elapsedMs);
+    if (elapsed === null) return null;
+    const receivedAt = finiteNumber(sub._receivedAt);
+    return Math.max(0, elapsed + (receivedAt !== null ? Math.max(0, now - receivedAt) : 0));
+}
+
+function elapsedSince(startedAt, now) {
+    const started = finiteNumber(startedAt);
+    return started === null ? null : Math.max(0, now - started);
+}
+
+function idleInfoScore(idle) {
+    if (!idle || typeof idle !== "object") return 0;
+    let score = 0;
+    if (idle.armed === true) score += 16;
+    if (finiteNumber(idle.minTokens) !== null && idle.minTokens > 0) score += 1;
+    if (typeof idle._endsAt === "number" && idle._endsAt > 0) score += 4;
+    if (finiteNumber(idle.remainingMs) !== null) score += 2;
+    if (finiteNumber(idle.deadline) !== null && idle.deadline > 0) score += 1;
+    if (finiteNumber(idle.minutes) !== null) score += 1;
+    if (finiteNumber(idle.armedAt) !== null) score += 1;
+    if (finiteNumber(idle.lastRequestAt) !== null) score += 1;
+    return score;
+}
+
+function mergeIdle(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    const scoreA = idleInfoScore(a);
+    const scoreB = idleInfoScore(b);
+    if (scoreB > scoreA) return b;
+    if (scoreB < scoreA) return a;
+    if (a.armed && b.armed) {
+        const lastA = finiteNumber(a.lastRequestAt);
+        const lastB = finiteNumber(b.lastRequestAt);
+        if (lastA !== null && lastB !== null && lastB > lastA) return b;
+    }
+    return a;
+}
+
+function contextInfoScore(context) {
+    if (!context || typeof context !== "object") return 0;
+    let score = 0;
+    if (finiteNumber(context.tokens) !== null) score += 4;
+    if (finiteNumber(context.window) !== null) score += 2;
+    if (finiteNumber(context.percent) !== null) score += 2;
+    if (finiteNumber(context.warnPercent) !== null) score += 1;
+    if (finiteNumber(context.warnTokens) !== null) score += 1;
+    if (context.over === true) score += 1;
+    else if (typeof context.over === "boolean") score += 0.5;
+    if (finiteNumber(context.lastStepAt) !== null) score += 1;
+    return score;
+}
+
+function mergeContext(a, b) {
+    const base = a && typeof a === "object" ? a : {};
+    const next = b && typeof b === "object" ? b : {};
+    const winner = contextInfoScore(next) > contextInfoScore(base) ? next : base;
+    const other = winner === next ? base : next;
+    const out = Object.assign({}, winner);
+    for (const key of Object.keys(other)) {
+        if (out[key] === undefined || out[key] === null) out[key] = other[key];
+    }
+    return out;
+}
+
+function compactionInfoScore(compaction) {
+    if (!compaction || typeof compaction !== "object") return 0;
+    let score = 0;
+    if (compaction.active === true) score += 8;
+    if (compaction.attemptPending === true) score += 4;
+    if (compaction.pendingModel && typeof compaction.pendingModel === "object") score += 2;
+    if (finiteNumber(compaction.startedAt) !== null) score += 1;
+    if (typeof compaction.reason === "string" && compaction.reason.length > 0) score += 1;
+    return score;
+}
+
+function mergeCompaction(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    const winner = compactionInfoScore(b) > compactionInfoScore(a) ? b : a;
+    const other = winner === b ? a : b;
+    const out = Object.assign({}, winner, {
+        active: winner.active === true || other.active === true,
+        attemptPending: winner.attemptPending === true || other.attemptPending === true,
+    });
+    for (const key of ["startedAt", "reason", "pendingModel"]) {
+        if ((out[key] === undefined || out[key] === null) && other[key] !== undefined && other[key] !== null) {
+            out[key] = other[key];
+        }
+    }
+    return out;
+}
+
+function mergeSubagent(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    const out = Object.assign({}, a);
+    if (!out.title && b.title) out.title = b.title;
+    if (!out.agent && b.agent) out.agent = b.agent;
+    const started =
+        finiteNumber(a._startedAt) ??
+        finiteNumber(a.startedAt) ??
+        finiteNumber(b._startedAt) ??
+        finiteNumber(b.startedAt);
+    if (started !== null) out._startedAt = started;
+    if (finiteNumber(out.elapsedMs) === null && finiteNumber(b.elapsedMs) !== null) out.elapsedMs = b.elapsedMs;
+    out.idle = mergeIdle(a.idle, b.idle);
+    if (!out._receivedAt && b._receivedAt) out._receivedAt = b._receivedAt;
+    return out;
+}
+
+function mergeSubagentList(a, b) {
+    const out = [];
+    const index = new Map();
+    for (const item of Array.isArray(a) ? a : []) {
+        if (!item || typeof item.sessionID !== "string" || item.sessionID.length === 0) continue;
+        index.set(item.sessionID, out.length);
+        out.push(item);
+    }
+    for (const item of Array.isArray(b) ? b : []) {
+        if (!item || typeof item.sessionID !== "string" || item.sessionID.length === 0) continue;
+        if (index.has(item.sessionID)) {
+            const at = index.get(item.sessionID);
+            out[at] = mergeSubagent(out[at], item);
+        } else {
+            index.set(item.sessionID, out.length);
+            out.push(item);
+        }
+    }
+    return out;
+}
+
+function mergeSession(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    const out = Object.assign({}, a);
+    if (!out.title && b.title) out.title = b.title;
+    if (!out.directory && b.directory) out.directory = b.directory;
+    if (!out.parentID && b.parentID) out.parentID = b.parentID;
+    if (!out.agent && b.agent) out.agent = b.agent;
+    if (!out.model && b.model) out.model = b.model;
+    if (!out.outcome && b.outcome) out.outcome = b.outcome;
+    if (out.isSubagent !== true && b.isSubagent === true) out.isSubagent = true;
+    if (!out.state || out.state === "unknown") out.state = b.state || "unknown";
+    else if (b.state === "compacting" && out.state !== "compacting") out.state = "compacting";
+    out.context = mergeContext(a.context, b.context);
+    out.compaction = mergeCompaction(a.compaction, b.compaction);
+    out.idle = mergeIdle(a.idle, b.idle);
+    out.subagents = mergeSubagentList(a.subagents, b.subagents);
+    if (!out._receivedAt && b._receivedAt) out._receivedAt = b._receivedAt;
+    return out;
+}
+
+function entryWithSummary(entry, summary) {
+    if (!entry || !summary) return entry;
+    const out = Object.assign({}, entry);
+    if (!out.title && summary.title) out.title = summary.title;
+    if (!out.agent && summary.agent) out.agent = summary.agent;
+    out.idle = mergeIdle(out.idle, summary.idle);
+    out._summary = summary;
+    return out;
+}
+
+function enrichEntry(entry, listed) {
+    if (!entry || !listed) return entry;
+    const out = Object.assign({}, entry);
+    if (!out.title && typeof listed.title === "string" && listed.title.trim().length > 0) out.title = listed.title;
+    if (!out.directory && typeof listed.directory === "string" && listed.directory.length > 0) {
+        out.directory = listed.directory;
+    }
+    if (!out.parentID && typeof listed.parentId === "string" && listed.parentId.length > 0) {
+        out.parentID = listed.parentId;
+    }
+    if (!out.agent && typeof listed.agent === "string" && listed.agent.length > 0) out.agent = listed.agent;
+    if (
+        !out.model &&
+        typeof listed.providerId === "string" &&
+        listed.providerId.length > 0 &&
+        typeof listed.modelId === "string" &&
+        listed.modelId.length > 0
+    ) {
+        out.model = { providerID: listed.providerId, id: listed.modelId };
+        if (typeof listed.variant === "string" && listed.variant.length > 0) out.model.variant = listed.variant;
+    }
+    if (out.isSubagent !== true && typeof out.parentID === "string" && out.parentID.length > 0) out.isSubagent = true;
+    return out;
+}
+
+function isSessionActive(entry) {
+    if (!entry || typeof entry !== "object") return false;
+    if (entry.idle && entry.idle.armed === true) return true;
+    const compaction = entry.compaction;
+    if (compaction && (compaction.active === true || compaction.attemptPending === true || compaction.pendingModel)) {
+        return true;
+    }
+    if (Array.isArray(entry.subagents) && entry.subagents.length > 0) return true;
+    if (entry.context && entry.context.over === true) return true;
+    return entry.state === "compacting";
+}
+
+function entryNeedsTick(entry, now) {
+    if (!entry || typeof entry !== "object") return false;
+    if (entry.idle && entry.idle.armed === true) {
+        const remaining = idleRemaining(entry.idle, now);
+        if (remaining !== null && remaining > 0) return true;
+    }
+    if (entry.compaction && entry.compaction.active === true && finiteNumber(entry.compaction.startedAt) !== null) {
+        return true;
+    }
+    if (Array.isArray(entry.subagents)) {
+        for (const sub of entry.subagents) {
+            if (!sub) continue;
+            if (subagentElapsed(sub, now) !== null) return true;
+            if (sub.idle && sub.idle.armed === true) {
+                const remaining = idleRemaining(sub.idle, now);
+                if (remaining !== null && remaining > 0) return true;
+            }
+        }
+    }
+    return false;
 }
 
 module.exports = plugin.defineWindow((ctx) => {
@@ -968,71 +1304,215 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
-    // The idle countdown per session. `endsAt` is on this machine's clock, built
-    // from the server's remaining time, so clock skew cannot bend the countdown.
-    const countdowns = {};
+    // Auto Compact panel: Session reads one snapshot and shows the routed
+    // session, Global fans out by directory and shows every active session.
+    const sessionPages = {};
+    const globalPage = { sessions: [], loaded: false, loading: false, error: null, generation: 0 };
+    let panelPage = "session";
+    let currentView = null;
+    let eventRefreshScheduled = false;
     let ticker = null;
 
-    function countdownState(sid) {
-        if (!countdowns[sid]) {
-            countdowns[sid] = { idle: null, endsAt: 0, compacting: false, error: null, loading: false, generation: 0 };
+    function sessionPageFor(directory) {
+        const key = directory || "";
+        if (!sessionPages[key]) {
+            sessionPages[key] = {
+                directory: key,
+                sessions: [],
+                loaded: false,
+                loading: false,
+                error: null,
+                generation: 0,
+            };
         }
-        return countdowns[sid];
+        return sessionPages[key];
     }
 
-    function applyIdle(c, idle) {
-        c.idle = idle;
-        c.error = null;
-        c.endsAt = idle.armed ? Date.now() + idle.remainingMs : 0;
-        if (idle.armed) c.compacting = false;
+    function applySnapshotSessions(rawSessions, receivedAt, target) {
+        for (const raw of Array.isArray(rawSessions) ? rawSessions : []) {
+            const entry = normalizeSession(raw, receivedAt);
+            if (!entry) continue;
+            const existing = target.get(entry.sessionID);
+            target.set(entry.sessionID, existing ? mergeSession(existing, entry) : entry);
+        }
     }
 
-    async function loadCountdown(sid, directory) {
-        const c = countdownState(sid);
-        c.generation += 1;
-        const generation = c.generation;
-        c.loading = true;
+    async function loadSessionSnapshot(page) {
+        page.generation += 1;
+        const generation = page.generation;
+        page.loading = true;
+        page.error = null;
         changed.Fire();
         try {
-            const [result, err] = await rpc("idleStatus", { sessionID: sid }, directory);
-            if (c.generation !== generation) return;
-            if (err || !result || !result.ok || !result.idle) c.error = err || "No reply from Context Watch";
-            else applyIdle(c, result.idle);
+            const [result, err] = await rpc("snapshot", {}, page.directory);
+            if (page.generation !== generation) return;
+            if (err || !result || result.ok === false) {
+                page.error = err || (result && result.error) || "Snapshot failed";
+                page.sessions = [];
+                page.loaded = false;
+                return;
+            }
+            const receivedAt = Date.now();
+            const map = new Map();
+            applySnapshotSessions(result.sessions, receivedAt, map);
+            page.sessions = Array.from(map.values());
+            page.loaded = true;
         } catch (error) {
-            if (c.generation === generation) c.error = errorText(error);
+            if (page.generation === generation) {
+                page.error = errorText(error);
+                page.sessions = [];
+                page.loaded = false;
+            }
         } finally {
-            if (c.generation === generation) {
-                c.loading = false;
+            if (page.generation === generation) {
+                page.loading = false;
                 changed.Fire();
             }
         }
     }
 
-    function onServerEvent(name, apply) {
-        if (!Server.OnEvent) return;
-        Server.OnEvent("rpc.context-watch." + name).Connect((event) => {
-            const payload = eventPayload(event);
-            // Only sessions the panel has shown are tracked.
-            const c = countdowns[payload.sessionID];
-            if (!c) return;
-            apply(c, payload);
-            changed.Fire();
+    function targetServerKey() {
+        const routed = Sessions && typeof Sessions.Routed === "function" ? Sessions.Routed() : null;
+        if (routed && typeof routed.serverId === "string" && routed.serverId.length > 0) return routed.serverId;
+        if (Server && typeof Server.IsLocal === "function") {
+            try {
+                if (Server.IsLocal()) return "local";
+            } catch {
+                // fall back to every listed session
+            }
+        }
+        return null;
+    }
+
+    function listServerSessions() {
+        if (!Sessions || typeof Sessions.List !== "function") return [];
+        let list = null;
+        for (const options of [{}, undefined, { server: "*" }]) {
+            try {
+                const result = options === undefined ? Sessions.List() : Sessions.List(options);
+                if (Array.isArray(result)) {
+                    list = result;
+                    break;
+                }
+                if (result && Array.isArray(result.items)) {
+                    list = result.items;
+                    break;
+                }
+            } catch {
+                // try the next list shape
+            }
+        }
+        if (!Array.isArray(list)) return [];
+        const sessions = list.filter((item) => item && typeof item === "object" && typeof item.id === "string");
+        const target = targetServerKey();
+        if (!target) return sessions;
+        return sessions.filter(
+            (item) => typeof item.serverId !== "string" || item.serverId.length === 0 || item.serverId === target
+        );
+    }
+
+    async function loadGlobalPage() {
+        const g = globalPage;
+        g.generation += 1;
+        const generation = g.generation;
+        g.loading = true;
+        g.error = null;
+        changed.Fire();
+        try {
+            const listed = listServerSessions();
+            const routed = Sessions && typeof Sessions.Routed === "function" ? Sessions.Routed() : null;
+            const directories = [];
+            const addDirectory = (directory) => {
+                if (typeof directory !== "string" || directory.length === 0) return;
+                if (!directories.includes(directory)) directories.push(directory);
+            };
+            addDirectory(routed && routed.directory);
+            for (const session of listed) addDirectory(session.directory);
+            if (directories.length === 0) directories.push("");
+            const results = await Promise.all(
+                directories.map(async (directory) => {
+                    try {
+                        const [result, err] = await rpc("snapshot", {}, directory);
+                        return { result, err, receivedAt: Date.now() };
+                    } catch (error) {
+                        return { result: null, err: errorText(error), receivedAt: Date.now() };
+                    }
+                })
+            );
+            if (g.generation !== generation) return;
+            const merged = new Map();
+            let succeeded = 0;
+            let firstError = null;
+            for (const item of results) {
+                if (item.err || !item.result || item.result.ok === false) {
+                    const message = item.err || (item.result && item.result.error) || "Snapshot failed";
+                    if (!firstError) firstError = message;
+                    continue;
+                }
+                succeeded += 1;
+                applySnapshotSessions(item.result.sessions, item.receivedAt, merged);
+            }
+            if (succeeded === 0) {
+                g.error = firstError || "Snapshot failed";
+                g.sessions = [];
+                g.loaded = false;
+                return;
+            }
+            const listedByID = new Map(listed.map((session) => [session.id, session]));
+            const order = new Map(listed.map((session, index) => [session.id, index]));
+            const sessions = Array.from(merged.values()).map((entry) => {
+                const listedSession = listedByID.get(entry.sessionID);
+                return listedSession ? enrichEntry(entry, listedSession) : entry;
+            });
+            sessions.sort((a, b) => {
+                const indexA = order.has(a.sessionID) ? order.get(a.sessionID) : Infinity;
+                const indexB = order.has(b.sessionID) ? order.get(b.sessionID) : Infinity;
+                if (indexA !== indexB) return indexA - indexB;
+                return a.sessionID.localeCompare(b.sessionID);
+            });
+            g.sessions = sessions;
+            g.loaded = true;
+        } catch (error) {
+            if (g.generation === generation) {
+                g.error = errorText(error);
+                g.sessions = [];
+                g.loaded = false;
+            }
+        } finally {
+            if (g.generation === generation) {
+                g.loading = false;
+                changed.Fire();
+            }
+        }
+    }
+
+    function refreshCurrentPage() {
+        if (!currentView) return;
+        if (currentView.page === "global") {
+            if (globalPage.loaded || globalPage.loading) task.spawn(() => loadGlobalPage());
+            return;
+        }
+        if (currentView.page === "session" && currentView.sessionId) {
+            const page = sessionPageFor(currentView.directory);
+            if (page.loaded || page.loading) task.spawn(() => loadSessionSnapshot(page));
+        }
+    }
+
+    function scheduleEventRefresh() {
+        if (eventRefreshScheduled) return;
+        eventRefreshScheduled = true;
+        task.spawn(async () => {
+            eventRefreshScheduled = false;
+            refreshCurrentPage();
         });
     }
 
-    onServerEvent("idleChanged", (c, payload) => {
-        if (!payload.idle) return;
-        // A reply still in flight is older than this event.
-        c.generation += 1;
-        c.loading = false;
-        applyIdle(c, payload.idle);
-    });
-    onServerEvent("changed", (c, payload) => {
-        if (payload.status) c.compacting = payload.status.compacting === true;
-    });
+    for (const name of ["activityChanged", "idleChanged", "changed", "settingsChanged"]) {
+        if (!Server || typeof Server.OnEvent !== "function") break;
+        const signal = Server.OnEvent("rpc.context-watch." + name);
+        if (signal && typeof signal.Connect === "function") signal.Connect(() => scheduleEventRefresh());
+    }
 
-    // One redraw per second, asked for by the render that shows a countdown. A
-    // hidden panel is not rendered, so the chain ends by itself.
     function tick() {
         if (ticker !== null) return;
         ticker = true;
@@ -1042,83 +1522,589 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
-    function renderCountdown(v, props) {
-        const sid = props.sessionId;
-        const directory = props.directory;
-        if (!sid) return ui.text("Open a session to see its countdown", { size: 12, color: "text-weak", wrap: true });
-        const c = countdownState(sid);
-        if (!c.idle && !c.error && !c.loading) task.spawn(() => loadCountdown(sid, directory));
-        const armed = !!c.idle && c.idle.armed && !c.compacting;
-        const remaining = armed ? Math.max(0, c.endsAt - Date.now()) : 0;
-        if (armed && remaining > 0 && props.active) tick();
-        const version = changed.Version() + ":" + Math.ceil(remaining / 1000);
-        return v.Memo("context-watch-countdown:" + sid, version, () => {
-            const note = (text) => ui.text(text, { size: 12, color: "text-weak", wrap: true });
-            const headline = (text) => ui.text(text, { size: 15, weight: "semibold", wrap: true });
-            let body;
-            if (c.compacting) {
-                body = [headline("Compacting")];
-            } else if (c.error) {
-                body = [headline("No data"), ui.text(c.error, { size: 12, color: "status-danger", wrap: true })];
-            } else if (!c.idle) {
-                body = [note("Loading")];
-            } else if (!armed) {
-                body = [
-                    headline("No countdown"),
-                    note(
-                        "Starts when a turn ends above " +
-                            Math.round(c.idle.minTokens / 1000) +
-                            "k tokens and idle compaction is on"
-                    ),
-                ];
-            } else if (remaining === 0) {
-                body = [headline("Compaction due")];
-            } else {
-                body = [
-                    ui.text(countdownText(remaining), { size: 32, weight: "semibold", tabular: true, lineHeight: 40 }),
-                    note("Until idle compaction, " + c.idle.minutes + " min timeout"),
-                ];
+    function renderIdentity(entry, options) {
+        const opts = options || {};
+        const title = entry.title || shortSessionID(entry.sessionID) || "Session";
+        const meta = [];
+        if (typeof entry.state === "string" && entry.state.length > 0 && entry.state !== "unknown") {
+            meta.push(stateLabel(entry.state));
+        }
+        if (entry.isSubagent) meta.push("Subagent");
+        if (typeof entry.agent === "string" && entry.agent.length > 0) meta.push(entry.agent);
+        const model = modelText(entry.model);
+        if (model) meta.push(model);
+        if (entry.outcome) meta.push(entry.outcome);
+        if (opts.showDirectory && entry.directory) meta.push(entry.directory);
+        if (opts.summary) {
+            const elapsed = subagentElapsed(opts.summary, opts.now);
+            if (elapsed !== null) meta.push("running " + countdownText(elapsed));
+        }
+        return ui.col({ w: "full", gap: 2 }, [
+            ui.text(title, { size: opts.size || 13, weight: "semibold", wrap: true, w: "full" }),
+            ui.text(meta.join(" \u00b7 "), { size: 12, color: "text-weak", wrap: true }),
+        ]);
+    }
+
+    function warnThresholdText(context) {
+        const parts = [];
+        const warnTokens = finiteNumber(context.warnTokens);
+        if (warnTokens !== null) parts.push(tokenText(warnTokens) + " tokens");
+        const warnPercent = finiteNumber(context.warnPercent);
+        if (warnPercent !== null) {
+            const pct = warnPercent <= 1 ? warnPercent * 100 : warnPercent;
+            parts.push(Math.round(pct) + "%");
+        }
+        if (parts.length === 0) return "Warn band disabled";
+        return "Warn at " + parts.join(" or ");
+    }
+
+    function renderContextSection(entry) {
+        const context = entry.context || {};
+        const percent = contextPercent(context);
+        const tokens = finiteNumber(context.tokens);
+        const window = finiteNumber(context.window);
+        const stats = [];
+        if (percent !== null) stats.push(Math.round(percent) + "%");
+        if (tokens !== null && window !== null) stats.push(tokenText(tokens) + " / " + tokenText(window) + " tokens");
+        else if (tokens !== null) stats.push(tokenText(tokens) + " tokens");
+        else if (window !== null) stats.push(tokenText(window) + " token window");
+        const main = stats.length > 0 ? stats.join(" \u00b7 ") : "No context sample yet";
+        const lines = [
+            ui.text("Context", { size: 12, weight: "semibold" }),
+        ];
+        const detail = [
+            ui.text(main, { size: 13, weight: "medium", wrap: true }),
+            ui.text(warnThresholdText(context), { size: 12, color: "text-weak", wrap: true }),
+        ];
+        if (context.over === true) {
+            detail.push(ui.text("Over warn band", { size: 12, weight: "medium", color: "status-warning", wrap: true }));
+        } else if (percent !== null || tokens !== null) {
+            detail.push(ui.text("Within warn band", { size: 12, color: "text-weak", wrap: true }));
+        } else {
+            detail.push(ui.text("No warn band reading yet", { size: 12, color: "text-weak", wrap: true }));
+        }
+        const lastStepAt = finiteNumber(context.lastStepAt);
+        if (lastStepAt !== null) {
+            detail.push(ui.text("Last step " + clockText(lastStepAt), { size: 12, color: "text-weak", wrap: true }));
+        }
+        const content = [];
+        if (percent !== null || tokens !== null) {
+            content.push(
+                ui.progressCircle({
+                    key: "cw-context-ring:" + entry.sessionID,
+                    percentage: percent === null ? 0 : Math.max(0, Math.min(100, percent)),
+                    size: 36,
+                    track: "surface-4",
+                    progress: context.over === true ? "status-warning" : "accent",
+                })
+            );
+        }
+        content.push(ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, detail));
+        lines.push(ui.row({ w: "full", gap: 10, align: "center", wrap: true }, content));
+        return ui.col({ key: "cw-context:" + entry.sessionID, w: "full", gap: 4 }, lines);
+    }
+
+    function renderCompactionSection(entry, now) {
+        const compaction = entry.compaction || { active: false, attemptPending: false };
+        const active = compaction.active === true || entry.state === "compacting";
+        const children = [ui.text("Compaction", { size: 12, weight: "semibold" })];
+        if (active) {
+            const row = [
+                ui.loader({ key: "cw-compaction-loader:" + entry.sessionID, size: 14 }),
+                ui.text("Compacting now", { size: 13, weight: "semibold" }),
+            ];
+            const elapsed = elapsedSince(compaction.startedAt, now);
+            if (elapsed !== null) {
+                row.push(ui.text("elapsed " + countdownText(elapsed), { size: 12, color: "text-weak", tabular: true }));
             }
+            children.push(ui.row({ w: "full", gap: 6, align: "center", wrap: true }, row));
+            if (typeof compaction.reason === "string" && compaction.reason.length > 0) {
+                children.push(ui.text("Reason: " + compaction.reason, { size: 12, color: "text-weak", wrap: true }));
+            }
+        } else {
+            children.push(ui.text("Not compacting", { size: 12, color: "text-weak", wrap: true }));
+        }
+        if (compaction.attemptPending === true) {
+            children.push(ui.text("Compaction starting", { size: 12, weight: "medium", wrap: true }));
+        }
+        if (compaction.pendingModel && typeof compaction.pendingModel === "object") {
+            const compactModel = modelText(compaction.pendingModel.compact);
+            const originalModel = modelText(compaction.pendingModel.original);
+            if (compactModel || originalModel) {
+                let line = "Pending model override: " + (compactModel || originalModel);
+                if (compactModel && originalModel) line += " (from " + originalModel + ")";
+                children.push(ui.text(line, { size: 12, color: "text-weak", wrap: true }));
+            }
+        }
+        return ui.col({ key: "cw-compaction:" + entry.sessionID, w: "full", gap: 4 }, children);
+    }
+
+    function idleMetaText(idle) {
+        const parts = [];
+        const deadline = finiteNumber(idle.deadline);
+        if (deadline !== null && deadline > 0) parts.push("Deadline " + clockText(deadline));
+        const armedAt = finiteNumber(idle.armedAt);
+        if (armedAt !== null && armedAt > 0) parts.push("Armed " + clockText(armedAt));
+        const lastRequestAt = finiteNumber(idle.lastRequestAt);
+        if (lastRequestAt !== null && lastRequestAt > 0) parts.push("Last request " + clockText(lastRequestAt));
+        return parts.join(" \u00b7 ");
+    }
+
+    function renderIdleSection(entry, now) {
+        const idle = entry.idle || { armed: false, minTokens: 0 };
+        const floor = finiteNumber(idle.minTokens) ?? 0;
+        const floorText = tokenText(floor) + " tokens";
+        const tokens = finiteNumber(entry.context && entry.context.tokens);
+        const floorLine =
+            tokens !== null ? "Context " + tokenText(tokens) + " / " + floorText + " floor" : "Floor " + floorText;
+        const children = [ui.text("Auto Compact", { size: 12, weight: "semibold" })];
+        if (idle.armed === true) {
+            const remaining = idleRemaining(idle, now);
+            if (remaining === null) {
+                children.push(ui.text("Armed", { size: 15, weight: "semibold" }));
+            } else if (remaining <= 0) {
+                children.push(ui.text("Compaction due", { size: 15, weight: "semibold" }));
+            } else {
+                children.push(
+                    ui.text(countdownText(remaining), {
+                        size: 32,
+                        weight: "semibold",
+                        tabular: true,
+                        lineHeight: 40,
+                    })
+                );
+            }
+            const minutes = finiteNumber(idle.minutes);
+            children.push(
+                ui.text(minutes !== null ? "Until Auto Compact, " + minutes + " min timeout" : "Until Auto Compact", {
+                    size: 12,
+                    color: "text-weak",
+                    wrap: true,
+                })
+            );
+            children.push(ui.text(floorLine, { size: 12, color: "text-weak", wrap: true }));
+            const meta = idleMetaText(idle);
+            if (meta.length > 0) children.push(ui.text(meta, { size: 12, color: "text-weak", wrap: true }));
+        } else {
+            children.push(ui.text("No Auto Compact timer", { size: 13, weight: "semibold", wrap: true }));
+            const floorK = Math.round(floor / 1000) + "k";
+            children.push(
+                ui.text(
+                    "Starts when a turn ends above " +
+                        floorK +
+                        " tokens while Auto Compact is on; skipped while compacting, busy, or below the floor.",
+                    { size: 12, color: "text-weak", wrap: true }
+                )
+            );
+            children.push(ui.text(floorLine, { size: 12, color: "text-weak", wrap: true }));
+        }
+        return ui.col({ key: "cw-idle:" + entry.sessionID, w: "full", gap: 4 }, children);
+    }
+
+    function renderSubagentSummary(sub, now, prefix) {
+        const title = sub.title || shortSessionID(sub.sessionID) || "Subagent";
+        const meta = [];
+        if (sub.agent) meta.push(sub.agent);
+        const elapsed = subagentElapsed(sub, now);
+        if (elapsed !== null) meta.push("elapsed " + countdownText(elapsed));
+        else meta.push("running");
+        const children = [
+            ui.text(title, { size: 13, weight: "semibold", wrap: true }),
+            ui.text(meta.join(" \u00b7 "), { size: 12, color: "text-weak", wrap: true }),
+        ];
+        if (sub.idle && sub.idle.armed === true) {
+            const remaining = idleRemaining(sub.idle, now);
+            const idleRow = [];
+            if (remaining === null) {
+                idleRow.push(ui.text("Idle timer armed", { size: 13, weight: "semibold" }));
+            } else if (remaining <= 0) {
+                idleRow.push(ui.text("Auto Compact due", { size: 13, weight: "semibold" }));
+            } else {
+                idleRow.push(ui.text(countdownText(remaining), { size: 15, weight: "semibold", tabular: true }));
+                const minutes = finiteNumber(sub.idle.minutes);
+                idleRow.push(
+                    ui.text("until Auto Compact" + (minutes !== null ? ", " + minutes + " min" : ""), {
+                        size: 12,
+                        color: "text-weak",
+                    })
+                );
+            }
+            children.push(ui.row({ gap: 6, align: "center", wrap: true }, idleRow));
+        }
+        return ui.col({ key: "cw-subagent:" + (prefix || "") + sub.sessionID, w: "full", gap: 2 }, children);
+    }
+
+    function buildGlobalView(allEntries, active) {
+        const activeById = new Map(active.map((entry) => [entry.sessionID, entry]));
+        const allById = new Map(allEntries.map((entry) => [entry.sessionID, entry]));
+        const parentOf = new Map();
+        for (const entry of active) {
+            let parentID = null;
+            let cursor = typeof entry.parentID === "string" ? entry.parentID : null;
+            const seen = new Set([entry.sessionID]);
+            while (cursor && !seen.has(cursor)) {
+                if (activeById.has(cursor)) {
+                    parentID = cursor;
+                    break;
+                }
+                seen.add(cursor);
+                const parent = allById.get(cursor);
+                cursor = parent && typeof parent.parentID === "string" ? parent.parentID : null;
+            }
+            if (!parentID) {
+                const owner = active.find(
+                    (candidate) =>
+                        candidate.sessionID !== entry.sessionID &&
+                        Array.isArray(candidate.subagents) &&
+                        candidate.subagents.some((sub) => sub && sub.sessionID === entry.sessionID)
+                );
+                if (owner) parentID = owner.sessionID;
+            }
+            if (parentID === entry.sessionID) parentID = null;
+            parentOf.set(entry.sessionID, parentID);
+        }
+        const childrenByParent = new Map();
+        const roots = [];
+        for (const entry of active) {
+            const parentID = parentOf.get(entry.sessionID);
+            if (parentID && activeById.has(parentID)) {
+                let children = childrenByParent.get(parentID);
+                if (!children) {
+                    children = [];
+                    childrenByParent.set(parentID, children);
+                }
+                children.push(entry);
+            } else {
+                roots.push(entry);
+            }
+        }
+        if (roots.length === 0 && active.length > 0) {
+            const first = active[0];
+            parentOf.set(first.sessionID, null);
+            roots.push(first);
+            childrenByParent.clear();
+            for (const entry of active) {
+                if (entry === first) continue;
+                const parentID = parentOf.get(entry.sessionID);
+                if (parentID && activeById.has(parentID)) {
+                    let children = childrenByParent.get(parentID);
+                    if (!children) {
+                        children = [];
+                        childrenByParent.set(parentID, children);
+                    }
+                    children.push(entry);
+                }
+            }
+        }
+        return { activeById, parentOf, childrenByParent, roots };
+    }
+
+    function renderGlobalCard(entry, view, now, visited, options) {
+        const opts = options || {};
+        const nextVisited = new Set(visited);
+        nextVisited.add(entry.sessionID);
+        return ui.col(
+            {
+                key: "cw-global-card:" + entry.sessionID,
+                w: "full",
+                gap: 8,
+                px: 12,
+                py: 10,
+                radius: 8,
+                fill: opts.nested ? "surface-2" : "surface-1",
+                border: "border-weak",
+            },
+            [
+                renderIdentity(entry, {
+                    showDirectory: true,
+                    summary: entry._summary,
+                    now: now,
+                    size: 14,
+                }),
+                renderContextSection(entry),
+                renderCompactionSection(entry, now),
+                renderIdleSection(entry, now),
+                renderSubagentsSection(entry, view, now, nextVisited),
+            ]
+        );
+    }
+
+    function renderSubagentsSection(entry, view, now, visited) {
+        const children = [ui.text("Subagents", { size: 12, weight: "semibold" })];
+        const items = [];
+        const seen = new Set();
+        const subagents = Array.isArray(entry.subagents) ? entry.subagents : [];
+        if (view) {
+            for (const sub of subagents) {
+                if (!sub || typeof sub.sessionID !== "string" || seen.has(sub.sessionID)) continue;
+                seen.add(sub.sessionID);
+                const full = view.activeById.get(sub.sessionID);
+                if (full) {
+                    if (view.parentOf.get(full.sessionID) !== entry.sessionID) continue;
+                    if (visited.has(full.sessionID)) continue;
+                    items.push(renderGlobalCard(entryWithSummary(full, sub), view, now, visited, { nested: true }));
+                } else {
+                    items.push(renderSubagentSummary(sub, now, entry.sessionID + ":"));
+                }
+            }
+            for (const child of view.childrenByParent.get(entry.sessionID) || []) {
+                if (!child || seen.has(child.sessionID)) continue;
+                seen.add(child.sessionID);
+                if (visited.has(child.sessionID)) continue;
+                items.push(renderGlobalCard(child, view, now, visited, { nested: true }));
+            }
+        } else {
+            for (const sub of subagents) {
+                if (!sub || typeof sub.sessionID !== "string" || seen.has(sub.sessionID)) continue;
+                seen.add(sub.sessionID);
+                items.push(renderSubagentSummary(sub, now, entry.sessionID + ":"));
+            }
+        }
+        if (items.length === 0) {
+            items.push(ui.text("No running subagents", { size: 12, color: "text-weak", wrap: true }));
+        }
+        return ui.col({ key: "cw-subagents:" + entry.sessionID, w: "full", gap: 6 }, children.concat(items));
+    }
+
+    function renderSessionBody(entry, now) {
+        return ui.col({ w: "full", gap: 12 }, [
+            renderIdentity(entry, { size: 15 }),
+            renderContextSection(entry),
+            renderCompactionSection(entry, now),
+            renderIdleSection(entry, now),
+            renderSubagentsSection(entry, null, now, new Set()),
+        ]);
+    }
+
+    function renderSessionContent(sid, page, entry, now) {
+        if (!sid) {
+            return [ui.text("Open a session to see Auto Compact.", { size: 12, color: "text-weak", wrap: true })];
+        }
+        if (page && page.error) {
+            return [
+                ui.text("No data", { size: 15, weight: "semibold", wrap: true }),
+                ui.text(page.error, { size: 12, color: "status-danger", wrap: true }),
+            ];
+        }
+        if (!page || !page.loaded) {
+            return [ui.text("Loading Auto Compact\u2026", { size: 12, color: "text-weak", wrap: true })];
+        }
+        if (!entry) {
+            return [
+                ui.text("No snapshot for this session yet", { size: 13, weight: "semibold", wrap: true }),
+                ui.text("Auto Compact reports this session after a context step.", {
+                    size: 12,
+                    color: "text-weak",
+                    wrap: true,
+                }),
+            ];
+        }
+        const children = [renderSessionBody(entry, now)];
+        if (page.loading) children.push(ui.text("Refreshing\u2026", { size: 12, color: "text-weak", wrap: true }));
+        return children;
+    }
+
+    function renderGlobalContent(activeEntries, now) {
+        if (globalPage.error) {
+            return [
+                ui.text("No data", { size: 15, weight: "semibold", wrap: true }),
+                ui.text(globalPage.error, { size: 12, color: "status-danger", wrap: true }),
+            ];
+        }
+        if (!globalPage.loaded) {
+            return [ui.text("Loading Auto Compact\u2026", { size: 12, color: "text-weak", wrap: true })];
+        }
+        const children = [];
+        if (globalPage.loading) {
+            children.push(ui.text("Refreshing\u2026", { size: 12, color: "text-weak", wrap: true }));
+        }
+        if (activeEntries.length === 0) {
+            children.push(ui.text("No active timers on this server", { size: 13, weight: "semibold", wrap: true }));
+            children.push(
+                ui.text(
+                    "Auto Compact lists sessions with an idle timer, active compaction, running subagents, or context over the warn band.",
+                    { size: 12, color: "text-weak", wrap: true }
+                )
+            );
+            return children;
+        }
+        const view = buildGlobalView(globalPage.sessions, activeEntries);
+        const cards = view.roots.map((entry) => renderGlobalCard(entry, view, now, new Set(), {}));
+        children.push(ui.col({ key: "cw-global-list", w: "full", gap: 10 }, cards));
+        return children;
+    }
+
+    function pageButton(page, label) {
+        return ui.button({
+            key: "cw-page-" + page,
+            text: label,
+            variant: panelPage === page ? "neutral" : "ghost-muted",
+            size: "small",
+            pressed: panelPage === page,
+            onPress: () => {
+                if (panelPage === page) return;
+                panelPage = page;
+                changed.Fire();
+            },
+        });
+    }
+
+    function renderAutoCompact(v, props) {
+        const options = props || {};
+        const sid = options.sessionId || null;
+        const directory = typeof options.directory === "string" ? options.directory : "";
+        const active = options.active !== false;
+        currentView = { page: panelPage, sessionId: sid, directory };
+        const now = Date.now();
+        let sessionPage = null;
+        let entry = null;
+        let activeEntries = [];
+        let needsTick = false;
+        if (panelPage === "session") {
+            if (sid) {
+                sessionPage = sessionPageFor(directory);
+                if (!sessionPage.loaded && !sessionPage.loading && !sessionPage.error) {
+                    task.spawn(() => loadSessionSnapshot(sessionPage));
+                }
+                if (sessionPage.loaded) {
+                    entry = sessionPage.sessions.find((item) => item.sessionID === sid) || null;
+                    needsTick = entryNeedsTick(entry, now);
+                }
+            }
+        } else {
+            if (!globalPage.loaded && !globalPage.loading && !globalPage.error) {
+                task.spawn(() => loadGlobalPage());
+            }
+            if (globalPage.loaded) {
+                activeEntries = globalPage.sessions.filter(isSessionActive);
+                needsTick = activeEntries.some((item) => entryNeedsTick(item, now));
+            }
+        }
+        if (active && needsTick) tick();
+        const sessionVersion = sessionPage
+            ? [
+                  sessionPage.loaded ? "1" : "0",
+                  sessionPage.loading ? "1" : "0",
+                  sessionPage.error || "",
+                  sessionPage.sessions.length,
+              ].join("|")
+            : "";
+        const globalVersion = [
+            globalPage.loaded ? "1" : "0",
+            globalPage.loading ? "1" : "0",
+            globalPage.error || "",
+            globalPage.sessions.length,
+        ].join("|");
+        const version = [
+            changed.Version(),
+            panelPage,
+            sid || "",
+            directory,
+            active ? "active" : "hidden",
+            options.width !== undefined ? options.width : "",
+            options.placement || "",
+            Math.floor(now / 1000),
+            sessionVersion,
+            globalVersion,
+        ].join(":");
+        return v.Memo("context-watch-panel:" + (sid || "") + ":" + panelPage, version, () => {
+            const tight = options.placement === "mobile" || (typeof options.width === "number" && options.width < 420);
+            const header = ui.row({ key: "cw-header", w: "full", gap: 8, align: "center", wrap: true }, [
+                ui.row({ gap: 6, align: "center", grow: 1, minW: 0 }, [
+                    ui.icon("outline-eye", { size: 16, color: "text-base" }),
+                    ui.text("Auto Compact", { size: 15, weight: "semibold", wrap: true }),
+                ]),
+                ui.row({ gap: 4, align: "center", wrap: true }, [
+                    pageButton("session", "Session"),
+                    pageButton("global", "Global"),
+                ]),
+            ]);
+            const body =
+                panelPage === "global"
+                    ? renderGlobalContent(activeEntries, now)
+                    : renderSessionContent(sid, sessionPage, entry, now);
+            const loadingNow = panelPage === "global" ? globalPage.loading : !!(sessionPage && sessionPage.loading);
+            const canRefresh = panelPage === "global" || !!sid;
+            const footer = ui.row({ key: "cw-actions", w: "full", gap: 8, wrap: true }, [
+                ui.button({
+                    key: "cw-refresh",
+                    text: "Refresh",
+                    variant: "ghost-muted",
+                    size: "small",
+                    disabled: loadingNow || !canRefresh,
+                    onPress: () => {
+                        if (panelPage === "global") {
+                            task.spawn(() => loadGlobalPage());
+                        } else if (sid) {
+                            task.spawn(() => loadSessionSnapshot(sessionPageFor(directory)));
+                        }
+                    },
+                }),
+                ui.button({
+                    key: "cw-settings",
+                    text: "Settings",
+                    variant: "ghost-muted",
+                    size: "small",
+                    onPress: () => Layout.OpenSettings(PAGE_ID),
+                }),
+            ]);
             return ui.col(
-                { w: "full", gap: 8, px: 16, py: 16 },
-                body.concat([
-                    ui.row({ gap: 8, wrap: true }, [
-                        ui.button({
-                            text: "Refresh",
-                            variant: "ghost-muted",
-                            size: "small",
-                            disabled: c.loading,
-                            onPress: () => task.spawn(() => loadCountdown(sid, directory)),
-                        }),
-                        ui.button({
-                            text: "Settings",
-                            variant: "ghost-muted",
-                            size: "small",
-                            onPress: () => Layout.OpenSettings(PAGE_ID),
-                        }),
-                    ]),
-                ])
+                {
+                    key: "cw-panel",
+                    w: "full",
+                    h: "full",
+                    pad: tight ? 12 : 16,
+                    gap: 12,
+                    scrollY: true,
+                },
+                [header].concat(body, [footer])
             );
         });
     }
 
     ctx.AddPanel({
         id: PANEL_ID,
-        title: "Idle compaction",
-        icon: "window-analytics",
+        title: "Auto Compact",
+        icon: "outline-eye",
         pane: "side",
-        mobile: { title: "Idle compaction", order: 60, kind: "menu", icon: "window-analytics" },
+        mobile: { title: "Auto Compact", order: 60, kind: "menu", icon: "outline-eye" },
         onFocus: (props) => {
-            if (props.sessionId) task.spawn(() => loadCountdown(props.sessionId, props.directory));
+            if (!props) return;
+            if (panelPage === "global") {
+                if (!globalPage.loaded && !globalPage.loading && !globalPage.error) {
+                    task.spawn(() => loadGlobalPage());
+                }
+            } else if (props.sessionId) {
+                const page = sessionPageFor(props.directory || "");
+                if (!page.loaded && !page.loading && !page.error) {
+                    task.spawn(() => loadSessionSnapshot(page));
+                }
+            }
+            changed.Fire();
         },
-        render: (v, props) => renderCountdown(v, props),
+        render: (v, props) => renderAutoCompact(v, props),
     });
 
     ctx.AddCommand({
         id: "countdown",
         title: "Context Watch countdown",
         group: "View",
-        run: () => Layout.OpenPanel(PANEL_ID),
+        run: () => {
+            panelPage = "session";
+            changed.Fire();
+            Layout.OpenPanel(PANEL_ID);
+        },
+    });
+
+    ctx.AddCommand({
+        id: "global",
+        title: "Context Watch global timers",
+        group: "View",
+        run: () => {
+            panelPage = "global";
+            changed.Fire();
+            Layout.OpenPanel(PANEL_ID);
+        },
     });
 
     ctx.AddCommand({
@@ -1130,7 +2116,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     ctx.AddSettingsPage({
         id: PAGE_ID,
-        icon: "window-analytics",
+        icon: "outline-eye",
         title: "Context Watch",
         description: "Thresholds, sidebar, logging, compaction, and message",
         entries: [

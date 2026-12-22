@@ -48,7 +48,7 @@ behavior; see [features/README.md](features/README.md).
 | `rpc METHOD [JSON] [--location N]` | Call a `context-watch` RPC method. |
 | `messages S` | Session messages as JSON lines. |
 | `model-log` | One line per request the mock received. |
-| `panel [--out F] [--app RUNE]` | Screenshot the Rune countdown panel offscreen against this run. |
+| `panel [--out F] [--app RUNE]` | Screenshot the Rune Auto Compact panel (Session page) offscreen against this run. |
 | `stop` | Stop everything, keep the evidence. |
 
 The mock reads directives in the latest user message:
@@ -62,7 +62,7 @@ The mock reads directives in the latest user message:
 
 Title and compaction requests are recognised and answered on their own.
 
-## Countdown panel
+## Auto Compact panel
 
 ```sh
 $C launch
@@ -73,8 +73,10 @@ $C panel            # open the PNG and look at it
 $C stop
 ```
 
-The capture routes to the server's first session, so make only one. Rune is not
-found by default when installed elsewhere: pass `--app` or set `RUNE_APP`.
+The capture routes to the server's first session and opens the panel through
+`Context Watch countdown`, so make only one. `Context Watch global timers`
+opens the Global page in the app. Rune is not found by default when installed
+elsewhere: pass `--app` or set `RUNE_APP`.
 
 ## Evidence
 
