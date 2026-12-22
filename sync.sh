@@ -661,6 +661,17 @@ plan_prune_rune() { # <base>
 }
 
 # ── actions ──────────────────────────────────────────────────────────────────
+cfg_children() { # <top> — NUL-separated entries to inspect; commands nest in folders
+  local child
+  if [[ "$1" == commands ]]; then
+    find "$GLOBAL_CFG/$1/" -mindepth 1 \( -type l -o -type f \) -print0 | sort -z
+    return 0
+  fi
+  for child in "$GLOBAL_CFG/$1"/*; do
+    if [[ -e "$child" || -L "$child" ]]; then printf '%s\0' "$child"; fi
+  done
+}
+
 plan_prune_cfg() { # <base>
   # `src` is the path in the clone (skills/<category>/<name>), `dst` the link's
   # path in the config dir (skills/<name>). Compare links by dst, tags by src.
@@ -670,7 +681,7 @@ plan_prune_cfg() { # <base>
   for top in "${TOP_LIST[@]}"; do
     [[ -d "$GLOBAL_CFG/$top" ]] || continue
     [[ -d "$base/$top" ]] || continue
-    for child in "$GLOBAL_CFG/$top"/*; do
+    while IFS= read -r -d '' child; do
       [[ -L "$child" ]] || continue
       a="$(link_abs "$child" || true)"
       [[ "$a" == "$CLONE/"* ]] || continue
@@ -684,7 +695,7 @@ plan_prune_cfg() { # <base>
         die "refusing to prune $dst: the ref still has $src — this is a bug in sync.sh"
       fi
       add_plan prune "$dst" "not in deployed ref" unlink "$child" ""
-    done
+    done < <(cfg_children "$top")
   done
   return 0
 }
@@ -846,7 +857,7 @@ action_list() {
     [[ -d "$GLOBAL_CFG/$top" ]] || continue
     m=0; p=0
     printf '  %s\n' "$top"
-    for child in "$GLOBAL_CFG/$top"/*; do
+    while IFS= read -r -d '' child; do
       [[ -e "$child" || -L "$child" ]] || continue
       if is_managed_link "$child"; then
         a="$(link_abs "$child")"
@@ -858,7 +869,7 @@ action_list() {
         printf '    P %-36s\n' "${child#"$GLOBAL_CFG/"}"
         p=$((p+1))
       fi
-    done
+    done < <(cfg_children "$top")
     info "$top: $m managed, $p private"
     total_m=$((total_m+m)); total_p=$((total_p+p))
   done
@@ -939,7 +950,7 @@ action_remove() {
   step "Remove → $GLOBAL_CFG"
   for top in "${TOP_LIST[@]}"; do
     [[ -d "$GLOBAL_CFG/$top" ]] || continue
-    for child in "$GLOBAL_CFG/$top"/*; do
+    while IFS= read -r -d '' child; do
       [[ -L "$child" ]] || continue
       a="$(link_abs "$child" || true)"
       [[ "$a" == "$CLONE/"* ]] || continue
@@ -952,7 +963,7 @@ action_remove() {
         rm -f "$child"
         ok "unlinked $rel"
       fi
-    done
+    done < <(cfg_children "$top")
   done
   step "Bin → $BIN_DIR"
   if [[ -d "$BIN_DIR" ]]; then

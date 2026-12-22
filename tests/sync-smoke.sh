@@ -284,4 +284,37 @@ else
   bad "Rune preview plan did not converge"; printf '%s\n' "$out"
 fi
 
+# ── case 9: nested command links are listed, pruned and removed ────────────
+FIX9="$WORK/repo9"
+mkdir -p "$FIX9/commands/sub"
+cp "$SYNC_SH" "$FIX9/sync.sh"
+chmod +x "$FIX9/sync.sh"
+printf 'x\n' > "$FIX9/commands/top.md"
+printf 'x\n' > "$FIX9/commands/sub/keep.md"
+printf 'x\n' > "$FIX9/commands/sub/drop.md"
+git -C "$FIX9" init -q -b main
+git -C "$FIX9" add -A
+git -C "$FIX9" -c user.name=t -c user.email=t@example.invalid commit -qm fixture
+H9="$WORK/h9"
+mkdir -p "$H9"
+CFG9="$H9/.config/opencode/commands"
+out="$(run_sync "$H9" "$FIX9" "$WORK/tmp" deploy main)" && rc=0 || rc=$?
+[[ $rc -eq 0 && -L "$CFG9/sub/drop.md" ]] || { bad "nested command not deployed"; printf '%s\n' "$out"; }
+out="$(run_sync "$H9" "$FIX9" "$WORK/tmp" list)"
+if grep -q 'M commands/sub/keep.md' <<<"$out"; then pass "nested command listed"; else bad "nested command not listed"; printf '%s\n' "$out"; fi
+git -C "$FIX9" rm -q commands/sub/drop.md
+git -C "$FIX9" -c user.name=t -c user.email=t@example.invalid commit -qm drop-command
+out="$(run_sync "$H9" "$FIX9" "$WORK/tmp" deploy main)" && rc=0 || rc=$?
+if [[ ! -L "$CFG9/sub/drop.md" && -L "$CFG9/sub/keep.md" && -L "$CFG9/top.md" ]]; then
+  pass "deleted nested command is pruned"
+else
+  bad "deleted nested command not pruned"; printf '%s\n' "$out"
+fi
+out="$(run_sync "$H9" "$FIX9" "$WORK/tmp" remove)" && rc=0 || rc=$?
+if [[ ! -L "$CFG9/sub/keep.md" && ! -L "$CFG9/top.md" ]]; then
+  pass "remove unlinks nested commands"
+else
+  bad "remove leaves nested command links"; printf '%s\n' "$out"
+fi
+
 exit "$fail"
