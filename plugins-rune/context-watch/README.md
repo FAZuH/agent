@@ -36,9 +36,10 @@ session the controls are disabled.
     re-picking the current model keeps its existing `variant`. A configured
     model missing from the catalog stays as a fallback leaf, and the menu
     refreshes when the model catalog changes.
-  - `idleCompactMinutes`, a number (default `5`) that compacts an idle session
-    after this many minutes; `0` disables idle auto-compaction. It accepts
-    non-negative numbers and rejects blank or negative values.
+  - `idleCompactMinutes`, `auto` (default) or a number of minutes from the last
+    model request to idle auto-compaction; `auto` follows the model's prompt
+    cache lifetime and `0` disables idle auto-compaction. Blank and negative
+    values are rejected.
   - `idleCompactSubagents` (**Compact idle subagents**), a switch (default
     off) that allows idle auto-compaction on subagent sessions; when off,
     subagent sessions are skipped.
