@@ -41,7 +41,7 @@ page.
 - **States**: **No data** means the snapshot RPC failed. **No snapshot for
   this session yet** means the snapshot answered without an entry for the
   routed session. **No active timers on this server** is the Global empty
-  state. **No idle auto-compaction timer** names the floor and when Auto
+  state. **No Auto Compact timer** names the floor and when Auto
   Compact arms.
 - **Cannot be read** (not shown): true per-step compaction progress
   percentage, queued inbox items, background shell/goal timers, and host

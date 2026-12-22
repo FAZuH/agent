@@ -1525,9 +1525,12 @@ module.exports = plugin.defineWindow((ctx) => {
     function renderIdentity(entry, options) {
         const opts = options || {};
         const title = entry.title || shortSessionID(entry.sessionID) || "Session";
-        const meta = [stateLabel(entry.state)];
+        const meta = [];
+        if (typeof entry.state === "string" && entry.state.length > 0 && entry.state !== "unknown") {
+            meta.push(stateLabel(entry.state));
+        }
         if (entry.isSubagent) meta.push("Subagent");
-        if (entry.agent) meta.push(entry.agent);
+        if (typeof entry.agent === "string" && entry.agent.length > 0) meta.push(entry.agent);
         const model = modelText(entry.model);
         if (model) meta.push(model);
         if (entry.outcome) meta.push(entry.outcome);
@@ -1654,7 +1657,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const tokens = finiteNumber(entry.context && entry.context.tokens);
         const floorLine =
             tokens !== null ? "Context " + tokenText(tokens) + " / " + floorText + " floor" : "Floor " + floorText;
-        const children = [ui.text("Idle auto-compaction", { size: 12, weight: "semibold" })];
+        const children = [ui.text("Auto Compact", { size: 12, weight: "semibold" })];
         if (idle.armed === true) {
             const remaining = idleRemaining(idle, now);
             if (remaining === null) {
@@ -1683,7 +1686,7 @@ module.exports = plugin.defineWindow((ctx) => {
             const meta = idleMetaText(idle);
             if (meta.length > 0) children.push(ui.text(meta, { size: 12, color: "text-weak", wrap: true }));
         } else {
-            children.push(ui.text("No idle auto-compaction timer", { size: 13, weight: "semibold", wrap: true }));
+            children.push(ui.text("No Auto Compact timer", { size: 13, weight: "semibold", wrap: true }));
             const floorK = Math.round(floor / 1000) + "k";
             children.push(
                 ui.text(
@@ -1720,7 +1723,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 idleRow.push(ui.text(countdownText(remaining), { size: 15, weight: "semibold", tabular: true }));
                 const minutes = finiteNumber(sub.idle.minutes);
                 idleRow.push(
-                    ui.text("until idle compact" + (minutes !== null ? ", " + minutes + " min" : ""), {
+                    ui.text("until Auto Compact" + (minutes !== null ? ", " + minutes + " min" : ""), {
                         size: 12,
                         color: "text-weak",
                     })

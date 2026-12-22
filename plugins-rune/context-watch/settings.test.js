@@ -2377,7 +2377,7 @@ test("session page shows context stats, warn threshold, band state, and no-timer
     assert.ok(shown.includes("Over warn band"));
     assert.ok(shown.includes("Last step "));
     assert.ok(shown.includes("Not compacting"));
-    assert.ok(shown.includes("No idle auto-compaction timer"));
+    assert.ok(shown.includes("No Auto Compact timer"));
     assert.ok(
         shown.includes(
             "Starts when a turn ends above 200k tokens while Auto Compact is on; skipped while compacting, busy, or below the floor."
@@ -2395,6 +2395,19 @@ test("session page shows context stats, warn threshold, band state, and no-timer
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0].input, {});
     assert.equal(pathDirectory(calls[0].path), "/repo");
+});
+
+test("session page hides unknown state and missing agent, and shows a real agent", async () => {
+    const unknown = await openPanel({ snapshots: [snapshotFixture({ state: "unknown" })] });
+    const unknownText = texts(unknown.render()).join("\n");
+    assert.ok(!unknownText.includes("Unknown"), "unknown state is not rendered");
+    assert.ok(!unknownText.includes("undefined"), "missing agent is not rendered");
+    const known = await openPanel({
+        snapshots: [snapshotFixture({ state: "busy", agent: "build" })],
+    });
+    const knownText = texts(known.render()).join("\n");
+    assert.ok(knownText.includes("Busy \u00b7 build"), "real state and agent are rendered");
+    assert.ok(!knownText.includes("Unknown"));
 });
 
 test("session page counts down an armed idle timer and ticks while active", async (t) => {
@@ -2504,7 +2517,7 @@ test("session page lists running subagents with elapsed time and child idle coun
     assert.ok(shown.includes("Explore repo"));
     assert.ok(shown.includes("explore \u00b7 elapsed 1:05"));
     assert.ok(shown.includes("2:05"));
-    assert.ok(shown.includes("until idle compact, 3 min"));
+    assert.ok(shown.includes("until Auto Compact, 3 min"));
     assert.ok(shown.includes("Child two"));
     assert.ok(shown.includes("build \u00b7 elapsed 0:02"));
     assert.ok(!shown.includes("No running subagents"));
