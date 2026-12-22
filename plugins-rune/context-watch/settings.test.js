@@ -16,8 +16,11 @@ globalThis.task = {
         pending.push(promise);
         return promise;
     },
-    delay: () => {},
+    delay: (seconds, run) => {
+        delayed.push(run);
+    },
 };
+const delayed = [];
 
 function flush() {
     return new Promise((resolve) => setImmediate(resolve));
@@ -302,6 +305,9 @@ function setupHost(options) {
         { providerId: "local", modelId: "llama", name: "Llama", providerName: null, free: true, paid: false },
     ];
     const remote = {
+        events: {},
+        idle: opts.idle || { armed: false, minTokens: 200000 },
+        idleError: opts.idleError || null,
         settings: Object.assign({}, DEFAULT_SETTINGS, opts.settings || {}),
         failGetCount: opts.failGetCount !== undefined ? opts.failGetCount : opts.failGet ? 1 : 0,
         failSet: Object.assign({}, opts.failSet || {}),
@@ -340,8 +346,17 @@ function setupHost(options) {
                     remote.settings[input.key] = input.value;
                     return { ok: true, json: { output: { ok: true } } };
                 }
+                if (path.includes("/context-watch/idleStatus")) {
+                    if (remote.idleError) return { ok: false, error: remote.idleError };
+                    return { ok: true, json: { output: { ok: true, idle: remote.idle } } };
+                }
                 return { ok: true, json: { output: {} } };
             },
+            OnEvent: (name) => ({
+                Connect: (callback) => {
+                    remote.events[name] = callback;
+                },
+            }),
         },
         Sessions: {
             List: () => [session],
@@ -390,6 +405,7 @@ function setupHost(options) {
         CreateEditor: (initial) => createEditor(initial),
         AddCommand: (spec) => { ctx.commands.push(spec); },
         AddSettingsPage: (spec) => { ctx.settingsPage = spec; },
+        AddPanel: (spec) => { ctx.panel = spec; },
     };
     return { ctx, session, calls, remote, openedSettings, signals };
 }
@@ -2080,4 +2096,80 @@ test("a retry after a partial save failure sends only the remaining changed key"
     assert.equal(writes.length, 3, "the retry writes only once");
     assert.deepEqual(writes[2].input, { key: "rearmPercent", value: 7 }, "the retry sends only the failed key");
     assert.equal(host.remote.settings.rearmPercent, 7);
+});
+
+const ARMED = { armed: true, minTokens: 200000, minutes: 5, deadline: 0, remainingMs: 245000 };
+
+async function openCountdown(options) {
+    const host = setupHost(options);
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    const panelProps = { sessionId: "ses_1", directory: "/repo", active: true };
+    const render = () => host.ctx.panel.render(view, panelProps);
+    render();
+    await settle();
+    return { host, render };
+}
+
+test("the countdown panel reads idleStatus for its session and counts down", async (t) => {
+    let now = 1000000;
+    t.mock.method(Date, "now", () => now);
+    delayed.length = 0;
+    const { host, render } = await openCountdown({ idle: ARMED });
+    const [call] = rpcCalls(host.calls, "idleStatus");
+    assert.deepEqual(call.input, { sessionID: "ses_1" });
+    assert.ok(texts(render()).includes("4:05"));
+    assert.equal(delayed.length, 1, "one pending tick, however often it renders");
+    render();
+    assert.equal(delayed.length, 1);
+    now += 66000;
+    delayed.shift()();
+    assert.ok(texts(render()).includes("2:59"));
+    now += 600000;
+    delayed.shift()();
+    assert.ok(texts(render()).includes("Compaction due"));
+    assert.equal(delayed.length, 0, "no tick once the deadline passed");
+});
+
+test("the countdown follows idleChanged and compaction events of its session", async () => {
+    const { host, render } = await openCountdown();
+    assert.ok(texts(render()).includes("No countdown"));
+    const idle = host.remote.events["rpc.context-watch.idleChanged"];
+    idle({ data: { sessionID: "other", idle: ARMED } });
+    assert.ok(texts(render()).includes("No countdown"), "another session changes nothing");
+    idle({ data: { sessionID: "ses_1", idle: ARMED } });
+    assert.ok(texts(render()).includes("4:05"));
+    host.remote.events["rpc.context-watch.changed"]({
+        data: { properties: { sessionID: "ses_1", status: { compacting: true } } },
+    });
+    assert.ok(texts(render()).includes("Compacting"));
+});
+
+test("an unanswered idleStatus shows no data, not a disarmed timer", async () => {
+    const { render } = await openCountdown({ idleError: "unknown method" });
+    const shown = texts(render());
+    assert.ok(shown.includes("No data"));
+    assert.ok(shown.includes("unknown method"));
+    assert.ok(!shown.includes("No countdown"));
+});
+
+test("an idleChanged event beats a reply still in flight", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    const panelProps = { sessionId: "ses_1", directory: "/repo", active: true };
+    host.ctx.panel.render(view, panelProps);
+    await Promise.resolve();
+    host.remote.events["rpc.context-watch.idleChanged"]({ data: { sessionID: "ses_1", idle: ARMED } });
+    await settle();
+    assert.ok(texts(host.ctx.panel.render(view, panelProps)).includes("4:05"));
+});
+
+test("the countdown command opens the panel", () => {
+    const host = setupHost();
+    let opened = null;
+    host.ctx.GetService("Layout").OpenPanel = (id) => { opened = id; };
+    loadPlugin().setup(host.ctx);
+    host.ctx.commands.find((c) => c.id === "countdown").run();
+    assert.equal(opened, host.ctx.panel.id);
 });

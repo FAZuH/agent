@@ -48,6 +48,7 @@ behavior; see [features/README.md](features/README.md).
 | `rpc METHOD [JSON] [--location N]` | Call a `context-watch` RPC method. |
 | `messages S` | Session messages as JSON lines. |
 | `model-log` | One line per request the mock received. |
+| `panel [--out F] [--app RUNE]` | Screenshot the Rune countdown panel offscreen against this run. |
 | `stop` | Stop everything, keep the evidence. |
 
 The mock reads directives in the latest user message:
@@ -58,6 +59,20 @@ The mock reads directives in the latest user message:
 | `call=compact_context` | The reply calls that tool. |
 
 Title and compaction requests are recognised and answered on their own.
+
+## Countdown panel
+
+```sh
+$C launch
+S=$($C new)
+$C rpc setSetting '{"key":"idleCompactMinutes","value":5}'
+$C prompt $S "panel tokens=250000"
+$C panel            # open the PNG and look at it
+$C stop
+```
+
+The capture routes to the server's first session, so make only one. Rune is not
+found by default when installed elsewhere: pass `--app` or set `RUNE_APP`.
 
 ## Evidence
 
@@ -81,9 +96,9 @@ A second concurrent run needs `VERIFY_CW_RUN` set to another directory.
 
 ## Limits
 
-- The Rune panel and settings page are not covered:
-  `plugins-rune/context-watch/` has `node --test` tests, and
-  `skills/ocv2/rune-ui-verify` covers screenshots of settings pages.
+- `check` does not cover Rune. The panel's logic has `node --test` tests in
+  `plugins-rune/context-watch/`, but their fake `ui` accepts any prop: always
+  look at a `panel` screenshot after touching the panel.
 - The mock speaks OpenAI chat completions only, so provider-specific token
   mapping is not covered.
 - Real idle periods are minutes; the harness sets 6 s, so long-timer behavior
