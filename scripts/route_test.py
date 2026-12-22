@@ -470,6 +470,16 @@ class DispatchTests(RouteTestCase):
             "location": {"directory": str(self.session_dir)},
         }
 
+    def test_failed_prompt_names_the_created_session(self):
+        def refusing(method, path, body=None):
+            if path.endswith("/prompt"):
+                raise route.RouteError("HTTP 500")
+            return self.fake_api(method, path, body)
+
+        route.api = refusing
+        with self.assertRaisesRegex(route.RouteError, "(?s)HTTP 500.*--session ses_new"):
+            route.dispatch(str(self.repo_path), str(self.prompt_path), yes=True)
+
     def test_dry_run_makes_no_api_calls(self):
         plan = route.dispatch(
             str(self.repo_path), str(self.prompt_path), dry_run=True, yes=False
@@ -702,6 +712,24 @@ class WatchTests(RouteTestCase):
         self.assertIn("[route-watch]", calls[0][2]["text"])
         result = json.loads(Path(first["result"]).read_text(encoding="utf-8"))
         self.assertEqual(result["outcome"], "succeeded")
+
+    def test_fire_watch_retries_a_failed_wake(self):
+        old_api, old_sleep = route.api, route.time.sleep
+        attempts = []
+
+        def flaky(method, path, body=None):
+            attempts.append(path)
+            if len(attempts) < 3:
+                raise route.RouteError("server restarting")
+
+        route.api = flaky
+        route.time.sleep = lambda seconds: None
+        try:
+            done = route.finish_watch(self.spec(), "fired", "succeeded", "done")
+        finally:
+            route.api, route.time.sleep = old_api, old_sleep
+        self.assertEqual(done["status"], "fired")
+        self.assertEqual(len(attempts), 3)
 
     def test_locked_watch_is_skipped(self):
         spec = self.spec()
