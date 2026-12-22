@@ -22,7 +22,7 @@ Needs `python3`, `jq`, `curl`, and an `opencode` binary (the live service's, or
 ## Check
 
 ```sh
-$C check                          # every scenario, about 2 minutes
+$C check                          # every scenario, about 3 minutes
 $C check idle-status two-locations
 $C check --plugin <checkout>      # an upstream worktree instead of the submodule
 ```
@@ -57,6 +57,8 @@ The mock reads directives in the latest user message:
 | --- | --- |
 | `tokens=250000` | The reply reports that context size (default 1000). |
 | `call=compact_context` | The reply calls that tool. |
+| `wait=4` | The reply arrives after 4 seconds. |
+| `background=shell`, `background=subagent` | The reply starts that background work. |
 
 Title and compaction requests are recognised and answered on their own.
 

@@ -31,6 +31,8 @@ STATE = RUN / "run.json"
 SERVER = RUN / "server"
 EVIDENCE_BASE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "verify-context-watch"
 MODEL = {"providerID": "mock", "id": "mock-1"}
+# Mock models with a prompt-cache lifetime, for the "auto" idle timeout.
+CACHE_TTL = {"mock-ttl": 10, "mock-short": 4}
 # Short enough to wait out, long enough to act before it fires.
 IDLE_SECONDS = 6
 HIGH, LOW = 250_000, 1_000
@@ -51,6 +53,13 @@ def text_of(content):
     return ""
 
 
+# Work a turn leaves running after it ends.
+BACKGROUND = {
+    "shell": {"command": "sleep 60", "background": True},
+    "subagent": {"agent": "general", "description": "slow child", "prompt": "slow-child wait=40"},
+}
+
+
 def answer(body):
     """(kind, delta, finish_reason, prompt_tokens) for one chat request."""
     messages = body.get("messages") or []
@@ -63,12 +72,15 @@ def answer(body):
         summary = "## Objective\nMock summary\n\n## Next Move\n- Nothing"
         return "compaction", {"content": summary}, "stop", 500
     # The plugin's own warning is a user message too; the directives are not in it.
-    asked = next((u for u in reversed(users) if "tokens=" in u or "call=" in u), "")
+    asked = next((u for u in reversed(users) if any(d in u for d in ("tokens=", "call=", "wait="))), "")
     tokens = re.search(r"tokens=(\d+)", asked)
     size = int(tokens.group(1)) if tokens else LOW
     call = re.search(r"call=(\w+)", asked)
-    if call and last.get("role") == "user":
-        tool = {"index": 0, "id": "call_mock", "type": "function", "function": {"name": call[1], "arguments": "{}"}}
+    background = re.search(r"background=(\w+)", asked)
+    name = call[1] if call else background[1] if background else None
+    if name and last.get("role") == "user":
+        arguments = BACKGROUND[name] if background else {}
+        tool = {"index": 0, "id": "call_mock", "type": "function", "function": {"name": name, "arguments": json.dumps(arguments)}}
         return "tool-call", {"tool_calls": [tool]}, "tool_calls", size
     return "turn", {"content": "Mock reply"}, "stop", size
 
@@ -92,6 +104,10 @@ class Mock(http.server.BaseHTTPRequestHandler):
         }
         with self.lock, open(self.log_file, "a") as log:
             log.write(json.dumps(entry) + "\n")
+        users = [m["text"] for m in entry["messages"] if m["role"] == "user"]
+        delay = re.search(r"wait=(\d+)", next((u for u in reversed(users) if "wait=" in u), ""))
+        if delay and kind in ("turn", "tool-call"):
+            time.sleep(int(delay[1]))
         base = {"id": "mock", "object": "chat.completion.chunk", "created": 0, "model": "mock-1"}
         usage = {"prompt_tokens": size, "completion_tokens": 10, "total_tokens": size + 10}
         chunks = [
@@ -261,12 +277,14 @@ def start(plugin):
                         "package": "@opencode/ai/providers/openai-compatible",
                         "settings": {"baseURL": f"http://127.0.0.1:{mock_port}/v1", "apiKey": "mock"},
                         "models": {
-                            "mock-1": {
-                                "name": "Mock 1",
-                                "modelID": "mock-1",
+                            name: {
+                                "name": name,
+                                "modelID": name,
                                 "limit": {"context": 1_000_000, "output": 32_000},
                                 "capabilities": {"tools": True, "input": ["text"], "output": ["text"]},
+                                **({"settings": {"cache": {"ttl": f"{CACHE_TTL[name]}s"}}} if name in CACHE_TTL else {}),
                             }
+                            for name in (MODEL["id"], *CACHE_TTL)
                         },
                     }
                 }
@@ -339,8 +357,9 @@ def loaded(directory):
     return until(ready, 60)
 
 
-def new_session(directory):
-    return request("POST", "/api/session", {"location": {"directory": directory}, "model": MODEL})["id"]
+def new_session(directory, model=MODEL["id"]):
+    ref = {**MODEL, "id": model}
+    return request("POST", "/api/session", {"location": {"directory": directory}, "model": ref})["id"]
 
 
 def turn(session, text):
@@ -466,6 +485,76 @@ def scenario_two_locations(where):
     assert compacted("two-locations") == 1, f"{compacted('two-locations')} compaction requests, expected 1"
     compactions = [m for m in messages(session) if m.get("type") == "compaction"]
     assert len(compactions) == 1, f"{len(compactions)} compaction messages"
+
+
+def compaction_delay(tag):
+    """Seconds from the tagged turn's first request to its compaction request."""
+    assert until(lambda: compacted(tag), 30), "no compaction"
+    return requests_for(tag, "compaction")[0]["at"] - requests_for(tag, "turn")[0]["at"]
+
+
+def scenario_counts_from_request(where):
+    """The idle timeout counts from when the request was sent, not from the turn end."""
+    session = new_session(where)
+    turn(session, f"counts-from-request wait=4 tokens={HIGH}")
+    delay = compaction_delay("counts-from-request")
+    assert IDLE_SECONDS - 0.5 <= delay <= IDLE_SECONDS + 2, f"compacted {delay:.1f}s after the request"
+
+
+def scenario_overdue_turn(where):
+    """A turn that outlasts the timeout, not the cache, is compacted as it ends."""
+    session = new_session(where)
+    turn(session, f"overdue-turn wait=8 tokens={HIGH}")
+    delay = compaction_delay("overdue-turn")
+    assert 8 <= delay <= 10, f"compacted {delay:.1f}s after the request"
+
+
+def scenario_auto_cache_ttl(where):
+    """ "auto" compacts at 90% of the model's cache.ttl."""
+    session = new_session(where, "mock-ttl")
+    try:
+        set_setting("idleCompactMinutes", "auto", where)
+        turn(session, f"auto-cache-ttl tokens={HIGH}")
+        delay = compaction_delay("auto-cache-ttl")
+    finally:
+        set_setting("idleCompactMinutes", IDLE_SECONDS / 60, where)
+    expected = CACHE_TTL["mock-ttl"] * 0.9
+    assert expected - 0.5 <= delay <= expected + 2, f"compacted {delay:.1f}s after the request"
+
+
+def scenario_expired_cache(where):
+    """A turn that outlasts the cache lifetime is not compacted."""
+    # A second location's instance sees the same events and must stay out of it.
+    assert loaded(location("other")), "second location did not load"
+    session = new_session(where, "mock-short")
+    try:
+        set_setting("idleCompactMinutes", "auto", where)
+        turn(session, f"expired-cache wait=6 tokens={HIGH}")
+        assert idle_status(session, where)["idle"]["armed"] is False
+        pause()
+    finally:
+        set_setting("idleCompactMinutes", IDLE_SECONDS / 60, where)
+    assert compacted("expired-cache") == 0
+
+
+def scenario_background_shell(where):
+    """A background shell left running does not block compaction."""
+    session = new_session(where)
+    turn(session, f"background-shell background=shell tokens={HIGH}")
+    results = [m["text"] for r in requests_for("background-shell", "turn") for m in r["messages"] if m["role"] == "tool"]
+    assert any("background" in text.lower() for text in results), f"shell did not background: {results}"
+    assert until(lambda: compacted("background-shell"), IDLE_SECONDS + 10), "no compaction"
+
+
+def scenario_background_subagent(where):
+    """A child session still running does not block compacting its parent."""
+    session = new_session(where)
+    turn(session, f"background-subagent background=subagent tokens={HIGH}")
+    child = until(lambda: requests_for("slow-child", "turn"), 10)
+    assert child, "the child never called the model"
+    assert until(lambda: compacted("background-subagent"), IDLE_SECONDS + 10), "no compaction"
+    done = requests_for("background-subagent", "compaction")[0]["at"]
+    assert done < child[0]["at"] + 40, "compacted only after the child finished"
 
 
 SCENARIOS = {name[9:].replace("_", "-"): fn for name, fn in list(globals().items()) if name.startswith("scenario_")}
