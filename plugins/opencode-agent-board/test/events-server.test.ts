@@ -25,13 +25,14 @@ async function waitFor<T>(read: () => T | undefined | false, what = "a value"): 
 }
 
 /** A fetch that answers the given pages in order, then holds until aborted. */
-function scriptedFetch(pages: Json[]) {
+function scriptedFetch(pages: Array<Json | Error>) {
   const calls: string[] = []
   const headers: Array<Record<string, string>> = []
   const fetch = ((input: any, init: any = {}) => {
     calls.push(String(input))
     headers.push((init.headers ?? {}) as Record<string, string>)
     const page = pages.shift()
+    if (page instanceof Error) return Promise.reject(page)
     if (page !== undefined) return Promise.resolve(Response.json(page))
     return new Promise<Response>((_, reject) => {
       init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
@@ -158,6 +159,14 @@ test("an event outside the filter is not pushed but the cursor still advances", 
   await waitFor(() => scripted.calls.length >= 2, "the next poll")
   expect(out.find((message) => message.method === "notifications/events/event")).toBeUndefined()
   expect(scripted.calls[1]).toContain("after=8")
+})
+
+test("a Board outage is reported once and the watch retries", async () => {
+  const scripted = scriptedFetch([new Error("boom"), new Error("boom"), { events: [messageEvent], cursor: "7" }])
+  const { out, server } = open({ fetch: scripted.fetch })
+  server.handle({ jsonrpc: "2.0", id: 10, method: "events/stream", params: { name: "board.event", arguments: {} } })
+  await waitFor(() => out.find((message) => message.method === "notifications/events/event"), "an event")
+  expect(out.filter((message) => message.method === "notifications/events/error").length).toBe(1)
 })
 
 test("a numeric Board cursor still advances the watch", async () => {

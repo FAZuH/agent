@@ -95,16 +95,20 @@ export function createEventsServer(options: EventsServerOptions) {
     }, Math.max(1000, Math.floor(heartbeatMs / 3)))
 
     void (async () => {
+      let failing = false
       while (!controller.signal.aborted) {
         let page: Json
         try {
           page = await boardEvents(after, args.channel, controller.signal)
+          failing = false
         } catch (error) {
           if (controller.signal.aborted) break
-          notify("notifications/events/error", {
-            error: { code: -32603, message: error instanceof Error ? error.message : "board unreachable" },
-            _meta: subscription,
-          })
+          if (!failing)
+            notify("notifications/events/error", {
+              error: { code: -32603, message: error instanceof Error ? error.message : "board unreachable" },
+              _meta: subscription,
+            })
+          failing = true
           await sleep(retryMs)
           continue
         }
