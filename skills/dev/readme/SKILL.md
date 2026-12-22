@@ -80,7 +80,7 @@ Keep the README free of:
 - Exhaustive CLI tables (`get`/`set` key lists, full flag matrices)
 - Full `config.toml` dumps with every knob annotated
 - Settings or options tables listing every key and default: move them to `docs/configuration.md` and leave a one-line pointer
-- How it works internally: event flow, runtime contracts, module maps. Move them to `docs/design.md`
+- How it works internally: event flow, runtime contracts, module maps. Move them to `docs/dev/architecture.md`
 - Service/systemd unit prose and credential plumbing details (details belong in `docs/`)
 - Logging architecture or code-layout deep dives
 - Long troubleshooting FAQ
