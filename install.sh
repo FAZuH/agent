@@ -15,6 +15,7 @@ fi
 BONUS=0
 CHECK=0
 EXTRA_INSTRUCTIONS=0
+NO_MCP=0
 EXTRA_INSTRUCTIONS_FILE="$ROOT/configs/extra-instructions.conf"
 TMP_DIR=""
 
@@ -38,10 +39,11 @@ INSTRUCTIONS_HELPER="$ROOT/scripts/opencode-instructions.py"
 
 usage() {
   cat <<EOF
-Usage: ${0##*/} [-b] [-c] [--extra-instructions [file]]
+Usage: ${0##*/} [-b] [-c] [--no-mcp] [--extra-instructions [file]]
 
 Install the required OpenCode setup. Extra instructions are opt-in.
   -b             also install the bonus skills
+  --no-mcp       pass --no-mcp to sync.sh: leave the MCP config alone
   -c, --check    print every required command, optional package, and installed
                  artifact as [ok] or [missing], then exit. Installs nothing.
                  Exits 1 if a required item is missing.
@@ -413,6 +415,7 @@ checklist() {
 while (($#)); do
   case "$1" in
     -b) BONUS=1 ;;
+    --no-mcp) NO_MCP=1 ;;
     -c|--check) CHECK=1 ;;
     --extra-instructions)
       EXTRA_INSTRUCTIONS=1
@@ -466,6 +469,7 @@ step "Deploying OpenCode configuration"
 ensure_deploy_branch
 sync_args=(deploy)
 if ((BONUS == 0)); then sync_args+=(-x bonus); fi
+if ((NO_MCP == 1)); then sync_args+=(--no-mcp); fi
 "$ROOT/sync.sh" "${sync_args[@]}"
 ensure_instructions_config
 

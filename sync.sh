@@ -13,6 +13,14 @@ DATA_BIN="$XDG_DATA/bin"
 BACKUP_BASE="$XDG_DATA/backups"
 TAGS_CONF="$REPO/configs/tags.conf"
 BIN_DIR="$(realpath -m "${AGENT_BIN_DIR:-$HOME/.local/bin}")"
+SERVICES_HELPER="$REPO/scripts/sync-services.py"
+SYNC_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/fazuh-agent/sync.conf"
+SYNC_CONF_KEYS=(mcp papercuts_url papercuts_token_file board_url board_token_file)
+# The Agent Board plugin reads this path, whatever XDG_CONFIG_HOME says.
+BOARD_CFG="$HOME/.config/agent-board/plugin.json"
+# Literal ~: it goes into config files, and their readers expand it.
+PAPERCUTS_TOKEN_DEFAULT='~/.config/fazuh-agent/secrets/mcp/papercuts_token'
+BOARD_TOKEN_DEFAULT='~/.config/agent-board/token'
 REPO_POINTER=".agent-repo"
 TOPS=(skills agents plugins commands instructions lib)
 # The repo pointer records the main worktree, resolved through git's common
@@ -29,6 +37,8 @@ RUNE_DST="$(realpath -m "${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plug
 
 DRY=0
 FORCE=0
+NO_MCP=0
+declare -A SVC=()
 COMMAND=""
 REF_ARG=""
 TAGS_SEL=()
@@ -46,6 +56,7 @@ PLAN_SRC=()
 COLLISIONS=()
 BASE_PLANNED=0
 BACKUP_DIR=""
+BACKUP_DEST=""
 PREVIEW_DIR=""
 
 cleanup_preview() {
@@ -75,7 +86,8 @@ Deploy repo items into the global OpenCode config as symlinks into a local
 clone. Real files in the config dir stay machine-private.
 
 ${B}Usage:${R}
-  sync.sh deploy [-n|--dry-run] [-f|--force] [-t TAGS] [-x TAGS] [ref]   (default ref: deploy)
+  sync.sh deploy [-n|--dry-run] [-f|--force] [--no-mcp] [-t TAGS] [-x TAGS] [ref]   (default ref: deploy)
+  sync.sh setup
   sync.sh list   [-t TAGS] [-x TAGS]
   sync.sh diff   [-t TAGS] [-x TAGS] [ref]
   sync.sh remove [-n|--dry-run] [-f|--force] [-t TAGS] [-x TAGS]
@@ -86,13 +98,21 @@ ${B}Args:${R}
 
 ${B}Options:${R}
   -n, --dry-run   print the planned table, write nothing
-  -f, --force     replace differing real entries and private symlinks
+  -f, --force     replace differing real entries, private symlinks, and
+                  differing service config
+  --no-mcp        deploy: leave opencode.json alone and ask no setup questions
   -t, --tags      select items tagged TAGS in $TAGS_CONF —
                   0 to N tags, comma-separated or repeated -t; no -t means all;
                   "all" is reserved and selects everything
   -x, --exclude-tags  drop items tagged TAGS in $TAGS_CONF, same syntax as -t;
                   an exclusion wins over -t
   -h, --help      this help
+
+  deploy also makes sure the global OpenCode config has the papercuts MCP
+  server, and writes the Agent Board address when one is set. setup asks for
+  the addresses and saves them in $SYNC_CONF. The first deploy at a terminal
+  runs setup. mcp=off in that file is a permanent --no-mcp. list, diff and
+  remove do not touch this config.
 
   Rune Luau plugins in plugins-rune/<name>/ deploy with this same command:
   symlinks into the deployed clone land in $RUNE_DST (Rune reads
@@ -232,6 +252,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     -f|--force) FORCE=1; shift ;;
     -n|--dry-run) DRY=1; shift ;;
+    --no-mcp) NO_MCP=1; shift ;;
     -h|--help) usage; exit 0 ;;
     -t|--tags)
       [[ $# -ge 2 ]] || die "option $1 needs a value"
@@ -255,11 +276,11 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$COMMAND" in
-  "") usage; echo; die "a command is required (deploy, list, diff, remove)" ;;
-  deploy|list|diff|remove) ;;
-  *) die "unknown command: $COMMAND (expected deploy, list, diff, remove)" ;;
+  "") usage; echo; die "a command is required (deploy, setup, list, diff, remove)" ;;
+  deploy|setup|list|diff|remove) ;;
+  *) die "unknown command: $COMMAND (expected deploy, setup, list, diff, remove)" ;;
 esac
-if [[ "$COMMAND" == "list" || "$COMMAND" == "remove" ]] && [[ -n "$REF_ARG" ]]; then
+if [[ "$COMMAND" == "list" || "$COMMAND" == "remove" || "$COMMAND" == "setup" ]] && [[ -n "$REF_ARG" ]]; then
   die "$COMMAND takes no ref"
 fi
 REF="${REF_ARG:-deploy}"
@@ -454,13 +475,21 @@ warn_stale_script() { # <base> <ref>
   warn "this sync.sh differs from the one in ref '$2' — this checkout's logic will deploy that content"
 }
 
-backup_entry() { # <backup-rel> <path>
-  local dest
+backup_dest() { # <backup-rel> — sets BACKUP_DEST under this run's backup dir
   [[ -n "$BACKUP_DIR" ]] || BACKUP_DIR="$BACKUP_BASE/$(date '+%Y%m%d-%H%M%S-%N')"
-  [[ -d "$BACKUP_DIR" ]] || mkdir -p "$BACKUP_DIR"
-  dest="$BACKUP_DIR/$1"
-  mkdir -p "$(dirname "$dest")"
-  mv "$2" "$dest"
+  BACKUP_DEST="$BACKUP_DIR/$1"
+  mkdir -p "$(dirname "$BACKUP_DEST")"
+}
+
+backup_entry() { # <backup-rel> <path>
+  backup_dest "$1"
+  mv "$2" "$BACKUP_DEST"
+}
+
+backup_copy() { # <backup-rel> <path> — keep the original of a file about to be edited
+  [[ -f "$2" ]] || return 0
+  backup_dest "$1"
+  [[ -e "$BACKUP_DEST" ]] || cp -p "$2" "$BACKUP_DEST"
 }
 
 ensure_tar_backup() {
@@ -516,6 +545,14 @@ apply_plan() {
         if [[ -e "$tgt" || -L "$tgt" ]]; then backup_entry "${PLAN_ITEM[i]}" "$tgt"; fi
         ln -s "$DATA_BIN/$name" "$tgt"
         ok "linked ${PLAN_ITEM[i]}" ;;
+      mcp)
+        write_papercuts_mcp
+        ok "configured ${PLAN_ITEM[i]}" ;;
+      board)
+        backup_copy "config/agent-board-plugin.json" "$BOARD_CFG"
+        python3 "$SERVICES_HELPER" board-write "$BOARD_CFG" "${SVC[board_url]}" "${SVC[board_token_file]:-}" \
+          || die "cannot write $BOARD_CFG"
+        ok "configured ${PLAN_ITEM[i]}" ;;
     esac
   done
   return 0
@@ -658,6 +695,202 @@ plan_prune_rune() { # <base>
     add_plan prune "rune/$id" "not in deployed ref" unlink "$child" ""
   done
   return 0
+}
+
+# ── service config (sync.conf, papercuts MCP, Agent Board) ──────────────────
+# Addresses are machine-private: they live in sync.conf, never in this repo.
+# Token files are referenced by path and never read here.
+tool_path() { # <name> <fallback> — PATH, then where the installers put it
+  command -v "$1" 2>/dev/null && return 0
+  [[ -x "$2" ]] && printf '%s\n' "$2"
+}
+
+load_sync_conf() {
+  SVC=()
+  [[ -f "$SYNC_CONF" ]] || return 0
+  local line key n=0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    n=$((n+1))
+    line="$(trim "$line")"
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    # Line number only: the line may hold a pasted secret.
+    [[ "$line" == *=* ]] || die "$SYNC_CONF line $n: expected key=value"
+    key="$(trim "${line%%=*}")"
+    if [[ " ${SYNC_CONF_KEYS[*]} " != *" $key "* ]]; then
+      warn "$SYNC_CONF line $n: unknown key ignored"
+      continue
+    fi
+    SVC[$key]="$(trim "${line#*=}")"
+  done < "$SYNC_CONF"
+  case "${SVC[mcp]:-on}" in
+    on|off) ;;
+    *) die "$SYNC_CONF: mcp must be on or off" ;;
+  esac
+}
+
+save_sync_conf() {
+  local key
+  # Explicit die: callers test run_setup, which turns set -e off in here.
+  mkdir -p "$(dirname "$SYNC_CONF")" || die "cannot create the folder for $SYNC_CONF"
+  # Written in place, so a symlinked sync.conf stays a symlink.
+  ( umask 077
+    {
+      printf '# sync.sh service settings, machine-private. See configs/sync.conf.example.\n'
+      for key in "${SYNC_CONF_KEYS[@]}"; do printf '%s=%s\n' "$key" "${SVC[$key]:-}"; done
+    } > "$SYNC_CONF"
+  ) || die "cannot write $SYNC_CONF"
+  chmod 600 "$SYNC_CONF" || die "cannot set the mode of $SYNC_CONF"
+}
+
+ask() { # <key> <label> <default> <meaning-of-blank> — non-zero on end of input
+  local key="$1" current="${SVC[$1]-$3}" answer
+  read -r -p "  $2 [${current:-$4}]: " answer || { echo; return 1; }
+  answer="$(trim "$answer")"
+  case "$answer" in
+    "") SVC[$key]="$current" ;;
+    -) SVC[$key]="" ;;
+    *) SVC[$key]="$answer" ;;
+  esac
+}
+
+ask_url() { # like ask, but only takes blank or an http(s) URL
+  local before="${SVC[$1]-$3}"
+  while true; do
+    ask "$@" || return 1
+    [[ -z "${SVC[$1]}" || "${SVC[$1]}" =~ ^https?://[^[:space:]]+$ ]] && return 0
+    warn "enter an http:// or https:// URL, or - to leave it blank"
+    SVC[$1]="$before"
+  done
+}
+
+check_token_file() { # <path>
+  local path="$1" file mode
+  [[ -n "$path" ]] || return 0
+  if [[ "$path" != /* && "$path" != '~/'* ]]; then
+    warn "use an absolute path or ~/ for the token file: $path"
+    return 0
+  fi
+  file="${path/#\~\//$HOME/}"
+  if [[ ! -f "$file" ]]; then
+    warn "no token file yet — put the token in $path (mode 600)"
+    return 0
+  fi
+  mode="$(stat -c %a "$file")"
+  [[ "$mode" == ?00 ]] || warn "other users can read $path (mode $mode) — run chmod 600"
+}
+
+run_setup() { # asks for the settings and saves them; non-zero when cancelled
+  local url="" token="" board_url="" board_token=""
+  # Current config values are the defaults, so Enter keeps what already works.
+  if [[ -f "$SERVICES_HELPER" ]]; then
+    { read -r url; read -r token; } < <(python3 "$SERVICES_HELPER" mcp-get "$GLOBAL_CFG" papercuts 2>/dev/null) || true
+    { read -r board_url; read -r board_token; } < <(python3 "$SERVICES_HELPER" board-get "$BOARD_CFG" 2>/dev/null) || true
+  fi
+  info "Enter keeps the value in [brackets], - clears it"
+  ask_url papercuts_url "Papercuts server URL" "$url" "blank: run it on this machine" || return 1
+  if [[ -n "${SVC[papercuts_url]}" ]]; then
+    ask papercuts_token_file "Papercuts token file" "${token:-$PAPERCUTS_TOKEN_DEFAULT}" "no token" || return 1
+    check_token_file "${SVC[papercuts_token_file]}"
+  fi
+  ask_url board_url "Agent Board URL" "$board_url" "blank: not managed" || return 1
+  if [[ -n "${SVC[board_url]}" ]]; then
+    ask board_token_file "Agent Board token file" "${board_token:-$BOARD_TOKEN_DEFAULT}" "plugin default" || return 1
+    check_token_file "${SVC[board_token_file]}"
+  fi
+  SVC[mcp]="${SVC[mcp]:-on}"
+  save_sync_conf
+  ok "saved $SYNC_CONF"
+}
+
+first_run_setup() {
+  [[ $DRY -eq 0 && $NO_MCP -eq 0 && ! -e "$SYNC_CONF" ]] || return 0
+  item_selected mcp/papercuts || item_selected board/plugin.json || return 0
+  if [[ ! -t 0 || ! -t 1 ]]; then
+    info "no $SYNC_CONF and no terminal — using defaults; ./sync.sh setup sets server addresses"
+    return 0
+  fi
+  step "First run: service settings"
+  if ! run_setup; then
+    SVC=()
+    warn "setup cancelled — using defaults, the next deploy asks again"
+  fi
+}
+
+plan_papercuts_mcp() {
+  local item=mcp/papercuts url="${SVC[papercuts_url]:-}" action detail
+  if [[ $NO_MCP -eq 1 ]]; then add_plan skip "$item" "--no-mcp" "" "" ""; return 0; fi
+  if [[ "${SVC[mcp]:-on}" == off ]]; then add_plan skip "$item" "mcp=off in sync.conf" "" "" ""; return 0; fi
+  if ! item_selected "$item"; then add_plan skip "$item" "tag filter" "" "" ""; return 0; fi
+  if ! tool_path opencode "$HOME/.opencode/bin/opencode" >/dev/null; then
+    add_plan skip "$item" "opencode not found" "" "" ""
+    return 0
+  fi
+  if ! IFS=$'\t' read -r action detail < <(python3 "$SERVICES_HELPER" mcp-status \
+      "$GLOBAL_CFG" papercuts "$url" "${SVC[papercuts_token_file]:-}"); then
+    add_plan skip "$item" "cannot read the OpenCode config" "" "" ""
+    return 0
+  fi
+  if [[ "$action" == create && -z "$url" ]] && ! tool_path papercuts "$HOME/.cargo/bin/papercuts" >/dev/null; then
+    add_plan skip "$item" "papercuts not installed and no papercuts_url" "" "" ""
+    return 0
+  fi
+  plan_service "$item" "$action" "$detail" mcp
+}
+
+plan_board() {
+  local item=board/plugin.json url="${SVC[board_url]:-}" action detail
+  [[ -n "$url" ]] || return 0
+  if ! item_selected "$item"; then add_plan skip "$item" "tag filter" "" "" ""; return 0; fi
+  if ! IFS=$'\t' read -r action detail < <(python3 "$SERVICES_HELPER" board-status \
+      "$BOARD_CFG" "$url" "${SVC[board_token_file]:-}"); then
+    add_plan skip "$item" "cannot read $BOARD_CFG" "" "" ""
+    return 0
+  fi
+  plan_service "$item" "$action" "$detail" board
+}
+
+plan_service() { # <item> <create|keep|differs|blocked> <detail> <kind>
+  case "$2" in
+    create) add_plan create "$1" "$3" "$4" "" "" ;;
+    keep) add_plan keep "$1" "$3" "" "" "" ;;
+    differs)
+      if [[ $FORCE -eq 1 ]]; then
+        add_plan replace "$1" "$3 (forced)" "$4" "" ""
+      else
+        add_plan collision "$1" "$3" "" "" ""
+        COLLISIONS+=("$1")
+      fi ;;
+    *) add_plan skip "$1" "$3" "" "" "" ;;
+  esac
+}
+
+plan_services() {
+  if [[ ! -f "$SERVICES_HELPER" ]]; then
+    warn "missing $SERVICES_HELPER — skipping service config"
+    return 0
+  fi
+  plan_papercuts_mcp
+  plan_board
+}
+
+write_papercuts_mcp() {
+  local url="${SVC[papercuts_url]:-}" token="${SVC[papercuts_token_file]:-}" opencode file
+  local args=(mcp add papercuts --global)
+  opencode="$(tool_path opencode "$HOME/.opencode/bin/opencode")"
+  if [[ -n "$url" ]]; then
+    args+=(--url "$url")
+    # OpenCode reads the file itself, so the token never reaches argv or config.
+    [[ -z "$token" ]] || args+=(--header "Authorization=Bearer {file:$token}")
+  else
+    # Absolute path: a desktop session may not have ~/.cargo/bin on PATH.
+    args+=(-- "$(tool_path papercuts "$HOME/.cargo/bin/papercuts")" mcp)
+  fi
+  for file in opencode.json opencode.jsonc; do
+    backup_copy "config/$file" "$GLOBAL_CFG/$file"
+  done
+  # Point the CLI at the same config dir the links go to.
+  XDG_CONFIG_HOME="$(dirname "$GLOBAL_CFG")" env -u OPENCODE_CONFIG_DIR -u OPENCODE_CONFIG \
+    "$opencode" "${args[@]}" </dev/null >/dev/null || die "opencode mcp add papercuts failed"
 }
 
 # ── actions ──────────────────────────────────────────────────────────────────
@@ -811,6 +1044,8 @@ plan_bins() { # <base>
 action_deploy() { # <ref>
   local ref="$1" base
   step "Deploy → $GLOBAL_CFG (Rune → $RUNE_DST)"
+  load_sync_conf
+  first_run_setup
   if [[ $DRY -eq 1 ]]; then
     info "dry run — plan only — no config, bin, Rune, or pointer writes"
     materialise_ref "$ref"
@@ -829,6 +1064,7 @@ action_deploy() { # <ref>
   plan_prune_cfg "$base"
   plan_prune_bin "$base"
   plan_prune_rune "$base"
+  plan_services
   print_plan
 
   if [[ ${#COLLISIONS[@]} -gt 0 ]]; then
@@ -846,6 +1082,14 @@ action_deploy() { # <ref>
   info "config: $GLOBAL_CFG"
   info "bin: $BIN_DIR"
   return 0
+}
+
+action_setup() {
+  [[ -t 0 && -t 1 ]] || die "setup needs a terminal — edit $SYNC_CONF by hand (see configs/sync.conf.example)"
+  load_sync_conf
+  step "Setup → $SYNC_CONF"
+  run_setup || die "setup cancelled — nothing saved"
+  info "run ./sync.sh deploy to apply"
 }
 
 action_list() {
@@ -1025,6 +1269,7 @@ fi
 
 case "$COMMAND" in
   deploy) action_deploy "$REF" ;;
+  setup)  action_setup ;;
   list)   action_list ;;
   diff)   action_diff "$REF" ;;
   remove) action_remove ;;
