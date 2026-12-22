@@ -28,8 +28,8 @@ gh run list --branch <branch>
 
 `gh pr checks` shows check states (PENDING / SUCCESS / FAILURE); `gh run list` shows workflow runs.
 
-- If there are **no checks** (nothing to wait for), merge immediately (step 3).
-- If checks are already **all green** (SUCCESS), merge immediately (step 3).
+- If there are **no checks** (nothing to wait for), go to step 3.
+- If checks are already **all green** (SUCCESS), go to step 3.
 - Otherwise proceed to step 2 to watch the in-flight runs.
 
 ### 2. Watch the runs to completion
@@ -60,6 +60,8 @@ Check whether the PR can be merged: `gh pr view <pr> --json mergeable` (MERGEABL
 - **Non-trivial** (changes behavior, needs judgment, intent unclear): do NOT guess. Report with details and wait.
 
 ### 4. Merge if green
+
+First run `gh pr view <pr> --json labels`. With `ready-for-human` on it, stop: report the PR green and leave the merge to the user.
 
 If every check/run is green (SUCCESS) and the PR is mergeable, merge immediately. No user confirmation is needed before merging when every check is green.
 
@@ -113,7 +115,7 @@ report "no issues to close" explicitly instead.
 ## Safety rules
 
 - Never merge on failing checks. Merge only when every run is green, or the PR has no checks.
-- No confirmation gate: merging on green needs no user confirmation and no `prompt_user` sign-off. Stop only on red CI, a draft PR, a non-trivial conflict, an explicit hold, or unmet branch-protection/admin conditions.
+- No confirmation gate: merging on green needs no user confirmation and no `prompt_user` sign-off. Stop only on red CI, a draft PR, a non-trivial conflict, a hold (label `ready-for-human`, or the user said so), or unmet branch-protection/admin conditions.
 - Draft PR: stop and surface the blocker, never force-merge.
 - Conflicts: resolve only simple, behavior-preserving ones. Non-trivial or ambiguous: report and wait, never guess.
 - Respect branch protection and merge-queue semantics. Admin requirements or unmet conditions: surface them instead of `--admin`, unless explicitly authorized.
