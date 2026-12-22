@@ -33,9 +33,14 @@ page.
   session order. The tooltip holds the title, full path, and, for active rows,
   token counts. Pressing a row shows the Session page's content for it, with
   `← Global` and **Open session**.
-- **Loading**: the panel lists sessions with `Sessions.List`, collects their
-  directories plus the routed directory, calls `snapshot` once per unique
-  directory, and merges sessions by `sessionID`. **1 folder could not be
+- **Loading**: the panel lists sessions with `Sessions.List` and reads the
+  loaded locations from `GET /api/debug/location`. It calls `snapshot` once
+  per loaded directory that has listed sessions, plus the routed directory,
+  and merges sessions by `sessionID`; historical directories are never queried,
+  so their locations are not booted. If the location request fails, only the
+  routed directory is queried. Snapshot fans out at most 6 directories at a
+  time. Event refreshes are debounced, single-flight, and throttled (Global 5 s,
+  Session 1 s), with at most one coalesced follow-up. **1 folder could not be
   loaded** marks a partial failure; when every directory fails the page shows
   the error and **Retry**.
 - **Ticking**: one redraw per second while the panel is active and the visible

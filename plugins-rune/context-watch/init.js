@@ -1482,10 +1482,26 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     // Auto Compact panel: Session reads one snapshot and shows the routed
-    // session, Global fans out by directory and lists one row per session and
-    // running subagent. Pressing a row shows its detail in place.
+    // session, Global fans out to loaded locations and lists one row per session
+    // and running subagent. Pressing a row shows its detail in place.
+    const EVENT_REFRESH_SETTLE_SECONDS = 0.25;
+    const GLOBAL_REFRESH_MIN_MS = 5000;
+    const SESSION_REFRESH_MIN_MS = 1000;
+    const SNAPSHOT_CONCURRENCY = 6;
     const sessionPages = {};
-    const globalPage = { sessions: [], failed: 0, loaded: false, loading: false, error: null, generation: 0 };
+    const globalPage = {
+        sessions: [],
+        failed: 0,
+        loaded: false,
+        loading: false,
+        error: null,
+        generation: 0,
+        loadedAt: 0,
+        pending: false,
+        pendingForce: false,
+        retryTimer: false,
+        retryToken: 0,
+    };
     let panelPage = "session";
     // The Global row whose detail is shown, and why opening it last failed.
     let detailID = null;
@@ -1504,9 +1520,56 @@ module.exports = plugin.defineWindow((ctx) => {
                 loading: false,
                 error: null,
                 generation: 0,
+                loadedAt: 0,
+                pending: false,
+                pendingForce: false,
+                retryTimer: false,
+                retryToken: 0,
             };
         }
         return sessionPages[key];
+    }
+
+    async function mapWithConcurrency(items, limit, worker) {
+        const results = new Array(items.length);
+        let next = 0;
+        const run = async () => {
+            while (true) {
+                const index = next;
+                next += 1;
+                if (index >= items.length) return;
+                results[index] = await worker(items[index]);
+            }
+        };
+        const workers = [];
+        for (let i = 0; i < Math.min(limit, items.length); i++) workers.push(run());
+        await Promise.all(workers);
+        return results;
+    }
+
+    async function loadedLocations() {
+        if (!Server || typeof Server.RequestAsync !== "function") return null;
+        try {
+            const response = await Server.RequestAsync("GET", "local:/api/debug/location");
+            if (!response || !response.ok) return null;
+            const payload = response.json;
+            const list = Array.isArray(payload)
+                ? payload
+                : payload && Array.isArray(payload.locations)
+                  ? payload.locations
+                  : null;
+            if (!list) return null;
+            const directories = [];
+            for (const item of list) {
+                const directory = item && typeof item === "object" ? item.directory : item;
+                if (typeof directory === "string" && directory.length > 0 && !directories.includes(directory)) {
+                    directories.push(directory);
+                }
+            }
+            return directories;
+        } catch {
+            return null;
+        }
     }
 
     function applySnapshotSessions(rawSessions, receivedAt, target) {
@@ -1518,12 +1581,45 @@ module.exports = plugin.defineWindow((ctx) => {
         }
     }
 
+    function scheduleSessionRetry(page, delayMs) {
+        if (page.retryTimer) return;
+        page.retryTimer = true;
+        page.retryToken += 1;
+        const token = page.retryToken;
+        task.delay(Math.max(0, delayMs) / 1000, () => {
+            if (page.retryToken !== token) return;
+            page.retryTimer = false;
+            requestSessionSnapshot(page, { force: true });
+        });
+    }
+
+    function requestSessionSnapshot(page, options) {
+        const opts = options || {};
+        if (page.loading) {
+            page.pending = true;
+            if (opts.force) page.pendingForce = true;
+            return;
+        }
+        const now = Date.now();
+        if (!opts.force && page.loaded && page.loadedAt > 0 && now - page.loadedAt < SESSION_REFRESH_MIN_MS) {
+            scheduleSessionRetry(page, page.loadedAt + SESSION_REFRESH_MIN_MS - now);
+            return;
+        }
+        page.retryToken += 1;
+        page.retryTimer = false;
+        page.loading = true;
+        page.error = null;
+        page.pending = false;
+        page.pendingForce = false;
+        task.spawn(async () => {
+            changed.Fire();
+            await loadSessionSnapshot(page);
+        });
+    }
+
     async function loadSessionSnapshot(page) {
         page.generation += 1;
         const generation = page.generation;
-        page.loading = true;
-        page.error = null;
-        changed.Fire();
         try {
             const [result, err] = await rpc("snapshot", {}, page.directory);
             if (page.generation !== generation) return;
@@ -1547,7 +1643,13 @@ module.exports = plugin.defineWindow((ctx) => {
         } finally {
             if (page.generation === generation) {
                 page.loading = false;
+                page.loadedAt = Date.now();
                 changed.Fire();
+                const pending = page.pending;
+                const pendingForce = page.pendingForce;
+                page.pending = false;
+                page.pendingForce = false;
+                if (pending && page.loaded) requestSessionSnapshot(page, { force: pendingForce });
             }
         }
     }
@@ -1592,34 +1694,71 @@ module.exports = plugin.defineWindow((ctx) => {
         );
     }
 
+    function scheduleGlobalRetry(delayMs) {
+        if (globalPage.retryTimer) return;
+        globalPage.retryTimer = true;
+        globalPage.retryToken += 1;
+        const token = globalPage.retryToken;
+        task.delay(Math.max(0, delayMs) / 1000, () => {
+            if (globalPage.retryToken !== token) return;
+            globalPage.retryTimer = false;
+            requestGlobalLoad({ force: true });
+        });
+    }
+
+    function requestGlobalLoad(options) {
+        const opts = options || {};
+        if (globalPage.loading) {
+            globalPage.pending = true;
+            if (opts.force) globalPage.pendingForce = true;
+            return;
+        }
+        const now = Date.now();
+        if (!opts.force && globalPage.loaded && globalPage.loadedAt > 0 && now - globalPage.loadedAt < GLOBAL_REFRESH_MIN_MS) {
+            scheduleGlobalRetry(globalPage.loadedAt + GLOBAL_REFRESH_MIN_MS - now);
+            return;
+        }
+        globalPage.retryToken += 1;
+        globalPage.retryTimer = false;
+        globalPage.loading = true;
+        globalPage.error = null;
+        globalPage.pending = false;
+        globalPage.pendingForce = false;
+        task.spawn(async () => {
+            changed.Fire();
+            await loadGlobalPage();
+        });
+    }
+
     async function loadGlobalPage() {
         const g = globalPage;
         g.generation += 1;
         const generation = g.generation;
-        g.loading = true;
-        g.error = null;
-        changed.Fire();
         try {
             const listed = listServerSessions();
             const routed = Sessions && typeof Sessions.Routed === "function" ? Sessions.Routed() : null;
+            const loaded = await loadedLocations();
             const directories = [];
             const addDirectory = (directory) => {
                 if (typeof directory !== "string" || directory.length === 0) return;
                 if (!directories.includes(directory)) directories.push(directory);
             };
             addDirectory(routed && routed.directory);
-            for (const session of listed) addDirectory(session.directory);
+            if (loaded) {
+                const allowed = new Set(loaded);
+                for (const session of listed) {
+                    if (allowed.has(session.directory)) addDirectory(session.directory);
+                }
+            }
             if (directories.length === 0) directories.push("");
-            const results = await Promise.all(
-                directories.map(async (directory) => {
-                    try {
-                        const [result, err] = await rpc("snapshot", {}, directory);
-                        return { result, err, receivedAt: Date.now() };
-                    } catch (error) {
-                        return { result: null, err: errorText(error), receivedAt: Date.now() };
-                    }
-                })
-            );
+            const results = await mapWithConcurrency(directories, SNAPSHOT_CONCURRENCY, async (directory) => {
+                try {
+                    const [result, err] = await rpc("snapshot", {}, directory);
+                    return { result, err, receivedAt: Date.now() };
+                } catch (error) {
+                    return { result: null, err: errorText(error), receivedAt: Date.now() };
+                }
+            });
             if (g.generation !== generation) return;
             const merged = new Map();
             let succeeded = 0;
@@ -1663,7 +1802,13 @@ module.exports = plugin.defineWindow((ctx) => {
         } finally {
             if (g.generation === generation) {
                 g.loading = false;
+                g.loadedAt = Date.now();
                 changed.Fire();
+                const pending = g.pending;
+                const pendingForce = g.pendingForce;
+                g.pending = false;
+                g.pendingForce = false;
+                if (pending && g.loaded) requestGlobalLoad({ force: pendingForce });
             }
         }
     }
@@ -1671,19 +1816,19 @@ module.exports = plugin.defineWindow((ctx) => {
     function refreshCurrentPage() {
         if (!currentView) return;
         if (currentView.page === "global") {
-            if (globalPage.loaded || globalPage.loading) task.spawn(() => loadGlobalPage());
+            if (globalPage.loaded || globalPage.loading) requestGlobalLoad();
             return;
         }
         if (currentView.page === "session" && currentView.sessionId) {
             const page = sessionPageFor(currentView.directory);
-            if (page.loaded || page.loading) task.spawn(() => loadSessionSnapshot(page));
+            if (page.loaded || page.loading) requestSessionSnapshot(page);
         }
     }
 
     function scheduleEventRefresh() {
         if (eventRefreshScheduled) return;
         eventRefreshScheduled = true;
-        task.spawn(async () => {
+        task.delay(EVENT_REFRESH_SETTLE_SECONDS, () => {
             eventRefreshScheduled = false;
             refreshCurrentPage();
         });
@@ -2022,7 +2167,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         text: "Retry",
                         variant: "neutral",
                         size: "small",
-                        onPress: () => task.spawn(() => loadGlobalPage()),
+                        onPress: () => requestGlobalLoad({ force: true }),
                     }),
                 ]),
             ];
@@ -2074,7 +2219,7 @@ module.exports = plugin.defineWindow((ctx) => {
             if (sid) {
                 sessionPage = sessionPageFor(directory);
                 if (!sessionPage.loaded && !sessionPage.loading && !sessionPage.error) {
-                    task.spawn(() => loadSessionSnapshot(sessionPage));
+                    requestSessionSnapshot(sessionPage);
                 }
                 if (sessionPage.loaded) {
                     entry = sessionPage.sessions.find((item) => item.sessionID === sid) || null;
@@ -2083,7 +2228,7 @@ module.exports = plugin.defineWindow((ctx) => {
             }
         } else {
             if (!globalPage.loaded && !globalPage.loading && !globalPage.error) {
-                task.spawn(() => loadGlobalPage());
+                requestGlobalLoad();
             }
             if (globalPage.loaded) {
                 if (detailID === null) {
@@ -2153,9 +2298,9 @@ module.exports = plugin.defineWindow((ctx) => {
                     disabled: loadingNow || !canRefresh,
                     onPress: () => {
                         if (panelPage === "global") {
-                            task.spawn(() => loadGlobalPage());
+                            requestGlobalLoad({ force: true });
                         } else if (sid) {
-                            task.spawn(() => loadSessionSnapshot(sessionPageFor(directory)));
+                            requestSessionSnapshot(sessionPageFor(directory), { force: true });
                         }
                     },
                 }),
@@ -2191,12 +2336,12 @@ module.exports = plugin.defineWindow((ctx) => {
             if (!props) return;
             if (panelPage === "global") {
                 if (!globalPage.loaded && !globalPage.loading && !globalPage.error) {
-                    task.spawn(() => loadGlobalPage());
+                    requestGlobalLoad();
                 }
             } else if (props.sessionId) {
                 const page = sessionPageFor(props.directory || "");
                 if (!page.loaded && !page.loading && !page.error) {
-                    task.spawn(() => loadSessionSnapshot(page));
+                    requestSessionSnapshot(page);
                 }
             }
             changed.Fire();
