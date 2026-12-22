@@ -1047,10 +1047,15 @@ export default {
               if (!promptID) continue
               const sessionID = String(event?.data?.sessionID ?? "")
               if (!sessionID) continue
-              if (event.type === "form.replied") {
-                await settleAnswer(sessionID, promptID, answersOfForm(event?.data?.answer), "steer")
-              } else if (event.type === "form.cancelled") {
-                await settleDefer(sessionID, promptID)
+              // One event that cannot be settled must not end the subscription.
+              try {
+                if (event.type === "form.replied") {
+                  await settleAnswer(sessionID, promptID, answersOfForm(event?.data?.answer), "steer")
+                } else if (event.type === "form.cancelled") {
+                  await settleDefer(sessionID, promptID)
+                }
+              } catch (error) {
+                console.error(`[prompt] ${event.type} for ${promptID} failed: ${message(error)}`)
               }
             }
           })()
