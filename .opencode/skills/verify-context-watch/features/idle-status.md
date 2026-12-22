@@ -5,7 +5,7 @@
 fire; saving a timeout of 0 drops armed timers.
 
 ## How to get to it (user POV)
-The Auto Compact panel's Session page, opened by `Context Watch countdown`,
+The Idle Compact panel's Session page, opened by `Context Watch countdown`,
 shows the armed timer through `snapshot`.
 
 ## Driving it with control-context-watch

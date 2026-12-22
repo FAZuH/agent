@@ -48,7 +48,7 @@ behavior; see [features/README.md](features/README.md).
 | `rpc METHOD [JSON] [--location N]` | Call a `context-watch` RPC method. |
 | `messages S` | Session messages as JSON lines. |
 | `model-log` | One line per request the mock received. |
-| `panel [--out F] [--app RUNE]` | Screenshot the Rune Auto Compact panel (Session page) offscreen against this run. |
+| `panel [--out F] [--app RUNE]` | Screenshot the Rune Idle Compact panel (Session page) offscreen against this run. |
 | `stop` | Stop everything, keep the evidence. |
 
 The mock reads directives in the latest user message:
@@ -62,7 +62,7 @@ The mock reads directives in the latest user message:
 
 Title and compaction requests are recognised and answered on their own.
 
-## Auto Compact panel
+## Idle Compact panel
 
 ```sh
 $C launch
