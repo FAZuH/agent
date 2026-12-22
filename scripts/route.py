@@ -1449,7 +1449,14 @@ def dispatch(
         if title and title != session_title:
             api("patch", f"/api/session/{resolved_session}", {"title": title})
             plan["title"] = title
-    api("post", f"/api/session/{resolved_session}/prompt", {"text": prompt})
+    try:
+        api("post", f"/api/session/{resolved_session}/prompt", {"text": prompt})
+    except RouteError as error:
+        if action != "new":
+            raise
+        raise RouteError(
+            f"{error}\nsession {resolved_session} was created; retry with --session {resolved_session}"
+        ) from error
     plan.update({
         "sessionID": resolved_session,
         "dry_run": False,
@@ -1693,6 +1700,18 @@ def watch_summary(target):
     return text.replace("\n", " ")[:700]
 
 
+def wake_caller(notify, text):
+    """Nothing restarts a dead watcher, so outlast a server restart."""
+    for delay in (5, 30, 120, 600, None):
+        try:
+            return api("post", f"/api/session/{notify}/prompt", {"text": text})
+        except RouteError as error:
+            log_watch(f"wake {notify}: {error}")
+            if delay is None:
+                raise
+            time.sleep(delay)
+
+
 def finish_watch(spec, status, outcome, summary=""):
     """Wake the caller once. The fired marker makes retries harmless."""
     if spec.get("status") != "pending":
@@ -1718,7 +1737,7 @@ def finish_watch(spec, status, outcome, summary=""):
             "Verify the target session and report the result to the user. "
             "Do not redispatch without confirmation. End your turn."
         )
-        api("post", f"/api/session/{notify}/prompt", {"text": text})
+        wake_caller(notify, text)
     spec["status"] = status
     spec["finished_at"] = result["at"]
     spec["result"] = str(result_path)
