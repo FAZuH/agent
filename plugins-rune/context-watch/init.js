@@ -1726,7 +1726,9 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     function renderContextSection(entry) {
-        if (!isAgentActive(entry)) return null;
+        // The Session page and the row detail are the detail view: show the
+        // fill for any session with a context sample. Global rows limit it to
+        // active agents (rowMark).
         const context = entry.context || {};
         const percent = contextPercent(context);
         const tokens = finiteNumber(context.tokens);

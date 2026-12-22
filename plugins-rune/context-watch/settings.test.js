@@ -2409,14 +2409,17 @@ test("session page shows an active session's fill, model, and over warn band onl
     assert.equal(pathDirectory(calls[0].path), "/repo");
 });
 
-test("session page shows no fill or warn band for an idle session, and the floor in one line", async () => {
+test("session page shows an idle session's fill and over warn band, and the floor in one line", async () => {
     const fixture = snapshotFixture({ context: { tokens: 180000, window: 200000, percent: 90, over: true } });
     const { render } = await openPanel({ snapshots: [fixture] });
     const panel = render();
     const shown = texts(panel).join("\n");
-    assert.ok(!shown.includes("90%"), "context fill is for active agents only");
-    assert.ok(!shown.includes("Over warn band"), "over-limit styling is for active agents only");
-    assert.equal(progressCircleNode(panel), null);
+    assert.ok(shown.includes("90% \u00b7 180k / 200k"), "the Session page shows fill for an idle session");
+    assert.ok(shown.includes("Over warn band"), "the Session page marks an idle session over the warn band");
+    const ring = progressCircleNode(panel);
+    assert.ok(ring, "an idle session keeps its context progress ring");
+    assert.equal(props(ring).percentage, 90);
+    assert.equal(props(ring).progress, "status-warning");
     assert.ok(shown.includes("Below 200k floor"));
     assert.ok(!shown.includes("No Auto Compact timer"), "the floor line replaces the longer wording");
 });

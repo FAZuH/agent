@@ -18,8 +18,8 @@ page.
   id; state, agent, and model; the Auto Compact countdown, or one line when
   there is no timer (`Below 200k floor` when the context is under the floor);
   compaction while it runs or is starting; and running subagents. Context fill
-  (`63% · 250k / 400k`, a progress ring, `Over warn band`) shows only while
-  the session is active: running, compacting, or with compaction pending.
+  (`63% · 250k / 400k`, a progress ring, `Over warn band`) shows whenever the
+  snapshot has a context sample.
 - **Global**: one 28 px row per session and per running subagent on this
   OpenCode server. Listed: active sessions and subagents, and idle ones with an
   armed Auto Compact timer. A running subagent's parent stays as its header
