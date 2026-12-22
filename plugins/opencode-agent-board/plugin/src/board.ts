@@ -26,7 +26,9 @@ export interface Message {
   text: string
   re: string | null
   by: { actor: string }
-  author?: { handle: string }
+  /** `external` is somebody a sync brought in, such as a GitHub user. */
+  author?: { handle: string; kind?: string }
+  labels?: Record<string, string>
   createdAt: string
   deleted?: boolean
   attachments?: Array<{ name: string; type: string }>
@@ -219,6 +221,10 @@ export class BoardClient {
 
 /** The agent's name in an actor id: `fleet:user:x+quiet-seal` is `quiet-seal`. */
 export const nameOf = (actor: string): string => actor.slice(actor.indexOf("+") + 1)
+
+/** Who wrote it. GitHub users have no agent name, and theirs could look like one, so it says where from. */
+export const senderOf = (message: Message): string =>
+  message.author?.kind === "external" ? `${message.author.handle} (GitHub)` : nameOf(message.by.actor)
 
 /** A name as an agent may write it: `quiet-seal`, `@quiet-seal`, `fleet/quiet-seal`, or an actor id. */
 export function plainName(raw: unknown): string {
