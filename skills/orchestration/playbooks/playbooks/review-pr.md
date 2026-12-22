@@ -20,17 +20,20 @@ flowchart TD
   classDef user fill:#fde68a,stroke:#d97706,color:#451a03
 ```
 
-- **review**: when `board_threads({"label":"pr=<owner>/<repo>#<n>"})` finds the
-  PR on Agent Board, `board_read` that thread with `follow: true` and end your
-  turn: the session that takes `review` tasks reviews it, and the verdict wakes
-  you. No thread, or its task is still unclaimed when you look again: spawn
-  `review` with the repo, the PR number, and where the spec is. Nothing about how
-  sure you are. The reviewer posts the verdict itself; never post one for it.
+- **review**: on Agent Board, `board_threads` with label `pr=<owner>/<repo>#<n>`
+  finds the PR's thread and `board_tasks` in channel `review` the task for its
+  latest commit. With both, `board_read` the thread with `follow: true`, schedule
+  one check in 20 minutes (the automation tools), and end your turn: the verdict
+  wakes you. Task still `ready` at that check, or no thread or task to begin with:
+  spawn `review` with the repo, the PR number, and where the spec is. Nothing
+  about how sure you are. The reviewer posts the verdict itself; never post one
+  for it.
 - **fix**: resume the subagent that wrote the code.
 - **answer**: `github-bot-review <owner/repo> <pr> --body-file <file>`.
 - **back to review**: every push makes the approval void, also a small one. A
-  push to a PR on Agent Board makes a new task by itself; otherwise resume the
-  same reviewer with the new commit, or with your answer.
+  push to a PR on Agent Board makes a new task by itself, so go on as in
+  **review**. A reviewer you spawned: resume it with the new commit, or with your
+  answer.
 - **ask**: also when the same point comes back a third time. Remove the label once
   the user has decided, unless they want to merge it themselves.
 - **pr-land**: `pr-land <owner/repo> <pr>` is the only way to merge. It checks the
