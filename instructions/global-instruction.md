@@ -29,11 +29,6 @@ review with a fresh token, or a `zubot-token`-minted `gh api` call
 or `gh pr review` (all act as FAZuH). After posting, verify the author is
 `zubot-jr[bot]`.
 
-When you ship a pull request, post a review comment on it as ZuBot Jr
-describing how you verified it: what you ran, what you saw before and after,
-which tests passed or failed. Short and factual. When the change is visual,
-attach before/after screenshots. Pull requests only, not issues.
-
 Merges auto-apply: no confirmation gate for comments, reviews, or merges.
 Open the PR with `gh` as FAZuH. A PR review is a task on the Agent Board, in
 channel `review`, one per commit: whoever claims it reviews. Follow `review-pr`
