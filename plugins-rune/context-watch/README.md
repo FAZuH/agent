@@ -1,7 +1,22 @@
 # Context Watch
 
-Settings page for the Context Watch server plugin. It appears in Settings as
-**Context Watch** and the command `Context Watch settings` opens it.
+Settings page and idle countdown panel for the Context Watch server plugin.
+The page appears in Settings as **Context Watch** and the command
+`Context Watch settings` opens it.
+
+## Idle compaction panel
+
+The command `Context Watch countdown` opens a side panel showing the time left
+before the routed session is compacted for being idle. It reads `idleStatus`
+and follows the `idleChanged` and `changed` events, so it needs a server plugin
+that has them.
+
+- **Countdown**: a timer is armed. Timers live in the server's memory, so a
+  reload drops them.
+- **No countdown**: the server answered and no timer is armed.
+- **No data**: the server did not answer, for example an older plugin.
+
+## Settings page
 
 The page reads the current settings with `getSettings` and writes each change
 through `setSetting`, scoped to the routed session's directory. With no routed

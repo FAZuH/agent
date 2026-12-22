@@ -6,6 +6,7 @@ const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
 
 const PAGE_ID = "fazuh-context-watch";
+const PANEL_ID = "idle";
 const PROVIDER_POPULAR_ORDER = [
     "opencode-go",
     "opencode",
@@ -111,6 +112,22 @@ function fieldChanged(field, value, settings) {
     const current = settings ? settings[field.key] : undefined;
     if (value === null) return current !== null && current !== undefined;
     return current !== value;
+}
+
+function countdownText(ms) {
+    const total = Math.ceil(ms / 1000);
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const seconds = String(total % 60).padStart(2, "0");
+    if (hours === 0) return minutes + ":" + seconds;
+    return hours + ":" + String(minutes).padStart(2, "0") + ":" + seconds;
+}
+
+// Events may wrap their fields once, depending on the server build.
+function eventPayload(event) {
+    const data = (event && event.data) || {};
+    if (data.sessionID !== undefined) return data;
+    return data.properties || data.data || {};
 }
 
 module.exports = plugin.defineWindow((ctx) => {
@@ -936,6 +953,159 @@ module.exports = plugin.defineWindow((ctx) => {
             return ui.col({ w: "full", gap: 16 }, children);
         });
     }
+
+    // The idle countdown per session. `endsAt` is on this machine's clock, built
+    // from the server's remaining time, so clock skew cannot bend the countdown.
+    const countdowns = {};
+    let ticker = null;
+
+    function countdownState(sid) {
+        if (!countdowns[sid]) {
+            countdowns[sid] = { idle: null, endsAt: 0, compacting: false, error: null, loading: false, generation: 0 };
+        }
+        return countdowns[sid];
+    }
+
+    function applyIdle(c, idle) {
+        c.idle = idle;
+        c.error = null;
+        c.endsAt = idle.armed ? Date.now() + idle.remainingMs : 0;
+        if (idle.armed) c.compacting = false;
+    }
+
+    async function loadCountdown(sid, directory) {
+        const c = countdownState(sid);
+        c.generation += 1;
+        const generation = c.generation;
+        c.loading = true;
+        changed.Fire();
+        try {
+            const [result, err] = await rpc("idleStatus", { sessionID: sid }, directory);
+            if (c.generation !== generation) return;
+            if (err || !result || !result.ok || !result.idle) c.error = err || "No reply from Context Watch";
+            else applyIdle(c, result.idle);
+        } catch (error) {
+            if (c.generation === generation) c.error = errorText(error);
+        } finally {
+            if (c.generation === generation) {
+                c.loading = false;
+                changed.Fire();
+            }
+        }
+    }
+
+    function onServerEvent(name, apply) {
+        if (!Server.OnEvent) return;
+        Server.OnEvent("rpc.context-watch." + name).Connect((event) => {
+            const payload = eventPayload(event);
+            // Only sessions the panel has shown are tracked.
+            const c = countdowns[payload.sessionID];
+            if (!c) return;
+            apply(c, payload);
+            changed.Fire();
+        });
+    }
+
+    onServerEvent("idleChanged", (c, payload) => {
+        if (!payload.idle) return;
+        // A reply still in flight is older than this event.
+        c.generation += 1;
+        c.loading = false;
+        applyIdle(c, payload.idle);
+    });
+    onServerEvent("changed", (c, payload) => {
+        if (payload.status) c.compacting = payload.status.compacting === true;
+    });
+
+    // One redraw per second, asked for by the render that shows a countdown. A
+    // hidden panel is not rendered, so the chain ends by itself.
+    function tick() {
+        if (ticker !== null) return;
+        ticker = true;
+        task.delay(1, () => {
+            ticker = null;
+            changed.Fire();
+        });
+    }
+
+    function renderCountdown(v, props) {
+        const sid = props.sessionId;
+        const directory = props.directory;
+        if (!sid) return ui.text("Open a session to see its countdown", { size: 12, color: "text-weak", wrap: true });
+        const c = countdownState(sid);
+        if (!c.idle && !c.error && !c.loading) task.spawn(() => loadCountdown(sid, directory));
+        const armed = !!c.idle && c.idle.armed && !c.compacting;
+        const remaining = armed ? Math.max(0, c.endsAt - Date.now()) : 0;
+        if (armed && remaining > 0 && props.active) tick();
+        const version = changed.Version() + ":" + Math.ceil(remaining / 1000);
+        return v.Memo("context-watch-countdown:" + sid, version, () => {
+            const note = (text) => ui.text(text, { size: 12, color: "text-weak", wrap: true });
+            const headline = (text) => ui.text(text, { size: 15, weight: "semibold", wrap: true });
+            let body;
+            if (c.compacting) {
+                body = [headline("Compacting")];
+            } else if (c.error) {
+                body = [headline("No data"), ui.text(c.error, { size: 12, color: "status-danger", wrap: true })];
+            } else if (!c.idle) {
+                body = [note("Loading")];
+            } else if (!armed) {
+                body = [
+                    headline("No countdown"),
+                    note(
+                        "Starts when a turn ends above " +
+                            Math.round(c.idle.minTokens / 1000) +
+                            "k tokens and idle compaction is on"
+                    ),
+                ];
+            } else if (remaining === 0) {
+                body = [headline("Compaction due")];
+            } else {
+                body = [
+                    ui.text(countdownText(remaining), { size: 32, weight: "semibold", tabular: true, lineHeight: 40 }),
+                    note("Until idle compaction, " + c.idle.minutes + " min timeout"),
+                ];
+            }
+            return ui.col(
+                { w: "full", gap: 8, p: 16 },
+                body.concat([
+                    ui.row({ gap: 8, wrap: true }, [
+                        ui.button({
+                            text: "Refresh",
+                            variant: "ghost-muted",
+                            size: "small",
+                            disabled: c.loading,
+                            onPress: () => task.spawn(() => loadCountdown(sid, directory)),
+                        }),
+                        ui.button({
+                            text: "Settings",
+                            variant: "ghost-muted",
+                            size: "small",
+                            onPress: () => Layout.OpenSettings(PAGE_ID),
+                        }),
+                    ]),
+                ])
+            );
+        });
+    }
+
+    ctx.AddPanel({
+        id: PANEL_ID,
+        title: "Idle compaction",
+        icon: "window-analytics",
+        pane: "side",
+        mobile: { title: "Idle compaction", order: 60, kind: "menu", icon: "window-analytics" },
+        onFocus: (props) => {
+            if (props.sessionId) task.spawn(() => loadCountdown(props.sessionId, props.directory));
+        },
+        render: (v, props) => renderCountdown(v, props),
+    });
+
+    ctx.AddCommand({
+        id: "countdown",
+        title: "Context Watch countdown",
+        group: "View",
+        run: () => Layout.OpenPanel(PANEL_ID),
+    });
 
     ctx.AddCommand({
         id: "settings",
