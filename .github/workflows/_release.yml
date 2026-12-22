@@ -25,35 +25,13 @@ on:
         required: true
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-workflow-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   tests:
     name: Run CI
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-      contents: read
-    steps:
-      - name: Dispatch CI on main and wait
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          before=$(gh run list --repo "$REPO" --workflow ci.yml --branch main --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // 0')
-          gh workflow run ci.yml --repo "$REPO" --ref main
-          run=""
-          for _ in $(seq 1 30); do
-            run=$(gh run list --repo "$REPO" --workflow ci.yml --branch main --event workflow_dispatch --limit 5 --json databaseId --jq "[.[] | select(.databaseId > ${before})][0].databaseId // empty")
-            [ -n "$run" ] && break
-            sleep 2
-          done
-          if [ -z "$run" ]; then
-            echo "::error::the CI run for main did not start"
-            exit 1
-          fi
-          gh run watch "$run" --repo "$REPO" --exit-status --compact
+    uses: ./.github/workflows/ci.yml
 
   changelog:
     name: Generate Changelog

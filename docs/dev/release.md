@@ -7,8 +7,8 @@ dispatch from any other ref does nothing. There is no push trigger and no
 
 The workflow does not build anything. It:
 
-1. dispatches the repository's CI (`ci.yml`) on `main` and waits; a failed
-   run stops the release;
+1. runs the repository's CI (`ci.yml`) as a reusable workflow on the same
+   commit; a failure stops the release;
 2. computes the next `vX.Y.Z` tag and changelog from the commits since the
    last `v*` tag, bumped by the chosen input;
 3. commits `CHANGELOG.md` and the version files as
