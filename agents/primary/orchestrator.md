@@ -44,12 +44,13 @@ flowchart TD
   plan["plan<br/>pick a playbook, write the spec"]:::main --> implement["implement<br/>write code, run tests"]:::sub
   implement --> verify["verify<br/>try the real thing"]:::sub
   verify -->|fails| implement
-  verify --> review["review<br/>Standards + Spec"]:::sub
+  verify --> pr["open the PR"]:::main
+  pr --> review["review<br/>verdict on the PR"]:::sub
   review --> good{good?}
   good -->|needs fix| implement
   good -->|needs decision| plan
-  good -->|yes| ship["ship<br/>PR, merge, close the issue"]:::main
-  ship --> improve["improve<br/>file papercuts, report"]:::main
+  good -->|yes| land["land<br/>pr-land, close the issue"]:::main
+  land --> improve["improve<br/>file papercuts, report"]:::main
   classDef main fill:#86efac,stroke:#16a34a,color:#052e16
   classDef sub fill:#fca5a5,stroke:#dc2626,color:#450a0a
 ```
@@ -60,6 +61,7 @@ and read only that file:
 - `feature`: new or changed behaviour
 - `bug-fix`: something is broken
 - `needs-design`: a rough idea, or an issue with that label
+- `review-pr`: every PR you open, until it is merged
 - anything else (investigation, refactoring, prototype, slow code): @playbooks
   names the pstack one
 
@@ -71,5 +73,5 @@ and read only that file:
 - One writer per file.
 - Subagent died: check what landed before retrying.
 - Bugs: reproduce before fixing (delegate the reproduction and fix).
-- Review before opening a PR.
+- Every PR gets a verdict from a fresh `review` subagent. Merge with `pr-land` only.
 - After a merge, run @issue-lifecycle and report which issues were commented or closed.
