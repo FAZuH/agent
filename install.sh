@@ -187,6 +187,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# sync.sh deploys the local `deploy` branch. A fresh clone has none, and the
+# remote does not carry one.
+ensure_deploy_branch() {
+  git -C "$ROOT" rev-parse --verify --quiet refs/heads/deploy >/dev/null && return 0
+  git -C "$ROOT" branch deploy || die "cannot create the local deploy branch in $ROOT"
+  info "created the local deploy branch from HEAD"
+}
+
 # Fetch one pinned commit into a fresh directory: a shallow clone of a branch
 # would drift off the pin on every run.
 clone_pinned() { # <url> <rev> <dir>
@@ -280,6 +288,7 @@ python3::install.sh, skill-doctor
 zele:npm i -g zele:the fazuh-email skill and mail search
 jq:pacman -S jq:the ocv2 scripts
 gh:pacman -S github-cli:every PR, issue, and release skill
+bun:pacman -S bun-bin:sync.sh deploy (plugin dependencies) and the jev plugin
 PACKAGES
 }
 
@@ -299,7 +308,6 @@ pdfinfo:pacman -S poppler:pdf-write
 rga:pacman -S ripgrep-all:pdf-read
 uv:pacman -S uv:pdf-read
 clamscan:pacman -S clamav:malware-check, omarchy-plugin-install
-bun:pacman -S bun-bin:opencode-guideline, the jev plugin
 PACKAGES
 }
 
@@ -455,11 +463,10 @@ step "Initializing submodules"
 git -C "$ROOT" submodule update --init
 
 step "Deploying OpenCode configuration"
-if ((BONUS == 1)); then
-  "$ROOT/sync.sh" deploy
-else
-  "$ROOT/sync.sh" deploy -x bonus
-fi
+ensure_deploy_branch
+sync_args=(deploy)
+if ((BONUS == 0)); then sync_args+=(-x bonus); fi
+"$ROOT/sync.sh" "${sync_args[@]}"
 ensure_instructions_config
 
 if ((BONUS == 1)); then
