@@ -1,0 +1,579 @@
+#!/usr/bin/env python3
+"""Drive the Context Watch server plugin end to end: a private OpenCode server,
+a mock model that reports whatever context size a prompt asks for, and the
+event stream recorded to disk. Nothing calls a real model. See ../SKILL.md."""
+
+import argparse
+import base64
+import http.server
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve()
+SKILL = SCRIPT.parent.parent
+REPO = SKILL.parents[2]
+ISOLATED = REPO / "scripts" / "isolated-service"
+PLUGIN = REPO / "plugins" / "opencode-context-watch"
+RUN = Path(os.environ.get("VERIFY_CW_RUN") or Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "verify-context-watch")
+STATE = RUN / "run.json"
+SERVER = RUN / "server"
+EVIDENCE_BASE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "verify-context-watch"
+MODEL = {"providerID": "mock", "id": "mock-1"}
+# Short enough to wait out, long enough to act before it fires.
+IDLE_SECONDS = 6
+HIGH, LOW = 250_000, 1_000
+
+
+def die(message):
+    sys.exit(f"control-context-watch: {message}")
+
+
+# --- mock model ------------------------------------------------------------
+
+
+def text_of(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(p.get("text", "") for p in content if isinstance(p, dict))
+    return ""
+
+
+def answer(body):
+    """(kind, delta, finish_reason, prompt_tokens) for one chat request."""
+    messages = body.get("messages") or []
+    system = " ".join(text_of(m.get("content")) for m in messages if m.get("role") == "system")
+    users = [text_of(m.get("content")) for m in messages if m.get("role") == "user"]
+    last = messages[-1] if messages else {}
+    if "name conversations" in system:
+        return "title", {"content": "Mock title"}, "stop", 100
+    if users and "summarize the conversation above" in users[-1]:
+        summary = "## Objective\nMock summary\n\n## Next Move\n- Nothing"
+        return "compaction", {"content": summary}, "stop", 500
+    # The plugin's own warning is a user message too; the directives are not in it.
+    asked = next((u for u in reversed(users) if "tokens=" in u or "call=" in u), "")
+    tokens = re.search(r"tokens=(\d+)", asked)
+    size = int(tokens.group(1)) if tokens else LOW
+    call = re.search(r"call=(\w+)", asked)
+    if call and last.get("role") == "user":
+        tool = {"index": 0, "id": "call_mock", "type": "function", "function": {"name": call[1], "arguments": "{}"}}
+        return "tool-call", {"tool_calls": [tool]}, "tool_calls", size
+    return "turn", {"content": "Mock reply"}, "stop", size
+
+
+class Mock(http.server.BaseHTTPRequestHandler):
+    log_file = None
+    lock = threading.Lock()
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])) or b"{}")
+        kind, delta, finish, size = answer(body)
+        entry = {
+            "at": time.time(),
+            "kind": kind,
+            "messages": [{"role": m.get("role"), "text": text_of(m.get("content"))} for m in body.get("messages", [])],
+            "tools": [t.get("function", {}).get("name") for t in body.get("tools") or []],
+            "prompt_tokens": size,
+        }
+        with self.lock, open(self.log_file, "a") as log:
+            log.write(json.dumps(entry) + "\n")
+        base = {"id": "mock", "object": "chat.completion.chunk", "created": 0, "model": "mock-1"}
+        usage = {"prompt_tokens": size, "completion_tokens": 10, "total_tokens": size + 10}
+        chunks = [
+            {**base, "choices": [{"index": 0, "delta": {"role": "assistant", **delta}, "finish_reason": None}]},
+            {**base, "choices": [{"index": 0, "delta": {}, "finish_reason": finish}]},
+            {**base, "choices": [], "usage": usage},
+        ]
+        out = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.end_headers()
+        self.wfile.write(out.encode())
+
+
+def serve_mock(args):
+    Mock.log_file = args.log
+    http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Mock).serve_forever()
+
+
+def record_events(args):
+    """Append the server's event stream to a file until the server goes away."""
+    password = json.loads((SERVER / "service.json").read_text())["password"]
+    auth = "Basic " + base64.b64encode(f"opencode:{password}".encode()).decode()
+    request = urllib.request.Request(f"http://127.0.0.1:{args.port}/api/event", headers={"authorization": auth})
+    with urllib.request.urlopen(request) as stream, open(args.log, "ab", buffering=0) as log:
+        for line in stream:
+            if line.startswith(b"data:"):
+                log.write(line[5:].strip() + b"\n")
+
+
+# --- server ----------------------------------------------------------------
+
+
+def load():
+    if not STATE.exists():
+        die(f"no run at {RUN}; run 'launch' first")
+    return json.loads(STATE.read_text())
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def binary():
+    if os.environ.get("OPENCODE_BIN"):
+        return os.environ["OPENCODE_BIN"]
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            argv = (proc / "cmdline").read_bytes().split(b"\0")
+            if b"serve" in argv and b"--service" in argv:
+                return os.readlink(proc / "exe")
+        except OSError:
+            continue
+    return shutil.which("opencode") or die("no opencode binary; set OPENCODE_BIN")
+
+
+def request(method, path, body=None, directory=None):
+    run = load()
+    if directory:
+        path += "?" + urllib.parse.urlencode({"location[directory]": directory})
+    password = json.loads((SERVER / "service.json").read_text())["password"]
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{run['port']}{path}",
+        method=method,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={
+            "authorization": "Basic " + base64.b64encode(f"opencode:{password}".encode()).decode(),
+            "content-type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=120) as response:
+            raw = response.read().decode()
+    except urllib.error.HTTPError as error:
+        raise RuntimeError(f"{method} {path} -> {error.code}: {error.read().decode()[:400]}") from None
+    value = json.loads(raw) if raw.strip() else None
+    return value.get("data", value) if isinstance(value, dict) else value
+
+
+def rpc(method, payload, directory):
+    value = request("POST", f"/api/rpc/context-watch/{method}", {"input": payload}, directory)
+    return value.get("output", value)
+
+
+def until(check, seconds, step=0.25):
+    deadline = time.monotonic() + seconds
+    while True:
+        value = check()
+        if value or time.monotonic() > deadline:
+            return value
+        time.sleep(step)
+
+
+def jsonl(path):
+    if not path.exists():
+        return []
+    rows = []
+    for line in path.read_text().splitlines():
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError:
+            pass
+    return rows
+
+
+def requests_for(tag, kind=None):
+    """Mock model requests whose conversation mentions `tag`."""
+    rows = jsonl(Path(load()["evidence"]) / "model.jsonl")
+    return [
+        r for r in rows if (kind is None or r["kind"] == kind) and any(tag in m["text"] for m in r["messages"])
+    ]
+
+
+def events(kind, session):
+    rows = jsonl(Path(load()["evidence"]) / "events.jsonl")
+    found = []
+    for row in rows:
+        data = row.get("data") or {}
+        if row.get("type") == kind and data.get("sessionID") == session:
+            found.append(data)
+    return found
+
+
+def detach(*argv, log):
+    return subprocess.Popen(
+        [sys.executable, str(SCRIPT), *argv],
+        stdout=subprocess.DEVNULL,
+        stderr=open(log, "w"),
+        start_new_session=True,
+    ).pid
+
+
+def kill_ours(pid):
+    try:
+        if str(SCRIPT).encode() in Path(f"/proc/{pid}/cmdline").read_bytes():
+            os.kill(pid, signal.SIGTERM)
+    except OSError:
+        pass
+
+
+def location(name):
+    directory = RUN / "locations" / name
+    directory.mkdir(parents=True, exist_ok=True)
+    return str(directory)
+
+
+def start(plugin):
+    if STATE.exists():
+        die(f"a run already exists at {RUN}; 'stop' it, or set VERIFY_CW_RUN for a second one")
+    plugin = Path(plugin).resolve()
+    if not (plugin / "src" / "index.ts").is_file():
+        die(f"no plugin at {plugin}; run 'git submodule update --init' or pass --plugin")
+    evidence = EVIDENCE_BASE / time.strftime("%Y%m%d-%H%M%S")
+    evidence.mkdir(parents=True, exist_ok=True)
+    live, empty, home = RUN / "live-config", RUN / "live-data", RUN / "home"
+    for directory in (live, empty, home):
+        directory.mkdir(parents=True, exist_ok=True)
+    mock_port, port = free_port(), free_port()
+    (live / "opencode.json").write_text(
+        json.dumps(
+            {
+                "providers": {
+                    "mock": {
+                        "name": "Mock",
+                        "package": "@opencode/ai/providers/openai-compatible",
+                        "settings": {"baseURL": f"http://127.0.0.1:{mock_port}/v1", "apiKey": "mock"},
+                        "models": {
+                            "mock-1": {
+                                "name": "Mock 1",
+                                "modelID": "mock-1",
+                                "limit": {"context": 1_000_000, "output": 32_000},
+                                "capabilities": {"tools": True, "input": ["text"], "output": ["text"]},
+                            }
+                        },
+                    }
+                }
+            }
+        )
+    )
+    run = {"port": port, "plugin": str(plugin), "evidence": str(evidence)}
+    run["mock_pid"] = detach("serve-mock", str(mock_port), str(evidence / "model.jsonl"), log=evidence / "mock.log")
+    STATE.write_text(json.dumps(run))
+    # No inherited keys or HOME: the sandbox must not reach a real provider.
+    env = {k: os.environ[k] for k in ("PATH", "LANG", "XDG_RUNTIME_DIR") if k in os.environ}
+    env.update(
+        HOME=str(home),
+        OPENCODE_BIN=binary(),
+        OPENCODE_LIVE_CONFIG_DIR=str(live),
+        OPENCODE_LIVE_DATA_DIR=str(empty),
+        ISOLATED_SERVICE_PLUGINS=" ",
+        ISOLATED_SERVICE_LIBS=" ",
+    )
+    started = subprocess.run(
+        [str(ISOLATED), "start", "--root", str(SERVER), "--port", str(port)], env=env, capture_output=True, text=True
+    )
+    if started.returncode:
+        stop_run()
+        die(f"isolated-service failed: {started.stderr.strip()}")
+    # Linked before any location loads, so every location gets this checkout.
+    (SERVER / "config" / "plugins" / "opencode-context-watch").symlink_to(plugin)
+    run["events_pid"] = detach("record-events", str(port), str(evidence / "events.jsonl"), log=evidence / "events.log")
+    STATE.write_text(json.dumps(run))
+    where = location("main")
+
+    if not loaded(where):
+        stop_run()
+        die(f"mock model or context-watch RPC not available; logs in {evidence}")
+    set_setting("idleCompactMinutes", IDLE_SECONDS / 60, where)
+    return run
+
+
+def stop_run():
+    if not STATE.exists():
+        return None
+    run = json.loads(STATE.read_text())
+    server_log = SERVER / "data" / "opencode" / "log" / "opencode.log"
+    for log in (SERVER / "server.log", server_log):
+        if log.exists():
+            shutil.copy(log, Path(run["evidence"]) / log.name)
+    stopped = subprocess.run([str(ISOLATED), "stop", "--root", str(SERVER)], capture_output=True, text=True)
+    if stopped.returncode:
+        die(f"isolated-service stop failed, run kept: {stopped.stderr.strip()}")
+    for key in ("mock_pid", "events_pid"):
+        if key in run:
+            kill_ours(run[key])
+    shutil.rmtree(RUN)
+    return run
+
+
+# --- driving ---------------------------------------------------------------
+
+
+def loaded(directory):
+    """Load the location's plugins and wait for the mock model and the RPC."""
+
+    def ready():
+        try:
+            listed = any(m.get("providerID") == "mock" for m in request("GET", "/api/model", directory=directory))
+            return listed and rpc("getSettings", {}, directory)
+        except RuntimeError:
+            return False
+
+    return until(ready, 60)
+
+
+def new_session(directory):
+    return request("POST", "/api/session", {"location": {"directory": directory}, "model": MODEL})["id"]
+
+
+def turn(session, text):
+    request("POST", f"/api/session/{session}/prompt", {"text": text})
+    request("POST", f"/api/experimental/session/{session}/wait", {})
+
+
+def messages(session):
+    return request("GET", f"/api/session/{session}/message")
+
+
+def idle_status(session, directory):
+    return rpc("idleStatus", {"sessionID": session}, directory)
+
+
+def set_setting(key, value, directory):
+    result = rpc("setSetting", {"key": key, "value": value}, directory)
+    assert result["ok"], result
+
+
+def pause(seconds=IDLE_SECONDS + 3):
+    time.sleep(seconds)
+
+
+def compacted(tag):
+    return len(requests_for(tag, "compaction"))
+
+
+# --- scenarios -------------------------------------------------------------
+# Each takes a location directory and asserts on what the model received, the
+# server's messages and its events.
+
+
+def scenario_idle_compacts(where):
+    """A turn above 200k tokens is compacted once after the idle timeout."""
+    session = new_session(where)
+    turn(session, f"idle-compacts tokens={HIGH}")
+    assert compacted("idle-compacts") == 0, "compacted before the timeout"
+    assert until(lambda: compacted("idle-compacts"), IDLE_SECONDS + 10), "no compaction after the timeout"
+    pause()
+    assert compacted("idle-compacts") == 1, f"{compacted('idle-compacts')} compaction requests, expected 1"
+    assert any(m.get("type") == "compaction" for m in messages(session)), "no compaction message"
+
+
+def scenario_small_context(where):
+    """A turn below 200k tokens is never compacted."""
+    session = new_session(where)
+    turn(session, f"small-context tokens={LOW}")
+    pause()
+    assert compacted("small-context") == 0
+
+
+def scenario_activity_cancels(where):
+    """A new turn before the deadline drops the timer."""
+    session = new_session(where)
+    turn(session, f"activity-cancels tokens={HIGH}")
+    turn(session, f"activity-cancels second tokens={LOW}")
+    pause()
+    assert compacted("activity-cancels") == 0
+
+
+def scenario_idle_status(where):
+    """idleStatus and idleChanged describe the armed timer."""
+    session = new_session(where)
+    assert idle_status(session, where)["idle"]["armed"] is False
+    turn(session, f"idle-status tokens={HIGH}")
+    idle = until(lambda: (s := idle_status(session, where)["idle"])["armed"] and s, 5)
+    assert idle, "timer never armed"
+    assert 0 < idle["remainingMs"] <= IDLE_SECONDS * 1000, idle
+    until(lambda: compacted("idle-status"), IDLE_SECONDS + 10)
+    pause(2)
+    assert idle_status(session, where)["idle"]["armed"] is False
+    armed = [e["idle"]["armed"] for e in events("rpc.context-watch.idleChanged", session)]
+    assert armed[:2] == [True, False], armed
+
+
+def scenario_disable_disarms(where):
+    """Saving a timeout of 0 drops an armed timer at once."""
+    session = new_session(where)
+    turn(session, f"disable-disarms tokens={HIGH}")
+    assert until(lambda: idle_status(session, where)["idle"]["armed"], 5), "timer never armed"
+    try:
+        set_setting("idleCompactMinutes", 0, where)
+        assert idle_status(session, where)["idle"]["armed"] is False
+        pause()
+        assert compacted("disable-disarms") == 0
+    finally:
+        set_setting("idleCompactMinutes", IDLE_SECONDS / 60, where)
+
+
+def scenario_threshold_warning(where):
+    """Above the warning threshold, the next request carries the warning."""
+    session = new_session(where)
+    turn(session, "threshold-warning tokens=160000")
+    turn(session, f"threshold-warning next tokens={LOW}")
+    last = requests_for("threshold-warning next", "turn")[-1]
+    assert any("[context-watch]" in m["text"] for m in last["messages"]), "no warning in the model request"
+
+
+def scenario_compact_tool(where):
+    """compact_context compacts, then posts exactly one continue prompt."""
+    session = new_session(where)
+    turn(session, "compact-tool call=compact_context")
+    assert until(lambda: compacted("compact-tool"), 20), "no compaction request"
+
+    def continued():
+        return [m for m in messages(session) if m.get("type") == "user" and m.get("text") == "continue"]
+
+    assert until(continued, 20), "no continue prompt"
+    pause(3)
+    assert len(continued()) == 1, f"{len(continued())} continue prompts"
+    assert compacted("compact-tool") == 1
+
+
+def scenario_two_locations(where):
+    """A second project's plugin instance does not compact the session again."""
+    other = location("other")
+    assert loaded(other), "second location did not load"
+    session = new_session(where)
+    turn(session, f"two-locations tokens={HIGH}")
+    assert until(lambda: compacted("two-locations"), IDLE_SECONDS + 10), "no compaction"
+    pause()
+    assert compacted("two-locations") == 1, f"{compacted('two-locations')} compaction requests, expected 1"
+    compactions = [m for m in messages(session) if m.get("type") == "compaction"]
+    assert len(compactions) == 1, f"{len(compactions)} compaction messages"
+
+
+SCENARIOS = {name[9:].replace("_", "-"): fn for name, fn in list(globals().items()) if name.startswith("scenario_")}
+
+
+# --- commands --------------------------------------------------------------
+
+
+def launch(args):
+    run = start(args.plugin)
+    print(f"server   http://127.0.0.1:{run['port']}\nplugin   {run['plugin']}\nlocation {location('main')}\nevidence {run['evidence']}")
+
+
+def check(args):
+    unknown = set(args.only) - set(SCENARIOS)
+    if unknown:
+        die(f"unknown scenario {' '.join(sorted(unknown))}; one of {' '.join(SCENARIOS)}")
+    run = start(args.plugin)
+    head = subprocess.run(["git", "-C", run["plugin"], "describe", "--always", "--dirty"], capture_output=True, text=True)
+    lines = [f"plugin {run['plugin']} @ {head.stdout.strip()}"]
+    failed = 0
+    try:
+        where = location("main")
+        for name, scenario in SCENARIOS.items():
+            if args.only and name not in args.only:
+                continue
+            try:
+                scenario(where)
+                lines.append(f"PASS {name}: {scenario.__doc__}")
+            except Exception as error:  # a broken scenario must not hide the rest
+                failed += 1
+                lines.append(f"FAIL {name}: {type(error).__name__}: {str(error)[:300]}")
+            print(lines[-1], flush=True)
+    finally:
+        stop_run()
+        (Path(run["evidence"]) / "report.txt").write_text("\n".join(lines) + "\n")
+    print(f"{lines[0]}\n{failed} failed; evidence {run['evidence']}")
+    if failed:
+        sys.exit(1)
+
+
+def doctor(args):
+    run = load()
+    where = location("main")
+    status = subprocess.run([str(ISOLATED), "status", "--root", str(SERVER)], capture_output=True, text=True)
+    settings = rpc("getSettings", {}, where)
+    print(f"server   {'up' if 'reachable' in status.stdout else 'DOWN'} on {run['port']}")
+    print(f"plugin   {run['plugin']}")
+    print(f"settings idleCompactMinutes={settings['idleCompactMinutes']} warnTokens={settings['warnTokens']}")
+    print(f"recorded {len(jsonl(Path(run['evidence']) / 'events.jsonl'))} events")
+
+
+def new(args):
+    load()
+    print(new_session(location(args.name)))
+
+
+def prompt(args):
+    turn(args.session, args.text)
+
+
+def show_rpc(args):
+    print(json.dumps(rpc(args.method, json.loads(args.input), location(args.name)), indent=1))
+
+
+def show_messages(args):
+    for row in messages(args.session):
+        print(json.dumps(row))
+
+
+def show_model(args):
+    for row in jsonl(Path(load()["evidence"]) / "model.jsonl"):
+        last = row["messages"][-1]["text"].replace("\n", " ")[:80] if row["messages"] else ""
+        print(f"{time.strftime('%H:%M:%S', time.localtime(row['at']))} {row['kind']:<10} {last}")
+
+
+def stop(args):
+    run = stop_run() or die(f"no run at {RUN}")
+    print(f"stopped; evidence kept in {run['evidence']}")
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="control-context-watch", description=__doc__)
+    commands = parser.add_subparsers(required=True)
+
+    def command(name, func, *arguments):
+        sub = commands.add_parser(name)
+        sub.set_defaults(func=func)
+        for flags, options in arguments:
+            sub.add_argument(*flags, **options)
+
+    plugin = (("--plugin",), {"default": str(PLUGIN), "help": "plugin checkout under test"})
+    where = (("--location",), {"dest": "name", "default": "main"})
+    session = (("session",), {})
+    command("check", check, (("only",), {"nargs": "*", "help": "scenario names; default all"}), plugin)
+    command("launch", launch, plugin)
+    command("doctor", doctor)
+    command("new", new, where)
+    command("prompt", prompt, session, (("text",), {}))
+    command("rpc", show_rpc, (("method",), {}), (("input",), {"nargs": "?", "default": "{}"}), where)
+    command("messages", show_messages, session)
+    command("model-log", show_model)
+    command("stop", stop)
+    command("serve-mock", serve_mock, (("port",), {"type": int}), (("log",), {}))
+    command("record-events", record_events, (("port",), {"type": int}), (("log",), {}))
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
