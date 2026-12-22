@@ -32,6 +32,10 @@ the file into the evidence directory printed by `$C launch` before `$C stop`.
 ## Gotchas
 
 - The model reaches the tool through `execute`, so the message shows `execute`.
-- Answering and dismissing happen in the panel, which this harness cannot drive.
+- The panel itself cannot be driven; POST its RPC instead
+  (`/api/rpc/prompt/answer` with the run's `server/service.json` password).
+- Native question cards only open when the plugin can find the host: write
+  `{url, password}` to `$RUN/server/state/opencode/service.json` before the
+  prompt, then `get /api/session/$S/form --dir <location>`.
 - The sandbox has its own state home, so no Discord webhook is configured. Never
   add one.

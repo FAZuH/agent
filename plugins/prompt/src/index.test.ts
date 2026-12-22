@@ -2549,3 +2549,92 @@ describe("discord webhook notifications", () => {
     expect(fetchCalls).toEqual([])
   })
 })
+describe("settling a prompt", () => {
+  const ask = (sessionID: string, id: string) =>
+    store.appendPrompt({
+      id,
+      sessionID,
+      at: 1,
+      title: id,
+      description: id,
+      prompts: {
+        questions: [
+          { title: "first", body: "" },
+          { title: "second", body: "" },
+        ],
+      },
+    })
+  const record = (sessionID: string) => store.readPrompts(sessionID)[0]!
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 20))
+  const cardReply = (sessionID: string, id: string) =>
+    formEmit({ type: "form.replied", data: { id: `frm_prompt_${id}`, sessionID, answer: { q0: "yes" } } })
+
+  test("one card answer that cannot be stored does not stop later ones", async () => {
+    const host = await setupHost()
+    expect(host.handlers.answer).toBeDefined()
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+    // The store writes through this temp path; a directory there fails the write.
+    const blocker = join(dir, "prompts", `ses_card_fail.json.${process.pid}.tmp`)
+    try {
+      ask("ses_card_fail", "cf-1")
+      ask("ses_card_after", "cf-2")
+      mkdirSync(blocker)
+      cardReply("ses_card_fail", "cf-1")
+      await settled()
+      cardReply("ses_card_after", "cf-2")
+      await settled()
+      expect(record("ses_card_fail").answeredAt).toBeUndefined()
+      expect(record("ses_card_after").answeredAt).toBeGreaterThan(0)
+      expect(logged.mock.calls.flat().join(" ")).toContain("form.replied")
+    } finally {
+      logged.mockRestore()
+      rmSync(blocker, { recursive: true, force: true })
+    }
+  })
+
+  test("an answer retried after a failed delivery stores only what was delivered", async () => {
+    ask("ses_retry", "rt-1")
+    failNextPrompt = new Error("host down")
+    await handlers.answer({ sessionID: "ses_retry", promptID: "rt-1", answers: { "0": "A", "1": "B" } })
+    expect(record("ses_retry").answeredAt).toBeUndefined()
+    await handlers.answer({ sessionID: "ses_retry", promptID: "rt-1", answers: { "0": "A2" } })
+    expect(record("ses_retry").answers).toEqual({ "0": "A2" })
+    expect(prompts.at(-1)).toContain("second\nNot answered")
+  })
+
+  test("answering from the panel removes the card and does not defer the record", async () => {
+    const priorState = process.env.XDG_STATE_HOME
+    const priorOff = process.env.OPENCODE_PROMPT_NO_NATIVE_FORM
+    const tmp = mkdtempSync(join(tmpdir(), "prompt-card-"))
+    mkdirSync(join(tmp, "opencode"), { recursive: true })
+    writeFileSync(join(tmp, "opencode", "service.json"), JSON.stringify({ url: "http://127.0.0.1:4199", password: "x" }))
+    process.env.XDG_STATE_HOME = tmp
+    delete process.env.OPENCODE_PROMPT_NO_NATIVE_FORM
+    const originalFetch = globalThis.fetch
+    const calls: string[] = []
+    globalThis.fetch = (async (input: any, init: any) => {
+      calls.push(`${init?.method} ${new URL(String(input)).pathname}`)
+      // The host reports a removed pending card as cancelled.
+      if (init?.method === "DELETE") {
+        formEmit({ type: "form.cancelled", data: { id: "frm_prompt_pn-1", sessionID: "ses_panel" } })
+      }
+      return new Response("", { status: 200 })
+    }) as typeof globalThis.fetch
+    try {
+      ask("ses_panel", "pn-1")
+      await handlers.reopen({ sessionID: "ses_panel", promptID: "pn-1" })
+      calls.length = 0
+      await handlers.answer({ sessionID: "ses_panel", promptID: "pn-1", answers: { "0": "A" } })
+      await settled()
+      expect(calls).toEqual([expect.stringMatching(/^DELETE \/api\/session\/ses_panel\/form\/frm_prompt_pn-1/)])
+      expect(record("ses_panel").answeredAt).toBeGreaterThan(0)
+      expect(record("ses_panel").deferredAt).toBeUndefined()
+    } finally {
+      globalThis.fetch = originalFetch
+      if (priorState === undefined) delete process.env.XDG_STATE_HOME
+      else process.env.XDG_STATE_HOME = priorState
+      if (priorOff !== undefined) process.env.OPENCODE_PROMPT_NO_NATIVE_FORM = priorOff
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+})

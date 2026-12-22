@@ -423,7 +423,8 @@ export default {
             (current) => Boolean(current.answeredAt) || current.reportingAt != null,
             (current) => ({
               ...current,
-              answers: { ...(current.answers ?? {}), ...answers },
+              // Only a released delivery leaves earlier answers: they were never sent.
+              answers,
               answeredAt: Date.now(),
               revision: (current.revision ?? 0) + 1,
             }),
@@ -440,11 +441,11 @@ export default {
         }
         return { ok: true, delivered: false, duplicate: true }
       }
-      runtime.forms.delete(promptID)
       cancelTimer(promptID)
       emitChanged(claimed)
       const waiter = runtime.blocked.get(promptID)
       if (waiter) {
+        dropForm(sessionID, promptID)
         runtime.blocked.delete(promptID)
         waiter({ type: "answered", answers })
         return { ok: true, delivered: true }
@@ -454,6 +455,8 @@ export default {
       try {
         await ctx.session.prompt({ sessionID, text: answerText(claimed, answers), delivery: mode })
         delivered = true
+        // Kept until the answer is delivered: a failed send leaves it usable.
+        dropForm(sessionID, promptID)
       } catch (cause) {
         error = message(cause)
         // Nothing reached the agent, so release the claim and let the next
@@ -840,6 +843,7 @@ export default {
           const prompt = readPrompts(sessionID).find((item) => item.id === promptID)
           if (!prompt) return undefined
           if (prompt.reportingAt != null) return undefined
+          if (prompt.answeredAt != null || prompt.dismissedAt != null) return undefined
           return updatePrompt(sessionID, promptID, (current) => ({
             ...current,
             deferredAt: Date.now(),
@@ -1047,10 +1051,15 @@ export default {
               if (!promptID) continue
               const sessionID = String(event?.data?.sessionID ?? "")
               if (!sessionID) continue
-              if (event.type === "form.replied") {
-                await settleAnswer(sessionID, promptID, answersOfForm(event?.data?.answer), "steer")
-              } else if (event.type === "form.cancelled") {
-                await settleDefer(sessionID, promptID)
+              // One event that cannot be settled must not end the subscription.
+              try {
+                if (event.type === "form.replied") {
+                  await settleAnswer(sessionID, promptID, answersOfForm(event?.data?.answer), "steer")
+                } else if (event.type === "form.cancelled") {
+                  await settleDefer(sessionID, promptID)
+                }
+              } catch (error) {
+                console.error(`[prompt] ${event.type} for ${promptID} failed: ${message(error)}`)
               }
             }
           })()
