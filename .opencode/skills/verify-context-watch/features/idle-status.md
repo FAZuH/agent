@@ -1,8 +1,9 @@
 # Idle countdown RPC
 
 ## Sub-features
-`idleStatus` reports the armed deadline; `idleChanged` follows arm, cancel and
-fire; saving a timeout of 0 drops armed timers.
+`idleStatus` reports the armed deadline; `idleChanged` follows arm, cancel,
+fire, settings re-evaluation, and cleanup; saving a timeout of 0 drops armed
+timers (a non-zero per-model entry overrides global 0).
 
 ## How to get to it (user POV)
 The Idle Compact panel's Session page, opened by `Context Watch countdown`,

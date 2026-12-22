@@ -6,10 +6,11 @@
 
 - `sync-plan`: `deploy -n` lists what would change.
 - `sync-redeploy`: a second deploy changes nothing.
-- `sync-prune`: only items deleted from the ref are unlinked.
-- `sync-services`: `deploy` ensures the papercuts MCP entry and the Agent Board
-  address, and `setup` saves them. Smoke case 10 drives both with stub CLIs on a
-  pseudo-terminal.
+- `sync-prune`: only items deleted from the ref and still selected by tags are
+  unlinked; a tag-filtered stale link can remain.
+- `sync-services`: `deploy` ensures the papercuts MCP entry (when configured or
+  installed) and the Agent Board address (when `board_url` is set), and `setup`
+  saves them. Smoke case 10 drives both with stub CLIs on a pseudo-terminal.
 
 ## How to get to it (user POV)
 
@@ -31,13 +32,15 @@ before and after:
 
 ```sh
 find ~/.config/opencode/{skills,agents,plugins,commands,instructions,lib} \
-  ~/.local/bin "${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugins" \
-  -maxdepth 1 -type l -printf '%p %l\n' 2>/dev/null | sort | sha256sum
+  "${AGENT_BIN_DIR:-$HOME/.local/bin}" \
+  "${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugins" \
+  -type l -printf '%p %l\n' 2>/dev/null | sort | sha256sum
 ```
 
-This covers every link target `sync.sh` manages: the config tops, bin links,
-and Rune plugin links. For the service config, compare `sha256sum` of
-`opencode.json`, `agent-board/plugin.json`, and `sync.conf` too.
+This covers every link target `sync.sh` manages: the config tops (including
+nested command links), bin links, and Rune plugin links. For the service
+config, compare `sha256sum` of `opencode.json`, `opencode.jsonc`,
+`agent-board/plugin.json`, and `sync.conf` too.
 
 A new plan or prune path needs a smoke case that deploys twice.
 

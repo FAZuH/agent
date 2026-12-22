@@ -16,9 +16,10 @@ Markdown items under `skills/`, `agents/`, and `commands/` that OpenCode loads.
 ```sh
 $C launch && $C doctor                       # "loaded" covers agents and skills
 D=$(mktemp -d)
+$C get /api/agent --dir $D | jq -r '.[].id'
 $C get /api/command --dir $D | jq -r '.[].name'
 $C get /api/skill --dir $D | jq '.[] | select(.id=="<skill>") | {path, description}'
-S=$($C new --no-model)
+S=$($C new --no-model --dir "$D")
 $C messages $S                              # before the command: no command message
 $C command $S fin
 $C wait $S
@@ -26,9 +27,11 @@ $C messages $S                              # the user message holds the expande
 $C stop
 ```
 
-Pass: the item is listed; `/api/skill` shows a `path` from this checkout
-(`/api/command` entries carry only `name` and `description`), and the
-command's user message holds the text of `commands/<name>.md`.
+Pass: the items are listed; `/api/skill` shows a `path` under the sandbox
+config that resolves into this checkout (`readlink -f <path>`), and the
+command's user message holds the expanded command body (frontmatter omitted,
+arguments filled), not the raw `commands/<name>.md` file. `/api/command`
+entries carry only `name` and `description`.
 
 To prove a model follows a skill or agent, use `new` without `--no-model`,
 `prompt`, `wait`, `messages`.

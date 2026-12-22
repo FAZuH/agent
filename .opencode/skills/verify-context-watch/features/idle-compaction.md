@@ -5,9 +5,11 @@ A turn ending above the min-tokens setting (default 200,000) arms a timer; it
 compacts once; new activity cancels it; other projects' plugin instances do
 not compact it again.
 
-The timer counts from when the request was sent. `"auto"` follows the model's
-`cache.ttl`; a turn that outlasts it is not compacted. A running background
-shell or child session does not block it.
+The timer counts from when the request was sent. `"auto"` compacts at 90% of
+the model's `cache.ttl`, or after 4 minutes when the model has no TTL. A turn
+that outlasts the cache lifetime is not compacted; a turn that only outlasts
+the timer compacts as soon as it ends. A running background shell or child
+session does not block it.
 
 ## How to get to it (user POV)
 Leave a large session idle for the configured minutes.
