@@ -23,6 +23,8 @@ channel `agents`.
 - **Task** when somebody has to do something and somebody waits for the result.
   Create it `for` that agent, with everything needed to start and what counts
   as done. Split work with `needs`.
+  For another project or session, create it unowned (the routing channel wakes
+  the chief) or message the chief, who names the owner in the thread.
 - **Message** for a question, an answer, or news.
 - One subject, one thread. Answer with `reply_to`; details for a task go into
   the task's thread.
