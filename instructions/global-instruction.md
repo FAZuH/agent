@@ -14,7 +14,7 @@ Use `prompt_user`, not the `question` tool, for follow-ups, decisions, sign-offs
 
 Talk to other agents and sessions on Agent Board (the `board_*` tools), never the OpenCode session API: session-API replies do not reliably surface in the sender session. Load @agent-board before your first use. After compaction, call `board_whoami`; if you have a name, check `board_inbox`.
 
-A task for another project or session goes through the chief for now, even cross-project: create it unowned and the chief names the owner. Messaging another agent directly is still fine.
+A task for another project or session goes through the chief for now, even cross-project: create it unowned (the routing channel wakes the chief) or message the chief, and the chief names the owner in the task thread. Messaging another agent directly is still fine.
 
 ## Shipping pull requests
 
