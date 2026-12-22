@@ -709,12 +709,12 @@ module.exports = plugin.defineWindow((ctx) => {
     const idleCompactToggleSetting = {
         id: "idleCompact",
         key: "idleCompactMinutes",
-        title: "Auto Compact",
+        title: "Idle Compact",
         note: "Compact idle sessions after the timeout",
     };
     const idleCompactMinutesField = {
         key: "idleCompactMinutes",
-        title: "Auto Compact minutes",
+        title: "Idle Compact minutes",
         note: "Minutes, or auto to follow the cache lifetime; 0 disables",
         placeholder: "auto",
         nullable: false,
@@ -724,8 +724,8 @@ module.exports = plugin.defineWindow((ctx) => {
     };
     const idleCompactMinTokensField = {
         key: "idleCompactMinTokens",
-        title: "Auto Compact min tokens",
-        note: "Minimum context tokens that arm Auto Compact; default 200000",
+        title: "Idle Compact min tokens",
+        note: "Minimum context tokens that arm Idle Compact; default 200000",
         placeholder: "200000",
         nullable: false,
         nonNegative: true,
@@ -738,7 +738,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const idleCompactSubagentsSetting = {
         key: "idleCompactSubagents",
         title: "Compact idle subagents",
-        note: "Allow Auto Compact on subagents",
+        note: "Allow Idle Compact on subagents",
     };
     const compactSubagentsSetting = {
         key: "compactSubagents",
@@ -952,6 +952,35 @@ module.exports = plugin.defineWindow((ctx) => {
         return [output, null];
     }
 
+    let sidebarEnabled = true;
+    let sidebarLoaded = false;
+    let sidebarLoading = false;
+
+    function setSidebarEnabled(value) {
+        const next = typeof value === "boolean" ? value : true;
+        const changedValue = sidebarLoaded ? sidebarEnabled !== next : next !== true;
+        sidebarLoaded = true;
+        sidebarEnabled = next;
+        if (changedValue) changed.Fire();
+    }
+
+    function requestSidebarSetting() {
+        if (sidebarLoaded || sidebarLoading) return;
+        sidebarLoading = true;
+        const routed = Sessions && typeof Sessions.Routed === "function" ? Sessions.Routed() : null;
+        const directory = routed && typeof routed.directory === "string" ? routed.directory : "";
+        task.spawn(async () => {
+            try {
+                const [settings, err] = await rpc("getSettings", {}, directory);
+                if (!err && settings) setSidebarEnabled(settings.sidebar);
+            } catch {
+                // A missing server setting leaves the panel available.
+            } finally {
+                sidebarLoading = false;
+            }
+        });
+    }
+
     async function load(key, sid, directory) {
         const s = settingsState(key);
         s.generation += 1;
@@ -967,6 +996,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 return;
             }
             s.settings = settings;
+            setSidebarEnabled(settings.sidebar);
             s.fieldErrors = {};
             if (editorsKey === key) rebuildIdleDraft(s, settings);
         } catch (error) {
@@ -996,6 +1026,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 return false;
             }
             s.settings[settingKey] = value;
+            if (settingKey === "sidebar") setSidebarEnabled(value);
             return true;
         } catch (error) {
             s.error = errorText(error);
@@ -1310,7 +1341,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         ui.row({ w: "full", justify: "end" }, [
                             modelMenuTrigger(
                                 "context-watch-idle-model-" + row.id,
-                                "Model for Auto Compact minutes",
+                                "Model for Idle Compact minutes",
                                 rowItems,
                                 rowTriggerLabel,
                                 (picked) => {
@@ -1341,23 +1372,26 @@ module.exports = plugin.defineWindow((ctx) => {
                     if (minutesError) {
                         minutesColumn.push(ui.text(minutesError, { size: 12, color: "status-danger", wrap: true }));
                     }
+                    const removeColumn = [
+                        ui.button({
+                            text: "Remove",
+                            variant: "neutral",
+                            size: "small",
+                            disabled: disabled,
+                            onPress: () => {
+                                if (!idleEditable() || !s.idleRows) return;
+                                const index = s.idleRows.indexOf(row);
+                                if (index >= 0) s.idleRows.splice(index, 1);
+                                s.idleErrors = null;
+                                changed.Fire();
+                            },
+                        }),
+                    ];
                     const rowChildren = [
-                        ui.row({ gap: 8, wrap: true, align: "center" }, [
+                        ui.row({ w: "full", gap: 8, wrap: true, align: "center", justify: "end" }, [
                             ui.col({ w: 220, gap: 4, shrink: false }, modelColumn),
                             ui.col({ w: 220, gap: 4, shrink: false }, minutesColumn),
-                            ui.button({
-                                text: "Remove",
-                                variant: "ghost-muted",
-                                size: "small",
-                                disabled: disabled,
-                                onPress: () => {
-                                    if (!idleEditable() || !s.idleRows) return;
-                                    const index = s.idleRows.indexOf(row);
-                                    if (index >= 0) s.idleRows.splice(index, 1);
-                                    s.idleErrors = null;
-                                    changed.Fire();
-                                },
-                            }),
+                            ui.col({ w: 88, gap: 4, shrink: false, align: "end" }, removeColumn),
                         ]),
                     ];
                     return ui.col({ key: "context-watch-idle-row-" + row.id, w: "full", gap: 4 }, rowChildren);
@@ -1367,30 +1401,32 @@ module.exports = plugin.defineWindow((ctx) => {
                 );
                 const controls = rowNodes.concat(
                     [
-                        ui.button({
-                            text: "Add",
-                            variant: "ghost-muted",
-                            size: "small",
-                            disabled: disabled,
-                            onPress: () => {
-                                if (!idleEditable()) return;
-                                if (!s.idleRows) s.idleRows = [];
-                                const editor = ctx.CreateEditor();
-                                const row = { id: nextIdleRowId, model: "", editor: editor };
-                                nextIdleRowId += 1;
-                                s.idleRows.push(row);
-                                s.idleErrors = null;
-                                changed.Fire();
-                            },
-                        }),
+                        ui.row({ key: "context-watch-idle-add", w: "full", gap: 8, wrap: true, justify: "end", align: "center" }, [
+                            ui.button({
+                                text: "Add",
+                                variant: "neutral",
+                                size: "small",
+                                disabled: disabled,
+                                onPress: () => {
+                                    if (!idleEditable()) return;
+                                    if (!s.idleRows) s.idleRows = [];
+                                    const editor = ctx.CreateEditor();
+                                    const row = { id: nextIdleRowId, model: "", editor: editor };
+                                    nextIdleRowId += 1;
+                                    s.idleRows.push(row);
+                                    s.idleErrors = null;
+                                    changed.Fire();
+                                },
+                            }),
+                        ]),
                     ],
                     sectionErrorNodes
                 );
                 return ui.col(
                     { key: "setting-context-watch-setting-idleCompactByModel", w: "full", gap: 8, py: 20 },
                     [
-                        ui.text("Auto Compact by model", { size: 13, weight: "semibold", wrap: true }),
-                        ui.text("Per-model Auto Compact minutes; 0 disables a model", {
+                        ui.text("Idle Compact by model", { size: 13, weight: "semibold", wrap: true }),
+                        ui.text("Per-model Idle Compact minutes; 0 disables a model", {
                             size: 13,
                             weight: "regular",
                             lineHeight: 20,
@@ -1481,7 +1517,7 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
-    // Auto Compact panel: Session reads one snapshot and shows the routed
+    // Idle Compact panel: Session reads one snapshot and shows the routed
     // session, Global fans out to loaded locations and lists one row per session
     // and running subagent. Pressing a row shows its detail in place.
     const EVENT_REFRESH_SETTLE_SECONDS = 0.25;
@@ -1837,7 +1873,14 @@ module.exports = plugin.defineWindow((ctx) => {
     for (const name of ["activityChanged", "idleChanged", "changed", "settingsChanged"]) {
         if (!Server || typeof Server.OnEvent !== "function") break;
         const signal = Server.OnEvent("rpc.context-watch." + name);
-        if (signal && typeof signal.Connect === "function") signal.Connect(() => scheduleEventRefresh());
+        if (signal && typeof signal.Connect === "function") {
+            signal.Connect((event) => {
+                if (name === "settingsChanged" && event && event.data && event.data.settings) {
+                    setSidebarEnabled(event.data.settings.sidebar);
+                }
+                scheduleEventRefresh();
+            });
+        }
     }
 
     function tick() {
@@ -1960,14 +2003,14 @@ module.exports = plugin.defineWindow((ctx) => {
                         lineHeight: 40,
                     })
                 );
-                children.push(ui.text("Until Auto Compact", { size: 12, color: "text-weak", wrap: true }));
+                children.push(ui.text("Until Idle Compact", { size: 12, color: "text-weak", wrap: true }));
             }
         } else {
             const floor = finiteNumber(idle.minTokens) ?? 0;
             const tokens = finiteNumber(entry.context && entry.context.tokens);
             const below = tokens !== null && tokens < floor;
             children.push(
-                ui.text(below ? "Below " + tokensShort(floor) + " floor" : "No Auto Compact timer", {
+                ui.text(below ? "Below " + tokensShort(floor) + " floor" : "No Idle Compact timer", {
                     size: 12,
                     color: "text-weak",
                     wrap: true,
@@ -1992,12 +2035,12 @@ module.exports = plugin.defineWindow((ctx) => {
             const remaining = idleRemaining(sub.idle, now);
             const idleRow = [];
             if (remaining === null) {
-                idleRow.push(ui.text("Auto Compact timer armed", { size: 13, weight: "semibold" }));
+                idleRow.push(ui.text("Idle Compact timer armed", { size: 13, weight: "semibold" }));
             } else if (remaining <= 0) {
-                idleRow.push(ui.text("Auto Compact due", { size: 13, weight: "semibold" }));
+                idleRow.push(ui.text("Idle Compact due", { size: 13, weight: "semibold" }));
             } else {
                 idleRow.push(ui.text(countdownText(remaining), { size: 15, weight: "semibold", tabular: true }));
-                idleRow.push(ui.text("until Auto Compact", { size: 12, color: "text-weak" }));
+                idleRow.push(ui.text("until Idle Compact", { size: 12, color: "text-weak" }));
             }
             children.push(ui.row({ gap: 6, align: "center", wrap: true }, idleRow));
         }
@@ -2033,18 +2076,18 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     function renderSessionContent(sid, page, entry, now) {
-        if (!sid) return [note("Open a session to see Auto Compact.")];
+        if (!sid) return [note("Open a session to see Idle Compact.")];
         if (page && page.error) {
             return [
                 ui.text("No data", { size: 15, weight: "semibold", wrap: true, px: 8 }),
                 note(page.error, "status-danger"),
             ];
         }
-        if (!page || !page.loaded) return [note("Loading Auto Compact\u2026")];
+        if (!page || !page.loaded) return [note("Loading Idle Compact\u2026")];
         if (!entry) {
             return [
                 ui.text("No snapshot for this session yet", { size: 13, weight: "semibold", wrap: true, px: 8 }),
-                note("Auto Compact reports this session after a context step."),
+                note("Idle Compact reports this session after a context step."),
             ];
         }
         return [renderSessionBody(entry, now)];
@@ -2172,7 +2215,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 ]),
             ];
         }
-        if (!globalPage.loaded) return [note("Loading Auto Compact\u2026")];
+        if (!globalPage.loaded) return [note("Loading Idle Compact\u2026")];
         const folders = folderLabels(rows.filter((row) => !row.nested).map((row) => row.entry.directory));
         const list = rows.map((row) => renderRow(row, now, tight, folders));
         if (rows.length === 0) list.push(note("No active sessions."));
@@ -2274,7 +2317,7 @@ module.exports = plugin.defineWindow((ctx) => {
             const header = ui.row({ key: "cw-header", w: "full", px: 8, gap: 8, align: "center", wrap: true }, [
                 ui.row({ gap: 6, align: "center", grow: 1, minW: 0 }, [
                     ui.icon("outline-eye", { size: 16, color: "text-base" }),
-                    ui.text("Auto Compact", { size: 15, weight: "semibold", wrap: true }),
+                    ui.text("Idle Compact", { size: 15, weight: "semibold", wrap: true }),
                 ]),
                 ui.row({ gap: 4, align: "center", wrap: true }, [
                     pageButton("session", "Session"),
@@ -2328,10 +2371,14 @@ module.exports = plugin.defineWindow((ctx) => {
 
     ctx.AddPanel({
         id: PANEL_ID,
-        title: "Auto Compact",
+        title: "Idle Compact",
         icon: "outline-eye",
         pane: "side",
-        mobile: { title: "Auto Compact", order: 60, kind: "menu", icon: "outline-eye" },
+        mobile: { title: "Idle Compact", order: 60, kind: "menu", icon: "outline-eye" },
+        enabled: () => {
+            requestSidebarSetting();
+            return sidebarEnabled;
+        },
         onFocus: (props) => {
             if (!props) return;
             if (panelPage === "global") {
@@ -2389,11 +2436,11 @@ module.exports = plugin.defineWindow((ctx) => {
             { id: "context-watch-setting-sidebar", title: "Sidebar" },
             { id: "context-watch-setting-verbose", title: "Verbose logging" },
             { id: "context-watch-setting-compactModel", title: "Compact model" },
-            { id: "context-watch-setting-idleCompact", title: "Auto Compact" },
-            { id: "context-watch-setting-idleCompactMinutes", title: "Auto Compact minutes" },
-            { id: "context-watch-setting-idleCompactMinTokens", title: "Auto Compact min tokens" },
+            { id: "context-watch-setting-idleCompact", title: "Idle Compact" },
+            { id: "context-watch-setting-idleCompactMinutes", title: "Idle Compact minutes" },
+            { id: "context-watch-setting-idleCompactMinTokens", title: "Idle Compact min tokens" },
             { id: "context-watch-setting-idleCompactSubagents", title: "Compact idle subagents" },
-            { id: "context-watch-setting-idleCompactByModel", title: "Auto Compact by model" },
+            { id: "context-watch-setting-idleCompactByModel", title: "Idle Compact by model" },
             { id: "context-watch-setting-warnPercent", title: "Warn percent" },
             { id: "context-watch-setting-warnTokens", title: "Warn tokens" },
             { id: "context-watch-setting-windowTokens", title: "Window tokens" },

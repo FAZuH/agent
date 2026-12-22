@@ -200,7 +200,7 @@ function idleByModelBlock(tree) {
         tree,
         (node) => node.kind === "col" && props(node).key === "setting-context-watch-setting-idleCompactByModel"
     );
-    assert.ok(block, "the Auto Compact by model full-width block exists");
+    assert.ok(block, "the Idle Compact by model full-width block exists");
     return block;
 }
 
@@ -501,7 +501,7 @@ test("registers the settings page, search entries, and command", () => {
     const page = host.ctx.settingsPage;
     assert.equal(page.id, "fazuh-context-watch", "the page id matches the plugin id");
     assert.equal(page.title, "Context Watch");
-    assert.equal(page.icon, "outline-eye", "the page uses the Auto Compact outline-eye icon");
+    assert.equal(page.icon, "outline-eye", "the page uses the Idle Compact outline-eye icon");
     assert.notEqual(page.icon, "status", "the page does not use the generic status icon");
     assert.deepEqual(
         page.entries.map((entry) => entry.id),
@@ -552,7 +552,7 @@ test("loads getSettings values and shows them in switches and fields", async () 
         host.ctx.settingsPage.entries
             .map((entry) => entry.id)
             .filter((id) => id !== "context-watch-setting-message" && id !== "context-watch-setting-idleCompactByModel"),
-        "rendered settingsRow ids match the search entries except the full-width Message and Auto Compact by model blocks"
+        "rendered settingsRow ids match the search entries except the full-width Message and Idle Compact by model blocks"
     );
     const messageBlock = findNode(
         panel,
@@ -561,12 +561,12 @@ test("loads getSettings values and shows them in switches and fields", async () 
     assert.ok(messageBlock, "the Message full-width block carries the setting-context-watch-setting-message search key");
     assert.equal(switchNode(panel, "Sidebar").checked, true);
     assert.equal(switchNode(panel, "Verbose logging").checked, false);
-    assert.equal(switchNode(panel, "Auto Compact").checked, true);
+    assert.equal(switchNode(panel, "Idle Compact").checked, true);
     assert.equal(switchNode(panel, "Compact idle subagents").checked, false);
     assert.equal(switchNode(panel, "Compact subagents at threshold").checked, false);
     assert.equal(compactTriggerLabel(panel), "Same as session model", "compactModel defaults to no override");
-    assert.equal(fieldNode(panel, "Auto Compact minutes").editor.Text(), "5");
-    assert.equal(fieldNode(panel, "Auto Compact min tokens").editor.Text(), "200000");
+    assert.equal(fieldNode(panel, "Idle Compact minutes").editor.Text(), "5");
+    assert.equal(fieldNode(panel, "Idle Compact min tokens").editor.Text(), "200000");
     assert.equal(idleRows(panel).length, 0, "idle compact by model starts with no rows");
     assert.equal(fieldNode(panel, "Warn percent").editor.Text(), "0.77");
     assert.equal(fieldNode(panel, "Warn tokens").editor.Text(), "150000");
@@ -657,7 +657,7 @@ test("the idle compact by model block sits in a full-width block outside any set
     }
     assert.ok(
         !findNode(panel, (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-idleCompactByModel"),
-        "there is no Auto Compact by model settingsRow"
+        "there is no Idle Compact by model settingsRow"
     );
     assert.ok(
         host.ctx.settingsPage.entries.some((entry) => entry.id === "context-watch-setting-idleCompactByModel"),
@@ -675,9 +675,9 @@ test("the idle compact by model block sits in a full-width block outside any set
     assert.equal(props(block).gap, 8, "the idle model block uses the Message-style gap");
     assert.equal(props(block).py, 20, "the idle model block uses the Message-style vertical padding");
     const blockTexts = texts(block);
-    assert.ok(blockTexts.includes("Auto Compact by model"), "the block shows its title as text");
+    assert.ok(blockTexts.includes("Idle Compact by model"), "the block shows its title as text");
     assert.ok(
-        blockTexts.includes("Per-model Auto Compact minutes; 0 disables a model"),
+        blockTexts.includes("Per-model Idle Compact minutes; 0 disables a model"),
         "the block shows its description as full-width text"
     );
     assert.ok(
@@ -1086,6 +1086,44 @@ test("numeric fields align to the built-in 220 pt column and keep errors inside 
     );
 });
 
+test("idle model rows end-align controls and use visible buttons", async () => {
+    const host = setupHost({ settings: { idleCompactByModel: { "openai/gpt-5-mini": 10 } } });
+    loadPlugin().setup(host.ctx);
+    const { panel } = await openSettingsPage(host);
+    const block = idleByModelBlock(panel);
+    const rowCol = idleRowCols(panel)[0];
+    const wrapRow = findNode(rowCol, (node) => node.kind === "row" && props(node).wrap === true);
+    assert.equal(props(wrapRow).w, "full", "the row spans the block");
+    assert.equal(props(wrapRow).justify, "end", "row controls align to the right");
+    assert.equal(props(wrapRow).align, "center", "row controls sit on one line");
+
+    const removeCol = findNode(
+        wrapRow,
+        (node) =>
+            node.kind === "col" &&
+            findNode(node, (child) => child.kind === "button" && props(child).text === "Remove")
+    );
+    assert.ok(removeCol, "the Remove button has its own column");
+    assert.equal(props(removeCol).w, 88, "the Remove column has a fixed width");
+    assert.equal(props(removeCol).align, "end", "the Remove button aligns to the right edge");
+    assert.equal(props(removeCol).shrink, false);
+    const remove = button(block, "Remove");
+    assert.equal(remove.variant, "neutral", "Remove uses the visible button variant");
+    assert.equal(remove.size, "small");
+
+    const addRow = findNode(
+        block,
+        (node) =>
+            node.kind === "row" &&
+            props(node).justify === "end" &&
+            findNode(node, (child) => child.kind === "button" && props(child).text === "Add")
+    );
+    assert.ok(addRow, "Add sits in an end-aligned action row");
+    const add = button(block, "Add");
+    assert.equal(add.variant, "neutral", "Add uses the visible button variant");
+    assert.equal(add.size, "small");
+});
+
 test("idle row minutes fields use 220 pt columns inside a wrapping row", async () => {
     const host = setupHost({ settings: { idleCompactByModel: { "openai/gpt-5-mini": 10 } } });
     loadPlugin().setup(host.ctx);
@@ -1142,8 +1180,8 @@ test("page and row descriptions are short and have no trailing period", async ()
         "context-watch-setting-compactModel": "Model for manual compaction",
         "context-watch-setting-idleCompact": "Compact idle sessions after the timeout",
         "context-watch-setting-idleCompactMinutes": "Minutes, or auto to follow the cache lifetime; 0 disables",
-        "context-watch-setting-idleCompactMinTokens": "Minimum context tokens that arm Auto Compact; default 200000",
-        "context-watch-setting-idleCompactSubagents": "Allow Auto Compact on subagents",
+        "context-watch-setting-idleCompactMinTokens": "Minimum context tokens that arm Idle Compact; default 200000",
+        "context-watch-setting-idleCompactSubagents": "Allow Idle Compact on subagents",
         "context-watch-setting-warnPercent": "Context window fraction that warns; blank disables",
         "context-watch-setting-warnTokens": "Token count that warns; blank disables",
         "context-watch-setting-windowTokens": "Override context window; blank uses default",
@@ -1159,9 +1197,9 @@ test("page and row descriptions are short and have no trailing period", async ()
     }
     const idleDescription = findNode(
         idleByModelBlock(panel),
-        (node) => node.kind === "text" && node.args[0] === "Per-model Auto Compact minutes; 0 disables a model"
+        (node) => node.kind === "text" && node.args[0] === "Per-model Idle Compact minutes; 0 disables a model"
     );
-    assert.ok(idleDescription, "the Auto Compact by model description matches");
+    assert.ok(idleDescription, "the Idle Compact by model description matches");
     const idleStyle = idleDescription.args[1] || {};
     assert.equal(idleStyle.size, 13);
     assert.equal(idleStyle.color, "text-muted", "the idle description uses the settingsRow description color");
@@ -1241,7 +1279,7 @@ test("Compact idle subagents switch defaults off and reflects only server true",
     );
     assert.equal(row.args[1].kind, sidebarRow.args[1].kind, "the switch row matches the other switch rows");
     assert.equal(props(row).title, "Compact idle subagents");
-    assert.equal(props(row).description, "Allow Auto Compact on subagents");
+    assert.equal(props(row).description, "Allow Idle Compact on subagents");
     assert.equal(props(row).description.endsWith("."), false, "the description has no trailing period");
     const switchProps = switchNode(panel, "Compact idle subagents");
     assert.equal(switchProps.checked, false, "the switch defaults off");
@@ -1663,8 +1701,8 @@ test("no routed session disables the controls and explains why", async () => {
     assert.equal(switchNode(panel, "Compact idle subagents").disabled, true);
     assert.equal(switchNode(panel, "Compact subagents at threshold").disabled, true);
     assert.equal(compactTrigger(panel).disabled, true, "the compact model picker is disabled without a session");
-    assert.equal(fieldNode(panel, "Auto Compact minutes").disabled, true);
-    assert.equal(fieldNode(panel, "Auto Compact min tokens").disabled, true);
+    assert.equal(fieldNode(panel, "Idle Compact minutes").disabled, true);
+    assert.equal(fieldNode(panel, "Idle Compact min tokens").disabled, true);
     assert.equal(button(idleByModelBlock(panel), "Add").disabled, true, "the idle model Add button is disabled without a session");
     assert.equal(fieldNode(panel, "Warn percent").disabled, true);
     assert.equal(fieldNode(panel, "Message").disabled, true);
@@ -1676,7 +1714,7 @@ test("idle compact minutes saves 0 through setSetting", async () => {
     const host = setupHost();
     loadPlugin().setup(host.ctx);
     const { view, panel } = await openSettingsPage(host);
-    const field = fieldNode(panel, "Auto Compact minutes");
+    const field = fieldNode(panel, "Idle Compact minutes");
     assert.equal(field.placeholder, "auto");
     field.editor.SetText("0");
     button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
@@ -1687,7 +1725,7 @@ test("idle compact minutes saves 0 through setSetting", async () => {
         [{ key: "idleCompactMinutes", value: 0 }],
         "0 is accepted and saved as a number"
     );
-    assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Auto Compact minutes").editor.Text(), "0");
+    assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Idle Compact minutes").editor.Text(), "0");
 });
 
 test("idle compact min tokens defaults to 200000 and saves through setSetting", async () => {
@@ -1698,7 +1736,7 @@ test("idle compact min tokens defaults to 200000 and saves through setSetting", 
         (entry) => entry.id === "context-watch-setting-idleCompactMinTokens"
     );
     assert.deepEqual(entries, [
-        { id: "context-watch-setting-idleCompactMinTokens", title: "Auto Compact min tokens" },
+        { id: "context-watch-setting-idleCompactMinTokens", title: "Idle Compact min tokens" },
     ]);
     const compactionList = findNode(
         panel,
@@ -1716,14 +1754,14 @@ test("idle compact min tokens defaults to 200000 and saves through setSetting", 
         "the min tokens field sits immediately after the minutes field"
     );
 
-    const field = fieldNode(panel, "Auto Compact min tokens");
+    const field = fieldNode(panel, "Idle Compact min tokens");
     assert.equal(field.placeholder, "200000");
     assert.equal(field.editor.Text(), "200000");
     button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
     await settle();
     assert.equal(rpcCalls(host.calls, "setSetting").length, 0, "the default sends no RPC");
 
-    fieldNode(panel, "Auto Compact min tokens").editor.SetText("150000");
+    fieldNode(panel, "Idle Compact min tokens").editor.SetText("150000");
     button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
     await settle();
     let writes = rpcCalls(host.calls, "setSetting");
@@ -1734,33 +1772,33 @@ test("idle compact min tokens defaults to 200000 and saves through setSetting", 
     );
     assert.equal(host.remote.settings.idleCompactMinTokens, 150000);
     let reloaded = host.ctx.settingsPage.render(view, {});
-    assert.equal(fieldNode(reloaded, "Auto Compact min tokens").editor.Text(), "150000");
+    assert.equal(fieldNode(reloaded, "Idle Compact min tokens").editor.Text(), "150000");
     button(reloaded, "Save").onPress();
     await settle();
     assert.equal(rpcCalls(host.calls, "setSetting").length, 1, "an unchanged value sends no RPC");
 
-    fieldNode(reloaded, "Auto Compact min tokens").editor.SetText("0");
+    fieldNode(reloaded, "Idle Compact min tokens").editor.SetText("0");
     button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
     await settle();
     writes = rpcCalls(host.calls, "setSetting");
     assert.equal(writes.length, 2, "0 is accepted and saves once");
     assert.deepEqual(writes[1].input, { key: "idleCompactMinTokens", value: 0 });
-    assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Auto Compact min tokens").editor.Text(), "0");
+    assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Idle Compact min tokens").editor.Text(), "0");
 });
 
 test("blank, negative, and non-numeric idle compact min tokens are rejected client-side", async () => {
     const host = setupHost();
     loadPlugin().setup(host.ctx);
     const { view, panel } = await openSettingsPage(host);
-    const expected = "Auto Compact min tokens must be a number greater than or equal to 0.";
+    const expected = "Idle Compact min tokens must be a number greater than or equal to 0.";
     for (const raw of ["", "-1", "abc", "Infinity"]) {
-        fieldNode(host.ctx.settingsPage.render(view, {}), "Auto Compact min tokens").editor.SetText(raw);
+        fieldNode(host.ctx.settingsPage.render(view, {}), "Idle Compact min tokens").editor.SetText(raw);
         button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
         await settle();
         assert.equal(rpcCalls(host.calls, "setSetting").length, 0, raw + " sends no RPC");
         const shown = texts(host.ctx.settingsPage.render(view, {})).join("\n");
         assert.ok(shown.includes(expected), raw + " shows the non-negative error");
-        assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Auto Compact min tokens").invalid, true);
+        assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Idle Compact min tokens").invalid, true);
     }
 });
 
@@ -1768,16 +1806,16 @@ test("auto idle compact minutes shows, saves, and turns the switch on", async ()
     const host = setupHost({ settings: { idleCompactMinutes: "auto" } });
     loadPlugin().setup(host.ctx);
     const { view, panel } = await openSettingsPage(host);
-    assert.equal(fieldNode(panel, "Auto Compact minutes").editor.Text(), "auto");
-    assert.equal(switchNode(panel, "Auto Compact").checked, true);
+    assert.equal(fieldNode(panel, "Idle Compact minutes").editor.Text(), "auto");
+    assert.equal(switchNode(panel, "Idle Compact").checked, true);
     button(panel, "Save").onPress();
     await settle();
     assert.equal(rpcCalls(host.calls, "setSetting").length, 0, "an unchanged auto value sends no RPC");
 
-    fieldNode(panel, "Auto Compact minutes").editor.SetText("7");
+    fieldNode(panel, "Idle Compact minutes").editor.SetText("7");
     button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
     await settle();
-    fieldNode(panel, "Auto Compact minutes").editor.SetText(" auto ");
+    fieldNode(panel, "Idle Compact minutes").editor.SetText(" auto ");
     button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
     await settle();
     assert.deepEqual(
@@ -1790,30 +1828,30 @@ test("blank and negative idle compact minutes are rejected client-side", async (
     const host = setupHost();
     loadPlugin().setup(host.ctx);
     const { view, panel } = await openSettingsPage(host);
-    fieldNode(panel, "Auto Compact minutes").editor.SetText("-1");
+    fieldNode(panel, "Idle Compact minutes").editor.SetText("-1");
     button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
     await settle();
     assert.equal(rpcCalls(host.calls, "setSetting").length, 0, "a negative value sends no RPC");
     let shown = texts(host.ctx.settingsPage.render(view, {})).join("\n");
     assert.ok(
-        shown.includes("Auto Compact minutes must be auto or a number greater than or equal to 0."),
+        shown.includes("Idle Compact minutes must be auto or a number greater than or equal to 0."),
         "the non-negative error shows"
     );
-    assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Auto Compact minutes").invalid, true);
+    assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Idle Compact minutes").invalid, true);
 
-    fieldNode(host.ctx.settingsPage.render(view, {}), "Auto Compact minutes").editor.SetText("");
+    fieldNode(host.ctx.settingsPage.render(view, {}), "Idle Compact minutes").editor.SetText("");
     button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
     await settle();
     assert.equal(rpcCalls(host.calls, "setSetting").length, 0, "a blank value sends no RPC");
     shown = texts(host.ctx.settingsPage.render(view, {})).join("\n");
-    assert.ok(shown.includes("Auto Compact minutes must be auto or a number greater than or equal to 0."), "the blank error shows");
+    assert.ok(shown.includes("Idle Compact minutes must be auto or a number greater than or equal to 0."), "the blank error shows");
 });
 
-test("Auto Compact switch is checked only when idleCompactMinutes is above 0", async () => {
+test("Idle Compact switch is checked only when idleCompactMinutes is above 0", async () => {
     const zeroHost = setupHost({ settings: { idleCompactMinutes: 0 } });
     loadPlugin().setup(zeroHost.ctx);
     assert.equal(
-        switchNode((await openSettingsPage(zeroHost)).panel, "Auto Compact").checked,
+        switchNode((await openSettingsPage(zeroHost)).panel, "Idle Compact").checked,
         false,
         "0 leaves the switch unchecked"
     );
@@ -1821,7 +1859,7 @@ test("Auto Compact switch is checked only when idleCompactMinutes is above 0", a
     const defaultHost = setupHost();
     loadPlugin().setup(defaultHost.ctx);
     assert.equal(
-        switchNode((await openSettingsPage(defaultHost)).panel, "Auto Compact").checked,
+        switchNode((await openSettingsPage(defaultHost)).panel, "Idle Compact").checked,
         true,
         "the default 5 checks the switch"
     );
@@ -1829,18 +1867,18 @@ test("Auto Compact switch is checked only when idleCompactMinutes is above 0", a
     const tunedHost = setupHost({ settings: { idleCompactMinutes: 55 } });
     loadPlugin().setup(tunedHost.ctx);
     assert.equal(
-        switchNode((await openSettingsPage(tunedHost)).panel, "Auto Compact").checked,
+        switchNode((await openSettingsPage(tunedHost)).panel, "Idle Compact").checked,
         true,
         "a tuned 55 checks the switch"
     );
 });
 
-test("missing or non-numeric idleCompactMinutes leaves the Auto Compact switch unchecked", async () => {
+test("missing or non-numeric idleCompactMinutes leaves the Idle Compact switch unchecked", async () => {
     const missingHost = setupHost();
     delete missingHost.remote.settings.idleCompactMinutes;
     loadPlugin().setup(missingHost.ctx);
     assert.equal(
-        switchNode((await openSettingsPage(missingHost)).panel, "Auto Compact").checked,
+        switchNode((await openSettingsPage(missingHost)).panel, "Idle Compact").checked,
         false,
         "a missing key is unchecked"
     );
@@ -1848,17 +1886,17 @@ test("missing or non-numeric idleCompactMinutes leaves the Auto Compact switch u
     const textHost = setupHost({ settings: { idleCompactMinutes: "5" } });
     loadPlugin().setup(textHost.ctx);
     assert.equal(
-        switchNode((await openSettingsPage(textHost)).panel, "Auto Compact").checked,
+        switchNode((await openSettingsPage(textHost)).panel, "Idle Compact").checked,
         false,
         "a non-number is unchecked"
     );
 });
 
-test("Auto Compact switch writes auto from 0 or off, and preserves a tuned value", async () => {
+test("Idle Compact switch writes auto from 0 or off, and preserves a tuned value", async () => {
     const host = setupHost({ settings: { idleCompactMinutes: 0 } });
     loadPlugin().setup(host.ctx);
     const { view, panel } = await openSettingsPage(host);
-    switchNode(panel, "Auto Compact").onChange({ checked: true });
+    switchNode(panel, "Idle Compact").onChange({ checked: true });
     await settle();
     let writes = rpcCalls(host.calls, "setSetting");
     assert.deepEqual(
@@ -1867,38 +1905,38 @@ test("Auto Compact switch writes auto from 0 or off, and preserves a tuned value
         "turning on from 0 writes the documented default"
     );
     let reloaded = host.ctx.settingsPage.render(view, {});
-    assert.equal(switchNode(reloaded, "Auto Compact").checked, true, "the switch shows the saved value");
-    assert.equal(fieldNode(reloaded, "Auto Compact minutes").editor.Text(), "auto", "the minutes field follows");
+    assert.equal(switchNode(reloaded, "Idle Compact").checked, true, "the switch shows the saved value");
+    assert.equal(fieldNode(reloaded, "Idle Compact minutes").editor.Text(), "auto", "the minutes field follows");
 
-    switchNode(reloaded, "Auto Compact").onChange({ checked: false });
+    switchNode(reloaded, "Idle Compact").onChange({ checked: false });
     await settle();
     writes = rpcCalls(host.calls, "setSetting");
     assert.equal(writes.length, 2, "turning off posts setSetting once");
     assert.deepEqual(writes[1].input, { key: "idleCompactMinutes", value: 0 }, "turning off writes 0");
     reloaded = host.ctx.settingsPage.render(view, {});
-    assert.equal(switchNode(reloaded, "Auto Compact").checked, false);
-    assert.equal(fieldNode(reloaded, "Auto Compact minutes").editor.Text(), "0");
+    assert.equal(switchNode(reloaded, "Idle Compact").checked, false);
+    assert.equal(fieldNode(reloaded, "Idle Compact minutes").editor.Text(), "0");
 
     const tunedHost = setupHost({ settings: { idleCompactMinutes: 55 } });
     loadPlugin().setup(tunedHost.ctx);
     const tuned = await openSettingsPage(tunedHost);
-    switchNode(tuned.panel, "Auto Compact").onChange({ checked: true });
+    switchNode(tuned.panel, "Idle Compact").onChange({ checked: true });
     await settle();
     assert.equal(rpcCalls(tunedHost.calls, "setSetting").length, 0, "turning on a tuned value writes nothing");
     assert.equal(tunedHost.remote.settings.idleCompactMinutes, 55, "the tuned value is preserved");
 });
 
-test("Auto Compact search entry matches its rendered row id and sits before the minutes entry", async () => {
+test("Idle Compact search entry matches its rendered row id and sits before the minutes entry", async () => {
     const host = setupHost();
     loadPlugin().setup(host.ctx);
     const { panel } = await openSettingsPage(host);
     const row = findNode(
         panel,
-        (node) => node.kind === "settingsRow" && props(node).title === "Auto Compact"
+        (node) => node.kind === "settingsRow" && props(node).title === "Idle Compact"
     );
-    assert.ok(row, "the Auto Compact settingsRow exists");
-    const entry = host.ctx.settingsPage.entries.find((item) => item.title === "Auto Compact");
-    assert.deepEqual(entry, { id: props(row).id, title: "Auto Compact" }, "the search entry matches the row id");
+    assert.ok(row, "the Idle Compact settingsRow exists");
+    const entry = host.ctx.settingsPage.entries.find((item) => item.title === "Idle Compact");
+    assert.deepEqual(entry, { id: props(row).id, title: "Idle Compact" }, "the search entry matches the row id");
     assert.equal(
         host.ctx.settingsPage.entries.indexOf(entry) + 1,
         host.ctx.settingsPage.entries.findIndex((item) => item.id === "context-watch-setting-idleCompactMinutes"),
@@ -1943,7 +1981,7 @@ test("existing idleCompactByModel map loads into rows with provider menus and fa
 
     const spec0 = await openMenu(host, rows[0].triggerNode, null);
     assert.equal(spec0.anchorKey, rows[0].trigger.key);
-    assert.equal(spec0.label, "Model for Auto Compact minutes");
+    assert.equal(spec0.label, "Model for Idle Compact minutes");
     assert.equal(spec0.align, "end");
     assert.equal(spec0.minWidth, 240);
     assert.deepEqual(
@@ -2167,7 +2205,7 @@ test("Save sends only changed idle keys and skips an unchanged map", async () =>
     loadPlugin().setup(host.ctx);
     const { view } = await openSettingsPage(host);
     let panel = host.ctx.settingsPage.render(view, {});
-    fieldNode(panel, "Auto Compact minutes").editor.SetText("0");
+    fieldNode(panel, "Idle Compact minutes").editor.SetText("0");
     button(idleByModelBlock(panel), "Add").onPress();
     panel = host.ctx.settingsPage.render(view, {});
     await openMenu(host, idleRows(panel)[1].triggerNode, "anthropic/claude-sonnet");
@@ -2352,13 +2390,13 @@ function progressCircleNode(tree) {
     return findNode(tree, (node) => node.kind === "progressCircle");
 }
 
-test("registers the Auto Compact panel, eye icon, and commands", () => {
+test("registers the Idle Compact panel, eye icon, and commands", () => {
     const host = setupHost();
     loadPlugin().setup(host.ctx);
     const panel = host.ctx.panel;
     assert.equal(panel.id, "idle");
-    assert.equal(panel.title, "Auto Compact");
-    assert.equal(panel.mobile.title, "Auto Compact");
+    assert.equal(panel.title, "Idle Compact");
+    assert.equal(panel.mobile.title, "Idle Compact");
     assert.equal(panel.icon, "outline-eye");
     assert.equal(panel.mobile.icon, "outline-eye");
     assert.notEqual(panel.icon, "window-analytics");
@@ -2372,6 +2410,54 @@ test("registers the Auto Compact panel, eye icon, and commands", () => {
     assert.ok(global, "the global timers command is registered");
     assert.equal(global.title, "Context Watch global timers");
     assert.equal(global.group, "View");
+});
+
+test("the panel follows the sidebar setting and hides when disabled", async () => {
+    const host = setupHost({ settings: { sidebar: false } });
+    loadPlugin().setup(host.ctx);
+    const panel = host.ctx.panel;
+    const changed = host.signals[0];
+    const before = changed.Version();
+    assert.equal(typeof panel.enabled, "function", "the panel has an enabled callback");
+    assert.equal(panel.enabled(), true, "the panel is offered before the setting loads");
+    assert.equal(panel.enabled(), true, "a second check reuses the in-flight load");
+    await settle();
+    const calls = rpcCalls(host.calls, "getSettings");
+    assert.equal(calls.length, 1, "the sidebar setting is fetched once");
+    assert.equal(pathDirectory(calls[0].path), "/repo");
+    assert.equal(panel.enabled(), false, "disabling Sidebar withdraws the Rune panel");
+    assert.ok(changed.Version() > before, "withdrawing the panel fires the redraw signal");
+    assert.equal(rpcCalls(host.calls, "getSettings").length, 1, "the loaded setting is reused");
+});
+
+test("the sidebar switch and settingsChanged update the Rune panel", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    assert.equal(host.ctx.panel.enabled(), true);
+    await settle();
+    assert.equal(host.ctx.panel.enabled(), true, "enabled sidebar keeps the panel");
+    const { panel } = await openSettingsPage(host);
+    switchNode(panel, "Sidebar").onChange({ checked: false });
+    await settle();
+    assert.equal(host.remote.settings.sidebar, false);
+    assert.equal(host.ctx.panel.enabled(), false, "turning Sidebar off hides the panel");
+    host.remote.events["rpc.context-watch.settingsChanged"]({
+        data: { settings: Object.assign({}, host.remote.settings, { sidebar: true }) },
+    });
+    assert.equal(host.ctx.panel.enabled(), true, "settingsChanged brings the panel back");
+    host.remote.events["rpc.context-watch.settingsChanged"]({
+        data: { settings: Object.assign({}, host.remote.settings, { sidebar: false }) },
+    });
+    assert.equal(host.ctx.panel.enabled(), false, "settingsChanged hides the panel again");
+    delayed.length = 0;
+});
+
+test("loading the settings page applies the sidebar setting to the panel", async () => {
+    const host = setupHost({ settings: { sidebar: false } });
+    loadPlugin().setup(host.ctx);
+    await openSettingsPage(host);
+    assert.equal(host.ctx.panel.enabled(), false, "the loaded setting reaches the panel");
+    assert.equal(rpcCalls(host.calls, "getSettings").length, 1, "the settings page load is reused");
 });
 
 test("the countdown and global commands open the panel on their page", async () => {
@@ -2405,7 +2491,7 @@ test("session page shows an active session's fill, model, and over warn band onl
     const { host, render } = await openPanel({ snapshots: [fixture] });
     const panel = render();
     const shown = texts(panel).join("\n");
-    assert.ok(shown.includes("Auto Compact"), "the panel header names Auto Compact");
+    assert.ok(shown.includes("Idle Compact"), "the panel header names Idle Compact");
     assert.ok(shown.includes("Main session"));
     assert.ok(shown.includes("Busy \u00b7 openai/gpt-5-mini"), "the identity line carries state and model");
     assert.ok(shown.includes("90% \u00b7 180k / 200k"));
@@ -2449,14 +2535,14 @@ test("session page shows an idle session's fill and over warn band, and the floo
     assert.equal(props(ring).percentage, 90);
     assert.equal(props(ring).progress, "status-warning");
     assert.ok(shown.includes("Below 200k floor"));
-    assert.ok(!shown.includes("No Auto Compact timer"), "the floor line replaces the longer wording");
+    assert.ok(!shown.includes("No Idle Compact timer"), "the floor line replaces the longer wording");
 });
 
 test("session page says only that there is no timer when the context is above the floor", async () => {
     const fixture = snapshotFixture({ context: { tokens: 250000, window: 400000, percent: 63 } });
     const { render } = await openPanel({ snapshots: [fixture] });
     const shown = texts(render()).join("\n");
-    assert.ok(shown.includes("No Auto Compact timer"));
+    assert.ok(shown.includes("No Idle Compact timer"));
     assert.ok(!shown.includes("floor"));
 });
 
@@ -2492,7 +2578,7 @@ test("session page counts down an armed idle timer and ticks while active", asyn
     const { host, render } = await openPanel({ snapshots: [fixture] });
     let shown = texts(render()).join("\n");
     assert.ok(shown.includes("4:05"));
-    assert.ok(shown.includes("Until Auto Compact"));
+    assert.ok(shown.includes("Until Idle Compact"));
     assert.ok(!shown.includes("min timeout"));
     assert.ok(!shown.includes("floor"), "the floor shows only without a timer");
     assert.ok(!shown.includes("Deadline "));
@@ -2581,7 +2667,7 @@ test("session page lists running subagents with elapsed time and child idle coun
     assert.ok(shown.includes("Explore repo"));
     assert.ok(shown.includes("explore \u00b7 elapsed 1:05"));
     assert.ok(shown.includes("2:05"));
-    assert.ok(shown.includes("until Auto Compact"));
+    assert.ok(shown.includes("until Idle Compact"));
     assert.ok(!shown.includes("3 min"));
     assert.ok(shown.includes("Child two"));
     assert.ok(shown.includes("build \u00b7 elapsed 0:02"));
@@ -2622,7 +2708,7 @@ test("session page shows loading before the snapshot lands", async () => {
     loadPlugin().setup(host.ctx);
     const view = createView();
     const panel = host.ctx.panel.render(view, makePanelProps());
-    assert.ok(texts(panel).join("\n").includes("Loading Auto Compact\u2026"));
+    assert.ok(texts(panel).join("\n").includes("Loading Idle Compact\u2026"));
     await settle();
 });
 
@@ -2630,13 +2716,13 @@ test("session page reports a snapshot with no entry for the routed session", asy
     const { render } = await openPanel({ snapshots: [] });
     const shown = texts(render()).join("\n");
     assert.ok(shown.includes("No snapshot for this session yet"));
-    assert.ok(shown.includes("Auto Compact reports this session after a context step."));
+    assert.ok(shown.includes("Idle Compact reports this session after a context step."));
 });
 
 test("session page asks for a session when none is routed", async () => {
     const { render } = await openPanel({}, { sessionId: null, directory: "" });
     const panel = render();
-    assert.ok(texts(panel).join("\n").includes("Open a session to see Auto Compact."));
+    assert.ok(texts(panel).join("\n").includes("Open a session to see Idle Compact."));
     assert.equal(button(panel, "Refresh").disabled, true);
 });
 

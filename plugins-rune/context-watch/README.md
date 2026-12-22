@@ -1,13 +1,13 @@
 # Context Watch
 
-Settings page and **Auto Compact** side panel for the Context Watch server
+Settings page and **Idle Compact** side panel for the Context Watch server
 plugin. The settings page appears in Settings as **Context Watch** and the
 command `Context Watch settings` opens it; both the settings page and panel
 use the eye icon.
 
-## Auto Compact panel
+## Idle Compact panel
 
-The side panel is **Auto Compact** with two pages, switched by the Session and
+The side panel is **Idle Compact** with two pages, switched by the Session and
 Global buttons in its header. Both pages read the server's `snapshot` RPC and
 reload when the server emits `activityChanged`, `idleChanged`, `changed`, or
 `settingsChanged`. Timers live in the server's memory, so a reload drops them.
@@ -15,18 +15,18 @@ Refresh reloads the current page; Settings opens the Context Watch settings
 page.
 
 - **Session**: the routed session from the snapshot: title or short session
-  id; state, agent, and model; the Auto Compact countdown, or one line when
+  id; state, agent, and model; the Idle Compact countdown, or one line when
   there is no timer (`Below 200k floor` when the context is under the floor);
   compaction while it runs or is starting; and running subagents. Context fill
   (`63% · 250k / 400k`, a progress ring, `Over warn band`) shows whenever the
   snapshot has a context sample.
 - **Global**: one 28 px row per session and per running subagent on this
   OpenCode server. Listed: active sessions and subagents, and idle ones with an
-  armed Auto Compact timer. A running subagent's parent stays as its header
+  armed Idle Compact timer. A running subagent's parent stays as its header
   row. A row is context fill or state (active rows only; a loader while
   compacting, an icon after a failure), title, folder (top-level rows;
   `parent/name` when two folders share a name), and time: a plain time counts
-  down to Auto Compact, `+` counts up (running or compacting), then `due`,
+  down to Idle Compact, `+` counts up (running or compacting), then `due`,
   `starting`, `now`, `failed`, or `–`. Subagents are indented, longest
   running first. A parent and its subagents rank by their most urgent row:
   failed, over the warn band, compacting, soonest countdown, then the server's
@@ -62,8 +62,8 @@ The page reads the current settings with `getSettings` and writes each change
 through `setSetting`, scoped to the routed session's directory. With no routed
 session the controls are disabled.
 
-- **General**: `sidebar` (show Context Watch in the TUI sidebar) and
-  `verbose` (log every context warning).
+- **General**: `sidebar` (show the Idle Compact Rune side panel and the TUI
+  sidebar section) and `verbose` (log every context warning).
 - **Compaction**:
   - `compactModel`, a nested model picker menu of the enabled models from the
     Rune `Models` service: the menu shows provider submenus in built-in
@@ -75,18 +75,18 @@ session the controls are disabled.
     model missing from the catalog stays as a fallback leaf, and the menu
     refreshes when the model catalog changes.
   - `idleCompactMinutes`, `auto` (default) or a number of minutes from the last
-    model request to Auto Compact; `auto` follows the model's prompt
-    cache lifetime and `0` disables Auto Compact. Blank and negative
+    model request to Idle Compact; `auto` follows the model's prompt
+    cache lifetime and `0` disables Idle Compact. Blank and negative
     values are rejected.
   - `idleCompactMinTokens` (default `200000`), the minimum context token count
-    above which a turn ending arms Auto Compact. Blank and negative
+    above which a turn ending arms Idle Compact. Blank and negative
     values are rejected.
   - `idleCompactSubagents` (**Compact idle subagents**), a switch (default
-    off) that allows Auto Compact on subagent sessions; when off,
+    off) that allows Idle Compact on subagent sessions; when off,
     subagent sessions are skipped.
   - `idleCompactByModel`, per-model overrides in minutes keyed by
     `providerID/id`. Each row pairs a provider-grouped model picker with a
-    minutes field; `0` disables Auto Compact for that model and a model
+    minutes field; `0` disables Idle Compact for that model and a model
     missing from the map falls back to `idleCompactMinutes`. Rows can be added
     or removed, a stored key missing from the catalog stays as a fallback leaf,
     and Save sends the whole map as one `setSetting`. An empty model, duplicate
@@ -106,7 +106,7 @@ session the controls are disabled.
   `{tokens}`, and `{window}` placeholders.
 
 `compactModel` applies only to the manual `compact_context` flow; host
-threshold auto-compaction keeps the session's normal model. Auto
+threshold auto-compaction keeps the session's normal model. Idle
 Compact compacts an idle session without sending a continue message.
 Switches and the compact model picker save immediately. `idleCompactMinutes`,
 `idleCompactMinTokens`, and `idleCompactByModel` save with the Save button,
