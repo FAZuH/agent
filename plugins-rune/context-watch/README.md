@@ -14,35 +14,36 @@ reload when the server emits `activityChanged`, `idleChanged`, `changed`, or
 Refresh reloads the current page; Settings opens the Context Watch settings
 page.
 
-- **Session**: the routed session from the snapshot. It shows identity (title
-  or short session id, state, agent, model), context usage (tokens, window,
-  percent, a progress ring, warn threshold and band, over-band state, last
-  step), compaction state (compacting now with elapsed time and reason,
-  compaction starting, pending model override, or not compacting), the idle
-  auto-compaction timer (countdown, deadline/armed/last request times, timeout
-  minutes, minimum token floor and context tokens vs floor, or why no timer is
-  armed), and running subagents (title/agent, elapsed time, child idle
-  countdown when armed).
-- **Global**: every active session on this OpenCode server. It lists sessions
-  with `Sessions.List`, collects their directories plus the routed directory,
-  calls `snapshot` once per unique directory, and merges sessions by
-  `sessionID` preferring an armed idle timer and richer title, metadata,
-  context, compaction, and subagents. A directory error is ignored while
-  another directory answered; when every directory fails the page shows the
-  error. A session is active when it has an armed idle timer, active/starting
-  compaction or a pending model override, running subagents, context over the
-  warn band, or state `compacting`. An active child renders nested under its
-  active parent; a subagent summary is replaced by the child's full card when
-  both exist so it appears once; a child with no active parent appears as its
-  own card. Active cards keep the server's session order, then session id.
+- **Session**: the routed session from the snapshot: title or short session
+  id; state, agent, and model; the Auto Compact countdown, or one line when
+  there is no timer (`Below 200k floor` when the context is under the floor);
+  compaction while it runs or is starting; and running subagents. Context fill
+  (`63% · 250k / 400k`, a progress ring, `Over warn band`) shows whenever the
+  snapshot has a context sample.
+- **Global**: one 28 px row per session and per running subagent on this
+  OpenCode server. Listed: active sessions and subagents, and idle ones with an
+  armed Auto Compact timer. A running subagent's parent stays as its header
+  row. A row is context fill or state (active rows only; a loader while
+  compacting, an icon after a failure), title, folder (top-level rows;
+  `parent/name` when two folders share a name), and time: a plain time counts
+  down to Auto Compact, `+` counts up (running or compacting), then `due`,
+  `starting`, `now`, `failed`, or `–`. Subagents are indented, longest
+  running first. A parent and its subagents rank by their most urgent row:
+  failed, over the warn band, compacting, soonest countdown, then the server's
+  session order. The tooltip holds the title, full path, and, for active rows,
+  token counts. Pressing a row shows the Session page's content for it, with
+  `← Global` and **Open session**.
+- **Loading**: the panel lists sessions with `Sessions.List`, collects their
+  directories plus the routed directory, calls `snapshot` once per unique
+  directory, and merges sessions by `sessionID`. **1 folder could not be
+  loaded** marks a partial failure; when every directory fails the page shows
+  the error and **Retry**.
 - **Ticking**: one redraw per second while the panel is active and the visible
   page has a positive idle countdown, compaction elapsed time, or running
   subagent elapsed time. A hidden panel schedules none.
-- **States**: **No data** means the snapshot RPC failed. **No snapshot for
-  this session yet** means the snapshot answered without an entry for the
-  routed session. **No active timers on this server** is the Global empty
-  state. **No Auto Compact timer** names the floor and when Auto
-  Compact arms.
+- **States**: **No active sessions** is the Global empty state. On the Session
+  page, **No data** means the snapshot RPC failed and **No snapshot for this
+  session yet** that it answered without an entry for the routed session.
 - **Cannot be read** (not shown): true per-step compaction progress
   percentage, queued inbox items, background shell/goal timers, and host
   warming timers.
@@ -69,18 +70,18 @@ session the controls are disabled.
     model missing from the catalog stays as a fallback leaf, and the menu
     refreshes when the model catalog changes.
   - `idleCompactMinutes`, `auto` (default) or a number of minutes from the last
-    model request to idle auto-compaction; `auto` follows the model's prompt
-    cache lifetime and `0` disables idle auto-compaction. Blank and negative
+    model request to Auto Compact; `auto` follows the model's prompt
+    cache lifetime and `0` disables Auto Compact. Blank and negative
     values are rejected.
   - `idleCompactMinTokens` (default `200000`), the minimum context token count
-    above which a turn ending arms idle auto-compaction. Blank and negative
+    above which a turn ending arms Auto Compact. Blank and negative
     values are rejected.
   - `idleCompactSubagents` (**Compact idle subagents**), a switch (default
-    off) that allows idle auto-compaction on subagent sessions; when off,
+    off) that allows Auto Compact on subagent sessions; when off,
     subagent sessions are skipped.
   - `idleCompactByModel`, per-model overrides in minutes keyed by
     `providerID/id`. Each row pairs a provider-grouped model picker with a
-    minutes field; `0` disables idle compaction for that model and a model
+    minutes field; `0` disables Auto Compact for that model and a model
     missing from the map falls back to `idleCompactMinutes`. Rows can be added
     or removed, a stored key missing from the catalog stays as a fallback leaf,
     and Save sends the whole map as one `setSetting`. An empty model, duplicate
@@ -100,8 +101,8 @@ session the controls are disabled.
   `{tokens}`, and `{window}` placeholders.
 
 `compactModel` applies only to the manual `compact_context` flow; host
-threshold auto-compaction keeps the session's normal model. Idle
-auto-compaction compacts an idle session without sending a continue message.
+threshold auto-compaction keeps the session's normal model. Auto
+Compact compacts an idle session without sending a continue message.
 Switches and the compact model picker save immediately. `idleCompactMinutes`,
 `idleCompactMinTokens`, and `idleCompactByModel` save with the Save button,
 which sends only the fields that changed.

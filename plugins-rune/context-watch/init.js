@@ -129,20 +129,14 @@ function finiteNumber(value) {
     return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function tokenText(value) {
-    return Math.round(value).toLocaleString("en-US");
+function tokensShort(value) {
+    return value >= 1000 ? Math.round(value / 1000) + "k" : String(Math.round(value));
 }
 
 function shortSessionID(id) {
     if (typeof id !== "string") return "";
     if (id.length <= 16) return id;
     return id.slice(0, 12) + "\u2026";
-}
-
-function clockText(ms) {
-    const date = new Date(ms);
-    const pad = (value) => String(value).padStart(2, "0");
-    return pad(date.getHours()) + ":" + pad(date.getMinutes()) + ":" + pad(date.getSeconds());
 }
 
 function stateLabel(state) {
@@ -420,6 +414,7 @@ function enrichEntry(entry, listed) {
         out.parentID = listed.parentId;
     }
     if (!out.agent && typeof listed.agent === "string" && listed.agent.length > 0) out.agent = listed.agent;
+    if (typeof listed.status === "string") out.status = listed.status;
     if (
         !out.model &&
         typeof listed.providerId === "string" &&
@@ -434,20 +429,29 @@ function enrichEntry(entry, listed) {
     return out;
 }
 
-function isSessionActive(entry) {
-    if (!entry || typeof entry !== "object") return false;
-    if (entry.idle && entry.idle.armed === true) return true;
+function isCompacting(entry) {
+    return entry.state === "compacting" || (!!entry.compaction && entry.compaction.active === true);
+}
+
+function isCompactionPending(entry) {
     const compaction = entry.compaction;
-    if (compaction && (compaction.active === true || compaction.attemptPending === true || compaction.pendingModel)) {
-        return true;
-    }
-    if (Array.isArray(entry.subagents) && entry.subagents.length > 0) return true;
-    if (entry.context && entry.context.over === true) return true;
-    return entry.state === "compacting";
+    return !!compaction && (compaction.attemptPending === true || !!compaction.pendingModel);
+}
+
+// Running now, compacting, or about to compact. Context-threshold information
+// (fill, over warn band) is shown for these only.
+function isAgentActive(entry) {
+    if (entry._running === true || entry.state === "busy" || entry.state === "retry") return true;
+    return isCompacting(entry) || isCompactionPending(entry);
+}
+
+function isFailed(entry) {
+    return entry.outcome === "failed" || entry.status === "error";
 }
 
 function entryNeedsTick(entry, now) {
     if (!entry || typeof entry !== "object") return false;
+    if (entry._summary && subagentElapsed(entry._summary, now) !== null) return true;
     if (entry.idle && entry.idle.armed === true) {
         const remaining = idleRemaining(entry.idle, now);
         if (remaining !== null && remaining > 0) return true;
@@ -468,12 +472,185 @@ function entryNeedsTick(entry, now) {
     return false;
 }
 
+function parentIDOf(entry) {
+    return typeof entry.parentID === "string" && entry.parentID.length > 0 ? entry.parentID : null;
+}
+
+// Every session and running subagent by id, in the order the sessions came in.
+// A parent's subagent list is what marks a child as running; a child with no
+// snapshot entry of its own gets one from that summary.
+function globalNodes(sessions) {
+    const nodes = new Map(sessions.map((entry) => [entry.sessionID, entry]));
+    for (const parent of sessions) {
+        for (const sub of parent.subagents || []) {
+            if (sub.sessionID === parent.sessionID) continue;
+            const own = nodes.get(sub.sessionID);
+            const entry = own
+                ? entryWithSummary(own, sub)
+                : {
+                      sessionID: sub.sessionID,
+                      title: sub.title,
+                      agent: sub.agent,
+                      state: "unknown",
+                      context: {},
+                      compaction: normalizeCompaction(),
+                      idle: sub.idle,
+                      subagents: [],
+                      _summary: sub,
+                  };
+            nodes.set(
+                sub.sessionID,
+                Object.assign({}, entry, {
+                    isSubagent: true,
+                    parentID: parentIDOf(entry) || parent.sessionID,
+                    _running: true,
+                })
+            );
+        }
+    }
+    return nodes;
+}
+
+// Lower sorts first: failed, over the warn band, compacting, countdown by
+// deadline, then the order the host lists sessions in.
+function urgencyOf(entry, position) {
+    if (isFailed(entry)) return [0, 0, entry.sessionID];
+    if (isAgentActive(entry) && entry.context && entry.context.over === true) return [1, 0, entry.sessionID];
+    if (isCompacting(entry) || isCompactionPending(entry)) return [2, 0, entry.sessionID];
+    if (entry.idle && entry.idle.armed === true) {
+        // The server's deadline, not the time left, so a tick never reorders.
+        const deadline = finiteNumber(entry.idle.deadline) ?? finiteNumber(entry.idle._endsAt) ?? Number.MAX_SAFE_INTEGER;
+        return [3, deadline, entry.sessionID];
+    }
+    return [4, position, entry.sessionID];
+}
+
+function compareUrgency(a, b) {
+    return a[0] - b[0] || a[1] - b[1] || a[2].localeCompare(b[2]);
+}
+
+function startedAtOf(entry) {
+    const summary = entry._summary;
+    return (summary && finiteNumber(summary._startedAt)) ?? Number.MAX_SAFE_INTEGER;
+}
+
+// The Global list, flat: active sessions and subagents plus idle ones with an
+// armed timer. A running subagent's parent stays as its header. Each group
+// ranks by its most urgent row; subagents run longest first.
+function globalRows(sessions) {
+    const nodes = globalNodes(sessions);
+    const listed = new Set();
+    for (const entry of nodes.values()) {
+        const active = isAgentActive(entry);
+        if (active || (entry.idle && entry.idle.armed === true)) listed.add(entry.sessionID);
+        const parentID = parentIDOf(entry);
+        if (active && parentID && nodes.has(parentID)) listed.add(parentID);
+    }
+    // The topmost listed ancestor; a parent cycle leaves the entry on its own.
+    const headOf = (id) => {
+        let head = id;
+        const seen = new Set([id]);
+        let cursor = parentIDOf(nodes.get(id));
+        while (cursor && nodes.has(cursor)) {
+            if (seen.has(cursor)) return id;
+            seen.add(cursor);
+            if (listed.has(cursor)) head = cursor;
+            cursor = parentIDOf(nodes.get(cursor));
+        }
+        return head;
+    };
+    const groups = new Map();
+    let position = 0;
+    for (const entry of nodes.values()) {
+        position += 1;
+        if (!listed.has(entry.sessionID)) continue;
+        const headID = headOf(entry.sessionID);
+        let group = groups.get(headID);
+        if (!group) {
+            group = { head: null, subagents: [], urgency: null };
+            groups.set(headID, group);
+        }
+        const urgency = urgencyOf(entry, position);
+        if (!group.urgency || compareUrgency(urgency, group.urgency) < 0) group.urgency = urgency;
+        if (headID === entry.sessionID) group.head = entry;
+        else group.subagents.push({ entry, urgency });
+    }
+    const rows = [];
+    for (const group of Array.from(groups.values()).sort((a, b) => compareUrgency(a.urgency, b.urgency))) {
+        rows.push({ entry: group.head, nested: false });
+        group.subagents.sort(
+            (a, b) => startedAtOf(a.entry) - startedAtOf(b.entry) || compareUrgency(a.urgency, b.urgency)
+        );
+        for (const item of group.subagents) rows.push({ entry: item.entry, nested: true });
+    }
+    return rows;
+}
+
+function pathParts(directory) {
+    return typeof directory === "string" ? directory.split(/[\\/]+/).filter(Boolean) : [];
+}
+
+// Directory -> its last path part, or `parent/name` when two of them share it.
+function folderLabels(directories) {
+    const byName = new Map();
+    for (const directory of new Set(directories)) {
+        const parts = pathParts(directory);
+        if (parts.length === 0) continue;
+        const name = parts[parts.length - 1];
+        if (!byName.has(name)) byName.set(name, []);
+        byName.get(name).push(directory);
+    }
+    const labels = new Map();
+    for (const [name, shared] of byName) {
+        for (const directory of shared) {
+            labels.set(directory, shared.length > 1 ? pathParts(directory).slice(-2).join("/") : name);
+        }
+    }
+    return labels;
+}
+
+// Styles shared by every Global row, frozen so the host decodes each once.
+const ROW = Object.freeze({
+    role: "button",
+    w: "full",
+    h: 28,
+    px: 8,
+    gap: 8,
+    align: "center",
+    radius: 4,
+    hover: "surface-hover",
+    press: "surface-press",
+    hoverTransition: "instant",
+    focusable: true,
+    shrink: false,
+});
+const MARK_CELL = Object.freeze({ w: 36, justify: "end", align: "center", shrink: false });
+const MARK = Object.freeze({ size: 12, color: "text-weak", tabular: true, noWrap: true });
+const MARK_OVER = Object.freeze({ size: 12, color: "status-warning", weight: "semibold", tabular: true, noWrap: true });
+const TITLE = Object.freeze({ size: 13, noWrap: true, truncate: true, grow: 1, shrink: true, minW: 0 });
+const SUBAGENT_TITLE = Object.freeze(Object.assign({}, TITLE, { size: 12, color: "text-weak" }));
+const FOLDER = Object.freeze({
+    w: 112,
+    size: 12,
+    color: "text-weaker",
+    noWrap: true,
+    truncate: true,
+    textAlign: "end",
+    shrink: false,
+});
+const FOLDER_TIGHT = Object.freeze(Object.assign({}, FOLDER, { w: 64 }));
+const TIME = Object.freeze({ w: 60, size: 12, tabular: true, noWrap: true, textAlign: "end", shrink: false });
+// The indent is 16 (12 when narrow), of which the row gap is 8.
+const INDENT = Object.freeze({ w: 8, shrink: false });
+const INDENT_TIGHT = Object.freeze({ w: 4, shrink: false });
+
 module.exports = plugin.defineWindow((ctx) => {
     const Server = ctx.GetService("Server");
     const Sessions = ctx.GetService("Sessions");
     const Models = ctx.GetService("Models");
     const Menu = ctx.GetService("Menu");
     const Layout = ctx.GetService("Layout");
+    const Tabs = ctx.GetService("Tabs");
     const changed = ctx.CreateSignal();
     if (Models && Models.Changed && typeof Models.Changed.Connect === "function") {
         Models.Changed.Connect(() => changed.Fire());
@@ -532,12 +709,12 @@ module.exports = plugin.defineWindow((ctx) => {
     const idleCompactToggleSetting = {
         id: "idleCompact",
         key: "idleCompactMinutes",
-        title: "Idle auto-compaction",
+        title: "Auto Compact",
         note: "Compact idle sessions after the timeout",
     };
     const idleCompactMinutesField = {
         key: "idleCompactMinutes",
-        title: "Idle compact minutes",
+        title: "Auto Compact minutes",
         note: "Minutes, or auto to follow the cache lifetime; 0 disables",
         placeholder: "auto",
         nullable: false,
@@ -547,8 +724,8 @@ module.exports = plugin.defineWindow((ctx) => {
     };
     const idleCompactMinTokensField = {
         key: "idleCompactMinTokens",
-        title: "Idle compact min tokens",
-        note: "Minimum context tokens that arm idle compaction; default 200000",
+        title: "Auto Compact min tokens",
+        note: "Minimum context tokens that arm Auto Compact; default 200000",
         placeholder: "200000",
         nullable: false,
         nonNegative: true,
@@ -561,7 +738,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const idleCompactSubagentsSetting = {
         key: "idleCompactSubagents",
         title: "Compact idle subagents",
-        note: "Allow idle compaction on subagents",
+        note: "Allow Auto Compact on subagents",
     };
     const compactSubagentsSetting = {
         key: "compactSubagents",
@@ -1133,7 +1310,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         ui.row({ w: "full", justify: "end" }, [
                             modelMenuTrigger(
                                 "context-watch-idle-model-" + row.id,
-                                "Idle compact model",
+                                "Model for Auto Compact minutes",
                                 rowItems,
                                 rowTriggerLabel,
                                 (picked) => {
@@ -1212,8 +1389,8 @@ module.exports = plugin.defineWindow((ctx) => {
                 return ui.col(
                     { key: "setting-context-watch-setting-idleCompactByModel", w: "full", gap: 8, py: 20 },
                     [
-                        ui.text("Idle compact by model", { size: 13, weight: "semibold", wrap: true }),
-                        ui.text("Per-model idle minutes; 0 disables a model", {
+                        ui.text("Auto Compact by model", { size: 13, weight: "semibold", wrap: true }),
+                        ui.text("Per-model Auto Compact minutes; 0 disables a model", {
                             size: 13,
                             weight: "regular",
                             lineHeight: 20,
@@ -1305,10 +1482,14 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     // Auto Compact panel: Session reads one snapshot and shows the routed
-    // session, Global fans out by directory and shows every active session.
+    // session, Global fans out by directory and lists one row per session and
+    // running subagent. Pressing a row shows its detail in place.
     const sessionPages = {};
-    const globalPage = { sessions: [], loaded: false, loading: false, error: null, generation: 0 };
+    const globalPage = { sessions: [], failed: 0, loaded: false, loading: false, error: null, generation: 0 };
     let panelPage = "session";
+    // The Global row whose detail is shown, and why opening it last failed.
+    let detailID = null;
+    let openError = null;
     let currentView = null;
     let eventRefreshScheduled = false;
     let ticker = null;
@@ -1452,6 +1633,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 succeeded += 1;
                 applySnapshotSessions(item.result.sessions, item.receivedAt, merged);
             }
+            g.failed = results.length - succeeded;
             if (succeeded === 0) {
                 g.error = firstError || "Snapshot failed";
                 g.sessions = [];
@@ -1522,8 +1704,7 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
-    function renderIdentity(entry, options) {
-        const opts = options || {};
+    function renderIdentity(entry, now) {
         const title = entry.title || shortSessionID(entry.sessionID) || "Session";
         const meta = [];
         if (typeof entry.state === "string" && entry.state.length > 0 && entry.state !== "unknown") {
@@ -1533,66 +1714,43 @@ module.exports = plugin.defineWindow((ctx) => {
         if (typeof entry.agent === "string" && entry.agent.length > 0) meta.push(entry.agent);
         const model = modelText(entry.model);
         if (model) meta.push(model);
-        if (entry.outcome) meta.push(entry.outcome);
-        if (opts.showDirectory && entry.directory) meta.push(entry.directory);
-        if (opts.summary) {
-            const elapsed = subagentElapsed(opts.summary, opts.now);
+        if (entry.outcome && entry.outcome !== "succeeded") meta.push(entry.outcome);
+        if (entry._summary) {
+            const elapsed = subagentElapsed(entry._summary, now);
             if (elapsed !== null) meta.push("running " + countdownText(elapsed));
         }
         return ui.col({ w: "full", gap: 2 }, [
-            ui.text(title, { size: opts.size || 13, weight: "semibold", wrap: true, w: "full" }),
+            ui.text(title, { size: 15, weight: "semibold", wrap: true, w: "full" }),
             ui.text(meta.join(" \u00b7 "), { size: 12, color: "text-weak", wrap: true }),
         ]);
     }
 
-    function warnThresholdText(context) {
-        const parts = [];
-        const warnTokens = finiteNumber(context.warnTokens);
-        if (warnTokens !== null) parts.push(tokenText(warnTokens) + " tokens");
-        const warnPercent = finiteNumber(context.warnPercent);
-        if (warnPercent !== null) {
-            const pct = warnPercent <= 1 ? warnPercent * 100 : warnPercent;
-            parts.push(Math.round(pct) + "%");
-        }
-        if (parts.length === 0) return "Warn band disabled";
-        return "Warn at " + parts.join(" or ");
-    }
-
     function renderContextSection(entry) {
+        // The Session page and the row detail are the detail view: show the
+        // fill for any session with a context sample. Global rows limit it to
+        // active agents (rowMark).
         const context = entry.context || {};
         const percent = contextPercent(context);
         const tokens = finiteNumber(context.tokens);
         const window = finiteNumber(context.window);
         const stats = [];
         if (percent !== null) stats.push(Math.round(percent) + "%");
-        if (tokens !== null && window !== null) stats.push(tokenText(tokens) + " / " + tokenText(window) + " tokens");
-        else if (tokens !== null) stats.push(tokenText(tokens) + " tokens");
-        else if (window !== null) stats.push(tokenText(window) + " token window");
-        const main = stats.length > 0 ? stats.join(" \u00b7 ") : "No context sample yet";
-        const lines = [
-            ui.text("Context", { size: 12, weight: "semibold" }),
-        ];
-        const detail = [
-            ui.text(main, { size: 13, weight: "medium", wrap: true }),
-            ui.text(warnThresholdText(context), { size: 12, color: "text-weak", wrap: true }),
-        ];
+        if (tokens !== null && window !== null) stats.push(tokensShort(tokens) + " / " + tokensShort(window));
+        else if (tokens !== null) stats.push(tokensShort(tokens) + " tokens");
+        const detail = [];
+        if (stats.length > 0) {
+            detail.push(ui.text(stats.join(" \u00b7 "), { size: 13, weight: "medium", wrap: true }));
+        }
         if (context.over === true) {
             detail.push(ui.text("Over warn band", { size: 12, weight: "medium", color: "status-warning", wrap: true }));
-        } else if (percent !== null || tokens !== null) {
-            detail.push(ui.text("Within warn band", { size: 12, color: "text-weak", wrap: true }));
-        } else {
-            detail.push(ui.text("No warn band reading yet", { size: 12, color: "text-weak", wrap: true }));
         }
-        const lastStepAt = finiteNumber(context.lastStepAt);
-        if (lastStepAt !== null) {
-            detail.push(ui.text("Last step " + clockText(lastStepAt), { size: 12, color: "text-weak", wrap: true }));
-        }
+        if (detail.length === 0) return null;
         const content = [];
-        if (percent !== null || tokens !== null) {
+        if (percent !== null) {
             content.push(
                 ui.progressCircle({
                     key: "cw-context-ring:" + entry.sessionID,
-                    percentage: percent === null ? 0 : Math.max(0, Math.min(100, percent)),
+                    percentage: percent,
                     size: 36,
                     track: "surface-4",
                     progress: context.over === true ? "status-warning" : "accent",
@@ -1600,15 +1758,16 @@ module.exports = plugin.defineWindow((ctx) => {
             );
         }
         content.push(ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, detail));
-        lines.push(ui.row({ w: "full", gap: 10, align: "center", wrap: true }, content));
-        return ui.col({ key: "cw-context:" + entry.sessionID, w: "full", gap: 4 }, lines);
+        return ui.row(
+            { key: "cw-context:" + entry.sessionID, w: "full", gap: 10, align: "center", wrap: true },
+            content
+        );
     }
 
     function renderCompactionSection(entry, now) {
         const compaction = entry.compaction || { active: false, attemptPending: false };
-        const active = compaction.active === true || entry.state === "compacting";
-        const children = [ui.text("Compaction", { size: 12, weight: "semibold" })];
-        if (active) {
+        const children = [];
+        if (isCompacting(entry)) {
             const row = [
                 ui.loader({ key: "cw-compaction-loader:" + entry.sessionID, size: 14 }),
                 ui.text("Compacting now", { size: 13, weight: "semibold" }),
@@ -1621,8 +1780,6 @@ module.exports = plugin.defineWindow((ctx) => {
             if (typeof compaction.reason === "string" && compaction.reason.length > 0) {
                 children.push(ui.text("Reason: " + compaction.reason, { size: 12, color: "text-weak", wrap: true }));
             }
-        } else {
-            children.push(ui.text("Not compacting", { size: 12, color: "text-weak", wrap: true }));
         }
         if (compaction.attemptPending === true) {
             children.push(ui.text("Compaction starting", { size: 12, weight: "medium", wrap: true }));
@@ -1636,28 +1793,13 @@ module.exports = plugin.defineWindow((ctx) => {
                 children.push(ui.text(line, { size: 12, color: "text-weak", wrap: true }));
             }
         }
+        if (children.length === 0) return null;
         return ui.col({ key: "cw-compaction:" + entry.sessionID, w: "full", gap: 4 }, children);
-    }
-
-    function idleMetaText(idle) {
-        const parts = [];
-        const deadline = finiteNumber(idle.deadline);
-        if (deadline !== null && deadline > 0) parts.push("Deadline " + clockText(deadline));
-        const armedAt = finiteNumber(idle.armedAt);
-        if (armedAt !== null && armedAt > 0) parts.push("Armed " + clockText(armedAt));
-        const lastRequestAt = finiteNumber(idle.lastRequestAt);
-        if (lastRequestAt !== null && lastRequestAt > 0) parts.push("Last request " + clockText(lastRequestAt));
-        return parts.join(" \u00b7 ");
     }
 
     function renderIdleSection(entry, now) {
         const idle = entry.idle || { armed: false, minTokens: 0 };
-        const floor = finiteNumber(idle.minTokens) ?? 0;
-        const floorText = tokenText(floor) + " tokens";
-        const tokens = finiteNumber(entry.context && entry.context.tokens);
-        const floorLine =
-            tokens !== null ? "Context " + tokenText(tokens) + " / " + floorText + " floor" : "Floor " + floorText;
-        const children = [ui.text("Auto Compact", { size: 12, weight: "semibold" })];
+        const children = [];
         if (idle.armed === true) {
             const remaining = idleRemaining(idle, now);
             if (remaining === null) {
@@ -1673,30 +1815,19 @@ module.exports = plugin.defineWindow((ctx) => {
                         lineHeight: 40,
                     })
                 );
+                children.push(ui.text("Until Auto Compact", { size: 12, color: "text-weak", wrap: true }));
             }
-            const minutes = finiteNumber(idle.minutes);
+        } else {
+            const floor = finiteNumber(idle.minTokens) ?? 0;
+            const tokens = finiteNumber(entry.context && entry.context.tokens);
+            const below = tokens !== null && tokens < floor;
             children.push(
-                ui.text(minutes !== null ? "Until Auto Compact, " + minutes + " min timeout" : "Until Auto Compact", {
+                ui.text(below ? "Below " + tokensShort(floor) + " floor" : "No Auto Compact timer", {
                     size: 12,
                     color: "text-weak",
                     wrap: true,
                 })
             );
-            children.push(ui.text(floorLine, { size: 12, color: "text-weak", wrap: true }));
-            const meta = idleMetaText(idle);
-            if (meta.length > 0) children.push(ui.text(meta, { size: 12, color: "text-weak", wrap: true }));
-        } else {
-            children.push(ui.text("No Auto Compact timer", { size: 13, weight: "semibold", wrap: true }));
-            const floorK = Math.round(floor / 1000) + "k";
-            children.push(
-                ui.text(
-                    "Starts when a turn ends above " +
-                        floorK +
-                        " tokens while Auto Compact is on; skipped while compacting, busy, or below the floor.",
-                    { size: 12, color: "text-weak", wrap: true }
-                )
-            );
-            children.push(ui.text(floorLine, { size: 12, color: "text-weak", wrap: true }));
         }
         return ui.col({ key: "cw-idle:" + entry.sessionID, w: "full", gap: 4 }, children);
     }
@@ -1716,222 +1847,200 @@ module.exports = plugin.defineWindow((ctx) => {
             const remaining = idleRemaining(sub.idle, now);
             const idleRow = [];
             if (remaining === null) {
-                idleRow.push(ui.text("Idle timer armed", { size: 13, weight: "semibold" }));
+                idleRow.push(ui.text("Auto Compact timer armed", { size: 13, weight: "semibold" }));
             } else if (remaining <= 0) {
                 idleRow.push(ui.text("Auto Compact due", { size: 13, weight: "semibold" }));
             } else {
                 idleRow.push(ui.text(countdownText(remaining), { size: 15, weight: "semibold", tabular: true }));
-                const minutes = finiteNumber(sub.idle.minutes);
-                idleRow.push(
-                    ui.text("until Auto Compact" + (minutes !== null ? ", " + minutes + " min" : ""), {
-                        size: 12,
-                        color: "text-weak",
-                    })
-                );
+                idleRow.push(ui.text("until Auto Compact", { size: 12, color: "text-weak" }));
             }
             children.push(ui.row({ gap: 6, align: "center", wrap: true }, idleRow));
         }
         return ui.col({ key: "cw-subagent:" + (prefix || "") + sub.sessionID, w: "full", gap: 2 }, children);
     }
 
-    function buildGlobalView(allEntries, active) {
-        const activeById = new Map(active.map((entry) => [entry.sessionID, entry]));
-        const allById = new Map(allEntries.map((entry) => [entry.sessionID, entry]));
-        const parentOf = new Map();
-        for (const entry of active) {
-            let parentID = null;
-            let cursor = typeof entry.parentID === "string" ? entry.parentID : null;
-            const seen = new Set([entry.sessionID]);
-            while (cursor && !seen.has(cursor)) {
-                if (activeById.has(cursor)) {
-                    parentID = cursor;
-                    break;
-                }
-                seen.add(cursor);
-                const parent = allById.get(cursor);
-                cursor = parent && typeof parent.parentID === "string" ? parent.parentID : null;
-            }
-            if (!parentID) {
-                const owner = active.find(
-                    (candidate) =>
-                        candidate.sessionID !== entry.sessionID &&
-                        Array.isArray(candidate.subagents) &&
-                        candidate.subagents.some((sub) => sub && sub.sessionID === entry.sessionID)
-                );
-                if (owner) parentID = owner.sessionID;
-            }
-            if (parentID === entry.sessionID) parentID = null;
-            parentOf.set(entry.sessionID, parentID);
-        }
-        const childrenByParent = new Map();
-        const roots = [];
-        for (const entry of active) {
-            const parentID = parentOf.get(entry.sessionID);
-            if (parentID && activeById.has(parentID)) {
-                let children = childrenByParent.get(parentID);
-                if (!children) {
-                    children = [];
-                    childrenByParent.set(parentID, children);
-                }
-                children.push(entry);
-            } else {
-                roots.push(entry);
-            }
-        }
-        if (roots.length === 0 && active.length > 0) {
-            const first = active[0];
-            parentOf.set(first.sessionID, null);
-            roots.push(first);
-            childrenByParent.clear();
-            for (const entry of active) {
-                if (entry === first) continue;
-                const parentID = parentOf.get(entry.sessionID);
-                if (parentID && activeById.has(parentID)) {
-                    let children = childrenByParent.get(parentID);
-                    if (!children) {
-                        children = [];
-                        childrenByParent.set(parentID, children);
-                    }
-                    children.push(entry);
-                }
-            }
-        }
-        return { activeById, parentOf, childrenByParent, roots };
-    }
-
-    function renderGlobalCard(entry, view, now, visited, options) {
-        const opts = options || {};
-        const nextVisited = new Set(visited);
-        nextVisited.add(entry.sessionID);
+    function renderSubagentsSection(entry, now) {
+        const items = (Array.isArray(entry.subagents) ? entry.subagents : []).map((sub) =>
+            renderSubagentSummary(sub, now, entry.sessionID + ":")
+        );
+        if (items.length === 0) return null;
         return ui.col(
-            {
-                key: "cw-global-card:" + entry.sessionID,
-                w: "full",
-                gap: 8,
-                px: 12,
-                py: 10,
-                radius: 8,
-                fill: opts.nested ? "surface-2" : "surface-1",
-                border: "border-weak",
-            },
-            [
-                renderIdentity(entry, {
-                    showDirectory: true,
-                    summary: entry._summary,
-                    now: now,
-                    size: 14,
-                }),
-                renderContextSection(entry),
-                renderCompactionSection(entry, now),
-                renderIdleSection(entry, now),
-                renderSubagentsSection(entry, view, now, nextVisited),
-            ]
+            { key: "cw-subagents:" + entry.sessionID, w: "full", gap: 6 },
+            [ui.text("Subagents", { size: 12, weight: "semibold" })].concat(items)
         );
     }
 
-    function renderSubagentsSection(entry, view, now, visited) {
-        const children = [ui.text("Subagents", { size: 12, weight: "semibold" })];
-        const items = [];
-        const seen = new Set();
-        const subagents = Array.isArray(entry.subagents) ? entry.subagents : [];
-        if (view) {
-            for (const sub of subagents) {
-                if (!sub || typeof sub.sessionID !== "string" || seen.has(sub.sessionID)) continue;
-                seen.add(sub.sessionID);
-                const full = view.activeById.get(sub.sessionID);
-                if (full) {
-                    if (view.parentOf.get(full.sessionID) !== entry.sessionID) continue;
-                    if (visited.has(full.sessionID)) continue;
-                    items.push(renderGlobalCard(entryWithSummary(full, sub), view, now, visited, { nested: true }));
-                } else {
-                    items.push(renderSubagentSummary(sub, now, entry.sessionID + ":"));
-                }
-            }
-            for (const child of view.childrenByParent.get(entry.sessionID) || []) {
-                if (!child || seen.has(child.sessionID)) continue;
-                seen.add(child.sessionID);
-                if (visited.has(child.sessionID)) continue;
-                items.push(renderGlobalCard(child, view, now, visited, { nested: true }));
-            }
-        } else {
-            for (const sub of subagents) {
-                if (!sub || typeof sub.sessionID !== "string" || seen.has(sub.sessionID)) continue;
-                seen.add(sub.sessionID);
-                items.push(renderSubagentSummary(sub, now, entry.sessionID + ":"));
-            }
-        }
-        if (items.length === 0) {
-            items.push(ui.text("No running subagents", { size: 12, color: "text-weak", wrap: true }));
-        }
-        return ui.col({ key: "cw-subagents:" + entry.sessionID, w: "full", gap: 6 }, children.concat(items));
+    function renderSessionBody(entry, now) {
+        return ui.col(
+            { w: "full", px: 8, gap: 12 },
+            [
+                renderIdentity(entry, now),
+                renderContextSection(entry),
+                renderCompactionSection(entry, now),
+                renderIdleSection(entry, now),
+                renderSubagentsSection(entry, now),
+            ].filter(Boolean)
+        );
     }
 
-    function renderSessionBody(entry, now) {
-        return ui.col({ w: "full", gap: 12 }, [
-            renderIdentity(entry, { size: 15 }),
-            renderContextSection(entry),
-            renderCompactionSection(entry, now),
-            renderIdleSection(entry, now),
-            renderSubagentsSection(entry, null, now, new Set()),
-        ]);
+    function note(text, color) {
+        return ui.text(text, { size: 12, color: color || "text-weak", wrap: true, px: 8 });
     }
 
     function renderSessionContent(sid, page, entry, now) {
-        if (!sid) {
-            return [ui.text("Open a session to see Auto Compact.", { size: 12, color: "text-weak", wrap: true })];
-        }
+        if (!sid) return [note("Open a session to see Auto Compact.")];
         if (page && page.error) {
             return [
-                ui.text("No data", { size: 15, weight: "semibold", wrap: true }),
-                ui.text(page.error, { size: 12, color: "status-danger", wrap: true }),
+                ui.text("No data", { size: 15, weight: "semibold", wrap: true, px: 8 }),
+                note(page.error, "status-danger"),
             ];
         }
-        if (!page || !page.loaded) {
-            return [ui.text("Loading Auto Compact\u2026", { size: 12, color: "text-weak", wrap: true })];
-        }
+        if (!page || !page.loaded) return [note("Loading Auto Compact\u2026")];
         if (!entry) {
             return [
-                ui.text("No snapshot for this session yet", { size: 13, weight: "semibold", wrap: true }),
-                ui.text("Auto Compact reports this session after a context step.", {
-                    size: 12,
-                    color: "text-weak",
-                    wrap: true,
-                }),
+                ui.text("No snapshot for this session yet", { size: 13, weight: "semibold", wrap: true, px: 8 }),
+                note("Auto Compact reports this session after a context step."),
             ];
         }
-        const children = [renderSessionBody(entry, now)];
-        if (page.loading) children.push(ui.text("Refreshing\u2026", { size: 12, color: "text-weak", wrap: true }));
+        return [renderSessionBody(entry, now)];
+    }
+
+    // The state cell: a loader while compacting, the failed icon, or the
+    // context fill of an active row. An idle row leaves it blank.
+    function rowMark(entry) {
+        if (isCompacting(entry) || isCompactionPending(entry)) {
+            return [ui.loader({ key: "cw-row-loader:" + entry.sessionID, size: 12 })];
+        }
+        if (isFailed(entry)) return [ui.icon("circle-x", { size: 14, color: "status-danger" })];
+        if (!isAgentActive(entry)) return [];
+        const percent = contextPercent(entry.context);
+        if (percent === null) return [];
+        const over = !!entry.context && entry.context.over === true;
+        return [ui.text(Math.round(percent) + "%", over ? MARK_OVER : MARK)];
+    }
+
+    // The time cell and its colour: a plain time counts down, "+" counts up.
+    function rowTime(entry, now) {
+        if (isCompacting(entry)) {
+            const elapsed = elapsedSince(entry.compaction && entry.compaction.startedAt, now);
+            return [elapsed === null ? "now" : "+" + countdownText(elapsed), "accent"];
+        }
+        if (isCompactionPending(entry)) return ["starting", "accent"];
+        const remaining = idleRemaining(entry.idle, now);
+        if (remaining !== null) {
+            return remaining > 0 ? [countdownText(remaining), "text-base"] : ["due", "accent"];
+        }
+        if (isFailed(entry)) return ["failed", "status-danger"];
+        const running = entry._summary ? subagentElapsed(entry._summary, now) : null;
+        if (running !== null) return ["+" + countdownText(running), "text-weak"];
+        return ["\u2013", "text-weaker"];
+    }
+
+    function renderRow(row, now, tight, folders) {
+        const entry = row.entry;
+        const title = entry.title || shortSessionID(entry.sessionID);
+        const tip = [title];
+        if (entry.directory) tip.push(entry.directory);
+        const tokens = finiteNumber(entry.context && entry.context.tokens);
+        const window = finiteNumber(entry.context && entry.context.window);
+        if (isAgentActive(entry) && tokens !== null && window !== null) {
+            tip.push(tokensShort(tokens) + " / " + tokensShort(window));
+        }
+        const time = rowTime(entry, now);
+        const cells = [
+            ui.row(MARK_CELL, rowMark(entry)),
+            ui.text(title, row.nested ? SUBAGENT_TITLE : TITLE),
+        ];
+        if (row.nested) cells.unshift(ui.box(tight ? INDENT_TIGHT : INDENT));
+        else cells.push(ui.text(folders.get(entry.directory) || "", tight ? FOLDER_TIGHT : FOLDER));
+        cells.push(ui.text(time[0], TIME, { color: time[1] }));
+        return ui.row(
+            ROW,
+            {
+                key: "cw-row:" + entry.sessionID,
+                help: tip.join(" \u00b7 "),
+                label: title,
+                onPress: () => {
+                    detailID = entry.sessionID;
+                    openError = null;
+                    changed.Fire();
+                },
+            },
+            cells
+        );
+    }
+
+    function openSession(sessionID) {
+        openError = null;
+        const spec = { sessionId: sessionID, focus: true };
+        const server = targetServerKey();
+        if (server) spec.server = server;
+        try {
+            if (!Tabs.Open(spec)) openError = "Could not open that session.";
+        } catch (error) {
+            openError = errorText(error);
+        }
+        changed.Fire();
+    }
+
+    function renderDetail(entry, now) {
+        const sessionID = detailID;
+        const children = [
+            ui.row({ key: "cw-detail-bar", w: "full", gap: 8, justify: "between", wrap: true }, [
+                ui.button({
+                    key: "cw-back",
+                    text: "\u2190 Global",
+                    variant: "ghost-muted",
+                    size: "small",
+                    onPress: () => {
+                        detailID = null;
+                        changed.Fire();
+                    },
+                }),
+                ui.button({
+                    key: "cw-open",
+                    text: "Open session",
+                    variant: "neutral",
+                    size: "small",
+                    disabled: !Tabs,
+                    onPress: () => openSession(sessionID),
+                }),
+            ]),
+        ];
+        if (openError) children.push(note(openError, "status-danger"));
+        children.push(entry ? renderSessionBody(entry, now) : note("No snapshot for this session."));
         return children;
     }
 
-    function renderGlobalContent(activeEntries, now) {
+    function renderGlobalContent(rows, now, tight) {
         if (globalPage.error) {
             return [
-                ui.text("No data", { size: 15, weight: "semibold", wrap: true }),
-                ui.text(globalPage.error, { size: 12, color: "status-danger", wrap: true }),
+                note(globalPage.error, "status-danger"),
+                ui.row({ px: 8 }, [
+                    ui.button({
+                        key: "cw-retry",
+                        text: "Retry",
+                        variant: "neutral",
+                        size: "small",
+                        onPress: () => task.spawn(() => loadGlobalPage()),
+                    }),
+                ]),
             ];
         }
-        if (!globalPage.loaded) {
-            return [ui.text("Loading Auto Compact\u2026", { size: 12, color: "text-weak", wrap: true })];
-        }
-        const children = [];
-        if (globalPage.loading) {
-            children.push(ui.text("Refreshing\u2026", { size: 12, color: "text-weak", wrap: true }));
-        }
-        if (activeEntries.length === 0) {
-            children.push(ui.text("No active timers on this server", { size: 13, weight: "semibold", wrap: true }));
-            children.push(
-                ui.text(
-                    "Auto Compact lists sessions with an idle timer, active compaction, running subagents, or context over the warn band.",
-                    { size: 12, color: "text-weak", wrap: true }
-                )
+        if (!globalPage.loaded) return [note("Loading Auto Compact\u2026")];
+        const folders = folderLabels(rows.filter((row) => !row.nested).map((row) => row.entry.directory));
+        const list = rows.map((row) => renderRow(row, now, tight, folders));
+        if (rows.length === 0) list.push(note("No active sessions."));
+        if (globalPage.failed > 0) {
+            const count = globalPage.failed;
+            list.push(
+                ui.row({ w: "full", h: 28, px: 8, gap: 8, align: "center", shrink: false }, [
+                    ui.row(MARK_CELL, [ui.icon("warning", { size: 14, color: "text-weak" })]),
+                    ui.text((count === 1 ? "1 folder" : count + " folders") + " could not be loaded", SUBAGENT_TITLE),
+                ])
             );
-            return children;
         }
-        const view = buildGlobalView(globalPage.sessions, activeEntries);
-        const cards = view.roots.map((entry) => renderGlobalCard(entry, view, now, new Set(), {}));
-        children.push(ui.col({ key: "cw-global-list", w: "full", gap: 10 }, cards));
-        return children;
+        return [ui.col({ key: "cw-global-list", w: "full", gap: 0, shrink: false }, list)];
     }
 
     function pageButton(page, label) {
@@ -1942,8 +2051,9 @@ module.exports = plugin.defineWindow((ctx) => {
             size: "small",
             pressed: panelPage === page,
             onPress: () => {
-                if (panelPage === page) return;
+                if (panelPage === page && detailID === null) return;
                 panelPage = page;
+                detailID = null;
                 changed.Fire();
             },
         });
@@ -1958,7 +2068,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const now = Date.now();
         let sessionPage = null;
         let entry = null;
-        let activeEntries = [];
+        let rows = [];
         let needsTick = false;
         if (panelPage === "session") {
             if (sid) {
@@ -1976,8 +2086,13 @@ module.exports = plugin.defineWindow((ctx) => {
                 task.spawn(() => loadGlobalPage());
             }
             if (globalPage.loaded) {
-                activeEntries = globalPage.sessions.filter(isSessionActive);
-                needsTick = activeEntries.some((item) => entryNeedsTick(item, now));
+                if (detailID === null) {
+                    rows = globalRows(globalPage.sessions);
+                    needsTick = rows.some((row) => entryNeedsTick(row.entry, now));
+                } else {
+                    entry = globalNodes(globalPage.sessions).get(detailID) || null;
+                    needsTick = entryNeedsTick(entry, now);
+                }
             }
         }
         if (active && needsTick) tick();
@@ -2003,13 +2118,15 @@ module.exports = plugin.defineWindow((ctx) => {
             active ? "active" : "hidden",
             options.width !== undefined ? options.width : "",
             options.placement || "",
+            detailID || "",
             Math.floor(now / 1000),
             sessionVersion,
             globalVersion,
         ].join(":");
+        const detail = panelPage === "global" && detailID !== null;
         return v.Memo("context-watch-panel:" + (sid || "") + ":" + panelPage, version, () => {
             const tight = options.placement === "mobile" || (typeof options.width === "number" && options.width < 420);
-            const header = ui.row({ key: "cw-header", w: "full", gap: 8, align: "center", wrap: true }, [
+            const header = ui.row({ key: "cw-header", w: "full", px: 8, gap: 8, align: "center", wrap: true }, [
                 ui.row({ gap: 6, align: "center", grow: 1, minW: 0 }, [
                     ui.icon("outline-eye", { size: 16, color: "text-base" }),
                     ui.text("Auto Compact", { size: 15, weight: "semibold", wrap: true }),
@@ -2019,14 +2136,16 @@ module.exports = plugin.defineWindow((ctx) => {
                     pageButton("global", "Global"),
                 ]),
             ]);
-            const body =
-                panelPage === "global"
-                    ? renderGlobalContent(activeEntries, now)
-                    : renderSessionContent(sid, sessionPage, entry, now);
+            let body;
+            if (detail) body = renderDetail(entry, now);
+            else if (panelPage === "global") body = renderGlobalContent(rows, now, tight);
+            else body = renderSessionContent(sid, sessionPage, entry, now);
             const loadingNow = panelPage === "global" ? globalPage.loading : !!(sessionPage && sessionPage.loading);
             const canRefresh = panelPage === "global" || !!sid;
+            // A Global page that failed to load has its own Retry instead.
+            const refreshShown = !(panelPage === "global" && globalPage.error);
             const footer = ui.row({ key: "cw-actions", w: "full", gap: 8, wrap: true }, [
-                ui.button({
+                refreshShown && ui.button({
                     key: "cw-refresh",
                     text: "Refresh",
                     variant: "ghost-muted",
@@ -2050,10 +2169,10 @@ module.exports = plugin.defineWindow((ctx) => {
             ]);
             return ui.col(
                 {
-                    key: "cw-panel",
+                    key: detail ? "cw-detail" : "cw-panel",
                     w: "full",
                     h: "full",
-                    pad: tight ? 12 : 16,
+                    pad: tight ? 8 : 12,
                     gap: 12,
                     scrollY: true,
                 },
@@ -2091,6 +2210,7 @@ module.exports = plugin.defineWindow((ctx) => {
         group: "View",
         run: () => {
             panelPage = "session";
+            detailID = null;
             changed.Fire();
             Layout.OpenPanel(PANEL_ID);
         },
@@ -2102,6 +2222,7 @@ module.exports = plugin.defineWindow((ctx) => {
         group: "View",
         run: () => {
             panelPage = "global";
+            detailID = null;
             changed.Fire();
             Layout.OpenPanel(PANEL_ID);
         },
@@ -2123,11 +2244,11 @@ module.exports = plugin.defineWindow((ctx) => {
             { id: "context-watch-setting-sidebar", title: "Sidebar" },
             { id: "context-watch-setting-verbose", title: "Verbose logging" },
             { id: "context-watch-setting-compactModel", title: "Compact model" },
-            { id: "context-watch-setting-idleCompact", title: "Idle auto-compaction" },
-            { id: "context-watch-setting-idleCompactMinutes", title: "Idle compact minutes" },
-            { id: "context-watch-setting-idleCompactMinTokens", title: "Idle compact min tokens" },
+            { id: "context-watch-setting-idleCompact", title: "Auto Compact" },
+            { id: "context-watch-setting-idleCompactMinutes", title: "Auto Compact minutes" },
+            { id: "context-watch-setting-idleCompactMinTokens", title: "Auto Compact min tokens" },
             { id: "context-watch-setting-idleCompactSubagents", title: "Compact idle subagents" },
-            { id: "context-watch-setting-idleCompactByModel", title: "Idle compact by model" },
+            { id: "context-watch-setting-idleCompactByModel", title: "Auto Compact by model" },
             { id: "context-watch-setting-warnPercent", title: "Warn percent" },
             { id: "context-watch-setting-warnTokens", title: "Warn tokens" },
             { id: "context-watch-setting-windowTokens", title: "Window tokens" },
