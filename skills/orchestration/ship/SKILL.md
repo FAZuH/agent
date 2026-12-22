@@ -45,16 +45,17 @@ resolved set in one line before any work.
    checks, evidence; no push.
 6. **Ship** (`stop=pr|merged`):
    1. @pr-create, with `Closes #N` per resolved issue when issues are on.
-   2. @pr-watchmerge (watch CI, merge, closeout). `stop=pr` stops before the
+   2. `review-pr` in @playbooks: a fresh reviewer's verdict on the PR.
+   3. @pr-watchmerge (watch CI, merge, closeout). `stop=pr` stops before the
       merge and keeps the worktree.
-   3. `worktree=on`: @worktree close.
-   4. `git branch -d <branch>` from the main tree (`worktree=off`: switch to
+   4. `worktree=on`: @worktree close.
+   5. `git branch -d <branch>` from the main tree (`worktree=off`: switch to
       the base branch first). Delete the remote branch only if it still
       exists. Never delete the default branch or an unmerged branch.
 
 ## Rules
 
-- No `prompt_user` gate for opening a PR, merging on green, or closeout. Stop
+- No `prompt_user` gate for opening a PR, merging a reviewed green PR, or closeout. Stop
   on red CI, a draft PR, a non-trivial conflict, or a hold.
 - No @verify-change evidence, no step 6.
 - @report-hygiene before publishing any issue or PR.

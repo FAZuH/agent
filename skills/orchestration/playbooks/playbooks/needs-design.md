@@ -4,7 +4,7 @@ A rough idea from the user, kept as an issue until they want to work on it.
 
 ```mermaid
 flowchart TD
-  note([rough note from the user]) --> issue["open an issue<br/>label needs-design"]:::main
+  note([user asks to file a rough note]) --> issue["open an issue<br/>label needs-design"]:::main
   issue --> rest([rests])
   rest -->|user says go| read["read<br/>code, related issues, prior art"]:::sub
   read --> options["options<br/>2 or 3, drawn or prototyped"]:::sub
@@ -21,9 +21,10 @@ flowchart TD
   classDef user fill:#fde68a,stroke:#d97706,color:#451a03
 ```
 
-- **open an issue**: @issue-create, with the note in the user's own words. Fix
-  what makes it unreadable, add no ideas of your own. On a public repo, ask first
-  whether the note may be public. Create `needs-design` or `ready-for-human`
+- **open an issue**: only when the user asks for one; an idea in chat is not a
+  request. @issue-create, with the note in the user's own words. Fix what makes
+  it unreadable, add no ideas of your own. On a public repo, show the user the
+  text and wait for a yes. Create `needs-design` or `ready-for-human`
   with `gh label create` when the repo lacks it.
 - **rests**: the label means nobody starts. Only the user's word moves it, in
   chat or on the issue.
@@ -32,4 +33,5 @@ flowchart TD
 - **write the choice**: end it with "The PR gets `ready-for-human`", so another
   session sees the hold too. Then remove `needs-design`.
 - **build**: run @ship with `stop=pr` and put `ready-for-human` on the PR when you
-  open it. Review it like any other, then leave the merge to the user.
+  open it. Follow `playbooks/review-pr.md` up to the approval, then leave the merge
+  to the user.

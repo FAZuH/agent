@@ -12,10 +12,11 @@ flowchart TD
   cause --> fix["fix<br/>failing test first, smallest change"]:::sub
   fix --> verify["verify<br/>the same steps again"]:::sub
   verify -->|still broken| cause
-  verify --> review["review<br/>Standards + Spec"]:::sub
+  verify --> pr["open the PR<br/>@ship"]:::main
+  pr --> review["review<br/>review-pr playbook"]:::sub
   review -->|needs fix| fix
   review -->|needs decision| cause
-  review --> ship["ship<br/>@ship"]:::main
+  review -->|approved| land["land<br/>pr-land"]:::main
   classDef main fill:#86efac,stroke:#16a34a,color:#052e16
   classDef sub fill:#fca5a5,stroke:#dc2626,color:#450a0a
   classDef user fill:#fde68a,stroke:#d97706,color:#451a03
@@ -34,3 +35,4 @@ flowchart TD
   follows from the cause. Where a cheap test exists, the subagent shows it
   failing before the fix and passing after.
 - **verify**: put before and after next to each other in the PR.
+- **review**: read `playbooks/review-pr.md` when the PR is open.

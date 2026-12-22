@@ -12,10 +12,11 @@ flowchart TD
   choice -->|none| build["implement<br/>one subagent per independent part"]:::sub
   build --> verify["verify<br/>tests, then the real thing"]:::sub
   verify -->|fails| build
-  verify --> review["review<br/>Standards + Spec"]:::sub
+  verify --> pr["open the PR<br/>@ship"]:::main
+  pr --> review["review<br/>review-pr playbook"]:::sub
   review -->|needs fix| build
   review -->|needs decision| plan
-  review --> ship["ship<br/>@ship"]:::main
+  review -->|approved| land["land<br/>pr-land"]:::main
   classDef main fill:#86efac,stroke:#16a34a,color:#052e16
   classDef sub fill:#fca5a5,stroke:#dc2626,color:#450a0a
   classDef user fill:#fde68a,stroke:#d97706,color:#451a03
@@ -30,8 +31,8 @@ flowchart TD
   that can be tested cheaply gets its test first.
 - **verify**: @verify-change. Anything visible needs a before and an after
   picture.
-- **review**: a fresh `review` subagent gets the diff and the spec, not your
-  opinion of them. Check each finding yourself before you send it back.
+- **review**: read `playbooks/review-pr.md` when the PR is open. Without a PR, a
+  fresh `review` subagent gets the diff and the spec, not your opinion of them.
 - **needs fix**: resume the subagent that wrote the code. Verify again after
   every fix.
 - The same finding comes back a third time: the plan is wrong. Go to **plan**.

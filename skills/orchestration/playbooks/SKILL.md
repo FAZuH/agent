@@ -3,7 +3,8 @@ name: playbooks
 description: >-
   Playbooks for common kinds of work, each a state diagram with the rules it
   cannot show. Triggers: a feature or refactor, a bug fix, a rough idea or
-  `needs-design` issue, choosing a playbook for a task.
+  `needs-design` issue, getting an open PR reviewed and merged, choosing a
+  playbook for a task.
 ---
 
 # playbooks
@@ -15,6 +16,7 @@ Pick one playbook and read only that file. A small task needs none.
 | New or changed behaviour | `playbooks/feature.md` |
 | Something is broken | `playbooks/bug-fix.md` |
 | A rough idea, a `needs-design` issue | `playbooks/needs-design.md` |
+| An open PR of yours, until it is merged | `playbooks/review-pr.md` |
 
 For other work use the playbook in @poteto-mode's `playbooks/`, after loading
 @pstack-opencode: `investigation`, `refactoring`, `prototype`, `perf-issue`,
