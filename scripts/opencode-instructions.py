@@ -263,27 +263,36 @@ def remove(text: str, entry: str) -> str:
 
     if len(matches) < len(elements):
         # Cut only the matching element's text (and one comma), so comments
-        # elsewhere in the array survive. Cut from the end so earlier spans
-        # keep their indices.
-        for index in reversed(matches):
-            first, last, comma = elements[index]
-            cut_first, cut_last = (first, comma + 1) if comma is not None else (first, last)
-            line_start = text.rfind("\n", 0, cut_first) + 1
-            line_end = text.find("\n", cut_last)
-            if line_end < 0:
-                line_end = len(text)
-            if (
-                line_start <= cut_first
-                and not text[line_start:cut_first].strip()
-                and not text[cut_last:line_end].strip()
-            ):
-                cut_first, cut_last = line_start, min(line_end + 1, len(text))
-            text = text[:cut_first] + text[cut_last:]
-            if comma is None and index > 0:
-                # The element had no comma of its own: drop the one before it.
-                before = elements[index - 1][2]
-                text = text[:before] + text[before + 1 :]
-        return text
+        # elsewhere in the array survive. Re-read the array after every cut so
+        # no stored span goes stale, which matters for duplicate entries.
+        while True:
+            span = top_level_array(text, "instructions")
+            if span is None:
+                return text
+            _, start, end = span
+            elements = array_elements(text, start, end)
+            for index, (first, last, comma) in enumerate(elements):
+                if json.loads(strip_jsonc(text[first:last])) != entry:
+                    continue
+                cut_first, cut_last = (first, comma + 1) if comma is not None else (first, last)
+                line_start = text.rfind("\n", 0, cut_first) + 1
+                line_end = text.find("\n", cut_last)
+                if line_end < 0:
+                    line_end = len(text)
+                if (
+                    line_start <= cut_first
+                    and not text[line_start:cut_first].strip()
+                    and not text[cut_last:line_end].strip()
+                ):
+                    cut_first, cut_last = line_start, min(line_end + 1, len(text))
+                text = text[:cut_first] + text[cut_last:]
+                if comma is None and index > 0:
+                    # The element had no comma of its own: drop the one before it.
+                    before = elements[index - 1][2]
+                    text = text[:before] + text[before + 1 :]
+                break
+            else:
+                return text
 
     # Drop the whole key. Take its line with it, plus the following comma and
     # newline, or the preceding comma when it was the last member.
