@@ -71,7 +71,8 @@ a manifest version-key add/remove, a missing base or head, a merge-base/diff
 error, or a non-version edit in a listed file reports `false`. The helper runs
 from the trusted base (PR base SHA) or before (push before SHA) commit, not the
 PR checkout, so a PR that edits the helper cannot make its own tests skip; if
-the helper is missing there, the changes job fails and the tests run.
+the helper is missing or the detection fails there, the step reports
+`generated_only=false` and the tests run.
 
 Add a `changes` job to `ci.yml` and gate every test job on it:
 
@@ -106,12 +107,24 @@ jobs:
             BASE="$BEFORE"
           fi
           trusted="$(mktemp -d)"
-          git show "$BASE:.github/scripts/release-changes.cjs" > "$trusted/release-changes.cjs"
-          git show "$BASE:.github/scripts/version-files.cjs" > "$trusted/version-files.cjs"
-          if [ "$EVENT" = "pull_request" ]; then
-            node "$trusted/release-changes.cjs" --root "$GITHUB_WORKSPACE" --base "$BASE" --head "$HEAD" --github-output "$GITHUB_OUTPUT"
-          else
-            node "$trusted/release-changes.cjs" --root "$GITHUB_WORKSPACE" --base "$BASE" --head "$HEAD" --direct --github-output "$GITHUB_OUTPUT"
+          if [ -z "$BASE" ] || ! git cat-file -e "${BASE}^{commit}" 2>/dev/null \
+            || ! git show "$BASE:.github/scripts/release-changes.cjs" > "$trusted/release-changes.cjs" 2>/dev/null \
+            || ! git show "$BASE:.github/scripts/version-files.cjs" > "$trusted/version-files.cjs" 2>/dev/null; then
+            echo "generated_only=false" >> "$GITHUB_OUTPUT"
+            echo "trusted helper not available at $BASE: running full CI"
+            exit 0
+          fi
+          detect() {
+            if [ "$EVENT" = "pull_request" ]; then
+              node "$trusted/release-changes.cjs" --root "$GITHUB_WORKSPACE" --base "$BASE" --head "$HEAD" --github-output "$GITHUB_OUTPUT"
+            else
+              node "$trusted/release-changes.cjs" --root "$GITHUB_WORKSPACE" --base "$BASE" --head "$HEAD" --direct --github-output "$GITHUB_OUTPUT"
+            fi
+          }
+          if ! detect; then
+            echo "generated_only=false" >> "$GITHUB_OUTPUT"
+            echo "release-changes failed: running full CI"
+            exit 0
           fi
 
   # each test job keeps its required name and gains:
