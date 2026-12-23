@@ -5,6 +5,9 @@ Release -> Run workflow) from `main` and chooses the bump (`patch`, `minor`
 or `major`). A dispatch from any other ref does nothing. There is no push
 trigger and no `release` branch.
 
+The repository needs `.github/workflows/ci.yml` declaring `on: workflow_call`
+(the `tests` job calls it); without it the release cannot start.
+
 The workflow does not build anything. It:
 
 1. runs the repository's CI (`ci.yml`) as a reusable workflow on the same
@@ -24,6 +27,11 @@ leaves the tagged commit out of `main`'s history, and the next release refuses
 to start while the latest tag is not reachable from `main`. The same guard
 blocks a second dispatch while the release PR is still open.
 
+If a run fails after the tag is pushed (for example publishing the GitHub
+Release or opening the PR), the tag exists and `main` is unchanged. Re-running
+does not recover, because the guard sees the unreleased tag: delete the tag
+and the `chore/release-vX.Y.Z` branch if it was pushed, then dispatch again.
+
 ## Running a release
 
 Only a login in `RELEASE_ACTORS` (top of `.github/workflows/_release.yml`,
@@ -42,6 +50,66 @@ it with a merge commit.
 instead: a `chore!(minor)` commit makes a minor release, `chore!(major)` a
 major one, and everything else is a patch. The preview script is documented in
 `docs/dev/commit-changelog.md`.
+
+## CI on release commits
+
+The release commit only changes generated files: `CHANGELOG.md`, the
+`manifest.json` version stamp, a deleted `version.json`, and the paths listed
+in `.github/version-files` (version token on marker lines only). To avoid
+running the full CI three times per release (the release workflow's `tests`
+job on pre-release `main`, the release PR, and the push to `main` after the
+merge), the repository's `ci.yml` can detect a generated-only diff and skip
+its test jobs. A job skipped by `if:` reports success, so the six required
+checks still satisfy the ruleset on the release PR; the workflow itself must
+still start (a workflow skipped by a path filter leaves required checks
+pending). The release workflow's `tests` job calls `ci.yml` via `workflow_call`
+and never takes the fast path, so the pre-release commit always runs full CI.
+
+The helper `release-changes.cjs` prints and writes `generated_only=true` only
+when every changed path is release-produced. Any other path, a missing base or
+head, a merge-base/diff error, or a non-version edit in a listed file reports
+`false`. Add a `changes` job to `ci.yml` and gate every test job on it:
+
+```yaml
+jobs:
+  changes:
+    name: Detect Release Changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      generated_only: ${{ steps.detect.outputs.generated_only }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: detect
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_PR: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            BASE="$BASE_PR"
+          elif [ "$EVENT" = "push" ]; then
+            BASE="$BEFORE"
+          else
+            echo "generated_only=false" >> "$GITHUB_OUTPUT"
+            echo "event $EVENT: running full CI"
+            exit 0
+          fi
+          node .github/scripts/release-changes.cjs --base "$BASE" --head "$HEAD" --github-output "$GITHUB_OUTPUT"
+
+  # each test job keeps its required name and gains:
+  plugin-tests:
+    needs: changes
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.generated_only != 'true') }}
+```
+
+The fail-closed `always()` condition runs the tests whenever the `changes` job
+failed, was skipped, or did not report `generated_only=true`; a generated-only
+diff skips the job and reports success for its required context.
 
 ## Version files
 

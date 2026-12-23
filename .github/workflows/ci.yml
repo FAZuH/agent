@@ -15,8 +15,42 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect Release Changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      generated_only: ${{ steps.detect.outputs.generated_only }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect generated-only change
+        id: detect
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_PR: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            BASE="$BASE_PR"
+          elif [ "$EVENT" = "push" ]; then
+            BASE="$BEFORE"
+          else
+            echo "generated_only=false" >> "$GITHUB_OUTPUT"
+            echo "event $EVENT: running full CI"
+            exit 0
+          fi
+          node .github/scripts/release-changes.cjs --base "$BASE" --head "$HEAD" --github-output "$GITHUB_OUTPUT"
+
   plugin-tests:
     name: Plugin Tests
+    needs: changes
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.generated_only != 'true') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -69,6 +103,8 @@ jobs:
 
   rune-tests:
     name: Rune Tests
+    needs: changes
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.generated_only != 'true') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -91,6 +127,8 @@ jobs:
 
   python-tests:
     name: Python Tests
+    needs: changes
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.generated_only != 'true') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -107,6 +145,8 @@ jobs:
 
   shellcheck:
     name: ShellCheck
+    needs: changes
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.generated_only != 'true') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -120,6 +160,8 @@ jobs:
 
   sync-smoke:
     name: Sync Smoke
+    needs: changes
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.generated_only != 'true') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -141,6 +183,8 @@ jobs:
 
   skill-graph:
     name: Skill Graph
+    needs: changes
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.generated_only != 'true') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
