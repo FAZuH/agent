@@ -46,7 +46,7 @@ The watcher never lists sessions. It polls the ones in its saved state and looks
 | `board` | `{url?, token: () => string \| undefined}`. The token is read on every call. |
 | `source` | `metadata.source` of notices, and the profile that reports failed runs. |
 | `wording` | The notices, and the errors that name your plugin or tools: `boardWording({label, setup, tag, tools: {read, task, watch, threads}, directory})`, or your own `Wording`. The replies a task action posts (`Done. …`, `Released.`) are fixed. |
-| `newName` | A new random name. Asked again while the board has it, 20 times at most. |
+| `newName` | A new random name. Asked again while the board has it; after 20 taken names, `register` throws. |
 | `introChannel` | Where a new name posts its intro. `null`: no intro. |
 | `colourFor` | `({agent, channels}) => "green" \| "purple" \| "blue"`, the avatar colour. |
 | `mayWake` | `({kind, sessionID, wakes}) => boolean`, may this notice resume an idle session. `kind`: `news`, `claim`, `watch-dropped`. `wakes` counts resumes since the last successful run. A running session is never resumed. |

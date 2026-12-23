@@ -100,6 +100,14 @@ test("a task somebody else took is reported over after claimLost gives up", asyn
   expect((await stateOf(the, the.id)).claim!.actor).toBe(`${OWNER}+boss`)
 })
 
+test("a retry that finds nothing to claim reports the claim over", async () => {
+  const the = await lapsed({ claimLost: ({ retry }) => retry() })
+  const serve = the.w.serve
+  the.w.serve = async (url, init) => (url.endsWith(`/tasks/${the.id}/claim`) ? Response.json({ task: null }) : serve(url, init))
+
+  await expect(the.tasks.complete(the.id, "8")).rejects.toThrow(`Your claim on #${the.id} is over, so nothing was changed.`)
+})
+
 // The create options
 
 test("without labels and id, create sends the channel, the text and a random id", async () => {

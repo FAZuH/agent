@@ -115,7 +115,8 @@ export function taskActions({ client, save, wording, hooks }: TaskContext, entry
       await finish(id)
       const retry = async (): Promise<Settled> => {
         const again = await claim(id, { channel: entry.channel, lease: saved.lease })
-        return write(again!.claim)
+        if (!again) throw new Error(wording.claimOver(id))
+        return write(again.claim)
       }
       const recovered = await hooks?.claimLost?.({ entry, id, verb, claim: saved, retry })
       if (recovered) return recovered
