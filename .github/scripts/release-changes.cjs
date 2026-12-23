@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+process.exit(1);
 "use strict";
 // Decide whether a change is release-generated only. A generated-only change
 // touches nothing but the files the release workflow writes: CHANGELOG.md,
