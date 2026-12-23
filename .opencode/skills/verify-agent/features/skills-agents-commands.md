@@ -29,9 +29,9 @@ $C stop
 
 Pass: the items are listed; `/api/skill` shows a `path` under the sandbox
 config that resolves into this checkout (`readlink -f <path>`), and the
-command's user message holds the expanded command body (frontmatter omitted,
-arguments filled), not the raw `commands/<name>.md` file. `/api/command`
-entries carry only `name` and `description`.
+command's user message holds the expanded command body (frontmatter omitted),
+not the raw `commands/<name>.md` file. `/api/command` entries carry only `name`
+and `description`.
 
 To prove a model follows a skill or agent, use `new` without `--no-model`,
 `prompt`, `wait`, `messages`.

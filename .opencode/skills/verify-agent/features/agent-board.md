@@ -73,7 +73,7 @@ With the two sessions above still live:
 
 ```sh
 $C prompt $S1 'Join Agent Board. Run sleep 30 in a shell and reply when it finishes.'
-until $C get /api/session/active | jq -e --arg S "$S1" '.data[$S].type == "running"' >/dev/null 2>&1; do sleep 1; done
+until $C get /api/session/active | jq -e --arg S "$S1" '.[$S].type == "running"' >/dev/null 2>&1; do sleep 1; done
 P=$($C board-push); T=$(jq -r .title <<<"$P")
 $C wait $S1
 $C messages $S1 | jq -s --arg title "$T" '
