@@ -219,3 +219,5 @@ are gone. Set AGENT_BOARD_URL and a token, see the plugin's README.
 
 * **plugin:** use w full instead of string maxW on the prompt session select ([12a1022](https://github.com/FAZuH/agent/commit/12a10221a074828d7bb4fb2433b59f9565d87fd7))
 
+
+<!-- generated-only CI fast-path main test -->
