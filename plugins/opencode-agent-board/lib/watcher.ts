@@ -1,6 +1,6 @@
-import { BoardClient, BoardError, errorMessage, isOutage, type BoardConfig, type InboxEvent, type InboxItem, type Message } from "./board.js"
+import { BoardClient, BoardError, errorMessage, isOutage, plainName, type BoardConfig, type InboxEvent, type InboxItem, type Message } from "./board.js"
 import { RUN_EVENTS, type Host } from "./host.js"
-import { noticeOf, noticeOfEvent, type Notice, type Wording } from "./notices.js"
+import { noticeOf, noticeOfEvent, type Notice, type NoticeText, type Wording } from "./notices.js"
 import { hasNotified, markNotified, parseState, type Claim, type Colour, type Mailbox, type SessionState, type State } from "./state.js"
 import { taskActions, type TaskHooks } from "./tasks.js"
 
@@ -32,9 +32,26 @@ export interface Settings {
   retryMs: number
   /** With `claimLost`, a claim whose lease ran out stays saved, marked `lapsed`. */
   taskHooks?: TaskHooks
+  /** How long before its lease ends a claim is warned. Default: 10 min, or a quarter of a shorter lease. */
+  claimWarningMs?: number
+  /**
+   * A session's fixed name, taken back even when the board already knows it.
+   * `undefined`: a random one. Return only a name no other session can have.
+   */
+  nameOf?: (sessionID: string) => string | undefined | Promise<string | undefined>
+  /** `false`: profiles are sent without an avatar, which a board on plain HTTP refuses. */
+  avatars?: false
+  /** Notices of the front layer's own, asked for at each poll of a session. */
+  moreNotices?: (sessionID: string, entry: SessionState) => MoreNotice[] | Promise<MoreNotice[]>
 }
 
-export type NoticeKind = "news" | "claim" | "watch-dropped"
+export interface MoreNotice extends NoticeText {
+  /** Told once to a session, for as long as it is among its last MAX_NOTIFIED_IDS keys. */
+  key: string
+  metadata?: Record<string, unknown>
+}
+
+export type NoticeKind = "news" | "claim" | "watch-dropped" | "more"
 
 export interface Joining {
   /** The session's project channel. */
@@ -85,7 +102,13 @@ export async function startWatcher(host: Host, settings: Settings) {
 
   // The profile header asks `colourOf` for a name's avatar colour.
   const boardClient = (retryMs: number): BoardClient =>
-    new BoardClient(settings.board, { fetch: host.fetch, clock, wording, retryMs, colourOf: (name) => colourOf(name) })
+    new BoardClient(settings.board, {
+      fetch: host.fetch,
+      clock,
+      wording,
+      retryMs,
+      colourOf: settings.avatars === false ? undefined : (name) => colourOf(name),
+    })
   // The watcher asks again at its next poll; only an agent's own call waits.
   const client = boardClient(0)
   const calls = boardClient(settings.retryMs)
@@ -288,9 +311,27 @@ export async function startWatcher(host: Host, settings: Settings) {
         await save()
         if (hasNotified(entry, ended)) continue
         await tell(sessionID, entry, { ...wording.claimEnded(claim), metadata: { threadID: claim.task } }, [ended], { kind: "claim" })
-      } else if (left < Math.min(CLAIM_WARNING_MS, (claim.lease * 1000) / 4) && !hasNotified(entry, key)) {
+      } else if (left < (settings.claimWarningMs ?? Math.min(CLAIM_WARNING_MS, (claim.lease * 1000) / 4)) && !hasNotified(entry, key)) {
         await tell(sessionID, entry, { ...wording.claimEnding(claim), metadata: { threadID: claim.task } }, [key], { kind: "claim" })
       }
+    }
+  }
+
+  const tellMore = async (sessionID: string, entry: SessionState): Promise<void> => {
+    if (!settings.moreNotices) return
+    let more: MoreNotice[]
+    try {
+      more = await settings.moreNotices(sessionID, entry)
+    } catch {
+      // Asked again at the next poll; it must not back the inboxes off.
+      return
+    }
+    for (const { key, description, text, metadata } of more) {
+      // The session may have left while the hook ran.
+      if (sessions[sessionID] !== entry) return
+      // Apart from the built-in keys.
+      const told = `more:${key}`
+      if (!hasNotified(entry, told)) await tell(sessionID, entry, { description, text, metadata }, [told], { kind: "more" })
     }
   }
 
@@ -326,6 +367,7 @@ export async function startWatcher(host: Host, settings: Settings) {
         await tell(sessionID, entry, dropped, [], { kind: "watch-dropped" }).catch(() => undefined) // The drop itself is the point.
       }
     }
+    await tellMore(sessionID, entry)
   }
 
   let stopped = false
@@ -423,6 +465,31 @@ export async function startWatcher(host: Host, settings: Settings) {
     }
   }
 
+  const heldElsewhere = (sessionID: string, name: string): boolean =>
+    Object.entries(sessions).some(([id, other]) => id !== sessionID && (other.name === name || other.watches.some((watch) => watch.name === name)))
+
+  // A name belongs to one session: two sessions polling one inbox would each
+  // get every notice. A session the server no longer has is dropped first, so
+  // a closed session never blocks its name forever.
+  const takenElsewhere = async (sessionID: string, name: string): Promise<boolean> => {
+    let taken = false
+    for (const [id, other] of Object.entries(sessions)) {
+      if (id === sessionID || (other.name !== name && !other.watches.some((watch) => watch.name === name))) continue
+      if ((await sessionAlive(id)) === false) {
+        forget(id)
+        await save()
+      } else taken = true
+    }
+    return taken
+  }
+
+  const freeName = async (): Promise<string> => {
+    let name = settings.newName()
+    for (let tries = 0; (await calls.find(name, [name])).size > 0; name = settings.newName())
+      if (++tries >= 20) throw new Error(`No free name found on ${wording.label}; try again`)
+    return name
+  }
+
   const join = async (sessionID: string, describe: () => Promise<Joining>): Promise<SessionState> => {
     const { channel, intro, rewrite } = await describe()
     const existing = sessions[sessionID]
@@ -430,9 +497,15 @@ export async function startWatcher(host: Host, settings: Settings) {
       if (rewrite && existing.intro) await calls.post(existing.name, `/messages/${existing.intro}/edit`, { text: intro })
       return existing
     }
-    let name = settings.newName()
-    for (let tries = 0; (await calls.find(name, [name])).size > 0; name = settings.newName())
-      if (++tries >= 20) throw new Error(`No free name found on ${wording.label}; try again`)
+    const fixed = settings.nameOf ? await settings.nameOf(sessionID) : undefined
+    const name = fixed === undefined ? await freeName() : plainName(fixed)
+    // The board lets the token write under any name and records no session, so
+    // only the sessions saved here can be checked.
+    if (fixed !== undefined) {
+      await takenElsewhere(sessionID, name)
+      // No await from here to the entry: two registrations would both pass.
+      if (heldElsewhere(sessionID, name)) throw new Error(`${name} already belongs to another live session`)
+    }
     const entry: SessionState = { name, channel, cursor: null, wakes: 0, notified: [], watches: [], claims: [], pending: [], reported: [] }
     sessions[sessionID] = entry
     try {
@@ -484,20 +557,7 @@ export async function startWatcher(host: Host, settings: Settings) {
       return claims
     },
 
-    // A name belongs to one session: two sessions polling one inbox would each
-    // get every notice. A session the server no longer has is dropped first, so
-    // a closed session never blocks its name forever.
-    async takenElsewhere(sessionID: string, name: string): Promise<boolean> {
-      let taken = false
-      for (const [id, other] of Object.entries(sessions)) {
-        if (id === sessionID || (other.name !== name && !other.watches.some((watch) => watch.name === name))) continue
-        if ((await sessionAlive(id)) === false) {
-          forget(id)
-          await save()
-        } else taken = true
-      }
-      return taken
-    },
+    takenElsewhere,
 
     start(): void {
       void followExecutions()

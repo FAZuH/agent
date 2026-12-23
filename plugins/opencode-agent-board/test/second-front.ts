@@ -1,10 +1,10 @@
 // A second front layer on lib, sharing a world with the Agent Board.
-import { systemClock, type Notification } from "../lib/host.ts"
+import { systemClock, type Host, type Notification } from "../lib/host.ts"
 import { boardWording } from "../lib/notices.ts"
 import { RUNTIME_VERSION, startWatcher, type Settings, type Watcher } from "../lib/watcher.ts"
 import { POLL_MS, until, type world } from "./world.ts"
 
-export async function secondFront(w: ReturnType<typeof world>, settings: Partial<Settings> = {}) {
+export async function secondFront(w: ReturnType<typeof world>, settings: Partial<Settings> = {}, host: Partial<Host> = {}) {
   const stored = new Map<string, unknown>()
   const told: Notification[] = []
   const bodies: Array<{ path: string; body: string }> = []
@@ -16,7 +16,7 @@ export async function secondFront(w: ReturnType<typeof world>, settings: Partial
         set: async (key, value) => void stored.set(key, structuredClone(value)),
       },
       notify: async (notification) => void told.push(notification),
-      session: async () => ({}),
+      session: async (sessionID) => (w.gone.has(sessionID) ? null : {}),
       runs: w.bus.subscribe,
       clock: systemClock,
       fetch: (url, init) => {
@@ -24,6 +24,7 @@ export async function secondFront(w: ReturnType<typeof world>, settings: Partial
         if (url.includes("/me/inbox")) polls += 1
         return w.serve(url, init)
       },
+      ...host,
     },
     {
       runtimeKey: `test.other-board.runtime.v${RUNTIME_VERSION}`,
@@ -47,11 +48,15 @@ export async function secondFront(w: ReturnType<typeof world>, settings: Partial
     },
   )
   watcher.start()
-  const entry = await watcher.register("ses_b", async () => ({ channel: "work", intro: "unused", rewrite: false }))
+  const register = (sessionID: string) => watcher.register(sessionID, async () => ({ channel: "work", intro: "unused", rewrite: false }))
+  const entry = await register("ses_b").catch((error) => {
+    watcher.stop()
+    throw error
+  })
   /** Waits for a few more polls of its inbox. */
   const swept = async (): Promise<void> => {
     const before = polls
     await until(() => polls >= before + 3, "sweeps of the second front")
   }
-  return { watcher, entry, stored, told, bodies, swept }
+  return { watcher, entry, register, stored, told, bodies, swept }
 }
