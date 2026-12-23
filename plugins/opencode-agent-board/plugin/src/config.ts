@@ -1,11 +1,7 @@
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
-
-export interface BoardConfig {
-  url?: string
-  token: () => string | undefined
-}
+import type { BoardConfig } from "../../lib/board.js"
 
 const home = (...parts: string[]): string => join(homedir(), ".config", "agent-board", ...parts)
 const expand = (path: string): string => (path.startsWith("~/") ? join(homedir(), path.slice(2)) : path)

@@ -22,6 +22,8 @@ export interface Claim {
   token: string
   until: string
   lease: number
+  /** The lease ran out and the claim is kept for `TaskHooks.claimLost`. */
+  lapsed?: true
 }
 
 export interface ToldThread {
@@ -93,13 +95,13 @@ export function parseState(raw: unknown): State {
           : []
       }),
       claims: list(entry.claims).flatMap((value) => {
-        const { task, epoch, token, until, lease } = record(value)
+        const { task, epoch, token, until, lease, lapsed } = record(value)
         return typeof task === "string" &&
           typeof epoch === "number" &&
           typeof token === "string" &&
           typeof until === "string" &&
           typeof lease === "number"
-          ? [{ task, epoch, token, until, lease }]
+          ? [{ task, epoch, token, until, lease, ...(lapsed === true ? { lapsed } : {}) }]
           : []
       }),
       pending: list(entry.pending).flatMap((value) => {

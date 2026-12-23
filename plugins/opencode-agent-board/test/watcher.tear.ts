@@ -23,7 +23,7 @@
 import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt"
 import type { Plugin } from "@opencode/plugin"
 import plugin from "../index.ts"
-import { MAX_WAKES } from "../plugin/src/watcher.ts"
+import { MAX_WAKES } from "../plugin/src/settings.ts"
 import { eventBus } from "./events.ts"
 
 const SESSION_ID = "ses_1"
