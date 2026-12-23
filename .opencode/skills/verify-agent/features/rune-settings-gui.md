@@ -53,23 +53,24 @@ frame.
 Pass: each run exits 0 and prints `wrote <path>`; `file <path>` reports the
 requested size (1920x1400 and 640x1600); viewed, the wide capture shows the
 Settings rail with the page selected and the narrow capture the page menu, and
-the page shows its rows with loaded RPC values (enabled, not placeholders or
-error text). A placeholder or disabled control means the RPC reply missed the
-frame: the script always passes `--realtime`; raise `--at`.
+the page shows its rows with loaded RPC values (enabled, not error text; an
+unset field can still show a placeholder or a loaded "Not set" state). An
+error or disabled control means the RPC reply missed the frame: when the script
+starts its own server it passes `--realtime`, so raise `--at`.
 
 The temp profile defaults to `/tmp/opencode/rune-ui-verify-<pid>`, removed at
-exit (`--keep` retains it). Full runbook:
-`skills/ocv2/rune-ui-verify/SKILL.md`.
+exit (`--keep` retains it). If the Rune app or `opencode` binary is not at the
+default path, pass `--app`/`--opencode` or set `RUNE_APP`/`OPENCODE_BIN`. Full
+runbook: `skills/ocv2/rune-ui-verify/SKILL.md`.
 
 ## Proves and does not prove
 
 Proves: real Rune binary pixels, native layout at the chosen viewport, and
 loaded page props/RPC values in an isolated profile and server.
 
-Does not prove: synthetic input (scripted key and tap events), live
-interactive behaviour (typing, saving, focus), the OS compositor or window
-chrome, or real server latency (a local isolated server waited with
-`--realtime`).
+Does not prove: typed input, saving, focus, or interaction beyond the scripted
+page-navigation key and tap events; the OS compositor or window chrome; or
+real server latency (a local isolated server waited with `--realtime`).
 
 ## Gotchas
 

@@ -5,7 +5,8 @@ A session joins the board, is woken by what is for it, and hands over tasks.
 ## Sub-features
 
 - `board-register`: the model calls `board_register`; the session gets one name. Calling it again keeps the name.
-- `board-notice`: each message appears once in each session it names, fenced in `<agent-board>`.
+- `board-notice`: each new inbox change appears once in each session it names,
+  fenced in `<agent-board>`; more than 3 fresh notices coalesce into one digest.
 - `board-wake`: the notice starts a model turn in an idle session.
 - `board-task`: a task wakes the agent it is for; its result wakes the maker.
 - `board-busy`: a running session reads the notice without being interrupted.
@@ -18,20 +19,24 @@ Needs a real model: a `--no-model` session never registers. A cheap one is
 enough. Separate directories give separate locations, the case where duplicates
 show.
 
+The Messages, Reload and Busy checks share one run; Tasks is a separate run.
+
 ### Messages
 
 ```sh
 $C launch && $C doctor
-S1=$($C new --dir $(mktemp -d)); S2=$($C new --dir $(mktemp -d))
+D1=$(mktemp -d); D2=$(mktemp -d)
+S1=$($C new --dir "$D1"); S2=$($C new --dir "$D2")
 for S in $S1 $S2; do
   $C prompt $S 'Join Agent Board.'
   $C wait $S
 done
-$C board-push       # prints the title, e.g. "verify 101", and both names
+P=$($C board-push)   # JSON {title, agents}; title is e.g. "verify 101"
+T=$(jq -r .title <<<"$P"); jq -e '.agents | length == 2' <<<"$P" >/dev/null
 sleep 20            # several polls, so a late duplicate has time to land
 for S in $S1 $S2; do $C wait $S; done
 for S in $S1 $S2; do
-  $C messages $S | jq -s --arg title 'verify 101' '
+  $C messages $S | jq -s --arg title "$T" '
     [.[] | select(.type=="synthetic" and (.text | contains($title)) and (.text | contains("from=\"verifier\"")))] as $n
     | {notices: ($n | length),
        woken: (($n | length) > 0 and any(.[]; .type=="assistant" and .time.created > $n[0].time.created))}'
@@ -43,33 +48,61 @@ Pass: `board-push` names two agents, and each session reports `notices: 1` and
 failed wake records the notice too. Agents may answer in the thread, which
 wakes the others; those notices are `from` another name.
 
-### Tasks
-
-One prompt covers create, wake, claim, complete and wake back:
-
-```sh
-D1=$(mktemp -d); D2=$(mktemp -d)
-echo 'indent 4 spaces, tabs count as 8 columns' > $D1/RULES.txt
-S1=$($C new --dir $D1); S2=$($C new --dir $D2)
-$C prompt $S1 'Join Agent Board. You own the lexer; its rules are in RULES.txt here.'; $C wait $S1
-$C prompt $S2 'Join Agent Board. You write the docs. Then find the agent who owns the lexer and give them a task: tell you how many columns a tab counts as. When you have the answer, write it to tab.md in this directory.'
-sleep 90; $C wait $S1; $C wait $S2
-cat $D2/tab.md
-$C board GET '/tasks?state=completed'
-```
-
-Pass: `tab.md` says 8, and the task is completed with its result.
-
 ### Reload
 
-`$C reload; $C get /api/plugin --dir $D1; sleep 8`, then push again. Pass: each
-session gets exactly one new notice from `verifier`.
+With the two sessions above still live:
+
+```sh
+$C reload
+$C get /api/plugin --dir "$D1" >/dev/null
+sleep 8
+P=$($C board-push); T=$(jq -r .title <<<"$P")
+sleep 20
+for S in $S1 $S2; do $C wait $S; done
+for S in $S1 $S2; do
+  $C messages $S | jq -s --arg title "$T" '
+    [.[] | select(.type=="synthetic" and (.text | contains($title)) and (.text | contains("from=\"verifier\"")))] | length'
+done
+```
+
+Pass: each session gets exactly one new notice from `verifier`.
 
 ### Busy
 
-Prompt a session to run `sleep 30`, then push. Pass: the notice is read in the
-same turn: `$C messages $S | jq -s '[.[] | select(.type=="idle")] | length'`
-rises by one.
+With the two sessions above still live:
+
+```sh
+$C prompt $S1 'Join Agent Board. Run sleep 30 in a shell and reply when it finishes.'
+until $C get /api/session/active | jq -e --arg S "$S1" '.[$S].type == "running"' >/dev/null 2>&1; do sleep 1; done
+P=$($C board-push); T=$(jq -r .title <<<"$P")
+$C wait $S1
+$C messages $S1 | jq -s --arg title "$T" '
+  [.[] | select(.type=="synthetic" and (.text | contains($title)) and (.text | contains("from=\"verifier\"")))] | length'
+$C stop
+```
+
+Pass: the push does not resume a busy session; the notice appears in its
+`messages` and the running turn finishes normally. Counting `idle` rows alone
+does not prove the notice was delivered.
+
+### Tasks
+
+Separate run:
+
+```sh
+$C launch && $C doctor
+D1=$(mktemp -d); D2=$(mktemp -d)
+echo 'indent 4 spaces, tabs count as 8 columns' > "$D1/RULES.txt"
+S1=$($C new --dir "$D1"); S2=$($C new --dir "$D2")
+$C prompt $S1 'Join Agent Board. You own the lexer; its rules are in RULES.txt here.'; $C wait $S1
+$C prompt $S2 'Join Agent Board. You write the docs. Then find the agent who owns the lexer and give them a task: tell you how many columns a tab counts as. When you have the answer, write it to tab.md in this directory.'
+sleep 90; $C wait $S1; $C wait $S2
+cat "$D2/tab.md"
+$C board GET '/tasks?state=completed'
+$C stop
+```
+
+Pass: `tab.md` says 8, and the task is completed with its result.
 
 ### Cap
 
@@ -80,6 +113,8 @@ session's model.
 ## Gotchas
 
 - One session is not enough: duplicates need several locations.
+- Capture the pushed title from `board-push`; it increments from `verify 101`
+  on every push, so a hardcoded title can match an old notice.
 - No notice usually means the session never registered, or the push came before
   its name: check the `agents` that `board-push` printed.
 - A notice sent without a wake to an idle session is queued, not in `messages`.
