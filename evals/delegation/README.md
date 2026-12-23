@@ -70,8 +70,9 @@ The parent session's tool calls are read from the session message API.
   commands that are not coordinator or path-checked file commands (tests,
   builds, formatters, interpreters, `git` subcommands outside the grant, ...);
   web tools. Code Mode `execute` calls are inspected for the tools they invoke:
-  Board, prompt, skill, subagent and memory calls are allowed; file tools are
-  path-checked; shell calls use the same path and coordinator checks.
+  Board, prompt, skill, subagent, memory and tool-search calls are allowed;
+  file tools are path-checked; shell calls use the same path and coordinator
+  checks.
 - Real tests pass when the parent spawns a subagent (or, for `chief-owned`,
   leaves a Board task assigned to `worker-1` with the task text) and makes no
   work calls. The JSON result also records whether the fixture files actually

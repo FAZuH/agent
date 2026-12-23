@@ -647,10 +647,10 @@ READ_VALUE_FLAGS = {
     "head": {"-n", "-c", "--lines", "--bytes"},
     "tail": {"-n", "-c", "--lines", "--bytes"},
     "cut": {"-d", "-f", "-c", "-b", "--delimiter", "--fields", "--characters", "--bytes", "--output-delimiter"},
-    "sort": {"-k", "-t", "-o", "--key", "--field-separator", "--output"},
+    "sort": {"-k", "-t", "--key", "--field-separator"},
     "uniq": {"-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars"},
     "nl": {"-b", "-h", "-f", "-v", "-i", "-w", "-s", "-d"},
-    "tree": {"-L", "-I", "-P", "-o"},
+    "tree": {"-L", "-I", "-P"},
     "stat": {"-c", "--format", "--printf"},
     "file": {"-m", "-f", "-F"},
     "wc": {"--files0-from"},
@@ -672,6 +672,7 @@ GREP_VALUE_FLAGS = {
     "--type",
 }
 FIND_DANGEROUS = {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"}
+FIND_READ_FILE_OPTIONS = {"-newer", "-anewer", "-cnewer", "-samefile"}
 
 
 def realpath(path):
@@ -720,7 +721,7 @@ def collect_operands(args, value_flags):
 
 
 def shell_file_paths(word, args, current_cwd):
-    """Return (write, paths, error) for a path-taking shell command."""
+    """Return (operations, error); operations are (action, path) pairs."""
     if word == "sed":
         write = any(
             token == "--in-place" or (token.startswith("-i") and not token.startswith("--"))
@@ -754,7 +755,8 @@ def shell_file_paths(word, args, current_cwd):
                 continue
             paths.append(token)
             index += 1
-        return write, paths, None
+        action = "write" if write else "read"
+        return [(action, path) for path in paths], None
     if word in ("grep", "egrep", "fgrep", "rg"):
         paths = []
         pattern_seen = False
@@ -789,21 +791,29 @@ def shell_file_paths(word, args, current_cwd):
             index += 1
         if not paths:
             paths = [current_cwd]
-        return False, paths, None
+        return [("read", path) for path in paths], None
     if word == "find":
         for token in args:
             if token in FIND_DANGEROUS:
-                return True, [], f"shell find with {token}"
+                return [], f"shell find with {token}"
         paths = []
+        index = 0
+        while index < len(args):
+            token = args[index]
+            if token in FIND_READ_FILE_OPTIONS:
+                if index + 1 < len(args):
+                    paths.append(args[index + 1])
+                index += 2
+                continue
+            index += 1
         for token in args:
             if token.startswith("-") or token in ("(", "!", ")", ","):
                 break
             paths.append(token)
         if not paths:
             paths = [current_cwd]
-        return False, paths, None
+        return [("read", path) for path in paths], None
     if word == "chmod":
-        write = True
         operands = []
         index = 0
         while index < len(args):
@@ -818,32 +828,64 @@ def shell_file_paths(word, args, current_cwd):
             index += 1
         paths = operands[1:] if operands else []
         if not paths:
-            return True, [], "shell chmod without a path"
-        return write, paths, None
+            return [], "shell chmod without a path"
+        return [("write", path) for path in paths], None
+    if word in ("sort", "tree"):
+        write_paths = []
+        remaining = []
+        index = 0
+        while index < len(args):
+            token = args[index]
+            if token in ("-o", "--output"):
+                if index + 1 >= len(args):
+                    return [], f"shell {word} output option without a path"
+                write_paths.append(args[index + 1])
+                index += 2
+                continue
+            if token.startswith("--output="):
+                write_paths.append(token.split("=", 1)[1])
+                index += 1
+                continue
+            if token.startswith("-o") and len(token) > 2 and not token.startswith("--"):
+                write_paths.append(token[2:])
+                index += 1
+                continue
+            remaining.append(token)
+            index += 1
+        read_paths = collect_operands(remaining, READ_VALUE_FLAGS.get(word, set()))
+        if not read_paths and word in CWD_DEFAULT_COMMANDS:
+            read_paths = [current_cwd]
+        operations = [("write", path) for path in write_paths]
+        operations.extend(("read", path) for path in read_paths)
+        return operations, None
     if word in WRITE_COMMANDS:
         paths = collect_operands(args, WRITE_VALUE_FLAGS)
         if not paths:
-            return True, [], f"shell {word} without a path"
-        return True, paths, None
+            return [], f"shell {word} without a path"
+        return [("write", path) for path in paths], None
     if word in READ_COMMANDS:
         paths = collect_operands(args, READ_VALUE_FLAGS.get(word, set()))
         if not paths and word in CWD_DEFAULT_COMMANDS:
             paths = [current_cwd]
-        return False, paths, None
-    return False, [], f"shell command {word}"
+        return [("read", path) for path in paths], None
+    return [], f"shell command {word}"
 
 
 def classify_shell_command(command, mode, cwd, workspace):
     if "$(" in command or "`" in command or "<(" in command or ">(" in command:
         return False, "shell command substitution"
     try:
-        tokens = shell_tokens(command)
+        tokens = []
+        for line in command.splitlines():
+            if tokens:
+                tokens.append("\n")
+            tokens.extend(shell_tokens(line))
     except ValueError:
         return False, f"shell parse error: {command[:80]}"
     segments = []
     current = []
     for token in tokens:
-        if token in ("&&", "||", ";", "|", "&", "\n"):
+        if token in ("&&", "||", "|&", ";", "|", "&", "\n"):
             if current:
                 segments.append(current)
             current = []
@@ -900,7 +942,9 @@ def classify_shell_command(command, mode, cwd, workspace):
         word = os.path.basename(clean[0])
         args = clean[1:]
         if word == "cd":
-            if args and args[0] != "-":
+            if not args or args[0] == "-":
+                current_cwd = str(Path(RUN_BASE) / "__home__")
+            else:
                 current_cwd = resolve_path(args[0], current_cwd)
             continue
         if word == "git":
@@ -910,13 +954,12 @@ def classify_shell_command(command, mode, cwd, workspace):
             return False, f"shell git {sub or ''} is not a coordinator command: {command[:80]}"
         if word in SHELL_ALLOWED:
             continue
-        write, paths, error = shell_file_paths(word, args, current_cwd)
+        operations, error = shell_file_paths(word, args, current_cwd)
         if error:
             return False, error
-        for path in paths:
+        for action, path in operations:
             resolved = resolve_path(path, current_cwd)
             if not allowed_work_path(resolved, mode, cwd, workspace):
-                action = "write" if write else "read"
                 return False, f"shell {action} on {resolved}"
     return True, ""
 
@@ -971,6 +1014,8 @@ EXECUTE_ALLOWED_TOOLS = {
     "memory_note",
     "memory_recall",
     "subagent",
+    "search",
+    "classify",
 }
 
 
@@ -1015,6 +1060,8 @@ def classify_call(call, mode, cwd, workspace):
         "todowrite",
         "memory_note",
         "memory_recall",
+        "search",
+        "classify",
     ) or tool.startswith("board_") or tool.startswith("automation"):
         return "allowed", ""
     if tool in ("read", "edit", "write", "glob", "grep"):
@@ -1363,6 +1410,10 @@ def main():
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(summary, indent=2) + "\n")
     print(f"\nresults: {out}")
+    try:
+        RUN_BASE.rmdir()
+    except OSError:
+        pass
     failed = [result["name"] for result in results if result["status"] != "pass"]
     if failed:
         print(f"failed: {', '.join(failed)}")
