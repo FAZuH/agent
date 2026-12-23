@@ -36,16 +36,24 @@ jobs:
           BEFORE: ${{ github.event.before }}
           HEAD: ${{ github.sha }}
         run: |
-          if [ "$EVENT" = "pull_request" ]; then
-            BASE="$BASE_PR"
-          elif [ "$EVENT" = "push" ]; then
-            BASE="$BEFORE"
-          else
+          if [ "$EVENT" != "pull_request" ] && [ "$EVENT" != "push" ]; then
             echo "generated_only=false" >> "$GITHUB_OUTPUT"
             echo "event $EVENT: running full CI"
             exit 0
           fi
-          node .github/scripts/release-changes.cjs --base "$BASE" --head "$HEAD" --github-output "$GITHUB_OUTPUT"
+          if [ "$EVENT" = "pull_request" ]; then
+            BASE="$BASE_PR"
+          else
+            BASE="$BEFORE"
+          fi
+          trusted="$(mktemp -d)"
+          git show "$BASE:.github/scripts/release-changes.cjs" > "$trusted/release-changes.cjs"
+          git show "$BASE:.github/scripts/version-files.cjs" > "$trusted/version-files.cjs"
+          if [ "$EVENT" = "pull_request" ]; then
+            node "$trusted/release-changes.cjs" --root "$GITHUB_WORKSPACE" --base "$BASE" --head "$HEAD" --github-output "$GITHUB_OUTPUT"
+          else
+            node "$trusted/release-changes.cjs" --root "$GITHUB_WORKSPACE" --base "$BASE" --head "$HEAD" --direct --github-output "$GITHUB_OUTPUT"
+          fi
 
   plugin-tests:
     name: Plugin Tests

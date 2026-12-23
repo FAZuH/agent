@@ -66,9 +66,14 @@ pending). The release workflow's `tests` job calls `ci.yml` via `workflow_call`
 and never takes the fast path, so the pre-release commit always runs full CI.
 
 The helper `release-changes.cjs` prints and writes `generated_only=true` only
-when every changed path is release-produced. Any other path, a missing base or
-head, a merge-base/diff error, or a non-version edit in a listed file reports
-`false`. Add a `changes` job to `ci.yml` and gate every test job on it:
+when every changed path is release-produced. Any other path, a mode-only edit,
+a manifest version-key add/remove, a missing base or head, a merge-base/diff
+error, or a non-version edit in a listed file reports `false`. The helper runs
+from the trusted base (PR base SHA) or before (push before SHA) commit, not the
+PR checkout, so a PR that edits the helper cannot make its own tests skip; if
+the helper is missing there, the changes job fails and the tests run.
+
+Add a `changes` job to `ci.yml` and gate every test job on it:
 
 ```yaml
 jobs:
@@ -90,16 +95,24 @@ jobs:
           BEFORE: ${{ github.event.before }}
           HEAD: ${{ github.sha }}
         run: |
-          if [ "$EVENT" = "pull_request" ]; then
-            BASE="$BASE_PR"
-          elif [ "$EVENT" = "push" ]; then
-            BASE="$BEFORE"
-          else
+          if [ "$EVENT" != "pull_request" ] && [ "$EVENT" != "push" ]; then
             echo "generated_only=false" >> "$GITHUB_OUTPUT"
             echo "event $EVENT: running full CI"
             exit 0
           fi
-          node .github/scripts/release-changes.cjs --base "$BASE" --head "$HEAD" --github-output "$GITHUB_OUTPUT"
+          if [ "$EVENT" = "pull_request" ]; then
+            BASE="$BASE_PR"
+          else
+            BASE="$BEFORE"
+          fi
+          trusted="$(mktemp -d)"
+          git show "$BASE:.github/scripts/release-changes.cjs" > "$trusted/release-changes.cjs"
+          git show "$BASE:.github/scripts/version-files.cjs" > "$trusted/version-files.cjs"
+          if [ "$EVENT" = "pull_request" ]; then
+            node "$trusted/release-changes.cjs" --root "$GITHUB_WORKSPACE" --base "$BASE" --head "$HEAD" --github-output "$GITHUB_OUTPUT"
+          else
+            node "$trusted/release-changes.cjs" --root "$GITHUB_WORKSPACE" --base "$BASE" --head "$HEAD" --direct --github-output "$GITHUB_OUTPUT"
+          fi
 
   # each test job keeps its required name and gains:
   plugin-tests:
@@ -107,9 +120,12 @@ jobs:
     if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.generated_only != 'true') }}
 ```
 
-The fail-closed `always()` condition runs the tests whenever the `changes` job
-failed, was skipped, or did not report `generated_only=true`; a generated-only
-diff skips the job and reports success for its required context.
+The PR diff uses `merge-base(base, head)..head`; the push diff uses
+`--direct` (`before..head`), so a non-fast-forward push compares the old and
+new trees as they are. The fail-closed `always()` condition runs the tests
+whenever the `changes` job failed, was skipped, or did not report
+`generated_only=true`; a generated-only diff skips the job and reports success
+for its required context.
 
 ## Version files
 

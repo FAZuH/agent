@@ -8,8 +8,10 @@
 //   node .github/scripts/release-changes.cjs --base <rev> --head <rev>
 //   node .github/scripts/release-changes.cjs --base <rev> --head <rev> --github-output "$GITHUB_OUTPUT"
 //
-// The diff is merge-base(base, head)..head. Any missing ref, merge-base error,
-// diff error, or unrecognised path reports generated_only=false (fail closed).
+// The diff is merge-base(base, head)..head for pull requests, or
+// base..head with --direct for pushes. Any missing ref, merge-base error,
+// diff error, mode-only edit, or unrecognised path reports
+// generated_only=false (fail closed).
 
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
@@ -33,10 +35,11 @@ const { parseList, rewriteLine } = loadVersionFiles();
 const DEFAULT_LIST = ".github/version-files";
 const SENTINEL_VERSION = "0.0.0";
 
-const USAGE = `usage: release-changes.cjs --base <rev> --head <rev> [--root <dir>] [--github-output <file>]
+const USAGE = `usage: release-changes.cjs --base <rev> --head <rev> [--direct] [--root <dir>] [--github-output <file>]
 
-  --base <rev>           base commit (merge-base is taken with head)
+  --base <rev>           base commit (merge-base is taken with head by default)
   --head <rev>           head commit
+  --direct               diff base..head directly instead of the merge base
   --root <dir>           repository root (default: cwd)
   --github-output <file> append generated_only=true|false to the file
   -h, --help             show this help`;
@@ -44,7 +47,7 @@ const USAGE = `usage: release-changes.cjs --base <rev> --head <rev> [--root <dir
 class UsageError extends Error {}
 
 function parseArgs(argv) {
-  const opts = { base: null, head: null, root: ".", githubOutput: null, help: false };
+  const opts = { base: null, head: null, root: ".", githubOutput: null, direct: false, help: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     switch (arg) {
@@ -55,6 +58,9 @@ function parseArgs(argv) {
       case "--head":
         if (i + 1 >= argv.length) throw new UsageError("--head needs a value");
         opts.head = argv[++i];
+        break;
+      case "--direct":
+        opts.direct = true;
         break;
       case "--root":
         if (i + 1 >= argv.length) throw new UsageError("--root needs a value");
@@ -101,16 +107,21 @@ function mergeBase(root, base, head) {
 }
 
 function changedEntries(root, from, to) {
-  const result = git(root, ["diff", "--name-status", "-z", "--no-renames", from, to]);
+  const result = git(root, ["diff", "--raw", "-z", "--no-renames", from, to]);
   if (result.status !== 0) return null;
   const parts = result.stdout.split("\0");
   if (parts.length && parts[parts.length - 1] === "") parts.pop();
+  if (parts.length % 2 !== 0) return null;
   const entries = [];
-  for (let i = 0; i < parts.length; ) {
-    const status = parts[i++];
-    const file = parts[i++];
-    if (status === undefined || file === undefined || status === "") return null;
-    entries.push({ status: status.charAt(0), path: file });
+  for (let i = 0; i < parts.length; i += 2) {
+    const header = parts[i];
+    const file = parts[i + 1];
+    if (!header.startsWith(":") || file === undefined || file === "") return null;
+    const fields = header.slice(1).split(" ");
+    if (fields.length < 5) return null;
+    const [oldMode, newMode, , , status] = fields;
+    if (!status) return null;
+    entries.push({ status: status.charAt(0), path: file, oldMode, newMode });
   }
   return entries;
 }
@@ -153,6 +164,8 @@ function manifestOnlyVersion(root, from, to) {
   }
   if (!oldObj || typeof oldObj !== "object" || Array.isArray(oldObj)) return false;
   if (!newObj || typeof newObj !== "object" || Array.isArray(newObj)) return false;
+  if (!Object.prototype.hasOwnProperty.call(oldObj, "version")) return false;
+  if (!Object.prototype.hasOwnProperty.call(newObj, "version")) return false;
   const oldRest = { ...oldObj };
   const newRest = { ...newObj };
   delete oldRest.version;
@@ -170,31 +183,40 @@ function versionFileTokenOnly(root, from, to, rel) {
   return oldNorm === newNorm;
 }
 
-function classify(root, base, head) {
+function classify(root, base, head, options = {}) {
   try {
     if (!revExists(root, base) || !revExists(root, head)) {
       return { generatedOnly: false, changed: 0, reason: "base or head revision not found" };
     }
-    const mb = mergeBase(root, base, head);
-    if (!mb) return { generatedOnly: false, changed: 0, reason: "no merge base for base and head" };
-    const entries = changedEntries(root, mb, head);
+    let from;
+    if (options.direct) {
+      from = base;
+    } else {
+      from = mergeBase(root, base, head);
+      if (!from) return { generatedOnly: false, changed: 0, reason: "no merge base for base and head" };
+    }
+    const entries = changedEntries(root, from, head);
     if (entries === null) return { generatedOnly: false, changed: 0, reason: "diff failed" };
     if (entries.length === 0) {
       return { generatedOnly: true, changed: 0, reason: "no changed files" };
     }
-    const versionFiles = new Set([...versionFilesAt(root, mb), ...versionFilesAt(root, head)]);
+    const versionFiles = new Set([...versionFilesAt(root, from), ...versionFilesAt(root, head)]);
     const notGenerated = [];
     for (const entry of entries) {
       const rel = entry.path;
       const status = entry.status;
+      if (status === "M" && entry.oldMode !== entry.newMode) {
+        notGenerated.push(`mode change ${rel}`);
+        continue;
+      }
       if (rel === "CHANGELOG.md") {
         if (status === "M" || status === "A") continue;
       } else if (rel === "manifest.json") {
-        if (status === "M" && manifestOnlyVersion(root, mb, head)) continue;
+        if (status === "M" && manifestOnlyVersion(root, from, head)) continue;
       } else if (rel === "version.json") {
         if (status === "D") continue;
       } else if (versionFiles.has(rel)) {
-        if (status === "M" && versionFileTokenOnly(root, mb, head, rel)) continue;
+        if (status === "M" && versionFileTokenOnly(root, from, head, rel)) continue;
       }
       notGenerated.push(`${status} ${rel}`);
     }
@@ -215,7 +237,7 @@ function main() {
       return 0;
     }
     const root = path.resolve(opts.root);
-    const result = classify(root, opts.base, opts.head);
+    const result = classify(root, opts.base, opts.head, { direct: opts.direct });
     const value = result.generatedOnly ? "true" : "false";
     if (opts.githubOutput) {
       fs.appendFileSync(opts.githubOutput, `generated_only=${value}\n`);
