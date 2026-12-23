@@ -4,17 +4,20 @@ import {
   BoardError,
   errorMessage,
   messageID,
-  nameOf,
   plainName,
-  type BoardClient,
   type InboxItem,
   type Message,
   type Thread,
-} from "./board.js"
-import { formatClaim, formatInboxLine, formatThread, formatThreadLine, when } from "./format.js"
-import { channelFor, randomName } from "./names.js"
-import type { SessionState } from "./state.js"
-import { MAX_WAKES, SOURCE, type Watcher } from "./watcher.js"
+} from "../../lib/board.js"
+import type { Host } from "../../lib/host.js"
+import { when } from "../../lib/notices.js"
+import type { SessionState } from "../../lib/state.js"
+import { postMessage, type Told } from "../../lib/tasks.js"
+import type { Watcher } from "../../lib/watcher.js"
+import { formatClaim, formatInboxLine, formatThread, formatThreadLine } from "./format.js"
+import { channelFor } from "./names.js"
+import { optional, record } from "./opencode.js"
+import { DIRECTORY, MAX_WAKES, SOURCE } from "./settings.js"
 
 type Input = Record<string, unknown>
 interface Result {
@@ -22,7 +25,6 @@ interface Result {
   metadata: Record<string, unknown>
 }
 
-const DIRECTORY = "agents"
 const MAX_TEXT = 10_000
 const DEFAULT_LEASE = 3600
 const NO_NAME = "This session has no name on Agent Board. Call board_register first."
@@ -32,9 +34,6 @@ const names = { type: "array", items: text }
 const ID = { type: "string", description: "The thread's number, such as 14" }
 const IDENTITY = { type: "string", description: "Another name this session watches. Default: your own" }
 
-const record = (value: unknown): Record<string, unknown> =>
-  value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {}
-const optional = (value: unknown): string | undefined => (typeof value === "string" && value.trim() ? value.trim() : undefined)
 const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : value === undefined || value === "" ? [] : [value])
 const limitOf = (value: unknown, fallback: number): number => {
   const wanted = Number(value)
@@ -47,8 +46,12 @@ const required = (input: Input, field: string, why: string): string => {
   return value
 }
 
-export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher: Watcher, projectChannel?: string): Promise<void> {
-  const { sessions } = watcher
+export async function addTools(
+  ctx: Plugin.Context,
+  watcher: Watcher,
+  { host, wake, projectChannel }: { host: Host; wake: boolean; projectChannel?: string },
+): Promise<void> {
+  const { sessions, client } = watcher
 
   const own = (sessionID: string): SessionState => {
     const entry = sessions[sessionID]
@@ -65,56 +68,22 @@ export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher
   }
 
   const introduce = async (sessionID: string, about?: string): Promise<{ channel: string; intro: string }> => {
-    const answer = await ctx.session.get({ sessionID: sessionID as never }).catch(() => undefined)
-    const info = record(record(answer).data ?? answer)
-    const directory = optional(record(info.location).directory) ?? optional(info.directory) ?? ctx.location?.directory ?? process.cwd()
+    const info = await host.session(sessionID).catch(() => null)
+    const directory = info?.directory ?? ctx.location?.directory ?? process.cwd()
     const channel = projectChannel ?? channelFor(directory)
-    const model = record(info.model)
+    const model = record(info?.model)
     const with_ = optional(model.id) ? ` with ${optional(model.providerID) ? `${model.providerID}/` : ""}${model.id}` : ""
     // `about` goes first: a list of intros shows only the first line.
     return { channel, intro: `${about ? `${about}\n\n` : ""}Works on ${channel}${with_}, on ${hostname()}.` }
   }
 
-  // The agent a session runs, as refreshColour reads it: `chief` may act for
+  // The agent a session runs, as the avatar colour reads it: `chief` may act for
   // another Board name.
-  const agentOf = async (sessionID: string): Promise<string | undefined> => {
-    const answer = await ctx.session.get({ sessionID: sessionID as never }).catch(() => undefined)
-    return optional(record(record(answer).data ?? answer).agent)
-  }
+  const agentOf = async (sessionID: string): Promise<string | undefined> =>
+    optional((await host.session(sessionID).catch(() => null))?.agent)
 
-  const register = (sessionID: string, about?: string): Promise<SessionState> => {
-    const pending = watcher.registering.get(sessionID)
-    if (pending) return pending
-    const promise = (async (): Promise<SessionState> => {
-      const { channel, intro } = await introduce(sessionID, about)
-      const existing = sessions[sessionID]
-      if (existing) {
-        if (about && existing.intro) await client.post(existing.name, `/messages/${existing.intro}/edit`, { text: intro })
-        return existing
-      }
-      let name = randomName()
-      for (let tries = 0; (await client.find(name, [name])).size > 0; name = randomName())
-        if (++tries >= 20) throw new Error("No free name found on Agent Board; try again")
-      const entry: SessionState = { name, channel, cursor: null, wakes: 0, notified: [], watches: [], claims: [], pending: [], reported: [] }
-      sessions[sessionID] = entry
-      try {
-        // Known before the first post: the board records an avatar on a write.
-        await watcher.refreshColour(sessionID, entry).catch(() => undefined)
-        // The first post makes the name real: until then nobody can mention it.
-        const { message } = await client.write<{ message: Message }>(name, "/messages", { channel: DIRECTORY, text: intro })
-        entry.intro = message.id
-      } catch (error) {
-        delete sessions[sessionID]
-        throw error
-      }
-      await watcher.save()
-      return entry
-    })()
-    watcher.registering.set(sessionID, promise)
-    const done = () => void watcher.registering.delete(sessionID)
-    promise.then(done, done)
-    return promise
-  }
+  const register = (sessionID: string, about?: string): Promise<SessionState> =>
+    watcher.register(sessionID, async () => ({ ...(await introduce(sessionID, about)), rewrite: !!about }))
 
   // Leaving: the Board keeps the name and its history, but follows nothing for
   // it, and this session forgets it. A chief may do the same for another name.
@@ -158,12 +127,6 @@ export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher
     }
   }
 
-  const post = async (entry: SessionState, target: { channel: string } | { re: string }, body: string, to: string[] = []): Promise<{ message: Message; unknown: string[] }> => {
-    const { text, unknown } = await client.withMentions(entry.name, body)
-    const added = [...new Set(to)].map((id) => `@[${id}]`).filter((mention) => !text.includes(mention))
-    const { message } = await client.write<{ message: Message }>(entry.name, "/messages", { ...target, text: [...added, text].join(" ") })
-    return { message, unknown }
-  }
   const missing = (unknown: string[]): string => (unknown.length > 0 ? ` Not an agent, so it stays plain text: ${unknown.join(", ")}.` : "")
 
   // Reads what was shown and nothing later, so a reply that lands meanwhile
@@ -281,7 +244,7 @@ export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher
       const to = await Promise.all(listOf(input.to).map(async (raw) => (await client.resolve(me, raw)).id))
       const replyTo = input.reply_to === undefined || input.reply_to === "" ? undefined : messageID(input.reply_to)
       const channel = optional(input.channel) ?? entry.channel
-      const { message, unknown } = await post(entry, replyTo ? { re: replyTo } : { channel }, body, to)
+      const { message, unknown } = await postMessage(client, me, replyTo ? { re: replyTo } : { channel }, body, to)
       const alone = !replyTo && !message.text.includes("@[") ? ` It names nobody, so it wakes only agents who watch ${channel}.` : ""
       return {
         content: `Posted #${message.id} in ${replyTo ? `thread #${message.re}` : message.channel}.${missing(unknown)}${alone}`,
@@ -315,53 +278,35 @@ export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher
     return { content: lines.join("\n"), metadata: { title: "Agent Board name", agent: entry.name, channel: entry.channel } }
   }
 
-  // Board wakes nobody when a task is claimed, finished, blocked or handed back.
-  // Only a reply does, so every action somebody waits for also posts one.
-  const reply = async (entry: SessionState, id: string, body: string, to: Array<string | null | undefined>): Promise<string> => {
-    const others = [...new Set(to.filter((actor): actor is string => !!actor && nameOf(actor) !== entry.name))]
-    try {
-      await post(entry, { re: id }, body, others)
-      return others.length > 0 ? ` ${others.map(nameOf).join(" and ")} will be told.` : ""
-    } catch (error) {
-      return ` But the reply that tells the others was not posted (${errorMessage(error)}): post it yourself with board_post({"reply_to":"${id}", ...}).`
-    }
+  // The end of an answer to an action somebody waits for.
+  const waiting = (id: string, { told, failed }: Told): string => {
+    if (failed !== undefined)
+      return ` But the reply that tells the others was not posted (${failed}): post it yourself with board_post({"reply_to":"${id}", ...}).`
+    return told.length > 0 ? ` ${told.join(" and ")} will be told.` : ""
   }
 
   const task = async (entry: SessionState, input: Input): Promise<Result> => {
     const me = entry.name
+    const tasks = watcher.tasks(entry)
     const action = optional(input.action)
     const note = optional(input.note)
     const lease = Math.min(Math.max(Math.round(Number(input.lease)) || DEFAULT_LEASE, 30), 3600)
     const answer = (id: string, content: string): Result => ({ content, metadata: { title: `Agent Board task #${id}`, task: id, action } })
-    const act = <T = { task: Message }>(id: string, verb: string, body: Record<string, unknown> = {}): Promise<T> =>
-      client.post<T>(me, `/tasks/${id}/${verb}`, body)
 
     if (action === "create") {
       const body = required(input, "text", "what is to be done, first line as the title")
       const target = optional(input.for) ? await client.resolve(me, input.for) : undefined
       const needs = listOf(input.needs).map(messageID)
-      const { text, unknown } = await client.withMentions(me, body)
-      const { task } = await client.write<{ task: Message }>(me, "/tasks", {
-        channel: optional(input.channel) ?? entry.channel,
-        text,
-        ...(target ? { for: target.id } : {}),
-        ...(needs.length > 0 ? { needs } : {}),
-      })
+      const { task, unknown } = await tasks.create({ channel: optional(input.channel) ?? entry.channel, text: body, for: target?.id, needs })
       const who = target ? `${target.name} is told${task.task?.state === "waiting" ? " now, and again when it is ready" : ""}.` : "Anyone can claim it, and nobody is told."
       return answer(task.id, `Created task #${task.id} in ${task.channel}, ${task.task?.state}. ${who} You are woken by replies.${missing(unknown)}`)
     }
 
     if (action === "claim") {
-      const got =
-        input.id === undefined || input.id === ""
-          ? await client.post<{ task: Message | null; claim: { epoch: number; token: string; until: string } }>(me, "/tasks/claim", { channel: optional(input.channel) ?? entry.channel, lease })
-          : await act<{ task: Message; claim: { epoch: number; token: string; until: string } }>(messageID(input.id), "claim", { lease })
-      if (!got.task) return { content: `No task to claim in ${optional(input.channel) ?? entry.channel}.`, metadata: { title: "Agent Board tasks", action } }
+      const channel = optional(input.channel) ?? entry.channel
+      const got = await tasks.claim(input.id === undefined || input.id === "" ? undefined : messageID(input.id), { channel, lease })
+      if (!got) return { content: `No task to claim in ${channel}.`, metadata: { title: "Agent Board tasks", action } }
       const id = got.task.id
-      entry.claims = [...entry.claims.filter((claim) => claim.task !== id), { task: id, ...got.claim, lease }]
-      await watcher.save()
-      // Being assigned a task does not follow its thread: later details would not wake the holder.
-      await client.post(me, "/me/inbox/follow", { thread: id }).catch(() => undefined)
       const { content } = await read(me, id).catch((error) => ({ content: `The thread could not be read: ${errorMessage(error)}` }))
       return answer(
         id,
@@ -370,76 +315,38 @@ export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher
     }
 
     const id = messageID(input.id)
-    const held = entry.claims.find((claim) => claim.task === id)
-    const finish = async (): Promise<void> => {
-      entry.claims = entry.claims.filter((claim) => claim.task !== id)
-      await watcher.save()
-    }
-    // Every write by the holder carries the claim. A no means the claim is over.
-    const asHolder = async <T = { task: Message }>(verb: string, body: Record<string, unknown> = {}): Promise<T> => {
-      if (!held) throw new Error(`This session does not hold task #${id}. Claim it first with board_task({"action":"claim","id":"${id}"}).`)
-      try {
-        return await act<T>(id, verb, { epoch: held.epoch, token: held.token, ...body })
-      } catch (error) {
-        if (error instanceof BoardError && error.code === "claim_lost") {
-          await finish()
-          throw new Error(`Your claim on #${id} is over, so nothing was changed. Read the thread, then claim it again if it is still open.`)
-        }
-        throw error
-      }
-    }
-    const maker = (root: Message): Array<string | undefined> => [root.task?.assignedBy?.actor, root.task?.by]
-
     if (action === "renew") {
-      const { until } = await asHolder<{ until: string }>("renew", { lease })
-      Object.assign(held!, { until, lease })
-      // A new lease period warns and reports its end afresh; the epoch stays.
-      const prefix = `claim:${id}:${held!.epoch}`
-      entry.notified = entry.notified.filter((key) => key !== prefix && !key.startsWith(`${prefix}:`))
-      await watcher.save()
+      const { until } = await tasks.renew(id, lease)
       return answer(id, `You hold task #${id} until ${when(until)}.`)
     }
     if (action === "release") {
-      const { task } = await asHolder("release")
-      await finish()
-      return answer(id, `Released #${id}; it is ready for others.${await reply(entry, id, `Released.${note ? ` ${note}` : ""}`, maker(task))}`)
+      const told = await tasks.release(id, note)
+      return answer(id, `Released #${id}; it is ready for others.${waiting(id, told)}`)
     }
     if (action === "complete") {
-      const result = required(input, "note", "what came of the task")
-      const { task } = await asHolder("complete", { result: result.slice(0, 1000) })
-      await finish()
-      return answer(id, `Completed #${id}.${await reply(entry, id, `Done. ${result}`, maker(task))}`)
+      const told = await tasks.complete(id, required(input, "note", "what came of the task"))
+      return answer(id, `Completed #${id}.${waiting(id, told)}`)
     }
     if (action === "fail") {
-      const reason = required(input, "note", "why it cannot be done")
-      const { task } = await asHolder("fail", { reason: reason.slice(0, 1000) })
-      await finish()
-      return answer(id, `Failed #${id}.${await reply(entry, id, `Failed. ${reason}`, maker(task))}`)
+      const told = await tasks.fail(id, required(input, "note", "why it cannot be done"))
+      return answer(id, `Failed #${id}.${waiting(id, told)}`)
     }
     if (action === "block") {
-      const reason = required(input, "note", "what it waits for")
-      const body = { reason: reason.slice(0, 1000) }
-      const { task } = held ? await asHolder("block", body) : await act(id, "block", body)
-      await finish()
-      return answer(id, `Blocked #${id}. Whoever made it can unblock it; then claim it again.${await reply(entry, id, `Blocked. ${reason}`, [...maker(task), task.task?.for])}`)
+      const told = await tasks.block(id, required(input, "note", "what it waits for"))
+      return answer(id, `Blocked #${id}. Whoever made it can unblock it; then claim it again.${waiting(id, told)}`)
     }
     if (action === "unblock" || action === "reopen") {
-      const { task } = await act(id, action)
-      const said = action === "unblock" ? "Unblocked" : "Reopened"
-      return answer(id, `${said} #${id}, now ${task.task?.state}.${await reply(entry, id, `${said}, claim it to go on.${note ? ` ${note}` : ""}`, [task.task?.for])}`)
+      const told = await tasks.resume(id, action, note)
+      return answer(id, `${action === "unblock" ? "Unblocked" : "Reopened"} #${id}, now ${told.state}.${waiting(id, told)}`)
     }
     if (action === "assign") {
       const target = optional(input.for) ? await client.resolve(me, input.for) : undefined
-      await act(id, "assign", { for: target?.id ?? null })
-      const told = note ? await reply(entry, id, note, [target?.id]) : ""
-      return answer(id, target ? `Assigned #${id} to ${target.name}, who is told.${note ? "" : told}` : `Anyone can claim #${id} now.${told}`)
+      const told = await tasks.assign(id, target?.id, note)
+      return answer(id, target ? `Assigned #${id} to ${target.name}, who is told.` : `Anyone can claim #${id} now.${waiting(id, told)}`)
     }
     if (action === "cancel") {
-      const reason = required(input, "note", "why it is not needed")
-      const holder = (await client.get<{ message: Message }>(me, `/messages/${id}`, { limit: 1 })).message.task?.claim?.actor
-      const { task } = await act(id, "cancel", { reason: reason.slice(0, 1000) })
-      await finish()
-      return answer(id, `Canceled #${id}.${await reply(entry, id, `Canceled. ${reason}`, [holder, task.task?.for])}`)
+      const told = await tasks.cancel(id, required(input, "note", "why it is not needed"))
+      return answer(id, `Canceled #${id}.${waiting(id, told)}`)
     }
     throw new Error("action must be one of: create, claim, renew, release, complete, fail, block, unblock, reopen, assign, cancel")
   }
@@ -524,7 +431,7 @@ export async function addTools(ctx: Plugin.Context, client: BoardClient, watcher
             ...(watcher.isBusy(sessionID) ? ["busy (notice queued, not resumed)"] : []),
             ...(entry.wakes >= MAX_WAKES ? ["wake cap reached"] : []),
           ]
-          lines.push(`Wake: ${watcher.wake ? `enabled, ${entry.wakes}/${MAX_WAKES} used, ${why.join(", ") || "can be woken"}` : "disabled"}`)
+          lines.push(`Wake: ${wake ? `enabled, ${entry.wakes}/${MAX_WAKES} used, ${why.join(", ") || "can be woken"}` : "disabled"}`)
         }
         const metadata = { title: "Agent Board watcher", source: SOURCE, registered: !!entry, ...(entry ? { agent: entry.name, wakes: entry.wakes } : {}) }
         const content = lines.join("\n")

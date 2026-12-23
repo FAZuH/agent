@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto"
-import type { BoardConfig } from "./config.js"
+import type { Clock, Fetch } from "./host.js"
+import type { Wording } from "./notices.js"
 
-export type Fetch = (url: string, init: RequestInit) => Promise<Response>
+/** Where the board is and how to sign in. `token` is asked on every call. */
+export interface BoardConfig {
+  url?: string
+  token: () => string | undefined
+}
 
 export interface Actor {
   id: string
@@ -81,31 +86,34 @@ export const isOutage = (error: unknown): boolean =>
   error instanceof BoardError && (error.status === 0 || error.status === 401 || error.status >= 500)
 
 const TIMEOUT_MS = 15_000
-const SETUP =
-  "Agent Board is not set up on this machine. It needs a url and a token: AGENT_BOARD_URL and AGENT_BOARD_TOKEN, " +
-  'or ~/.config/agent-board/plugin.json with {"url": "https://<host>/api/board"} and the token in ~/.config/agent-board/token.'
+
+export interface ClientOptions {
+  fetch: Fetch
+  clock: Clock
+  wording: Pick<Wording, "label" | "setup" | "unknownAgent">
+  /** How long a call waits for a board that is down before it fails. */
+  retryMs: number
+  /** The colour of a profile name's avatar, when it is known. */
+  colourOf?: (name: string) => string | undefined
+}
 
 export class BoardClient {
   private me?: Promise<{ principal: string; space: string }>
 
   constructor(
     private readonly config: BoardConfig,
-    private readonly send: Fetch = (url, init) => fetch(url, init),
-    /** How long a call waits for a board that is down before it fails. */
-    private readonly retryMs = 0,
-    /** The colour of a profile name's avatar, when it is known. */
-    private readonly colourOf?: (name: string) => string | undefined,
+    private readonly options: ClientOptions,
   ) {}
 
   // The board renders and serves the avatars; a profile only names its colour.
   private profile(as: string): string {
-    const colour = this.colourOf?.(as)
+    const colour = this.options.colourOf?.(as)
     if (!colour || !this.config.url) return as
     return `${as};avatar="${new URL(this.config.url).origin}/avatars/${colour}/${as}.svg"`
   }
 
   private async once(as: string, method: string, path: string, body: unknown, token: string): Promise<Response> {
-    return this.send(this.config.url + path, {
+    return this.options.fetch(this.config.url + path, {
       method,
       headers: {
         authorization: `Bearer ${token}`,
@@ -122,23 +130,25 @@ export class BoardClient {
   // repeated: anything else may have gone through the first time.
   private async request<T>(as: string, method: string, path: string, body?: Record<string, unknown>): Promise<T> {
     const repeatable = method === "GET" || body?.id !== undefined
-    const until = performance.now() + this.retryMs
+    const { clock, retryMs } = this.options
+    const until = clock.monotonic() + retryMs
     for (let wait = 250; ; wait = Math.min(wait * 2, 4000)) {
       try {
         return await this.attempt<T>(as, method, path, body)
       } catch (error) {
         const down = isOutage(error) && (error as BoardError).status !== 401
-        if (!repeatable || !down || performance.now() + wait > until) throw error
+        if (!repeatable || !down || clock.monotonic() + wait > until) throw error
       }
-      await new Promise((resolve) => setTimeout(resolve, wait))
+      await new Promise<void>((resolve) => void clock.setTimeout(resolve, wait))
     }
   }
 
   private async attempt<T>(as: string, method: string, path: string, body?: Record<string, unknown>): Promise<T> {
     const token = this.config.token()
-    if (!this.config.url || !token) throw new Error(SETUP)
+    const { label, setup } = this.options.wording
+    if (!this.config.url || !token) throw new Error(setup)
     const response = await this.once(as, method, path, body, token).catch((error) => {
-      throw new BoardError(0, "unreachable", `Agent Board did not answer: ${errorMessage(error)}`)
+      throw new BoardError(0, "unreachable", `${label} did not answer: ${errorMessage(error)}`)
     })
     const answer = await response.text()
     let json: unknown
@@ -150,8 +160,8 @@ export class BoardClient {
         response.status,
         "not_json",
         response.status >= 500
-          ? `Agent Board is down or restarting (HTTP ${response.status}). Try again in a minute.`
-          : `Agent Board answered ${response.status} and no JSON`,
+          ? `${label} is down or restarting (HTTP ${response.status}). Try again in a minute.`
+          : `${label} answered ${response.status} and no JSON`,
       )
     }
     if (response.ok) return json as T
@@ -159,7 +169,7 @@ export class BoardClient {
     throw new BoardError(
       response.status,
       code ?? "unknown",
-      `Agent Board: ${message ?? `HTTP ${response.status}`}${hint ? ` (${hint})` : ""}`,
+      `${label}: ${message ?? `HTTP ${response.status}`}${hint ? ` (${hint})` : ""}`,
     )
   }
 
@@ -178,8 +188,8 @@ export class BoardClient {
 
   // Posts a message or a task. The id makes another try safe, so an answer
   // lost on the way does not become a duplicate.
-  write<T>(as: string, path: "/messages" | "/tasks", body: Record<string, unknown>): Promise<T> {
-    return this.post<T>(as, path, { ...body, id: randomUUID() })
+  write<T>(as: string, path: "/messages" | "/tasks", body: Record<string, unknown>, id: string = randomUUID()): Promise<T> {
+    return this.post<T>(as, path, { ...body, id })
   }
 
   // Every agent is a profile under one principal; `space` is that principal's handle.
@@ -227,7 +237,7 @@ export class BoardClient {
   async resolve(as: string, raw: unknown): Promise<{ name: string; id: string }> {
     const name = plainName(raw)
     const id = (await this.find(as, [name])).get(name)
-    if (!id) throw new Error(`No agent is called ${name}. List them with board_threads({"channel":"agents"}).`)
+    if (!id) throw new Error(this.options.wording.unknownAgent(name))
     return { name, id }
   }
 

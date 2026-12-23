@@ -1,32 +1,51 @@
-import type { Plugin } from "@opencode/plugin"
-import { BoardError, errorMessage, isOutage, type BoardClient, type InboxEvent, type InboxItem } from "./board.js"
-import { describe, formatDigest, formatNotice, noticeOf, noticeOfEvent, when, type Notice } from "./format.js"
+import { BoardClient, BoardError, errorMessage, isOutage, type BoardConfig, type InboxEvent, type InboxItem, type Message } from "./board.js"
+import { RUN_EVENTS, type Host } from "./host.js"
+import { noticeOf, noticeOfEvent, type Notice, type Wording } from "./notices.js"
 import { hasNotified, markNotified, parseState, type Claim, type Colour, type Mailbox, type SessionState, type State } from "./state.js"
+import { taskActions, type TaskHooks } from "./tasks.js"
 
-export const SOURCE = "agent-board"
-export const STATE_KEY = "state.v1"
-export const MAX_WAKES = 3
 const DIGEST_THRESHOLD = 3
 const MAX_BACKOFF_MS = 60_000
 const MAX_WATCH_FAILURES = 5
 const CLAIM_WARNING_MS = 10 * 60_000
-const MAX_ERROR_CHARS = 200
 
-const flatten = (text: string): string => text.replace(/\s+/g, " ").trim()
-const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
-
-/** What a failed run tells the threads it never handled. Never the response body. */
-function formatFailure(name: string, error: unknown, now: number): string {
-  const info = error !== null && typeof error === "object" ? (error as Record<string, unknown>) : {}
-  const type = typeof info.type === "string" && info.type !== "" ? info.type : "unknown"
-  const status = typeof info.status === "number" ? ` (${info.status})` : ""
-  const message = typeof info.message === "string" ? clip(flatten(info.message), MAX_ERROR_CHARS) : ""
-  const lines = [`Run failed: ${name} did not handle this thread.`, `Error: ${type}${status}${message ? `, "${message}"` : ""}`]
-  if (typeof info.retryAfterMs === "number" && info.retryAfterMs > 0) lines.push(`Retry after: ${when(new Date(now + info.retryAfterMs).toISOString())}`)
-  return lines.join("\n")
+/** What makes one plugin's watcher its own. */
+export interface Settings {
+  /** `Symbol.for` key of the state shared on `globalThis`. Carries RUNTIME_VERSION. */
+  runtimeKey: string
+  /** Where the sessions are saved in the host's storage. */
+  storageKey: string
+  board: BoardConfig
+  /** Tags the notices' metadata, and is the profile that reports failed runs. */
+  source: string
+  wording: Wording
+  /** A new random name. Asked again while the board already has it. */
+  newName: () => string
+  /** Where a new name posts its intro. `null`: no intro. */
+  introChannel: string | null
+  /** The avatar colour of a session's names. */
+  colourFor: (session: { agent?: string; channels: string[] }) => Colour
+  /** Whether a notice may resume an idle session. A running one is never resumed. */
+  mayWake: (notice: { kind: NoticeKind; sessionID: string; wakes: number }) => boolean
+  pollIntervalMs: number
+  /** How long a call through `client` waits for a board that is down. */
+  retryMs: number
+  /** With `claimLost`, a claim whose lease ran out stays saved, marked `lapsed`. */
+  taskHooks?: TaskHooks
 }
 
-// The server loads this plugin once per open location, in one JavaScript realm,
+export type NoticeKind = "news" | "claim" | "watch-dropped"
+
+export interface Joining {
+  /** The session's project channel. */
+  channel: string
+  /** The text of its intro post. */
+  intro: string
+  /** A session that already has a name gets its intro replaced. */
+  rewrite: boolean
+}
+
+// The server loads a plugin once per open location, in one JavaScript realm,
 // and every load shares one storage key. Whatever must exist once per process
 // lives here; tools stay per instance.
 export interface Runtime {
@@ -42,14 +61,17 @@ export interface Runtime {
   busy: Set<string>
 }
 
-// Bump the version when Runtime changes shape: a hot reload keeps the old object.
-const RUNTIME_KEY = Symbol.for("fazuh.agent-board.runtime.v2")
-const host = globalThis as { [RUNTIME_KEY]?: Runtime }
+// Bump when Runtime changes shape: a hot reload keeps the old object.
+export const RUNTIME_VERSION = 2
 
 export type Watcher = Awaited<ReturnType<typeof startWatcher>>
 
-export async function startWatcher(ctx: Plugin.Context, client: BoardClient, options: { wake: boolean; pollIntervalMs: number }) {
-  const runtime: Runtime = (host[RUNTIME_KEY] ??= {
+export async function startWatcher(host: Host, settings: Settings) {
+  const { clock, storage } = host
+  const { source, storageKey, wording, pollIntervalMs } = settings
+  const runtimeKey = Symbol.for(settings.runtimeKey)
+  const realm = globalThis as { [key: symbol]: Runtime | undefined }
+  const runtime: Runtime = (realm[runtimeKey] ??= {
     members: new Set(),
     sweeping: false,
     state: { sessions: {} },
@@ -61,11 +83,27 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
   runtime.members.add(member)
   const { sessions } = runtime.state
 
-  let storageAvailable = typeof ctx.storage?.get === "function" && typeof ctx.storage?.set === "function"
+  // The profile header asks `colourOf` for a name's avatar colour.
+  const boardClient = (retryMs: number): BoardClient =>
+    new BoardClient(settings.board, { fetch: host.fetch, clock, wording, retryMs, colourOf: (name) => colourOf(name) })
+  // The watcher asks again at its next poll; only an agent's own call waits.
+  const client = boardClient(0)
+  const calls = boardClient(settings.retryMs)
+
+  const colourOf = (name: string): string | undefined => {
+    for (const entry of Object.values(sessions)) {
+      if (entry.name === name) return entry.colour
+      const watch = entry.watches.find((other) => other.name === name)
+      if (watch) return watch.colour ?? entry.colour
+    }
+    return undefined
+  }
+
+  let storageAvailable = typeof storage?.get === "function" && typeof storage?.set === "function"
   const save = async (): Promise<void> => {
     if (!storageAvailable) return
     try {
-      await ctx.storage.set(STATE_KEY, JSON.parse(JSON.stringify(runtime.state)) as never)
+      await storage!.set(storageKey, JSON.parse(JSON.stringify(runtime.state)))
     } catch {
       storageAvailable = false
     }
@@ -73,7 +111,7 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
   const load = async (): Promise<void> => {
     if (!storageAvailable) return
     try {
-      Object.assign(sessions, parseState(await ctx.storage.get(STATE_KEY)).sessions)
+      Object.assign(sessions, parseState(await storage!.get(storageKey)).sessions)
     } catch {
       storageAvailable = false
     }
@@ -83,10 +121,9 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
   // undefined: the call failed. false: the server says the session is gone.
   const sessionAlive = async (sessionID: string): Promise<boolean | undefined> => {
     try {
-      await ctx.session.get({ sessionID: sessionID as never })
-      return true
-    } catch (error) {
-      return /not found/i.test(errorMessage(error)) ? false : undefined
+      return (await host.session(sessionID)) !== null
+    } catch {
+      return undefined
     }
   }
 
@@ -96,16 +133,13 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
     runtime.busy.delete(sessionID)
   }
 
-  // The avatar colour says what the session is: green for a chief, purple for
-  // one that watches the review channel, blue for the rest. Worked out once
-  // and kept; a name a session watches shows the session's colour too.
+  // The avatar colour says what the session is. Worked out once and kept; a
+  // name a session watches shows the session's colour too.
   const refreshColour = async (sessionID: string, entry: SessionState): Promise<void> => {
-    const answer = await ctx.session.get({ sessionID: sessionID as never })
-    const info = ((answer as { data?: Record<string, unknown> }).data ?? answer) as Record<string, unknown>
-    const agent = typeof info.agent === "string" ? info.agent : undefined
+    const info = await host.session(sessionID)
+    if (!info) throw new Error(`Session not found: ${sessionID}`)
     const channels = await client.follows(entry.name)
-    const colour: Colour =
-      agent === "chief" ? "green" : channels.some((channel) => channel === "review" || channel.startsWith("review/")) ? "purple" : "blue"
+    const colour = settings.colourFor({ agent: info.agent, channels })
     entry.colour = colour
     for (const watch of entry.watches) watch.colour = colour
     await save()
@@ -121,24 +155,24 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
   }
 
   // Injects one notice. An attempt counts even when it rejects (an aborted
-  // session rejects it): the same news never interrupts twice, and MAX_WAKES
-  // bounds a loop that keeps failing.
+  // session rejects it): the same news never interrupts twice, and the wake
+  // count that `mayWake` sees bounds a loop that keeps failing.
   const tell = async (
     sessionID: string,
     entry: SessionState,
     notice: { description: string; text: string; metadata?: Record<string, unknown> },
     keys: string[] = [],
-    { wake = true, threads = [] }: { wake?: boolean; threads?: Notice[] } = {},
+    { kind = "news", threads = [] }: { kind?: NoticeKind; threads?: Notice[] } = {},
   ): Promise<void> => {
     // Decided right before the send: a session that turns busy in between would
     // be resumed mid-step. A busy one still reads the notice at its next step.
-    const resume = wake && options.wake && !runtime.busy.has(sessionID) && entry.wakes < MAX_WAKES
+    const resume = !runtime.busy.has(sessionID) && settings.mayWake({ kind, sessionID, wakes: entry.wakes })
     try {
-      await ctx.session.synthetic({
-        sessionID: sessionID as never,
+      await host.notify({
+        sessionID,
         description: notice.description,
         text: notice.text,
-        metadata: { source: SOURCE, ...notice.metadata },
+        metadata: { source, ...notice.metadata },
         resume,
       })
     } finally {
@@ -168,8 +202,7 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
         sessionID,
         entry,
         {
-          description: `${notices.length} Agent Board threads have news`,
-          text: formatDigest(notices, forName),
+          ...wording.digest(notices, forName),
           metadata: { count: notices.length, ...(forName ? { identity: forName } : {}) },
         },
         notices.map((notice) => notice.key),
@@ -182,8 +215,7 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
           sessionID,
           entry,
           {
-            description: describe(notice),
-            text: formatNotice(notice, forName),
+            ...wording.news(notice, forName),
             metadata: {
               peer: notice.from,
               threadID: notice.thread,
@@ -244,34 +276,20 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
   // without one, so the task can go back to the pool.
   const tendClaims = async (sessionID: string, entry: SessionState): Promise<void> => {
     for (const claim of [...entry.claims]) {
-      const left = Date.parse(claim.until) - Date.now()
+      const left = Date.parse(claim.until) - clock.now()
       const key = `claim:${claim.task}:${claim.epoch}`
       // The warning and the end are two notices for one epoch.
       const ended = `${key}:ended`
-      const hint = `board_task({"action":"claim","id":"${claim.task}"})`
       if (left <= 0) {
-        dropClaim(entry, claim)
+        if (claim.lapsed) continue
+        // Kept, a later write can find the claim lost and try again.
+        if (settings.taskHooks?.claimLost) claim.lapsed = true
+        else dropClaim(entry, claim)
         await save()
         if (hasNotified(entry, ended)) continue
-        await tell(
-          sessionID,
-          entry,
-          { description: `Claim on #${claim.task} ended`, text: `Your claim on task #${claim.task} ran out, so another agent may take it. Still on it? Claim it again with ${hint}.`, metadata: { threadID: claim.task } },
-          [ended],
-          { wake: false },
-        )
+        await tell(sessionID, entry, { ...wording.claimEnded(claim), metadata: { threadID: claim.task } }, [ended], { kind: "claim" })
       } else if (left < Math.min(CLAIM_WARNING_MS, (claim.lease * 1000) / 4) && !hasNotified(entry, key)) {
-        await tell(
-          sessionID,
-          entry,
-          {
-            description: `Claim on #${claim.task} is about to end`,
-            text: `You hold task #${claim.task} until ${when(claim.until)}. Finish it, or use board_task with action renew, block or release. After that another agent may take it.`,
-            metadata: { threadID: claim.task },
-          },
-          [key],
-          { wake: false },
-        )
+        await tell(sessionID, entry, { ...wording.claimEnding(claim), metadata: { threadID: claim.task } }, [key], { kind: "claim" })
       }
     }
   }
@@ -304,17 +322,14 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
         watchFailures.delete(key)
         entry.watches = entry.watches.filter((other) => other !== watch)
         await save()
-        await tell(sessionID, entry, {
-          description: `Stopped watching ${watch.name}`,
-          text: `Stopped watching ${watch.name} on Agent Board after repeated errors: ${errorMessage(error)}. Watch it again with board_watch.`,
-          metadata: { identity: watch.name },
-        }).catch(() => undefined) // The drop itself is the point.
+        const dropped = { ...wording.watchDropped(watch.name, errorMessage(error)), metadata: { identity: watch.name } }
+        await tell(sessionID, entry, dropped, [], { kind: "watch-dropped" }).catch(() => undefined) // The drop itself is the point.
       }
     }
   }
 
   let stopped = false
-  let timer: ReturnType<typeof setTimeout> | undefined
+  let timer: unknown
   let failures = 0
   const leads = (): boolean => [...runtime.members].find((other) => other.ready) === member
 
@@ -339,9 +354,9 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
   }
 
   const schedule = (): void => {
-    const delay = failures === 0 ? options.pollIntervalMs : Math.min(options.pollIntervalMs * 2 ** failures, MAX_BACKOFF_MS)
-    timer = setTimeout(() => void sweep(), delay)
-    timer.unref?.()
+    const delay = failures === 0 ? pollIntervalMs : Math.min(pollIntervalMs * 2 ** failures, MAX_BACKOFF_MS)
+    timer = clock.setTimeout(() => void sweep(), delay)
+    ;(timer as { unref?: () => void }).unref?.()
   }
   const sweep = async (): Promise<void> => {
     // `sweeping` covers the handoff: a disposed instance's last sweep may still
@@ -361,14 +376,14 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
   // answer. The plugin speaks in each thread under its own name: the agent has
   // no turn left to say it itself.
   const reportFailure = async (entry: SessionState, error: unknown): Promise<void> => {
-    const text = formatFailure(entry.name, error, Date.now())
+    const text = wording.runFailed(entry.name, error, clock.now())
     for (const told of entry.pending) {
-      // Answering agent-board's own notice would go round in circles.
-      if (told.from === SOURCE || entry.reported.includes(told.thread)) continue
+      // Answering the plugin's own report would go round in circles.
+      if (told.from === source || entry.reported.includes(told.thread)) continue
       // Marked before the post: another instance handles the same event too.
       entry.reported.push(told.thread)
       try {
-        await client.write(SOURCE, "/messages", { re: told.thread, text })
+        await client.write(source, "/messages", { re: told.thread, text })
         await save()
       } catch {
         // The next failed run tries again.
@@ -380,34 +395,26 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
   // Every instance follows execution events; updates to the shared set are
   // idempotent. The wake budget re-arms only when a session reaches idle, so
   // wakes that keep failing or being interrupted stay bounded.
-  const executions = ctx.event
-    .subscribe({
-      types: [
-        "session.execution.started",
-        "session.execution.succeeded",
-        "session.execution.failed",
-        "session.execution.interrupted",
-      ],
-    })
-    [Symbol.asyncIterator]()
+  const [started, succeeded, failedRun] = RUN_EVENTS
+  const executions = host.runs()[Symbol.asyncIterator]()
   const followExecutions = async (): Promise<void> => {
     try {
       for (let next = await executions.next(); !next.done && !stopped; next = await executions.next()) {
         const sessionID = next.value.data.sessionID as string
-        if (next.value.type === "session.execution.started") {
+        if (next.value.type === started) {
           runtime.busy.add(sessionID)
           continue
         }
         runtime.busy.delete(sessionID)
         const entry = sessions[sessionID]
         if (!entry) continue
-        if (next.value.type === "session.execution.succeeded") {
+        if (next.value.type === succeeded) {
           entry.wakes = 0
           entry.pending = []
           entry.reported = []
           await save()
-        } else if (next.value.type === "session.execution.failed") {
-          await reportFailure(entry, (next.value.data as { error?: unknown }).error)
+        } else if (next.value.type === failedRun) {
+          await reportFailure(entry, next.value.data.error)
         }
       }
     } catch {
@@ -416,22 +423,54 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
     }
   }
 
+  const join = async (sessionID: string, describe: () => Promise<Joining>): Promise<SessionState> => {
+    const { channel, intro, rewrite } = await describe()
+    const existing = sessions[sessionID]
+    if (existing) {
+      if (rewrite && existing.intro) await calls.post(existing.name, `/messages/${existing.intro}/edit`, { text: intro })
+      return existing
+    }
+    let name = settings.newName()
+    for (let tries = 0; (await calls.find(name, [name])).size > 0; name = settings.newName())
+      if (++tries >= 20) throw new Error(`No free name found on ${wording.label}; try again`)
+    const entry: SessionState = { name, channel, cursor: null, wakes: 0, notified: [], watches: [], claims: [], pending: [], reported: [] }
+    sessions[sessionID] = entry
+    try {
+      // Known before the first post: the board records an avatar on a write.
+      await refreshColour(sessionID, entry).catch(() => undefined)
+      if (settings.introChannel !== null) {
+        // The first post makes the name real: until then nobody can mention it.
+        const { message } = await calls.write<{ message: Message }>(name, "/messages", { channel: settings.introChannel, text: intro })
+        entry.intro = message.id
+      }
+    } catch (error) {
+      delete sessions[sessionID]
+      throw error
+    }
+    await save()
+    return entry
+  }
+
   return {
     sessions,
-    registering: runtime.registering,
-    wake: options.wake,
+    /** For the agent's own calls: waits out a restarting board. */
+    client: calls,
     isBusy: (sessionID: string): boolean => runtime.busy.has(sessionID),
     save,
     catchUp,
     refreshColour,
-    // What the profile header sends for a name: its avatar colour, if known.
-    colourOf: (name: string): string | undefined => {
-      for (const entry of Object.values(sessions)) {
-        if (entry.name === name) return entry.colour
-        const watch = entry.watches.find((other) => other.name === name)
-        if (watch) return watch.colour ?? entry.colour
-      }
-      return undefined
+    /** The task actions of one session. */
+    tasks: (entry: SessionState) => taskActions({ client: calls, save, wording, hooks: settings.taskHooks }, entry),
+
+    /** Gives a session a name, once: calls that overlap share the answer. */
+    register(sessionID: string, describe: () => Promise<Joining>): Promise<SessionState> {
+      const pending = runtime.registering.get(sessionID)
+      if (pending) return pending
+      const promise = join(sessionID, describe)
+      runtime.registering.set(sessionID, promise)
+      const done = () => void runtime.registering.delete(sessionID)
+      promise.then(done, done)
+      return promise
     },
 
     // Leaves the Board: the entry and everything this process keeps about it.
@@ -468,12 +507,12 @@ export async function startWatcher(ctx: Plugin.Context, client: BoardClient, opt
 
     stop(): void {
       stopped = true
-      if (timer) clearTimeout(timer)
+      if (timer) clock.clearTimeout(timer)
       // Not awaited: a pending next() only settles with the following event.
       void executions.return?.()?.catch(() => undefined)
       runtime.members.delete(member)
       // Last instance: drop the runtime so the next load reads storage afresh.
-      if (runtime.members.size === 0 && host[RUNTIME_KEY] === runtime) delete host[RUNTIME_KEY]
+      if (runtime.members.size === 0 && realm[runtimeKey] === runtime) delete realm[runtimeKey]
     },
   }
 }

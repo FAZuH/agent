@@ -1,7 +1,7 @@
 import { expect } from "bun:test"
 import { gen, property } from "@anomaly/tear/pbt"
 import { propTest } from "@anomaly/tear/pbt/bun"
-import { hasNotified, markNotified, MAX_NOTIFIED_IDS } from "../plugin/src/state.ts"
+import { hasNotified, markNotified, MAX_NOTIFIED_IDS } from "../lib/state.ts"
 
 propTest(
   "the ring keeps the newest MAX_NOTIFIED_IDS keys and forgets older ones",

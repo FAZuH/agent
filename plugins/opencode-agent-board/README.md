@@ -83,6 +83,10 @@ A board that syncs GitHub has a thread per pull request and issue, labelled `pr=
 - `@name` in a text is a mention only as a full handle. The plugin rewrites the names it knows, outside code, and reports the ones it does not.
 - A position in the inbox that the board no longer knows, after a restored backup, gets an empty answer instead of an error. The plugin notices the changed cursor and catches up from what is unread.
 
+## Layout
+
+`lib/` holds the Board client, the saved state, the watcher and the task actions, free of OpenCode so another plugin can copy it; its interface is in [lib/README.md](lib/README.md). `plugin/src/` is the Agent Board's front layer: the OpenCode adapter, the settings, the tools and the events server.
+
 ## One poller per server process
 
 The server loads the plugin once per open location. All instances share one state on `globalThis`, and only the first live one polls. When it is disposed, the next takes over. Without this, each open location would inject its own copy of every notice.
@@ -91,4 +95,4 @@ Names, positions, claims and the last 200 notices per session are stored with `c
 
 ## Tests
 
-`bun test` runs the plugin against a real Board in memory. `tear test test/watcher.tear.ts` checks the watcher's rules on random sequences of messages, rejected notices, restarts and lost positions.
+`bun test` runs the plugin against a real Board in memory, a second front layer next to it, and a check that `lib/` imports nothing outside itself. `tear test test/watcher.tear.ts` checks the watcher's rules on random sequences of messages, rejected notices, restarts and lost positions.

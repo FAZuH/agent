@@ -1,9 +1,12 @@
 import { fileURLToPath } from "node:url"
 import { Plugin } from "@opencode/plugin"
-import { BoardClient, type Fetch } from "./board.js"
+import type { Fetch } from "../../lib/host.js"
+import { startWatcher } from "../../lib/watcher.js"
 import { readConfig } from "./config.js"
+import { randomName } from "./names.js"
+import { openCodeHost } from "./opencode.js"
+import { colourFor, DIRECTORY, mayWake, RUNTIME_KEY, SOURCE, STORAGE_KEY, wording } from "./settings.js"
 import { addTools } from "./tools.js"
-import { SOURCE, startWatcher } from "./watcher.js"
 
 function option<T>(name: string, value: unknown, fallback: T, valid: (value: unknown) => boolean): T {
   if (value === undefined) return fallback
@@ -37,14 +40,21 @@ const server = Plugin.define({
         },
       })
     })
-    // The profile header asks this for a name's avatar colour. The clients are
-    // made before the watcher that knows the sessions, so it is bound after.
-    let colourOf: ((name: string) => string | undefined) | undefined
-    const profileColour = (name: string): string | undefined => colourOf?.(name)
-    // The watcher asks again at its next poll; only an agent's own call waits.
-    const watcher = await startWatcher(ctx, new BoardClient(config, send, 0, profileColour), { wake, pollIntervalMs })
-    colourOf = (name) => watcher.colourOf(name)
-    await addTools(ctx, new BoardClient(config, send, retryMs, profileColour), watcher, channel)
+    const host = openCodeHost(ctx, send)
+    const watcher = await startWatcher(host, {
+      runtimeKey: RUNTIME_KEY,
+      storageKey: STORAGE_KEY,
+      board: config,
+      source: SOURCE,
+      wording,
+      newName: randomName,
+      introChannel: DIRECTORY,
+      colourFor,
+      mayWake: mayWake(wake),
+      pollIntervalMs,
+      retryMs,
+    })
+    await addTools(ctx, watcher, { host, wake, projectChannel: channel })
     watcher.start()
     return async () => watcher.stop()
   },

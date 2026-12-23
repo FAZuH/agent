@@ -4,8 +4,8 @@ import type { Plugin } from "@opencode/plugin"
 import { board } from "@vercel/board"
 import { local } from "@vercel/board/backend-local"
 import plugin from "../index.ts"
-import type { InboxItem, Message } from "../plugin/src/board.ts"
-import type { SessionState } from "../plugin/src/state.ts"
+import type { InboxItem, Message } from "../lib/board.ts"
+import type { SessionState } from "../lib/state.ts"
 import { eventBus } from "./events.ts"
 
 // https: the board only takes avatar URLs over https (http on localhost).
