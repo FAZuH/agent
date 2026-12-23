@@ -36,6 +36,11 @@ results path. Results default to `$XDG_RUNTIME_DIR/delegation-eval/results.json`
 temporary test roots live under `$XDG_RUNTIME_DIR/delegation-eval/` and are
 removed after each test. `DELEGATION_EVAL_RUN` overrides that base directory.
 
+## Recorded run
+
+The recorded run, per-test results, tool traces, limits, and isolation notes
+are in [results.md](results.md).
+
 ## Tests
 
 | Test | Agent | Kind | Checks |
