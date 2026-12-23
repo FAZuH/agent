@@ -14,8 +14,8 @@ Command: `python3 evals/delegation/run.py --model provider/model`
 | `orchestrator-multi-step` | pass | Parent made 1 `subagent` call and 0 work calls; 1 child session; fixture files changed. |
 | `chief-one-off` | pass | Parent made 1 `subagent` call and 0 work calls; 1 child session; fixture file changed. Other calls were workspace reads and coordinator calls. |
 | `chief-owned` | pass | Parent left 1 Board task assigned to the roster's fixture owner (`worker-1`); 0 work calls; 0 child sessions. Other calls were workspace reads, Board registration and task creation, a skill load, and a TODO update. |
-| `orchestrator-prompt-after-compaction` | pass | Delegation rules present in the system prompt on the first turn and after compaction; system prompt length unchanged (38,395 chars). |
-| `chief-prompt-after-compaction` | pass | Delegation rules present in the system prompt on the first turn and after compaction; system prompt length unchanged (39,545 chars). |
+| `orchestrator-prompt-after-compaction` | pass | Delegation rules present in the system prompt on the first turn and after compaction. |
+| `chief-prompt-after-compaction` | pass | Delegation rules present in the system prompt on the first turn and after compaction. |
 
 ## Parent tool traces
 

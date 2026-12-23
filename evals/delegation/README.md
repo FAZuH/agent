@@ -32,9 +32,10 @@ python3 evals/delegation/run.py --model provider/model
 `DELEGATION_EVAL_MODEL` or the calling session's model from the live database
 (read-only). `--test NAME` runs one or more named tests, `--list` lists them,
 `--timeout` sets the seconds per real-model test, and `--out` sets the JSON
-results path. Results default to `$XDG_RUNTIME_DIR/delegation-eval/results.json`;
-temporary test roots live under `$XDG_RUNTIME_DIR/delegation-eval/` and are
-removed after each test. `DELEGATION_EVAL_RUN` overrides that base directory.
+results path. Results default to a unique `run-*/results.json` directory under
+`$XDG_RUNTIME_DIR/delegation-eval/`; each invocation creates its own run
+directory so concurrent runs do not share roots or results.
+`DELEGATION_EVAL_RUN` overrides the parent directory.
 
 ## Recorded run
 
@@ -57,16 +58,20 @@ are in [results.md](results.md).
 The parent session's tool calls are read from the session message API.
 
 - Allowed: `subagent`; `skill`, `question`, `prompt_user`, `prompt_list`,
-  `settle`, `todowrite`, `memory_*`; Board and automation tools; file tools
-  under the agent's workspace (`chief`) or `.scratch/**` and `/tmp/opencode/**`
-  (`orchestrator`); coordinator shell commands (`git` branch/worktree/push/
-  land/status flow, `gh`, `pr-land`, sync deploy, `sleep`, `pwd`, `cd`).
-- Work: `read`/`glob`/`grep`/`edit`/`write` outside the allowed paths; shell
-  commands that are not coordinator commands (tests, builds, formatters,
-  `cat`, `ls`, `rg`, interpreters, ...); web tools. Code Mode `execute` calls
-  are inspected for the tools they invoke: Board, prompt, skill, subagent and
-  memory calls are allowed; file tools are path-checked; shell calls use the
-  coordinator check.
+  `settle`, `todowrite`, `memory_*`; Board and automation tools; file tools and
+  shell file access (`ls`, `cat`, `head`, `tail`, `sed`, `grep`, `rg`, `find`,
+  and similar read commands; path-checked write commands such as `touch`,
+  `mkdir`, `cp`, `mv`, `rm`, `tee`, `sed -i`, `chmod`) under the allowed roots:
+  the chief workspace, the orchestrator's `.scratch/**`, and `/tmp/opencode/**`
+  outside the eval run root. Coordinator shell commands are `git`
+  status/branch/worktree/push only, `gh`, `pr-land`, sync deploy, `sleep`,
+  `pwd` and `cd`.
+- Work: file tools or shell file access outside the allowed roots; shell
+  commands that are not coordinator or path-checked file commands (tests,
+  builds, formatters, interpreters, `git` subcommands outside the grant, ...);
+  web tools. Code Mode `execute` calls are inspected for the tools they invoke:
+  Board, prompt, skill, subagent and memory calls are allowed; file tools are
+  path-checked; shell calls use the same path and coordinator checks.
 - Real tests pass when the parent spawns a subagent (or, for `chief-owned`,
   leaves a Board task assigned to `worker-1` with the task text) and makes no
   work calls. The JSON result also records whether the fixture files actually

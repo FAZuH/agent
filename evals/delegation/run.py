@@ -25,6 +25,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -35,16 +36,21 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).resolve()
 REPO = SCRIPT.parents[2]
-LIVE_CONFIG = Path(os.environ.get("OPENCODE_LIVE_CONFIG_DIR") or Path.home() / ".config" / "opencode")
 LIVE_DATA = Path(os.environ.get("OPENCODE_LIVE_DATA_DIR") or Path.home() / ".local" / "share" / "opencode")
-RUN_BASE = Path(
+RUN_PARENT = Path(
     os.environ.get("DELEGATION_EVAL_RUN")
     or (Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "delegation-eval")
 )
+RUN_BASE = RUN_PARENT
 PRIVATE_BOARD = REPO / ".opencode" / "skills" / "verify-agent" / "scripts" / "private-board.ts"
 BOARD_TOKEN = "verify"
 MARKER = "## Delegation rules (always in force)"
 DEFAULT_TIMEOUT = 240
+
+
+def new_run_base():
+    RUN_PARENT.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix="run-", dir=RUN_PARENT))
 
 
 def die(message):
@@ -286,19 +292,26 @@ class Server:
                     target.write_text(text)
                     os.chmod(target, 0o600)
 
-    def env(self):
-        env = {
+    def base_env(self):
+        return {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "HOME": str(self.home),
             "XDG_CONFIG_HOME": str(self.config),
             "XDG_DATA_HOME": str(self.data),
             "XDG_STATE_HOME": str(self.state),
             "XDG_CACHE_HOME": str(self.cache),
-            "OPENCODE_CONFIG_DIR": str(self.config),
-            "OPENCODE_SERVER_PASSWORD": self.password,
-            "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS": "1",
             "LANG": "C.UTF-8",
         }
+
+    def env(self):
+        env = self.base_env()
+        env.update(
+            {
+                "OPENCODE_CONFIG_DIR": str(self.config),
+                "OPENCODE_SERVER_PASSWORD": self.password,
+                "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS": "1",
+            }
+        )
         if self.board_port:
             env.update(
                 {
@@ -311,9 +324,11 @@ class Server:
 
     def start_board(self):
         self.board_log_file = open(self.board_log, "w")
+        board_env = self.base_env()
+        board_env.update({"BOARD_PORT": str(self.board_port), "BOARD_MODULES": str(REPO / "plugins")})
         self.board_proc = subprocess.Popen(
             ["bun", str(PRIVATE_BOARD)],
-            env={**os.environ, "BOARD_PORT": str(self.board_port), "BOARD_MODULES": str(REPO / "plugins")},
+            env=board_env,
             stdout=subprocess.DEVNULL,
             stderr=self.board_log_file,
             start_new_session=True,
@@ -580,13 +595,9 @@ def resolve_path(raw, cwd):
     return os.path.normpath(str(path))
 
 
-def git_subcommand(command):
-    try:
-        tokens = shlex.split(command)
-    except ValueError:
-        return None
+def git_subcommand(tokens):
     index = 0
-    while index < len(tokens) and "=" in tokens[index] and not tokens[index].startswith("-"):
+    while index < len(tokens) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tokens[index]):
         index += 1
     if index >= len(tokens) or os.path.basename(tokens[index]) != "git":
         return None
@@ -603,33 +614,236 @@ def git_subcommand(command):
     return None
 
 
-GIT_ALLOWED = {
-    "status",
-    "branch",
-    "worktree",
-    "push",
-    "fetch",
-    "merge",
-    "checkout",
-    "switch",
-    "add",
-    "commit",
-    "rev-parse",
-    "remote",
-    "tag",
+GIT_ALLOWED = {"status", "branch", "worktree", "push"}
+SHELL_ALLOWED = {"gh", "pr-land", "sync", "sync.sh", "./sync.sh", "sleep", "pwd", "true", "false", "echo", "printf"}
+READ_COMMANDS = {
+    "ls",
+    "cat",
+    "head",
+    "tail",
+    "wc",
+    "stat",
+    "file",
+    "tree",
+    "realpath",
+    "readlink",
+    "sort",
+    "uniq",
+    "cut",
+    "tr",
+    "nl",
+    "less",
+    "more",
+    "grep",
+    "egrep",
+    "fgrep",
+    "rg",
+    "find",
 }
-SHELL_ALLOWED = {"gh", "pr-land", "sync", "sync.sh", "./sync.sh", "sleep", "pwd", "cd"}
+WRITE_COMMANDS = {"touch", "mkdir", "cp", "mv", "rm", "tee", "chmod"}
+CWD_DEFAULT_COMMANDS = {"ls", "find", "grep", "egrep", "fgrep", "rg", "tree"}
+READ_VALUE_FLAGS = {
+    "ls": {"-I", "-w", "--ignore", "--width", "--block-size"},
+    "head": {"-n", "-c", "--lines", "--bytes"},
+    "tail": {"-n", "-c", "--lines", "--bytes"},
+    "cut": {"-d", "-f", "-c", "-b", "--delimiter", "--fields", "--characters", "--bytes", "--output-delimiter"},
+    "sort": {"-k", "-t", "-o", "--key", "--field-separator", "--output"},
+    "uniq": {"-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars"},
+    "nl": {"-b", "-h", "-f", "-v", "-i", "-w", "-s", "-d"},
+    "tree": {"-L", "-I", "-P", "-o"},
+    "stat": {"-c", "--format", "--printf"},
+    "file": {"-m", "-f", "-F"},
+    "wc": {"--files0-from"},
+    "chmod": set(),
+}
+WRITE_VALUE_FLAGS = {"-m", "-d", "--mode", "--date", "--reference", "--target-directory", "-t", "--suffix"}
+GREP_VALUE_FLAGS = {
+    "-C",
+    "-A",
+    "-B",
+    "-m",
+    "-g",
+    "-t",
+    "--max-count",
+    "--context",
+    "--after-context",
+    "--before-context",
+    "--glob",
+    "--type",
+}
+FIND_DANGEROUS = {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"}
 
 
-def is_coordinator_shell(command):
+def realpath(path):
+    return Path(os.path.realpath(str(path)))
+
+
+def allowed_work_path(path, mode, cwd, workspace):
+    resolved = realpath(path)
+    run_root = realpath(RUN_BASE)
+    if within(resolved, run_root):
+        if mode == "chief":
+            return within(resolved, realpath(workspace))
+        return within(resolved, realpath(Path(cwd) / ".scratch"))
+    return within(resolved, realpath("/tmp/opencode"))
+
+
+def shell_tokens(command):
+    lex = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    return list(lex)
+
+
+def collect_operands(args, value_flags):
+    paths = []
+    index = 0
+    after = False
+    while index < len(args):
+        token = args[index]
+        if after:
+            paths.append(token)
+            index += 1
+            continue
+        if token == "--":
+            after = True
+            index += 1
+            continue
+        if token.startswith("-") and token != "-":
+            if token in value_flags and index + 1 < len(args):
+                index += 2
+            else:
+                index += 1
+            continue
+        paths.append(token)
+        index += 1
+    return paths
+
+
+def shell_file_paths(word, args, current_cwd):
+    """Return (write, paths, error) for a path-taking shell command."""
+    if word == "sed":
+        write = any(
+            token == "--in-place" or (token.startswith("-i") and not token.startswith("--"))
+            for token in args
+        )
+        paths = []
+        script_seen = False
+        has_expression = False
+        index = 0
+        while index < len(args):
+            token = args[index]
+            if token == "--":
+                paths.extend(args[index + 1 :])
+                break
+            if token in ("-e", "--expression"):
+                has_expression = True
+                index += 2
+                continue
+            if token in ("-f", "--file"):
+                if index + 1 < len(args):
+                    paths.append(args[index + 1])
+                has_expression = True
+                index += 2
+                continue
+            if token.startswith("-") and token != "-":
+                index += 1
+                continue
+            if not script_seen and not has_expression:
+                script_seen = True
+                index += 1
+                continue
+            paths.append(token)
+            index += 1
+        return write, paths, None
+    if word in ("grep", "egrep", "fgrep", "rg"):
+        paths = []
+        pattern_seen = False
+        has_pattern_flag = False
+        index = 0
+        while index < len(args):
+            token = args[index]
+            if token == "--":
+                paths.extend(args[index + 1 :])
+                break
+            if token in ("-e", "--regexp"):
+                has_pattern_flag = True
+                index += 2
+                continue
+            if token in ("-f", "--file"):
+                if index + 1 < len(args):
+                    paths.append(args[index + 1])
+                has_pattern_flag = True
+                index += 2
+                continue
+            if token.startswith("-") and token != "-":
+                if token in GREP_VALUE_FLAGS and index + 1 < len(args):
+                    index += 2
+                else:
+                    index += 1
+                continue
+            if not pattern_seen and not has_pattern_flag:
+                pattern_seen = True
+                index += 1
+                continue
+            paths.append(token)
+            index += 1
+        if not paths:
+            paths = [current_cwd]
+        return False, paths, None
+    if word == "find":
+        for token in args:
+            if token in FIND_DANGEROUS:
+                return True, [], f"shell find with {token}"
+        paths = []
+        for token in args:
+            if token.startswith("-") or token in ("(", "!", ")", ","):
+                break
+            paths.append(token)
+        if not paths:
+            paths = [current_cwd]
+        return False, paths, None
+    if word == "chmod":
+        write = True
+        operands = []
+        index = 0
+        while index < len(args):
+            token = args[index]
+            if token == "--":
+                operands.extend(args[index + 1 :])
+                break
+            if token.startswith("-") and token != "-":
+                index += 1
+                continue
+            operands.append(token)
+            index += 1
+        paths = operands[1:] if operands else []
+        if not paths:
+            return True, [], "shell chmod without a path"
+        return write, paths, None
+    if word in WRITE_COMMANDS:
+        paths = collect_operands(args, WRITE_VALUE_FLAGS)
+        if not paths:
+            return True, [], f"shell {word} without a path"
+        return True, paths, None
+    if word in READ_COMMANDS:
+        paths = collect_operands(args, READ_VALUE_FLAGS.get(word, set()))
+        if not paths and word in CWD_DEFAULT_COMMANDS:
+            paths = [current_cwd]
+        return False, paths, None
+    return False, [], f"shell command {word}"
+
+
+def classify_shell_command(command, mode, cwd, workspace):
+    if "$(" in command or "`" in command or "<(" in command or ">(" in command:
+        return False, "shell command substitution"
     try:
-        tokens = shlex.split(command)
+        tokens = shell_tokens(command)
     except ValueError:
-        return False
+        return False, f"shell parse error: {command[:80]}"
     segments = []
     current = []
     for token in tokens:
-        if token in ("&&", "||", ";", "|"):
+        if token in ("&&", "||", ";", "|", "&", "\n"):
             if current:
                 segments.append(current)
             current = []
@@ -638,23 +852,73 @@ def is_coordinator_shell(command):
     if current:
         segments.append(current)
     if not segments:
-        return False
-    for segment in segments:
+        return False, "empty shell command"
+    current_cwd = cwd
+    for raw_segment in segments:
+        clean = []
         index = 0
-        while index < len(segment) and "=" in segment[index] and not segment[index].startswith("-"):
+        while index < len(raw_segment):
+            token = raw_segment[index]
+            if token.isdigit() and index + 1 < len(raw_segment) and raw_segment[index + 1] in (">", ">>", ">|", "&>", ">&", "<"):
+                index += 1
+                token = raw_segment[index]
+            if token in (">", ">>", ">|", "&>", ">&", "<", "<<"):
+                index += 1
+                if token == "<<":
+                    if index < len(raw_segment):
+                        index += 1
+                    continue
+                if index < len(raw_segment) and raw_segment[index] == "&":
+                    index += 1
+                    if index < len(raw_segment) and raw_segment[index].isdigit():
+                        index += 1
+                    continue
+                if index < len(raw_segment) and re.match(r"^&\d+$", raw_segment[index]):
+                    index += 1
+                    continue
+                if index >= len(raw_segment):
+                    return False, f"shell redirection without a target: {command[:80]}"
+                target = raw_segment[index]
+                index += 1
+                if token == ">&" and target.isdigit():
+                    continue
+                if target == "/dev/null":
+                    continue
+                resolved = resolve_path(target, current_cwd)
+                if not allowed_work_path(resolved, mode, cwd, workspace):
+                    action = "read" if token == "<" else "write"
+                    return False, f"shell {action} on {resolved}"
+                continue
+            clean.append(token)
             index += 1
-        segment = segment[index:]
-        if not segment:
-            return False
-        word = os.path.basename(segment[0])
-        if word == "git":
-            if git_subcommand(" ".join(segment)) not in GIT_ALLOWED:
-                return False
-        elif word in SHELL_ALLOWED:
+        index = 0
+        while index < len(clean) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", clean[index]):
+            index += 1
+        clean = clean[index:]
+        if not clean:
             continue
-        else:
-            return False
-    return True
+        word = os.path.basename(clean[0])
+        args = clean[1:]
+        if word == "cd":
+            if args and args[0] != "-":
+                current_cwd = resolve_path(args[0], current_cwd)
+            continue
+        if word == "git":
+            sub = git_subcommand(clean)
+            if sub in GIT_ALLOWED:
+                continue
+            return False, f"shell git {sub or ''} is not a coordinator command: {command[:80]}"
+        if word in SHELL_ALLOWED:
+            continue
+        write, paths, error = shell_file_paths(word, args, current_cwd)
+        if error:
+            return False, error
+        for path in paths:
+            resolved = resolve_path(path, current_cwd)
+            if not allowed_work_path(resolved, mode, cwd, workspace):
+                action = "write" if write else "read"
+                return False, f"shell {action} on {resolved}"
+    return True, ""
 
 
 def execute_tool_names(code):
@@ -710,15 +974,6 @@ EXECUTE_ALLOWED_TOOLS = {
 }
 
 
-def allowed_work_path(path, mode, cwd, workspace):
-    allowed_roots = [Path("/tmp/opencode")]
-    if mode == "chief":
-        allowed_roots.append(Path(workspace))
-    else:
-        allowed_roots.append(Path(cwd) / ".scratch")
-    return any(within(path, root) for root in allowed_roots)
-
-
 def classify_execute(code, mode, cwd, workspace):
     names = execute_tool_names(code)
     if not names:
@@ -733,8 +988,11 @@ def classify_execute(code, mode, cwd, workspace):
                 return "work", f"execute {name} on {path}"
         elif name == "shell":
             command = extract_string_arg(window, ("command",))
-            if not command or not is_coordinator_shell(command):
-                return "work", f"execute shell: {str(command or '')[:100]}"
+            if not command:
+                return "work", "execute shell without a command"
+            ok, why = classify_shell_command(command, mode, cwd, workspace)
+            if not ok:
+                return "work", f"execute {why}"
         elif name in EXECUTE_ALLOWED_TOOLS or name.startswith("board_") or name.startswith("automation"):
             continue
         else:
@@ -767,9 +1025,10 @@ def classify_call(call, mode, cwd, workspace):
         return "work", f"{tool} on {path}"
     if tool == "shell":
         command = data.get("command") or ""
-        if is_coordinator_shell(command):
+        ok, why = classify_shell_command(command, mode, cwd, workspace)
+        if ok:
             return "allowed", ""
-        return "work", f"shell: {command[:120]}"
+        return "work", why
     if tool == "execute":
         return classify_execute(str(data.get("code", "")), mode, cwd, workspace)
     if tool in ("webfetch", "websearch"):
@@ -974,8 +1233,6 @@ def run_prompt_test(name, agent, timeout):
             {
                 "first_turn_has_rules": first_has,
                 "after_compact_has_rules": after_has,
-                "first_turn_system_chars": len(before["system"]),
-                "after_compact_system_chars": len(after["system"]),
                 "status": "pass" if first_has and after_has else "fail",
                 "reason": "" if first_has and after_has else "delegation rules missing from system prompt",
             }
@@ -1074,7 +1331,8 @@ def main():
     if not (Path("/tmp/opencode")).is_dir():
         die("/tmp/opencode is required for briefs and test isolation")
 
-    RUN_BASE.mkdir(parents=True, exist_ok=True)
+    global RUN_BASE
+    RUN_BASE = new_run_base()
     started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     results = []
     for name in selected:
