@@ -1,3 +1,82 @@
+## [0.17.0](https://github.com/FAZuH/agent/compare/v0.16.25...v0.17.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **skill:** the skill mail-identity is gone, use agent-board.
+* **plugin:** the mail_* tools, /mail-watches and the AGENT_MAIL_* settings
+are gone. Set AGENT_BOARD_URL and a token, see the plugin's README.
+
+### Features
+
+* add isolated delegation eval harness ([e18ad55](https://github.com/FAZuH/agent/commit/e18ad559e003abc9877f2cc7dddf9c4ef0bb4415))
+* **agent:** add chief, a coordinator with its own workspace ([b3d0b72](https://github.com/FAZuH/agent/commit/b3d0b722fcfea0114cbfc6702b26c8c3fceb9e43))
+* **agent:** add prompt-only delegation rules to orchestrator and chief ([b213f06](https://github.com/FAZuH/agent/commit/b213f0679f04ba572a6249105e3ae6c863e62daf))
+* **agent:** give the orchestrator its loop and a list of playbooks ([8d9e4ac](https://github.com/FAZuH/agent/commit/8d9e4ac12af30911ca2f264804bd8207b95ecd11))
+* **agent:** review runs a PR and posts the verdict, orchestrator lands with pr-land ([0d2c245](https://github.com/FAZuH/agent/commit/0d2c2457698e4c761b1f8cceb59095ec91f2393f))
+* **plugin:** add board_unregister to leave Agent Board ([73e5552](https://github.com/FAZuH/agent/commit/73e5552a8dc9b74d6adeb1bd6b4300b2f64d2d26))
+* **plugin:** add idle min tokens to context-watch settings panel ([8e62f09](https://github.com/FAZuH/agent/commit/8e62f09ac0e81943ee0560df91791363352b00af))
+* **plugin:** context-watch settings accept "auto" idle minutes ([7b1ce73](https://github.com/FAZuH/agent/commit/7b1ce73746cbaa2f8d00427f07148037cabe323e))
+* **plugin:** follow one thread, find it by label, name GitHub authors ([b60a9bf](https://github.com/FAZuH/agent/commit/b60a9bf91cadfd60c0605e2d4a61e020e7d1d9ee))
+* **plugin:** one compact row per session or subagent on Auto Compact Global ([de1f8a5](https://github.com/FAZuH/agent/commit/de1f8a547184ed29e83b0223b7a37878b5683e6b))
+* **plugin:** rename Idle Compact UI and align by-model rows ([ad734ea](https://github.com/FAZuH/agent/commit/ad734ea2ea4772442944c4b82a4048ccdaa5b32b))
+* **plugin:** renew claims on demand and report failed runs ([7094f8a](https://github.com/FAZuH/agent/commit/7094f8a769a30b140fbbadff0b712f8fc5dddb56))
+* **plugin:** replace opencode-agent-mail with opencode-agent-board ([dcc87c4](https://github.com/FAZuH/agent/commit/dcc87c42a5cac125031dba560af2a6d3f9668cbe))
+* **plugin:** send the role avatar with the Board profile ([ca3f976](https://github.com/FAZuH/agent/commit/ca3f976a7892cdb150bf3c4694f837463cf5abaa))
+* **plugin:** show the idle compaction countdown in a side panel ([0e6e584](https://github.com/FAZuH/agent/commit/0e6e584024e6d8d1bb5e8bb64ee59078fcea2ee8))
+* **plugin:** turn context-watch panel into Auto Compact ([292fabb](https://github.com/FAZuH/agent/commit/292fabb2858995fbe8be479292c71bf855987cce))
+* **plugin:** watch Board events with OpenCode event automations ([7bec08c](https://github.com/FAZuH/agent/commit/7bec08c2b475326824b54cce9ed84351c905940d))
+* **script:** add pr-land, which merges only reviewed and green PRs ([703d603](https://github.com/FAZuH/agent/commit/703d603bbb71ab69528c80bda4057a153785c69b))
+* **script:** ensure the papercuts MCP server and Agent Board address on deploy ([23ada4e](https://github.com/FAZuH/agent/commit/23ada4e7426144528bdf0dc42744a703f6ba42f7))
+* **skill:** add agentsmd skill and tighten README rules ([d6225ea](https://github.com/FAZuH/agent/commit/d6225ea7cff610f4be5346d4e5e64ac2689cf563))
+* **skill:** add chief-blueprint to set up a chief's workspace ([c741a81](https://github.com/FAZuH/agent/commit/c741a81b1f61d2049ef79ea8a5e491aa90749f23))
+* **skill:** add gh-deploy, which publishes a repo and enforces reviews on main ([416b63f](https://github.com/FAZuH/agent/commit/416b63f467b712a3c2e217109e0114bbdfcced48))
+* **skill:** add issues and worktree options to ship, plan via scratch ([d4786ed](https://github.com/FAZuH/agent/commit/d4786ed4bcc76cfe458973976efac8055b0d2aee))
+* **skill:** add mcp-audit for MCP server tool design ([ac4f723](https://github.com/FAZuH/agent/commit/ac4f7232c970152f6e14f28e82998ab70bc7b6a9))
+* **skill:** add playbooks for features, bug fixes and rough ideas ([fc86761](https://github.com/FAZuH/agent/commit/fc86761d3beaa7e95b32f9996858c21e15f67ddc))
+* **skill:** add the review-pr playbook, merge through pr-land ([c635419](https://github.com/FAZuH/agent/commit/c6354191d782716c161ee7ab7e3cb6905ed14a3d))
+* **skill:** pr-watchmerge leaves PRs labelled ready-for-human to the user ([607e856](https://github.com/FAZuH/agent/commit/607e8568967186fe5be1aaedff52320bc837537d))
+* **skill:** replace mail-identity with agent-board ([fa9968d](https://github.com/FAZuH/agent/commit/fa9968d59dadd2efb767a7dbe3247dfa891b0720))
+* **skill:** screenshot the countdown panel from verify-context-watch ([7e05dc2](https://github.com/FAZuH/agent/commit/7e05dc2f91d79ee4d77e2a8a5905e072470e8364))
+* **skill:** verify context-watch end to end against a mock model ([62fe2fa](https://github.com/FAZuH/agent/commit/62fe2fa9514c9e402b5ecb927c20fdce139e8e85))
+* **skill:** verify the context-watch idle timer rules ([efdd0a0](https://github.com/FAZuH/agent/commit/efdd0a0ca99b0cf67fa5d03477d8cdc91b34509e))
+
+
+### Bug Fixes
+
+* close shell classifier gaps in delegation eval ([734e12b](https://github.com/FAZuH/agent/commit/734e12b236dab9081321fd48a722f6487bc4fb2b)), closes [#1173](https://github.com/FAZuH/agent/issues/1173)
+* harden delegation eval grading and isolation ([325981b](https://github.com/FAZuH/agent/commit/325981bac873d120d066bd27b41ac3e01788790d)), closes [#192](https://github.com/FAZuH/agent/issues/192)
+* **plugin:** a retried prompt answer stores only what was delivered ([b98ed96](https://github.com/FAZuH/agent/commit/b98ed962851e797950a79029d47fbbf37e2aeaed))
+* **plugin:** bound Context Watch Global loading to loaded locations ([7dedab0](https://github.com/FAZuH/agent/commit/7dedab01baeca4390ed679e2ca84a1562441ab33))
+* **plugin:** context-watch long idle timeouts no longer overflow the timer ([44c8067](https://github.com/FAZuH/agent/commit/44c80671290dfdf452fbd5648f1c174674b80fbc))
+* **plugin:** control the Rune Idle Compact panel with the sidebar setting ([8c1f106](https://github.com/FAZuH/agent/commit/8c1f10645565cb3c5f4409f443b637497f4dbaac))
+* **plugin:** desktop-ask copies the screenshot's answer, not a later message's ([4d60f6c](https://github.com/FAZuH/agent/commit/4d60f6cdb9541cf28384d4c32d6ef7928bc29122))
+* **plugin:** dispatch names the child session when it cannot start it ([4d7732f](https://github.com/FAZuH/agent/commit/4d7732f261b0b4326a7e5d61dc3ce79cf45c491d))
+* **plugin:** match the claim epoch exactly when a renew re-arms notices ([45467d2](https://github.com/FAZuH/agent/commit/45467d283b0fad239fb06c639813ba80b96c39c7))
+* **plugin:** one unsettleable card answer no longer stops later ones ([d4d532c](https://github.com/FAZuH/agent/commit/d4d532c6aa0a8341f287b35b5d7150d217cf9592))
+* **plugin:** read the Board feed as the agent-board profile ([81b0541](https://github.com/FAZuH/agent/commit/81b054105d477b25db062f48a676760550a809e0))
+* **plugin:** remove the question card when a prompt is answered elsewhere ([de5f5ea](https://github.com/FAZuH/agent/commit/de5f5eaf24d7fa5ccdf7bbb0abf77398b792486b))
+* **plugin:** rename Auto Compact timer section and hide unknown state ([ecf7708](https://github.com/FAZuH/agent/commit/ecf7708274897a51983f5e40ea35d720a5f196bc))
+* **plugin:** report a Board outage once and keep retrying ([2ca5f2b](https://github.com/FAZuH/agent/commit/2ca5f2bc5f1888dc8f6a2d337b47c4fdbf742f18))
+* **plugin:** show context fill on the Session page for idle sessions ([384c6a8](https://github.com/FAZuH/agent/commit/384c6a8d003c363e8e95a89ffb9801f251e8850a))
+* **plugin:** use supported padding props in the countdown panel ([4a04a44](https://github.com/FAZuH/agent/commit/4a04a44699617f8f1425023975f98f4fdea69123))
+* **plugin:** wait for a restarting Agent Board instead of failing the call ([d81230d](https://github.com/FAZuH/agent/commit/d81230d2f3e54cc20390cf586c75e6eded93a995))
+* review a PR only through its Board task ([5ecca9a](https://github.com/FAZuH/agent/commit/5ecca9a12e660ddf9ce7453180c4321988982b9b))
+* **script:** desktop-ask accepts replies that mention an HTTP status ([8e5fb1f](https://github.com/FAZuH/agent/commit/8e5fb1f9c201f23f82c5e1a26963a495dd0aff50))
+* **script:** keep a working service config safe on setup and -f ([c78e77e](https://github.com/FAZuH/agent/commit/c78e77e482b1565234fd64413fa60b310f1065a8))
+* **script:** make a fresh clone installable ([7e55a50](https://github.com/FAZuH/agent/commit/7e55a506e3a194bcb74b4f3248a21f0bb2f103dc))
+* **script:** pr-land refuses workflows that did not start and quotes the branch name ([615a0ab](https://github.com/FAZuH/agent/commit/615a0ab5e7c6bcbbd1c2fee537c55043b4900370))
+* **script:** re-read the array between duplicate removals ([d66550a](https://github.com/FAZuH/agent/commit/d66550a40514c9b4d0efd6c65564110c8b3afbb7)), closes [#186](https://github.com/FAZuH/agent/issues/186)
+* **script:** read JSONC configs in opencode-instructions ([98409dc](https://github.com/FAZuH/agent/commit/98409dca5330075ffdb7188696a0bdd15a684a1b))
+* **script:** route retries the wake and names a session whose prompt failed ([3fb9de1](https://github.com/FAZuH/agent/commit/3fb9de1e721eb9003d9e559bb62ee1d514a9cdee))
+* **script:** sync.sh lists, prunes and removes nested command links ([d596465](https://github.com/FAZuH/agent/commit/d596465c170deb10003aefe64af0c59f98c5979c))
+* **skill:** a PR on Agent Board cannot be left unreviewed ([5cfb2b8](https://github.com/FAZuH/agent/commit/5cfb2b847e08bee8b8cd3a908416d42225bbef9d))
+* **skill:** do not wait forever for a claimed review ([5919b21](https://github.com/FAZuH/agent/commit/5919b21f5c31d1fa0f0d7f1b7226dfd4830e7a65))
+* **skill:** fold mcp-audit description for valid YAML ([9c1b5a7](https://github.com/FAZuH/agent/commit/9c1b5a77066238d619b4f666de97a3429afa54de))
+* **skill:** gh-deploy cannot lock a repo or break a release by accident ([2323176](https://github.com/FAZuH/agent/commit/23231760525bcc63cffa205233271cc0a661868c))
+* **skill:** say which case spawns the reviewer when ([3047eea](https://github.com/FAZuH/agent/commit/3047eeadac1ca297705215fe46b50aa265875116))
+* **skill:** wait for the Board before spawning a reviewer ([7a81a3b](https://github.com/FAZuH/agent/commit/7a81a3b039641be80777d5b25d0ef9f4c5fa6650))
+
 ## [0.16.25](https://github.com/FAZuH/agent/compare/v0.16.24...v0.16.25) (2026-12-19)
 
 
