@@ -54,12 +54,14 @@ major one, and everything else is a patch. The preview script is documented in
 ## CI on release commits
 
 The release commit only changes generated files: `CHANGELOG.md`, the
-`manifest.json` version stamp, a deleted `version.json`, and the paths listed
-in `.github/version-files` (version token on marker lines only). To avoid
+`manifest.json` version stamp, a deleted `version.json`, the paths listed in
+`.github/version-files` (version token on marker lines only), and for a Rust
+workspace `Cargo.toml` (the `[workspace.package]` version only) with the
+matching workspace package versions in every changed `Cargo.lock`. To avoid
 running the full CI three times per release (the release workflow's `tests`
 job on pre-release `main`, the release PR, and the push to `main` after the
 merge), the repository's `ci.yml` can detect a generated-only diff and skip
-its test jobs. A job skipped by `if:` reports success, so the six required
+its test jobs. A job skipped by `if:` reports success, so the required
 checks still satisfy the ruleset on the release PR; the workflow itself must
 still start (a workflow skipped by a path filter leaves required checks
 pending). The release workflow's `tests` job calls `ci.yml` via `workflow_call`
@@ -68,7 +70,8 @@ and never takes the fast path, so the pre-release commit always runs full CI.
 The helper `release-changes.cjs` prints and writes `generated_only=true` only
 when every changed path is release-produced. Any other path, a mode-only edit,
 a manifest version-key add/remove, a missing base or head, a merge-base/diff
-error, or a non-version edit in a listed file reports `false`. The helper runs
+error, a non-version edit in a listed file, or a `Cargo.toml`/lock edit that is
+not exactly the workspace version bump reports `false`. The helper runs
 from the trusted base (PR base SHA) or before (push before SHA) commit, not the
 PR checkout, so a PR that edits the helper cannot make its own tests skip; if
 the helper is missing or the detection fails there, the step reports
