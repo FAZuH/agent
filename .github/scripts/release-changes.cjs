@@ -2,8 +2,10 @@
 "use strict";
 // Decide whether a change is release-generated only. A generated-only change
 // touches nothing but the files the release workflow writes: CHANGELOG.md,
-// manifest.json (version-only), version.json (deletion), and paths listed in
-// .github/version-files whose marker-line version token is the only diff.
+// manifest.json (version-only), version.json (deletion), paths listed in
+// .github/version-files whose marker-line version token is the only diff, and
+// for Rust workspaces Cargo.toml's workspace version with the matching
+// workspace package versions in the changed Cargo.lock files.
 //
 //   node .github/scripts/release-changes.cjs --base <rev> --head <rev>
 //   node .github/scripts/release-changes.cjs --base <rev> --head <rev> --github-output "$GITHUB_OUTPUT"
@@ -183,6 +185,175 @@ function versionFileTokenOnly(root, from, to, rel) {
   return oldNorm === newNorm;
 }
 
+function tomlSection(text, name) {
+  const lines = text.split("\n");
+  const out = [];
+  let active = false;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("[")) {
+      active = trimmed.replace(/\s*#.*$/, "") === `[${name}]`;
+      continue;
+    }
+    if (active) out.push(line);
+  }
+  return out.join("\n");
+}
+
+function cargoWorkspaceVersion(text) {
+  const lines = text.split("\n");
+  const normalized = [];
+  let inWorkspacePackage = false;
+  let version = null;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("[")) {
+      inWorkspacePackage = trimmed.replace(/\s*#.*$/, "") === "[workspace.package]";
+      normalized.push(line);
+      continue;
+    }
+    if (inWorkspacePackage && version === null) {
+      const match = /^(\s*version\s*=\s*")([^"]*)(".*)$/.exec(line);
+      if (match) {
+        if (!/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(match[2])) return null;
+        version = match[2];
+        normalized.push(`${match[1]}__VERSION__${match[3]}`);
+        continue;
+      }
+    }
+    normalized.push(line);
+  }
+  if (version === null) return null;
+  return { version, normalized: normalized.join("\n") };
+}
+
+function workspaceMemberNames(root, rev) {
+  const toml = showFile(root, rev, "Cargo.toml");
+  if (toml === null) return null;
+  const workspace = tomlSection(toml, "workspace");
+  const members = /(?:^|\n)\s*members\s*=\s*\[([\s\S]*?)\]/.exec(workspace);
+  if (!members) return null;
+  const paths = [...members[1].matchAll(/["']([^"']+)["']/g)].map((match) => match[1]);
+  if (paths.length === 0) return null;
+  const names = new Set();
+  for (const raw of paths) {
+    const dir = raw.replace(/^\.\//, "").replace(/\/$/, "");
+    if (!dir || dir.startsWith("/") || dir.split("/").includes("..")) return null;
+    const memberToml = showFile(root, rev, `${dir}/Cargo.toml`);
+    if (memberToml === null) return null;
+    const packageSection = tomlSection(memberToml, "package");
+    const name = /^\s*name\s*=\s*"([^"]+)"\s*$/m.exec(packageSection);
+    if (!name) return null;
+    names.add(name[1]);
+  }
+  return names;
+}
+
+function normalizeLockVersions(text, names, version) {
+  const lines = text.split("\n");
+  const out = [];
+  let block = null;
+  let replacements = 0;
+  const flush = () => {
+    if (!block) return;
+    let name = null;
+    for (const line of block) {
+      const match = /^\s*name\s*=\s*"([^"]+)"\s*$/.exec(line);
+      if (match) {
+        name = match[1];
+        break;
+      }
+    }
+    for (const line of block) {
+      if (name !== null && names.has(name)) {
+        const match = /^(\s*version\s*=\s*")([^"]*)(".*)$/.exec(line);
+        if (match && match[2] === version) {
+          out.push(`${match[1]}__VERSION__${match[3]}`);
+          replacements += 1;
+          continue;
+        }
+      }
+      out.push(line);
+    }
+    block = null;
+  };
+  for (const line of lines) {
+    if (line.trim() === "[[package]]") {
+      flush();
+      block = [line];
+      continue;
+    }
+    if (block && line.trim().startsWith("[")) {
+      flush();
+      out.push(line);
+      continue;
+    }
+    if (block) block.push(line);
+    else out.push(line);
+  }
+  flush();
+  return { normalized: out.join("\n"), replacements };
+}
+
+// A Rust release commit changes the [workspace.package] version in Cargo.toml
+// and the matching workspace package entries in every Cargo.lock that carries
+// one. Any other edit in these files reports null (fail closed), and at least
+// one workspace lock must carry the version bump.
+function cargoLockPaths(root, rev) {
+  const result = git(root, ["ls-tree", "-r", "--name-only", rev]);
+  if (result.status !== 0) return null;
+  return result.stdout
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line === "Cargo.lock" || line.endsWith("/Cargo.lock"));
+}
+
+function cargoReleasePaths(root, from, to, entries) {
+  const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+  const tomlEntry = byPath.get("Cargo.toml");
+  if (!tomlEntry || tomlEntry.status !== "M" || tomlEntry.oldMode !== tomlEntry.newMode) return null;
+  const beforeToml = showFile(root, from, "Cargo.toml");
+  const afterToml = showFile(root, to, "Cargo.toml");
+  if (beforeToml === null || afterToml === null) return null;
+  const before = cargoWorkspaceVersion(beforeToml);
+  const after = cargoWorkspaceVersion(afterToml);
+  if (!before || !after || before.version === after.version) return null;
+  if (before.normalized !== after.normalized) return null;
+  const namesBefore = workspaceMemberNames(root, from);
+  const namesAfter = workspaceMemberNames(root, to);
+  if (!namesBefore || !namesAfter || namesBefore.size === 0) return null;
+  if (namesBefore.size !== namesAfter.size) return null;
+  for (const name of namesBefore) {
+    if (!namesAfter.has(name)) return null;
+  }
+  const names = new Set([...namesBefore, ...namesAfter]);
+  const beforeLocks = cargoLockPaths(root, from);
+  const afterLocks = cargoLockPaths(root, to);
+  if (beforeLocks === null || afterLocks === null) return null;
+  const lockPaths = [];
+  for (const entry of entries) {
+    if (entry.path !== "Cargo.lock" && !entry.path.endsWith("/Cargo.lock")) continue;
+    if (entry.status !== "M" || entry.oldMode !== entry.newMode) return null;
+    const beforeLock = showFile(root, from, entry.path);
+    const afterLock = showFile(root, to, entry.path);
+    if (beforeLock === null || afterLock === null || beforeLock === afterLock) return null;
+    const normalizedBefore = normalizeLockVersions(beforeLock, names, before.version);
+    const normalizedAfter = normalizeLockVersions(afterLock, names, after.version);
+    if (normalizedBefore.replacements === 0 || normalizedAfter.replacements === 0) return null;
+    if (normalizedBefore.normalized !== normalizedAfter.normalized) return null;
+    lockPaths.push(entry.path);
+  }
+  if (lockPaths.length === 0) return null;
+  for (const lockPath of new Set([...beforeLocks, ...afterLocks])) {
+    if (byPath.has(lockPath)) continue;
+    const beforeLock = showFile(root, from, lockPath);
+    if (beforeLock === null) return null;
+    const normalizedBefore = normalizeLockVersions(beforeLock, names, before.version);
+    if (normalizedBefore.replacements > 0) return null;
+  }
+  return new Set(["Cargo.toml", ...lockPaths]);
+}
+
 function classify(root, base, head, options = {}) {
   try {
     if (!revExists(root, base) || !revExists(root, head)) {
@@ -201,6 +372,7 @@ function classify(root, base, head, options = {}) {
       return { generatedOnly: true, changed: 0, reason: "no changed files" };
     }
     const versionFiles = new Set([...versionFilesAt(root, from), ...versionFilesAt(root, head)]);
+    const cargoPaths = cargoReleasePaths(root, from, head, entries);
     const notGenerated = [];
     for (const entry of entries) {
       const rel = entry.path;
@@ -209,6 +381,7 @@ function classify(root, base, head, options = {}) {
         notGenerated.push(`mode change ${rel}`);
         continue;
       }
+      if (cargoPaths && cargoPaths.has(rel)) continue;
       if (rel === "CHANGELOG.md") {
         if (status === "M" || status === "A") continue;
       } else if (rel === "manifest.json") {
