@@ -15,8 +15,62 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect Release Changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      generated_only: ${{ steps.detect.outputs.generated_only }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect generated-only change
+        id: detect
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_PR: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ] && [ "$EVENT" != "push" ]; then
+            echo "generated_only=false" >> "$GITHUB_OUTPUT"
+            echo "event $EVENT: running full CI"
+            exit 0
+          fi
+          if [ "$EVENT" = "pull_request" ]; then
+            BASE="$BASE_PR"
+          else
+            BASE="$BEFORE"
+          fi
+          trusted="$(mktemp -d)"
+          if [ -z "$BASE" ] || ! git cat-file -e "${BASE}^{commit}" 2>/dev/null \
+            || ! git show "$BASE:.github/scripts/release-changes.cjs" > "$trusted/release-changes.cjs" 2>/dev/null \
+            || ! git show "$BASE:.github/scripts/version-files.cjs" > "$trusted/version-files.cjs" 2>/dev/null; then
+            echo "generated_only=false" >> "$GITHUB_OUTPUT"
+            echo "trusted helper not available at $BASE: running full CI"
+            exit 0
+          fi
+          detect() {
+            if [ "$EVENT" = "pull_request" ]; then
+              node "$trusted/release-changes.cjs" --root "$GITHUB_WORKSPACE" --base "$BASE" --head "$HEAD" --github-output "$GITHUB_OUTPUT"
+            else
+              node "$trusted/release-changes.cjs" --root "$GITHUB_WORKSPACE" --base "$BASE" --head "$HEAD" --direct --github-output "$GITHUB_OUTPUT"
+            fi
+          }
+          if ! detect; then
+            echo "generated_only=false" >> "$GITHUB_OUTPUT"
+            echo "release-changes failed: running full CI"
+            exit 0
+          fi
+
   plugin-tests:
     name: Plugin Tests
+    needs: changes
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.generated_only != 'true') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -69,6 +123,8 @@ jobs:
 
   rune-tests:
     name: Rune Tests
+    needs: changes
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.generated_only != 'true') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -91,6 +147,8 @@ jobs:
 
   python-tests:
     name: Python Tests
+    needs: changes
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.generated_only != 'true') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -107,6 +165,8 @@ jobs:
 
   shellcheck:
     name: ShellCheck
+    needs: changes
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.generated_only != 'true') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -120,6 +180,8 @@ jobs:
 
   sync-smoke:
     name: Sync Smoke
+    needs: changes
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.generated_only != 'true') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -141,6 +203,8 @@ jobs:
 
   skill-graph:
     name: Skill Graph
+    needs: changes
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.generated_only != 'true') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
