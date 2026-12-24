@@ -1389,7 +1389,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     ];
                     const rowChildren = [
                         ui.row({ w: "full", gap: 8, wrap: true, align: "center", justify: "end" }, [
-                            ui.col({ gap: 4, grow: 1, shrink: true, minW: 0 }, modelColumn),
+                            ui.col({ gap: 4, grow: 1, minW: 220 }, modelColumn),
                             ui.col({ w: 220, gap: 4, shrink: false }, minutesColumn),
                             ui.col({ w: 88, gap: 4, shrink: false, align: "end" }, removeColumn),
                         ]),

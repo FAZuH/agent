@@ -1156,7 +1156,7 @@ test("idle row model columns grow full-width beside 220 pt minutes columns insid
     );
     assert.ok(modelCol, "the idle model trigger sits in a growing column");
     assert.equal(props(modelCol).gap, 4, "the model column keeps the field column gap");
-    assert.equal(props(modelCol).minW, 0, "the model column can shrink to its share of a narrow row");
+    assert.equal(props(modelCol).minW, 220, "the model column keeps a 220 pt minimum so it wraps instead of collapsing");
     const modelAlign = findNode(
         modelCol,
         (node) => node.kind === "row" && props(node).w === "full" && props(node).justify === "start"
@@ -2100,7 +2100,7 @@ test("idle compact by model validation blocks Save with field and section errors
     assert.ok(blankModelCol, "the empty row model trigger sits in a growing column");
     assert.equal(props(blankModelCol).grow, 1);
     assert.equal(props(blankModelCol).gap, 4, "the model column uses the field column gap");
-    assert.equal(props(blankModelCol).minW, 0);
+    assert.equal(props(blankModelCol).minW, 220);
     assert.ok(
         findNode(blankModelCol, (node) => node.kind === "text" && node.args[0] === "Choose a model."),
         "the empty model error renders inside the model column"
