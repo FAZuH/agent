@@ -1338,7 +1338,7 @@ module.exports = plugin.defineWindow((ctx) => {
                               ? modelDisplayLabel(parsed.providerID, parsed.modelID)
                               : row.model;
                     const modelColumn = [
-                        ui.row({ w: "full", justify: "end" }, [
+                        ui.row({ w: "full", justify: "start" }, [
                             modelMenuTrigger(
                                 "context-watch-idle-model-" + row.id,
                                 "Model for Idle Compact minutes",
@@ -1389,7 +1389,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     ];
                     const rowChildren = [
                         ui.row({ w: "full", gap: 8, wrap: true, align: "center", justify: "end" }, [
-                            ui.col({ w: 220, gap: 4, shrink: false }, modelColumn),
+                            ui.col({ gap: 4, grow: 1, minW: 220 }, modelColumn),
                             ui.col({ w: 220, gap: 4, shrink: false }, minutesColumn),
                             ui.col({ w: 88, gap: 4, shrink: false, align: "end" }, removeColumn),
                         ]),

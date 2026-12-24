@@ -245,8 +245,7 @@ function idleModelCol(rowCol) {
         rowCol,
         (node) =>
             node.kind === "col" &&
-            props(node).w === 220 &&
-            props(node).shrink === false &&
+            props(node).grow === 1 &&
             findNode(node, (child) => child.kind === "row" && props(child).menuTrigger === true)
     );
 }
@@ -1124,7 +1123,7 @@ test("idle model rows end-align controls and use visible buttons", async () => {
     assert.equal(add.size, "small");
 });
 
-test("idle row minutes fields use 220 pt columns inside a wrapping row", async () => {
+test("idle row model columns grow full-width beside 220 pt minutes columns inside a wrapping row", async () => {
     const host = setupHost({ settings: { idleCompactByModel: { "openai/gpt-5-mini": 10 } } });
     loadPlugin().setup(host.ctx);
     const { panel } = await openSettingsPage(host);
@@ -1152,21 +1151,30 @@ test("idle row minutes fields use 220 pt columns inside a wrapping row", async (
         wrapRow,
         (node) =>
             node.kind === "col" &&
-            props(node).w === 220 &&
-            props(node).shrink === false &&
+            props(node).grow === 1 &&
             findNode(node, (child) => child.kind === "row" && props(child).menuTrigger === true)
     );
-    assert.ok(modelCol, "the idle model trigger sits in a 220 pt column");
+    assert.ok(modelCol, "the idle model trigger sits in a growing column");
     assert.equal(props(modelCol).gap, 4, "the model column keeps the field column gap");
+    assert.equal(props(modelCol).minW, 220, "the model column keeps a 220 pt minimum so it wraps instead of collapsing");
     const modelAlign = findNode(
         modelCol,
-        (node) => node.kind === "row" && props(node).w === "full" && props(node).justify === "end"
+        (node) => node.kind === "row" && props(node).w === "full" && props(node).justify === "start"
     );
-    assert.ok(modelAlign, "the idle model trigger is end-aligned in its 220 pt column");
+    assert.ok(modelAlign, "the idle model trigger is start-aligned in its grown column");
     assert.ok(
         findNode(modelAlign, (node) => node.kind === "row" && props(node).menuTrigger === true),
-        "the idle model trigger sits inside the end-aligned row"
+        "the idle model trigger sits inside the start-aligned row"
     );
+    const removeCol = findNode(
+        wrapRow,
+        (node) =>
+            node.kind === "col" &&
+            findNode(node, (child) => child.kind === "button" && props(child).text === "Remove")
+    );
+    assert.ok(removeCol, "the Remove button keeps its own column");
+    assert.equal(props(removeCol).w, 88, "the Remove column keeps its 88 pt width");
+    assert.equal(props(removeCol).shrink, false, "the Remove column stays fixed");
 });
 
 test("page and row descriptions are short and have no trailing period", async () => {
@@ -2089,10 +2097,10 @@ test("idle compact by model validation blocks Save with field and section errors
     const blankCols = idleRowCols(panel);
     assert.equal(blankCols.length, 1);
     const blankModelCol = idleModelCol(blankCols[0]);
-    assert.ok(blankModelCol, "the empty row model trigger sits in a 220 pt column");
-    assert.equal(props(blankModelCol).w, 220);
+    assert.ok(blankModelCol, "the empty row model trigger sits in a growing column");
+    assert.equal(props(blankModelCol).grow, 1);
     assert.equal(props(blankModelCol).gap, 4, "the model column uses the field column gap");
-    assert.equal(props(blankModelCol).shrink, false);
+    assert.equal(props(blankModelCol).minW, 220);
     assert.ok(
         findNode(blankModelCol, (node) => node.kind === "text" && node.args[0] === "Choose a model."),
         "the empty model error renders inside the model column"
