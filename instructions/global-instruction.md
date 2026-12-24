@@ -44,7 +44,14 @@ need no `prompt_user` sign-off.
 
 Anything leaving the machine (commit, PR, issue, doc, comment, report, screenshot, log) → load @report-hygiene and pass its check first; Agent Board threads are cited publicly by number only (`board:14`), never contents, names, or topology.
 
-Something broke or confused you? File a papercut.
+## Friction
+
+File friction immediately (dead-end tool call, broken link, confusing setup, flaky command, misleading error); defer environment fixes to session end. Papercuts is the friction log — CLI and MCP (`papercuts_add`/`papercuts_list`/`papercuts_resolve`); `papercuts schema` is the contract. Tools absent → note it, keep working.
+
+- File via `papercuts_add` (or `papercuts add`): 1–2 sentences (`"<doing> > <blocked-by>"`), `severity` (`minor` default; `major` = time sinks; `blocker` = walls), tags `type:friction` plus `project:<repo>` (repo friction) or `scope:skill|agent-def|tool|process` (outlives one repo). Keep the returned `pc_…` ID — the only handle; no slug, no edit.
+- List open: `papercuts_list` with `status=open`, `tag=type:friction` (CLI: `papercuts list --tag type:friction`); filter client-side for a `scope:` tag when sweeping.
+- Resolve: `papercuts_resolve` with the `pc_…` ID and a note naming what landed or why rejected. History is append-only; never file a second cut to edit the first.
+- Keep working; not a bug tracker. Repo code friction is fixed in normal work.
 
 ### End of turn (EOT)
 
