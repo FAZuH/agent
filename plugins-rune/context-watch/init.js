@@ -1338,7 +1338,7 @@ module.exports = plugin.defineWindow((ctx) => {
                               ? modelDisplayLabel(parsed.providerID, parsed.modelID)
                               : row.model;
                     const modelColumn = [
-                        ui.row({ w: "full", justify: "end" }, [
+                        ui.row({ w: "full", justify: "start" }, [
                             modelMenuTrigger(
                                 "context-watch-idle-model-" + row.id,
                                 "Model for Idle Compact minutes",

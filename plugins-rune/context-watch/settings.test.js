@@ -1159,12 +1159,12 @@ test("idle row model columns grow full-width beside 220 pt minutes columns insid
     assert.equal(props(modelCol).minW, 0, "the model column can shrink to its share of a narrow row");
     const modelAlign = findNode(
         modelCol,
-        (node) => node.kind === "row" && props(node).w === "full" && props(node).justify === "end"
+        (node) => node.kind === "row" && props(node).w === "full" && props(node).justify === "start"
     );
-    assert.ok(modelAlign, "the idle model trigger is end-aligned in its grown column");
+    assert.ok(modelAlign, "the idle model trigger is start-aligned in its grown column");
     assert.ok(
         findNode(modelAlign, (node) => node.kind === "row" && props(node).menuTrigger === true),
-        "the idle model trigger sits inside the end-aligned row"
+        "the idle model trigger sits inside the start-aligned row"
     );
     const removeCol = findNode(
         wrapRow,

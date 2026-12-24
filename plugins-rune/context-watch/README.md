@@ -94,7 +94,8 @@ session the controls are disabled.
     its column or a section error.
   - Numeric fields, the compact model picker, and each idle row's Minutes field
     use a 220 pt column to match built-in Settings inputs; each idle row's model
-    picker column grows with the row and its Remove column is 88 pt. The Message
+    picker column grows with the row and left-aligns the picker; its Remove
+    column is 88 pt. The Message
     editor stays full-width multiline.
 - **Thresholds**: `warnPercent`, `warnTokens`, `windowTokens`,
   `rearmPercent`, and `rearmTokens`. Blank `warnPercent`, `warnTokens`,
