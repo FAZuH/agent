@@ -406,3 +406,13 @@ test("an armed panel button still names its record", async () => {
     await panel.press("Dismiss");
     assert.equal(button(panel.render(), "Confirm").label, "Confirm dismiss: Unlock Deadbolt for the Databricks hunt");
 });
+
+// The list stops at 100 records while dismissAll takes every one, so a full list gives no number.
+for (const [records, label] of [[99, "Confirm dismiss 99"], [100, "Confirm dismiss all"]]) {
+    test(`Dismiss all with ${records} records loaded reads ${label}`, async () => {
+        const more = Array.from({ length: records - 1 }, (_, index) => ({ id: "pr_more_" + index }));
+        const panel = await panelWith({}, [], more);
+        await panel.press("Dismiss all");
+        assert.ok(button(panel.render(), label).onPress);
+    });
+}

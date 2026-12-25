@@ -15,6 +15,8 @@ const decisions = require("./decisions");
 const { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, tabOfEntry, matchesKindFilter, emptyTextOf, mergeRows, sortSessionGroups, dismissAllDeckTargets, dismissAllPrompts, showDismissAll, isNewPromptEvent, settingOn } = require("./prompt-rows");
 
 const MAX_SESSION_IDS = 200;
+// The most records one list request returns (readMany in the server plugin).
+const LIST_CAP = 100;
 // The most HTML mockup embeds kept alive; the oldest closes past it (the host caps 16 per plugin).
 const EMBED_LIMIT = 12;
 // How long a button that takes two presses waits for the second.
@@ -1381,8 +1383,9 @@ module.exports = plugin.defineWindow((ctx) => {
                         }),
                     ];
                     if (s.tab === "pending" && showDismissAll(promptPending(), s.settle.decks, s.kind)) {
-                        // The count covers the whole family, filtered out or not.
-                        const total = promptPending() + dismissAllDeckTargets(s.settle.decks, s.kind).length;
+                        // The count covers the whole family, filtered out or not. The list stops at 100
+                        // records, so past that a number could fall short of what gets dismissed.
+                        const total = s.prompts.length < LIST_CAP ? promptPending() + dismissAllDeckTargets(s.settle.decks, s.kind).length : "all";
                         controls.push(twoPress(view, s, { key: "dismiss-all", text: "Dismiss all", confirm: "Confirm dismiss " + total }, () => dismissAllPending(sid, directory)));
                     }
                     children.push(ui.row({ w: "full", gap: 8, align: "center" }, controls));
