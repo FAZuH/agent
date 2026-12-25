@@ -205,10 +205,14 @@ The session header also carries a **Decisions** button, beside the inbox
 plugin's, that counts what waits on the user in every session. It opens a
 searchable dialog (command **Show decisions**, no keybind): pending and
 unconfirmed prompts and waiting settle decks under **Waiting on you**, deferred
-prompts under **Deferred**, which the count leaves out. A question is answered,
-deferred, or dismissed inside the dialog; a procedure is reported or dismissed
-there; dismissing takes a second press. A settle deck, an unconfirmed outcome,
-and a prompt with more than 8 questions open in their session. A row opens its
+prompts under **Deferred**, which the count leaves out. Each group folds what is
+older than 7 days behind a **Show N older than 7 days** button; the count still
+includes it, and a search looks through it. A question is answered or deferred
+inside the dialog; a procedure is reported there. Every row has **Dismiss**, as
+do the answer and report cards; dismissing takes a second press. An unconfirmed
+outcome has none until it is marked sent or retried. A settle deck, an
+unconfirmed outcome, and a prompt with more than 8 questions open in their
+session. A row opens its
 session on that record. The list comes from `prompt.pending`, which reads every
 stored session and drops those that are archived or deleted. Windows narrow
 enough for the host's mobile layout have no session-header row, so only the

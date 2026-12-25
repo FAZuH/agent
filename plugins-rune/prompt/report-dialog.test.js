@@ -219,7 +219,7 @@ test("back from a deck revealed by the Decisions dialog lands on the list", asyn
     const data = {
         sessions: [{ id: session.id, title: session.title, directory: session.directory }],
         prompts: [prompt],
-        decks: [{ id: "dk_1", sessionID: session.id, title: "Onboarding look", created: 1 }],
+        decks: [{ id: "dk_1", sessionID: session.id, title: "Onboarding look", created: Date.now() }],
     };
     const services = ctx.GetService;
     ctx.GetService = (name) => {
