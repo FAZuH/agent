@@ -297,3 +297,112 @@ test("a deck dismissed from the Decisions dialog leaves the open panel", async (
     for (let i = 0; i < 4; i++) await flush();
     assert.equal(listed(), false, "the pending tab no longer offers it");
 });
+
+// The panel on a host that records its writes and has no confirm dialog to fall back on.
+async function panelWith(extra, decks = [], more = []) {
+    const host = setupHost();
+    Object.assign(host.prompt, extra);
+    const others = more.map((item) => Object.assign({}, host.prompt, { reportingAt: undefined }, item));
+    const writes = [];
+    const services = host.ctx.GetService;
+    host.ctx.GetService = (name) => {
+        const service = services(name);
+        if (name === "Dialog") delete service.ConfirmAsync;
+        // Once: init.js and decisions.js both ask for the same service object.
+        if (name === "Server" && !service.wrapped) {
+            service.wrapped = true;
+            const request = service.RequestAsync;
+            service.RequestAsync = async (method, path, ...rest) => {
+                if (path.includes("/prompt/list")) return { ok: true, json: { output: { prompts: [host.prompt, ...others] } } };
+                const called = /\/prompt\/(dismiss|dismissAll|resolveReport)\b/.exec(path);
+                if (called) writes.push(called[1]);
+                return request(method, path, ...rest);
+            };
+            service.RpcAsync = async (id, method) => {
+                if (method === "dismiss") writes.push(id + ".dismiss");
+                const listed = decks.map((deck) => Object.assign({ sessionID: host.session.id, status: "open" }, deck));
+                return { ok: true, json: { output: { decks: listed } } };
+            };
+        }
+        return service;
+    };
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    const propsIn = { sessionId: host.session.id, directory: host.session.directory, active: true, placement: "side", width: 600, height: 800 };
+    host.ctx.panel.onFocus(propsIn);
+    for (let i = 0; i < 4; i++) await flush();
+    const render = () => host.ctx.panel.render(view, propsIn);
+    const press = async (text) => {
+        const found = button(render(), text);
+        assert.ok(found.onPress, "button " + text);
+        found.onPress();
+        for (let i = 0; i < 4; i++) await flush();
+    };
+    return { writes, render, press };
+}
+
+for (const [first, second, write, extra] of [
+    ["Dismiss", "Confirm", "dismiss", {}],
+    ["Dismiss all", "Confirm dismiss 1", "dismissAll", {}],
+    ["Mark sent", "Confirm sent", "resolveReport", { reportingAt: 1 }],
+    ["Retry", "Confirm retry", "resolveReport", { reportingAt: 1 }],
+]) {
+    test(`the panel's ${first} takes a second press`, async () => {
+        const panel = await panelWith(extra);
+        await panel.press(first);
+        assert.deepEqual(panel.writes, []);
+        await panel.press(second);
+        assert.deepEqual(panel.writes, [write]);
+    });
+}
+
+test("the panel's deck Dismiss takes a second press", async () => {
+    const panel = await panelWith({ answeredAt: 1 }, [{ id: "dk_1", title: "Onboarding look", created: Date.now() }]);
+    await panel.press("Dismiss");
+    assert.deepEqual(panel.writes, []);
+    await panel.press("Confirm");
+    assert.deepEqual(panel.writes, ["settle.dismiss"]);
+});
+
+test("an armed panel button falls back on its own", async () => {
+    const delayed = [];
+    const delay = task.delay;
+    task.delay = (seconds, run) => delayed.push({ seconds, run });
+    try {
+        const panel = await panelWith({});
+        await panel.press("Dismiss");
+        const disarm = delayed.find((item) => item.seconds === 5);
+        assert.ok(disarm, "a 5 second timer");
+        disarm.run();
+        assert.equal(button(panel.render(), "Confirm").onPress, undefined);
+        await panel.press("Dismiss");
+        assert.deepEqual(panel.writes, []);
+    } finally {
+        task.delay = delay;
+    }
+});
+
+test("Dismiss all counts only what the server dismisses", async () => {
+    const panel = await panelWith({ reportingAt: 1 }, [], [{ id: "pr_2" }]);
+    await panel.press("Dismiss all");
+    assert.ok(button(panel.render(), "Confirm dismiss 1").onPress);
+});
+
+test("an unconfirmed outcome alone offers no Dismiss all", async () => {
+    const panel = await panelWith({ reportingAt: 1 });
+    assert.equal(button(panel.render(), "Dismiss all").onPress, undefined);
+});
+
+test("switching tabs disarms a panel button", async () => {
+    const panel = await panelWith({});
+    await panel.press("Dismiss");
+    await panel.press("Responses");
+    await panel.press("Pending");
+    assert.equal(button(panel.render(), "Confirm").onPress, undefined);
+});
+
+test("an armed panel button still names its record", async () => {
+    const panel = await panelWith({});
+    await panel.press("Dismiss");
+    assert.equal(button(panel.render(), "Confirm").label, "Confirm dismiss: Unlock Deadbolt for the Databricks hunt");
+});

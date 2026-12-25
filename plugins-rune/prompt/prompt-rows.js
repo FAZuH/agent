@@ -120,6 +120,11 @@ function dismissAllDeckTargets(decks, filter) {
     return (decks || []).filter((deck) => tabOfDeck(deck) === "pending");
 }
 
+// What the server's dismissAll takes: it skips a record whose outcome is unconfirmed.
+function dismissAllPrompts(prompts) {
+    return (prompts || []).filter((item) => tabOf(item) === "pending" && statusOf(item) !== "unconfirmed");
+}
+
 // Whether the panel shows Dismiss all on the Pending tab: pending prompts always show it
 // (their bulk dismiss is family-wide, whatever the kind filter hides), and waiting decks
 // show it on their own when the filter would target them, so a decks-only Pending is not
@@ -141,4 +146,4 @@ function settingOn(settings, key) {
     return key !== "openOnNewPrompt";
 }
 
-module.exports = { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, kindOfEntry, tabOfEntry, matchesKindFilter, emptyTextOf, rowAt, mergeRows, sortSessionGroups, dismissAllDeckTargets, showDismissAll, isNewPromptEvent, settingOn };
+module.exports = { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, kindOfEntry, tabOfEntry, matchesKindFilter, emptyTextOf, rowAt, mergeRows, sortSessionGroups, dismissAllDeckTargets, dismissAllPrompts, showDismissAll, isNewPromptEvent, settingOn };

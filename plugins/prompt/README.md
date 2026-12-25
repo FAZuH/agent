@@ -189,8 +189,11 @@ the session family in Pending, Responses, and Dismissed tabs, with a kind
 filter (All, Questions, Procedures, Settles) and a Settings tab for
 toggles. A card opens in place: an awaiting question can be answered,
 reopened as a question card, deferred, or dismissed; an awaiting procedure
-can be reported, reconciled, or dismissed. This plugin is server-only: the
-panel drives it over RPC; this plugin ships no UI half of its own.
+can be reported, reconciled, or dismissed. **Dismiss**, **Dismiss all**,
+**Mark sent**, and **Retry** take two presses, with no confirm dialog; a button
+pressed once disarms after 5 seconds, or when the tab, kind filter, or
+session changes. This plugin is server-only: the panel
+drives it over RPC; this plugin ships no UI half of its own.
 
 The Settings tab's **Opening** section holds **Open on new prompt** (off by
 default): a newly created prompt in the routed session or its family opens
