@@ -394,10 +394,14 @@ function register(ctx, host) {
     }
 
     function cardPage(view, row) {
-        const report = actionOf(row) === "report";
+        // A card can turn into "open" while on show: a report that may or may not have
+        // arrived is settled in the session, so nothing here may send it again.
+        const action = actionOf(row);
+        const report = action === "report";
         const body = [ui.text([row.session, row.folder, host.ago(row.at)].filter(Boolean).join(" \u00b7 "), WEAK)];
         if (report) procedureCard(view, row, body);
-        else questionCard(view, row, body);
+        else if (action === "answer") questionCard(view, row, body);
+        else if (!cardError) body.push(ui.text("Open the session to finish this one.", WEAK));
         if (cardError) body.push(ui.text(cardError, DANGER));
 
         const ready = report ? !!(choice || comment.Text().trim()) : Object.keys(answersOf(row)).length > 0;
@@ -418,20 +422,22 @@ function register(ctx, host) {
                 }),
             }),
         ];
-        if (!report && row.status !== "deferred") {
+        if (action === "answer" && row.status !== "deferred") {
             foot.push(ui.button({ key: "decision-defer", text: "Defer", variant: "ghost-muted", size: "small", disabled: busy, onPress: view.Handler(() => task.spawn(() => act(row, "defer", {}))) }));
         }
         foot.push(ui.spacer());
         foot.push(ui.button({ key: "decision-open", text: "Open session", variant: "ghost-muted", size: "small", onPress: view.Handler(() => openInSession(row)) }));
-        foot.push(ui.button({
-            key: "decision-send",
-            text: report ? "Send to agent" : "Send answer",
-            variant: "primary",
-            size: "small",
-            disabled: busy || !ready,
-            loading: busy,
-            onPress: view.Handler(() => (report ? sendOutcome(row) : sendAnswers(row))),
-        }));
+        if (action !== "open") {
+            foot.push(ui.button({
+                key: "decision-send",
+                text: report ? "Send to agent" : "Send answer",
+                variant: "primary",
+                size: "small",
+                disabled: busy || !ready,
+                loading: busy,
+                onPress: view.Handler(() => (report ? sendOutcome(row) : sendAnswers(row))),
+            }));
+        }
         return ui.col({ key: "decisions-card", w: "full", h: "full" }, [
             ui.row(SEARCH, [
                 ui.button({ key: "decision-back", text: "\u2190 Back", variant: "ghost", size: "small", onPress: view.Handler(closeCard) }),
