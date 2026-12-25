@@ -17,6 +17,8 @@ const { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLa
 const MAX_SESSION_IDS = 200;
 // The most HTML mockup embeds kept alive; the oldest closes past it (the host caps 16 per plugin).
 const EMBED_LIMIT = 12;
+// How long a button that takes two presses waits for the second.
+const DISARM_AFTER = 5;
 const TABS = [
     { key: "pending", label: "Pending" },
     { key: "answered", label: "Responses" },
@@ -151,6 +153,8 @@ module.exports = plugin.defineWindow((ctx) => {
                 settings: null,
                 loading: false,
                 busy: false,
+                // The button that was pressed once and awaits its second press.
+                armed: null,
                 error: null,
                 generation: 0,
                 // The settle deck list and the deck on show, per session.
@@ -327,14 +331,37 @@ module.exports = plugin.defineWindow((ctx) => {
         if (await action(sid, directory, "setDiscordWebhook", { value: "" })) discordWebhookUrl.SetText("");
     }
 
+    // What can't be taken back takes two presses: the first arms the button, the second
+    // runs it. It disarms on its own, so a press much later doesn't count as the second.
+    let arms = 0;
+    function twoPress(view, s, spec, run) {
+        const { confirm, ...button } = spec;
+        const armed = !!s.armed && s.armed.key === button.key;
+        return ui.button(Object.assign(button, {
+            text: armed ? confirm : button.text,
+            variant: armed ? "neutral" : "ghost-muted",
+            size: "small",
+            disabled: s.busy,
+            onPress: view.Handler(() => {
+                if (s.armed && s.armed.key === button.key) {
+                    s.armed = null;
+                    task.spawn(run);
+                } else {
+                    const token = ++arms;
+                    s.armed = { key: button.key, token };
+                    task.delay(DISARM_AFTER, () => {
+                        if (!s.armed || s.armed.token !== token) return;
+                        s.armed = null;
+                        changed.Fire();
+                    });
+                }
+                changed.Fire();
+            }),
+        }));
+    }
+
     async function dismissPrompt(sid, directory, item) {
-        const confirmed = await Dialog.ConfirmAsync({
-            title: "Dismiss this prompt?",
-            body: "The prompt is marked dismissed. The record stays.",
-            confirmLabel: "Dismiss",
-            destructive: true,
-        });
-        if (confirmed) await action(sid, directory, "dismiss", { sessionID: item.sessionID, promptID: item.id });
+        await action(sid, directory, "dismiss", { sessionID: item.sessionID, promptID: item.id });
     }
 
     // Bulk-dismiss the Pending tab: prompts keep their family-wide path, and the waiting
@@ -347,29 +374,6 @@ module.exports = plugin.defineWindow((ctx) => {
         const promptCount = s.prompts.filter((item) => tabOf(item) === "pending").length;
         const deckTargets = dismissAllDeckTargets(s.settle.decks, s.kind);
         if (promptCount === 0 && deckTargets.length === 0) return;
-        const confirmed = await Dialog.ConfirmAsync(
-            promptCount > 0 && deckTargets.length > 0
-                ? {
-                      title: "Dismiss all pending items?",
-                      body: "This is family-wide: every unresolved prompt in every session of this family is marked dismissed, including prompts the session or type filters hide. Waiting settle decks in this session are marked dismissed too, and their answers won't be attached. The records stay.",
-                      confirmLabel: "Dismiss all",
-                      destructive: true,
-                  }
-                : deckTargets.length > 0
-                  ? {
-                        title: "Dismiss all pending decks?",
-                        body: "Waiting settle decks in this session are marked dismissed and their answers won't be attached. The records stay.",
-                        confirmLabel: "Dismiss all",
-                        destructive: true,
-                    }
-                  : {
-                        title: "Dismiss all pending prompts?",
-                        body: "This is family-wide: every unresolved prompt in every session of this family is marked dismissed, including prompts the session or type filters hide. The records stay.",
-                        confirmLabel: "Dismiss all",
-                        destructive: true,
-                    }
-        );
-        if (!confirmed) return;
         if (promptCount > 0) {
             const ids = family(sid);
             for (let first = 0; first < ids.length; first += MAX_SESSION_IDS) {
@@ -401,15 +405,6 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     async function resolveOutcome(sid, directory, item, delivered) {
-        const confirmed = await Dialog.ConfirmAsync({
-            title: delivered ? "Mark this outcome sent?" : "Retry this outcome?",
-            body: delivered
-                ? "Only if the outcome appears in the session. This records it without sending again."
-                : "Only after checking the session. This releases the claim so you can send the outcome again.",
-            confirmLabel: delivered ? "Mark sent" : "Retry",
-            destructive: !delivered,
-        });
-        if (!confirmed) return;
         const s = state(sid);
         if (s.busy) return;
         s.busy = true;
@@ -809,7 +804,7 @@ module.exports = plugin.defineWindow((ctx) => {
         }
     }
 
-    // Dismiss a whole deck from its card, like a prompt card's Dismiss: confirm, mark it
+    // Dismiss a whole deck from its card, like a prompt card's Dismiss: mark it
     // dismissed on the server, and move it to the Dismissed tab. The deck record stays.
     async function dismissSettleDeck(sid, directory, deck) {
         const s = state(sid);
@@ -817,13 +812,6 @@ module.exports = plugin.defineWindow((ctx) => {
         s.busy = true;
         changed.Fire();
         try {
-            const confirmed = await Dialog.ConfirmAsync({
-                title: "Dismiss this deck?",
-                body: "The deck is marked dismissed and its answers won't be attached. The record stays.",
-                confirmLabel: "Dismiss",
-                destructive: true,
-            });
-            if (!confirmed) return;
             try {
                 await settleRpc("dismiss", { deckID: deck.id }, settlePlace(sid, directory));
             } catch (error) {
@@ -1166,14 +1154,14 @@ module.exports = plugin.defineWindow((ctx) => {
                     buttons.push(ui.button({ text: "Open card", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => action(sid, directory, "reopen", { sessionID: item.sessionID, promptID: item.id }))) }));
                 }
                 if (statusOf(item) === "unconfirmed") {
-                    buttons.push(ui.button({ text: "Mark sent", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => resolveOutcome(sid, directory, item, true))) }));
-                    buttons.push(ui.button({ key: "retry-outcome:" + item.id, text: "Retry", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => resolveOutcome(sid, directory, item, false))) }));
+                    buttons.push(twoPress(view, s, { key: "mark-sent:" + item.id, text: "Mark sent", confirm: "Confirm sent" }, () => resolveOutcome(sid, directory, item, true)));
+                    buttons.push(twoPress(view, s, { key: "retry-outcome:" + item.id, text: "Retry", confirm: "Confirm retry" }, () => resolveOutcome(sid, directory, item, false)));
                 } else {
                     if (kindOf(item) === "procedure" && tabOf(item) === "pending") {
                         buttons.push(ui.button({ key: "report-launch:" + item.id, text: "Report outcome", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => openReport(sid, directory, item)) }));
                     }
                     if (tabOf(item) === "pending") {
-                        buttons.push(ui.button({ text: "Dismiss", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => dismissPrompt(sid, directory, item))) }));
+                        buttons.push(twoPress(view, s, { key: "dismiss:" + item.id, text: "Dismiss", confirm: "Confirm" }, () => dismissPrompt(sid, directory, item)));
                     }
                 }
                 return ui.row({ gap: 0, align: "center", justify: "end", wrap: true }, buttons);
@@ -1271,7 +1259,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     buttons.push(ui.button({ text: "Copy", variant: "ghost-muted", size: "small", onPress: view.Handler(() => copySettle(sid, deck.id)) }));
                 }
                 if (tabOfDeck(deck) === "pending") {
-                    buttons.push(ui.button({ text: "Dismiss", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => dismissSettleDeck(sid, directory, deck))) }));
+                    buttons.push(twoPress(view, s, { key: "dismiss-deck:" + deck.id, text: "Dismiss", confirm: "Confirm" }, () => dismissSettleDeck(sid, directory, deck)));
                 }
                 return ui.row({ gap: 0, align: "center", justify: "end", wrap: true }, buttons);
             }
@@ -1391,7 +1379,9 @@ module.exports = plugin.defineWindow((ctx) => {
                         }),
                     ];
                     if (s.tab === "pending" && showDismissAll(promptPending(), s.settle.decks, s.kind)) {
-                        controls.push(ui.button({ text: "Dismiss all", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => dismissAllPending(sid, directory))) }));
+                        // The count covers the whole family, filtered out or not.
+                        const total = promptPending() + dismissAllDeckTargets(s.settle.decks, s.kind).length;
+                        controls.push(twoPress(view, s, { key: "dismiss-all", text: "Dismiss all", confirm: "Confirm dismiss " + total }, () => dismissAllPending(sid, directory)));
                     }
                     children.push(ui.row({ w: "full", gap: 8, align: "center" }, controls));
 
