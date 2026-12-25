@@ -15,11 +15,14 @@ The workflow does not build anything. It:
 2. computes the next `vX.Y.Z` tag and changelog from the commits since the
    last `v*` tag, bumped by the chosen input;
 3. commits `CHANGELOG.md` and the version files as
-   `chore(release): vX.Y.Z`, tags the commit and pushes only the tag;
-4. publishes the GitHub Release;
-5. pushes a `chore/release-vX.Y.Z` branch and opens a PR back to `main` as
+   `chore(release): vX.Y.Z`, and tags the commit locally;
+4. runs the repository's pre-publish hook when `.github/actions/pre-publish/action.yml`
+   exists, receiving the tag and an optional `PRE_PUBLISH_TOKEN` secret;
+5. pushes only the tag;
+6. publishes the GitHub Release;
+7. pushes a `chore/release-vX.Y.Z` branch and opens a PR back to `main` as
    `github-actions[bot]`;
-6. posts to Discord when `DISCORD_RELEASE_WEBHOOK_URL` is set.
+8. posts to Discord when `DISCORD_RELEASE_WEBHOOK_URL` is set.
 
 The ruleset rejects direct pushes to `main`, so the release commit reaches
 `main` through that PR. Merge it with a merge commit: a squash or rebase
@@ -31,6 +34,12 @@ If a run fails after the tag is pushed (for example publishing the GitHub
 Release or opening the PR), the tag exists and `main` is unchanged. Re-running
 does not recover, because the guard sees the unreleased tag: delete the tag
 and the `chore/release-vX.Y.Z` branch if it was pushed, then dispatch again.
+
+If the pre-publish hook fails, the tag is never pushed: no tag and no GitHub
+Release exist. The job stops before the push, so fix the hook and dispatch
+again. The hook may have already pushed artifacts outside this repository
+(images, registries, packages); clean those up separately before re-running.
+A partial external push is possible when the hook fails midway.
 
 ## Running a release
 
@@ -209,7 +218,18 @@ missing list prints a notice and exits 0.
 
 The release uses the workflow `GITHUB_TOKEN` for the tag push, the release
 branch and the PR back to `main`. The caller grants `contents: write` and
-`pull-requests: write`; the publish job requests the same. The repository
+`pull-requests: write`; the publish job requests the same. `packages: write`
+is not requested there and not forced on callers: a repository that publishes
+a package or image opts into it in its own caller or override workflow, so
+ordinary consumers keep the minimum token.
+
+The optional pre-publish hook reads its own auth from the repository secret
+`PRE_PUBLISH_TOKEN`, exposed to the hook step as an environment variable. The
+secret is optional (`required: false`) so repositories without a hook need not
+define it, and the hook step is skipped unless the repository ships
+`.github/actions/pre-publish/action.yml`. The workflow token keeps only
+`contents: write` and `pull-requests: write`; hook credentials stay under the
+repository's control and are not implied by the workflow token. The repository
 must allow Actions to create pull requests: Settings -> Actions -> General ->
 Workflow permissions -> **Allow GitHub Actions to create and approve pull
 requests** on (`can_approve_pull_request_reviews: true`), with the default
