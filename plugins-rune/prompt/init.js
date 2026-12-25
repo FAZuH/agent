@@ -1081,7 +1081,10 @@ module.exports = plugin.defineWindow((ctx) => {
         errorText,
         outcomeChoices: OUTCOME_CHOICES,
         reveal: revealDecision,
-        deckDismissed: (row) => markDecksDismissed(row.sessionID, row.directory, [row.deck.id]),
+        deckDismissed: (row) => {
+            markDecksDismissed(row.sessionID, row.directory, [row.deck.id]);
+            changed.Fire();
+        },
     });
 
     ctx.AddPanel({

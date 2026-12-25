@@ -140,7 +140,6 @@ function setupHost() {
             procedures: [{ title: "Unlock Deadbolt for the Databricks hunt", description: "The store is locked again.", steps: ["Unlock it"] }],
         },
     };
-    let changedVersion = 0;
     const opened = [];
     const services = {
         Server: {
@@ -174,7 +173,11 @@ function setupHost() {
     };
     const ctx = {
         GetService: (name) => services[name],
-        CreateSignal: () => ({ Fire: () => { changedVersion += 1; }, Version: () => changedVersion }),
+        // One counter per signal, like the host: a shared one would redraw views nobody fired for.
+        CreateSignal: () => {
+            let version = 0;
+            return { Fire: () => { version += 1; }, Version: () => version };
+        },
         CreateEditor: (initial) => createEditor(initial),
         AddPanel: (spec) => { ctx.panel = spec; },
         AddSlot: () => {},
@@ -257,4 +260,40 @@ test("back from a deck revealed by the Decisions dialog lands on the list", asyn
     assert.ok(back.onPress, "the deck is on show");
     back.onPress();
     assert.equal(button(panel(), "\u2190 Prompts").onPress, undefined, "the old detail stays closed");
+});
+
+// Dismissing a deck emits no server event, so the dialog has to redraw the panel itself.
+test("a deck dismissed from the Decisions dialog leaves the open panel", async () => {
+    const { ctx, session, prompt } = setupHost();
+    prompt.answeredAt = 1;
+    const deck = { id: "dk_1", sessionID: session.id, title: "Onboarding look", created: Date.now(), status: "open" };
+    const data = { sessions: [{ id: session.id, title: session.title, directory: session.directory }], prompts: [], decks: [deck] };
+    const services = ctx.GetService;
+    ctx.GetService = (name) => {
+        const service = services(name);
+        if (name === "Server") {
+            service.RpcAsync = async (_id, method) => ({ ok: true, json: { output: method === "pending" ? data : { decks: [deck] } } });
+        }
+        if (name === "Dialog") Object.assign(service, { IsOpen: () => false, AnyOpen: () => false });
+        if (name === "Theme") Object.assign(service, { Current: () => ({ id: "dark" }), IsDark: () => true });
+        return service;
+    };
+    const dialogs = {};
+    ctx.AddDialog = (spec) => { dialogs[spec.id] = spec; };
+    ctx.AddCommand = (spec) => { if (spec.id === "decisions") ctx.decisions = spec; };
+    loadPlugin().setup(ctx);
+    const view = createView();
+    const propsIn = { sessionId: session.id, directory: session.directory, active: true, placement: "side", width: 600, height: 800 };
+    ctx.panel.onFocus(propsIn);
+    for (let i = 0; i < 4; i++) await flush();
+    const listed = () => !!findNode(ctx.panel.render(view, propsIn), (node) => node.kind === "text" && node.args[0] === "Onboarding look");
+    assert.ok(listed(), "the panel lists the deck");
+
+    ctx.decisions.run();
+    await flush();
+    const dismiss = () => props(findNode(dialogs.decisions.render(createView()), (node) => props(node).key === "decision-dismiss-deck:dk_1"));
+    dismiss().onPress();
+    dismiss().onPress();
+    for (let i = 0; i < 4; i++) await flush();
+    assert.equal(listed(), false, "the pending tab no longer offers it");
 });
