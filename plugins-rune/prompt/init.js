@@ -12,7 +12,7 @@ const settleFormat = require("./settle-format");
 const settleLoad = require("./settle-load");
 const settleView = require("./settle-view");
 const decisions = require("./decisions");
-const { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, tabOfEntry, matchesKindFilter, emptyTextOf, mergeRows, sortSessionGroups, dismissAllDeckTargets, showDismissAll, isNewPromptEvent, settingOn } = require("./prompt-rows");
+const { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, tabOfEntry, matchesKindFilter, emptyTextOf, mergeRows, sortSessionGroups, dismissAllDeckTargets, dismissAllPrompts, showDismissAll, isNewPromptEvent, settingOn } = require("./prompt-rows");
 
 const MAX_SESSION_IDS = 200;
 // The most HTML mockup embeds kept alive; the oldest closes past it (the host caps 16 per plugin).
@@ -335,10 +335,11 @@ module.exports = plugin.defineWindow((ctx) => {
     // runs it. It disarms on its own, so a press much later doesn't count as the second.
     let arms = 0;
     function twoPress(view, s, spec, run) {
-        const { confirm, ...button } = spec;
+        const { confirm, record, ...button } = spec;
         const armed = !!s.armed && s.armed.key === button.key;
         return ui.button(Object.assign(button, {
             text: armed ? confirm : button.text,
+            label: record ? (armed ? "Confirm " + button.text.toLowerCase() : button.text) + ": " + record : undefined,
             variant: armed ? "neutral" : "ghost-muted",
             size: "small",
             disabled: s.busy,
@@ -371,7 +372,7 @@ module.exports = plugin.defineWindow((ctx) => {
     async function dismissAllPending(sid, directory) {
         const s = state(sid);
         if (s.busy) return;
-        const promptCount = s.prompts.filter((item) => tabOf(item) === "pending").length;
+        const promptCount = dismissAllPrompts(s.prompts).length;
         const deckTargets = dismissAllDeckTargets(s.settle.decks, s.kind);
         if (promptCount === 0 && deckTargets.length === 0) return;
         if (promptCount > 0) {
@@ -1106,7 +1107,7 @@ module.exports = plugin.defineWindow((ctx) => {
             };
             // The decks of the group on show; refreshSettle only ever loads this session's.
             const groupDecks = () => s.settle.decks.filter((deck) => deck.sessionID === groupSID());
-            const promptPending = () => s.prompts.filter((item) => tabOf(item) === "pending").length;
+            const promptPending = () => dismissAllPrompts(s.prompts).length;
             const tabRows = () =>
                 mergeRows((group() && group().prompts) || [], groupDecks(), s.settle.entries).filter((row) => tabOfEntry(row) === s.tab && matchesKindFilter(row, s.kind));
             const viewed = () => (s.viewing ? s.prompts.find((item) => item.id === s.viewing) : null);
@@ -1154,14 +1155,14 @@ module.exports = plugin.defineWindow((ctx) => {
                     buttons.push(ui.button({ text: "Open card", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => task.spawn(() => action(sid, directory, "reopen", { sessionID: item.sessionID, promptID: item.id }))) }));
                 }
                 if (statusOf(item) === "unconfirmed") {
-                    buttons.push(twoPress(view, s, { key: "mark-sent:" + item.id, text: "Mark sent", confirm: "Confirm sent" }, () => resolveOutcome(sid, directory, item, true)));
-                    buttons.push(twoPress(view, s, { key: "retry-outcome:" + item.id, text: "Retry", confirm: "Confirm retry" }, () => resolveOutcome(sid, directory, item, false)));
+                    buttons.push(twoPress(view, s, { key: "mark-sent:" + item.id, text: "Mark sent", confirm: "Confirm sent", record: titleOf(item) }, () => resolveOutcome(sid, directory, item, true)));
+                    buttons.push(twoPress(view, s, { key: "retry-outcome:" + item.id, text: "Retry", confirm: "Confirm retry", record: titleOf(item) }, () => resolveOutcome(sid, directory, item, false)));
                 } else {
                     if (kindOf(item) === "procedure" && tabOf(item) === "pending") {
                         buttons.push(ui.button({ key: "report-launch:" + item.id, text: "Report outcome", variant: "ghost-muted", size: "small", disabled: s.busy, onPress: view.Handler(() => openReport(sid, directory, item)) }));
                     }
                     if (tabOf(item) === "pending") {
-                        buttons.push(twoPress(view, s, { key: "dismiss:" + item.id, text: "Dismiss", confirm: "Confirm" }, () => dismissPrompt(sid, directory, item)));
+                        buttons.push(twoPress(view, s, { key: "dismiss:" + item.id, text: "Dismiss", confirm: "Confirm", record: titleOf(item) }, () => dismissPrompt(sid, directory, item)));
                     }
                 }
                 return ui.row({ gap: 0, align: "center", justify: "end", wrap: true }, buttons);
@@ -1259,7 +1260,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     buttons.push(ui.button({ text: "Copy", variant: "ghost-muted", size: "small", onPress: view.Handler(() => copySettle(sid, deck.id)) }));
                 }
                 if (tabOfDeck(deck) === "pending") {
-                    buttons.push(twoPress(view, s, { key: "dismiss-deck:" + deck.id, text: "Dismiss", confirm: "Confirm" }, () => dismissSettleDeck(sid, directory, deck)));
+                    buttons.push(twoPress(view, s, { key: "dismiss-deck:" + deck.id, text: "Dismiss", confirm: "Confirm", record: deck.title }, () => dismissSettleDeck(sid, directory, deck)));
                 }
                 return ui.row({ gap: 0, align: "center", justify: "end", wrap: true }, buttons);
             }
@@ -1349,7 +1350,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                 value: item.sessionID,
                                 label: shortTitle(isMain(item.sessionID) ? "Main session" : sessionLabel(item.sessionID)),
                             })),
-                            onChange: view.Handler((event) => { s.active = event.value; changed.Fire(); }),
+                            onChange: view.Handler((event) => { s.active = event.value; s.armed = null; changed.Fire(); }),
                         }));
                     }
 
@@ -1361,6 +1362,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             pressed: s.tab === tab.key,
                             onPress: view.Handler(() => {
                                 s.tab = tab.key;
+                                s.armed = null;
                                 changed.Fire();
                             }),
                         }),
@@ -1375,7 +1377,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             key: "kind-filter",
                             value: s.kind,
                             options: KIND_FILTERS.map((filter) => ({ value: filter.key, label: filter.label })),
-                            onChange: view.Handler((event) => { s.kind = event.value; changed.Fire(); }),
+                            onChange: view.Handler((event) => { s.kind = event.value; s.armed = null; changed.Fire(); }),
                         }),
                     ];
                     if (s.tab === "pending" && showDismissAll(promptPending(), s.settle.decks, s.kind)) {
@@ -1390,7 +1392,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     if (list.length === 0 && !s.loading && !s.error && !s.settle.loading) {
                         children.push(ui.text(emptyTextOf(s.kind, tabLabel()), { size: 12, color: "text-weak" }));
                         if (s.kind !== "all") {
-                            children.push(ui.button({ text: "Show all types", variant: "ghost-muted", size: "small", onPress: view.Handler(() => { s.kind = "all"; changed.Fire(); }) }));
+                            children.push(ui.button({ text: "Show all types", variant: "ghost-muted", size: "small", onPress: view.Handler(() => { s.kind = "all"; s.armed = null; changed.Fire(); }) }));
                         }
                     }
                     if (list.length > 0) {

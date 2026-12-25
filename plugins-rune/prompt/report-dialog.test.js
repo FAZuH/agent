@@ -299,9 +299,10 @@ test("a deck dismissed from the Decisions dialog leaves the open panel", async (
 });
 
 // The panel on a host that records its writes and has no confirm dialog to fall back on.
-async function panelWith(extra, decks = []) {
+async function panelWith(extra, decks = [], more = []) {
     const host = setupHost();
     Object.assign(host.prompt, extra);
+    const others = more.map((item) => Object.assign({}, host.prompt, { reportingAt: undefined }, item));
     const writes = [];
     const services = host.ctx.GetService;
     host.ctx.GetService = (name) => {
@@ -312,6 +313,7 @@ async function panelWith(extra, decks = []) {
             service.wrapped = true;
             const request = service.RequestAsync;
             service.RequestAsync = async (method, path, ...rest) => {
+                if (path.includes("/prompt/list")) return { ok: true, json: { output: { prompts: [host.prompt, ...others] } } };
                 const called = /\/prompt\/(dismiss|dismissAll|resolveReport)\b/.exec(path);
                 if (called) writes.push(called[1]);
                 return request(method, path, ...rest);
@@ -378,4 +380,29 @@ test("an armed panel button falls back on its own", async () => {
     } finally {
         task.delay = delay;
     }
+});
+
+test("Dismiss all counts only what the server dismisses", async () => {
+    const panel = await panelWith({ reportingAt: 1 }, [], [{ id: "pr_2" }]);
+    await panel.press("Dismiss all");
+    assert.ok(button(panel.render(), "Confirm dismiss 1").onPress);
+});
+
+test("an unconfirmed outcome alone offers no Dismiss all", async () => {
+    const panel = await panelWith({ reportingAt: 1 });
+    assert.equal(button(panel.render(), "Dismiss all").onPress, undefined);
+});
+
+test("switching tabs disarms a panel button", async () => {
+    const panel = await panelWith({});
+    await panel.press("Dismiss");
+    await panel.press("Responses");
+    await panel.press("Pending");
+    assert.equal(button(panel.render(), "Confirm").onPress, undefined);
+});
+
+test("an armed panel button still names its record", async () => {
+    const panel = await panelWith({});
+    await panel.press("Dismiss");
+    assert.equal(button(panel.render(), "Confirm").label, "Confirm dismiss: Unlock Deadbolt for the Databricks hunt");
 });

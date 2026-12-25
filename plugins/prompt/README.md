@@ -191,7 +191,8 @@ toggles. A card opens in place: an awaiting question can be answered,
 reopened as a question card, deferred, or dismissed; an awaiting procedure
 can be reported, reconciled, or dismissed. **Dismiss**, **Dismiss all**,
 **Mark sent**, and **Retry** take two presses, with no confirm dialog; a button
-pressed once disarms after 5 seconds. This plugin is server-only: the panel
+pressed once disarms after 5 seconds, or when the tab, kind filter, or
+session changes. This plugin is server-only: the panel
 drives it over RPC; this plugin ships no UI half of its own.
 
 The Settings tab's **Opening** section holds **Open on new prompt** (off by
