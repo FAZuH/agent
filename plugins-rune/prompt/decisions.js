@@ -11,6 +11,8 @@ const DIALOG = "decisions";
 // Typed answers: one field per question, reused across cards. A prompt with more
 // questions than this is answered in its session.
 const ANSWER_FIELDS = 8;
+// Older decisions fold behind a button, so the list leads with what is current.
+const OLD_AFTER = 7 * 24 * 60 * 60 * 1000;
 // How long a burst of server events settles before the list is read again.
 const SETTLE = 0.4;
 // An "unavailable" answer means no handler took the call: the folder's plugins are
@@ -74,6 +76,10 @@ function matches(row, query) {
     return [row.title, row.session, row.folder, kindLabel(row.kind)].some((value) => String(value).toLowerCase().includes(query));
 }
 
+function isOld(row, now) {
+    return row.at > 0 && now - row.at > OLD_AFTER;
+}
+
 // What the row's own button does: answer and report happen in the dialog, the rest in the session.
 function actionOf(row) {
     if (row.kind === "settle" || row.status === "unconfirmed") return "open";
@@ -98,8 +104,9 @@ function retryUnavailable(look, retry, tries) {
 
 /**
  * Adds the header button, the dialog and its command to the window.
- * host: titleOf(prompt), ago(at), outcomeChoices, errorText(error), and
- * reveal(row) to show the record in its session's Prompts panel.
+ * host: titleOf(prompt), ago(at), outcomeChoices, errorText(error),
+ * reveal(row) to show the record in its session's Prompts panel, and
+ * deckDismissed(row) so that panel drops a deck dismissed from here.
  */
 function register(ctx, host) {
     const Server = ctx.GetService("Server");
@@ -125,11 +132,16 @@ function register(ctx, host) {
     let busy = false;
     let cardError = null;
     let confirming = false;
+    // The list's own state: the groups showing their old rows, the row whose Dismiss
+    // awaits its second press, and the rows being dismissed.
+    let expanded = {};
+    let armed = null;
+    const dismissing = new Set();
 
-    async function rpc(method, input, directory) {
+    async function rpc(method, input, directory, service = "prompt") {
         let response;
         for (let attempt = 0; ; attempt++) {
-            response = await Server.RpcAsync("prompt", method, input, directory ? { directory } : {});
+            response = await Server.RpcAsync(service, method, input, directory ? { directory } : {});
             if (response && response.ok) break;
             const failure = response ? response.error || response.text || "HTTP " + response.status : "Server unavailable";
             if (attempt >= RETRIES || !UNAVAILABLE.test(failure)) throw new Error(failure);
@@ -205,6 +217,7 @@ function register(ctx, host) {
         cardKey = null;
         cardError = null;
         confirming = false;
+        armed = null;
         changed.Fire();
     }
 
@@ -269,6 +282,55 @@ function register(ctx, host) {
         task.spawn(() => act(row, "report", { comment: text, choice: choice || undefined }, "Outcome sent"));
     }
 
+    async function dismissRow(row) {
+        const deck = row.kind === "settle";
+        try {
+            if (deck) {
+                await rpc("dismiss", { deckID: row.deck.id }, row.directory, "settle");
+                host.deckDismissed(row);
+            } else {
+                const result = await rpc("dismiss", { sessionID: row.sessionID, promptID: row.prompt.id }, row.directory);
+                if (!result.ok) throw new Error(result.error || "That did not work.");
+            }
+            delete drafts[row.key];
+            rows = rows.filter((item) => item.key !== row.key);
+            Toast.Success(deck ? "Deck dismissed" : "Prompt dismissed");
+            refresh();
+        } catch (failure) {
+            Toast.Error("Couldn't dismiss", host.errorText(failure));
+        } finally {
+            dismissing.delete(row.key);
+            changed.Fire();
+        }
+    }
+
+    // Takes two presses, like the card's Dismiss: a dismissal can't be taken back.
+    function dismissButton(view, row) {
+        // A first press holds only for the search it was made under.
+        const isArmed = () => !!armed && armed.key === row.key && armed.search === filter.Version();
+        const confirm = isArmed();
+        const text = confirm ? "Confirm" : "Dismiss";
+        return ui.button({
+            key: "decision-dismiss-" + row.key,
+            text,
+            label: (confirm ? "Confirm dismiss: " : "Dismiss: ") + row.title,
+            size: "small",
+            variant: confirm ? "neutral" : "ghost-muted",
+            w: 68,
+            disabled: dismissing.has(row.key),
+            onPress: view.Handler(() => {
+                if (!isArmed()) {
+                    armed = { key: row.key, search: filter.Version() };
+                } else {
+                    armed = null;
+                    dismissing.add(row.key);
+                    task.spawn(() => dismissRow(row));
+                }
+                changed.Fire();
+            }),
+        });
+    }
+
     function folderMark(folder) {
         const colors = ["avatar-orange", "avatar-yellow", "avatar-cyan", "avatar-green", "avatar-red", "avatar-pink", "avatar-blue", "avatar-purple"];
         let color = 0;
@@ -306,6 +368,8 @@ function register(ctx, host) {
                 w: 68,
                 onPress: view.Handler(() => (action === "open" ? openInSession(row) : openCard(row))),
             }),
+            // The server refuses to dismiss a record whose outcome may still arrive.
+            row.status === "unconfirmed" ? ui.box({ w: 68 }) : dismissButton(view, row),
         ]);
     }
 
@@ -313,10 +377,31 @@ function register(ctx, host) {
         const query = filter.Text().trim().toLowerCase();
         const shown = rows.filter((row) => matches(row, query));
         const list = [];
+        const now = Date.now();
         function group(id, title, entries) {
             if (entries.length === 0) return;
             list.push(ui.row(GROUP, { key: "decision-group-" + id }, [ui.text(title, GROUP_TEXT), ui.text(String(entries.length), GROUP_TEXT)]));
-            for (const row of entries) list.push(listRow(view, row));
+            // A search looks through everything, so nothing folds while one is typed.
+            const older = query ? [] : entries.filter((row) => isOld(row, now));
+            for (const row of entries) {
+                if (!older.includes(row)) list.push(listRow(view, row));
+            }
+            if (older.length === 0) return;
+            const open = !!expanded[id];
+            list.push(ui.row({ w: "full", px: 8 }, [
+                ui.button({
+                    key: "decision-older-" + id,
+                    text: (open ? "Hide " : "Show ") + older.length + " older than 7 days",
+                    size: "small",
+                    variant: "ghost-muted",
+                    onPress: view.Handler(() => {
+                        expanded[id] = !open;
+                        armed = null;
+                        changed.Fire();
+                    }),
+                }),
+            ]));
+            if (open) for (const row of older) list.push(listRow(view, row));
         }
         group("waiting", "Waiting on you", shown.filter((row) => row.status !== "deferred"));
         group("deferred", "Deferred", shown.filter((row) => row.status === "deferred"));
@@ -462,6 +547,7 @@ function register(ctx, host) {
             return;
         }
         closeCard();
+        expanded = {};
         filter.SetText("");
         Dialog.Open(DIALOG);
         refresh();

@@ -54,25 +54,29 @@ function editor() {
     };
 }
 
+// Minutes old, so nothing here falls behind the 7-day fold unless a test says so.
+const NOW = Date.now();
+const DAY = 24 * 60 * 60 * 1000;
+
 const PENDING = {
     sessions: [
         { id: "ses_a", title: "Add dark mode", directory: "/work/webapp" },
         { id: "ses_b", title: "Release", directory: "/work/cli" },
     ],
     prompts: [
-        { id: "q1", sessionID: "ses_a", at: 30, title: "Toggle", prompts: { questions: [{ title: "Where does the toggle go?", body: "Pick one.", recommendation: "Header" }] } },
-        { id: "p1", sessionID: "ses_b", at: 20, title: "Sign", prompts: { procedures: [{ title: "Sign the release", steps: ["Run sign"] }] } },
-        { id: "q2", sessionID: "ses_b", at: 10, deferredAt: 11, title: "Later", prompts: { questions: [{ title: "Later question" }] } },
+        { id: "q1", sessionID: "ses_a", at: NOW - 1000, title: "Toggle", prompts: { questions: [{ title: "Where does the toggle go?", body: "Pick one.", recommendation: "Header" }] } },
+        { id: "p1", sessionID: "ses_b", at: NOW - 3000, title: "Sign", prompts: { procedures: [{ title: "Sign the release", steps: ["Run sign"] }] } },
+        { id: "q2", sessionID: "ses_b", at: NOW - 4000, deferredAt: NOW - 3500, title: "Later", prompts: { questions: [{ title: "Later question" }] } },
     ],
-    decks: [{ id: "dk_1", sessionID: "ses_a", title: "Onboarding look", created: 25 }],
+    decks: [{ id: "dk_1", sessionID: "ses_a", title: "Onboarding look", created: NOW - 2000 }],
 };
 
 function harness(replies = {}) {
-    const host = { calls: [], opened: [], revealed: [], toasts: [], editors: [], open: false };
+    const host = { calls: [], opened: [], revealed: [], toasts: [], errors: [], gone: [], editors: [], open: false };
     const services = {
         Server: {
-            RpcAsync: async (_id, method, input, options) => {
-                host.calls.push({ method, input, options });
+            RpcAsync: async (id, method, input, options) => {
+                host.calls.push({ id, method, input, options });
                 if (replies.unavailable && replies.unavailable[method] > 0) {
                     replies.unavailable[method] -= 1;
                     return { ok: false, status: 400, error: "RPC is unavailable: prompt" };
@@ -95,7 +99,7 @@ function harness(replies = {}) {
                 host.open = false;
             },
         },
-        Toast: { Success: (text) => host.toasts.push(text) },
+        Toast: { Success: (text) => host.toasts.push(text), Error: (_title, text) => host.errors.push(text) },
         Theme: { Current: () => ({ id: "dark" }), IsDark: () => true },
     };
     const ctx = {
@@ -119,6 +123,7 @@ function harness(replies = {}) {
         errorText: (error) => error.message,
         outcomeChoices: [{ value: "worked", label: "Worked as expected" }],
         reveal: (row) => host.revealed.push(row.key),
+        deckDismissed: (row) => host.gone.push(row.key),
     });
     // A memo that honours its version, so a stale render shows up as one.
     const memo = {};
@@ -356,4 +361,111 @@ test("an outcome that may have been sent offers no way to send again", async () 
     assert.equal(byKey(tree, "decision-send"), undefined);
     assert.equal(byKey(tree, "decision-defer"), undefined);
     assert.equal(byKey(tree, "decision-answer-0"), undefined);
+});
+
+// q1 and q2 are over a week old; the deck and the procedure are not.
+const AGED = Object.assign({}, PENDING, {
+    prompts: PENDING.prompts.map((item) => (item.id === "p1" ? item : Object.assign({}, item, { at: NOW - 8 * DAY }))),
+});
+
+const rowKeys = (tree) =>
+    nodes(tree)
+        .map((node) => node.args[0] && node.args[0].key)
+        .filter((key) => typeof key === "string" && key.startsWith("decision-row-"))
+        .map((key) => key.slice("decision-row-".length));
+
+test("decisions older than 7 days wait behind an expand button in their group", async () => {
+    const host = await opened({ pending: AGED });
+    assert.deepEqual(rowKeys(host.render()), ["deck:dk_1", "prompt:p1"]);
+    assert.equal(byKey(host.render(), "decision-older-waiting").text, "Show 1 older than 7 days");
+    assert.equal(byKey(host.render(), "decision-older-deferred").text, "Show 1 older than 7 days");
+    byKey(host.render(), "decision-older-waiting").onPress();
+    assert.deepEqual(rowKeys(host.render()), ["deck:dk_1", "prompt:p1", "prompt:q1"]);
+    byKey(host.render(), "decision-older-waiting").onPress();
+    assert.deepEqual(rowKeys(host.render()), ["deck:dk_1", "prompt:p1"]);
+});
+
+test("the header still counts old decisions, and reopening folds them again", async () => {
+    const host = await opened({ pending: AGED });
+    byKey(host.render(), "decision-older-waiting").onPress();
+    host.command.run();
+    assert.equal(byKey(host.header(), "decisions-trigger").label, "3 decisions waiting");
+    host.command.run();
+    await flush();
+    assert.deepEqual(rowKeys(host.render()), ["deck:dk_1", "prompt:p1"]);
+});
+
+test("search finds an old decision without expanding", async () => {
+    const host = await opened({ pending: AGED });
+    host.editors[0].SetText("toggle");
+    assert.deepEqual(rowKeys(host.render()), ["prompt:q1"]);
+    assert.equal(byKey(host.render(), "decision-older-waiting"), undefined);
+});
+
+const dismisses = (host) => host.calls.filter((item) => item.method === "dismiss");
+
+test("a row is dismissed on the second press", async () => {
+    const replies = {};
+    const host = await opened(replies);
+    byKey(host.render(), "decision-dismiss-prompt:q1").onPress();
+    await flush();
+    assert.equal(dismisses(host).length, 0);
+    assert.equal(byKey(host.render(), "decision-dismiss-prompt:q1").text, "Confirm");
+    replies.pending = Object.assign({}, PENDING, { prompts: PENDING.prompts.filter((item) => item.id !== "q1") });
+    byKey(host.render(), "decision-dismiss-prompt:q1").onPress();
+    await flush();
+    assert.deepEqual(dismisses(host), [{ id: "prompt", method: "dismiss", input: { sessionID: "ses_a", promptID: "q1" }, options: { directory: "/work/webapp" } }]);
+    assert.equal(byKey(host.render(), "decision-row-prompt:q1"), undefined);
+    assert.deepEqual(host.toasts, ["Prompt dismissed"]);
+});
+
+test("pressing another row moves the confirmation", async () => {
+    const host = await opened();
+    byKey(host.render(), "decision-dismiss-prompt:q1").onPress();
+    byKey(host.render(), "decision-dismiss-prompt:p1").onPress();
+    await flush();
+    assert.equal(byKey(host.render(), "decision-dismiss-prompt:q1").text, "Dismiss");
+    assert.equal(byKey(host.render(), "decision-dismiss-prompt:p1").text, "Confirm");
+    assert.equal(dismisses(host).length, 0);
+});
+
+test("a search drops the pending confirmation", async () => {
+    const host = await opened();
+    byKey(host.render(), "decision-dismiss-prompt:q1").onPress();
+    host.editors[0].SetText("nothing matches this");
+    host.render();
+    host.editors[0].SetText("");
+    assert.equal(byKey(host.render(), "decision-dismiss-prompt:q1").text, "Dismiss");
+    byKey(host.render(), "decision-dismiss-prompt:q1").onPress();
+    await flush();
+    assert.equal(dismisses(host).length, 0);
+});
+
+test("a settle deck is dismissed through the settle RPC", async () => {
+    const host = await opened();
+    byKey(host.render(), "decision-dismiss-deck:dk_1").onPress();
+    byKey(host.render(), "decision-dismiss-deck:dk_1").onPress();
+    await flush();
+    assert.deepEqual(dismisses(host), [{ id: "settle", method: "dismiss", input: { deckID: "dk_1" }, options: { directory: "/work/webapp" } }]);
+    assert.deepEqual(host.gone, ["deck:dk_1"]);
+    assert.deepEqual(host.toasts, ["Deck dismissed"]);
+});
+
+test("a refused dismissal keeps the row and says why", async () => {
+    const host = await opened({ dismiss: { ok: false, error: "Prompt not found in that session." } });
+    byKey(host.render(), "decision-dismiss-prompt:q1").onPress();
+    byKey(host.render(), "decision-dismiss-prompt:q1").onPress();
+    await flush();
+    assert.deepEqual(host.errors, ["Prompt not found in that session."]);
+    assert.deepEqual(host.toasts, []);
+    assert.equal(byKey(host.render(), "decision-dismiss-prompt:q1").disabled, false);
+});
+
+test("an unconfirmed outcome has no Dismiss, which the server would refuse", async () => {
+    const pending = Object.assign({}, PENDING, {
+        prompts: PENDING.prompts.map((item) => (item.id === "p1" ? Object.assign({ reportingAt: NOW }, item) : item)),
+    });
+    const host = await opened({ pending });
+    assert.ok(byKey(host.render(), "decision-action-prompt:p1"));
+    assert.equal(byKey(host.render(), "decision-dismiss-prompt:p1"), undefined);
 });
