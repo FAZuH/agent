@@ -429,6 +429,18 @@ test("pressing another row moves the confirmation", async () => {
     assert.equal(dismisses(host).length, 0);
 });
 
+test("a search drops the pending confirmation", async () => {
+    const host = await opened();
+    byKey(host.render(), "decision-dismiss-prompt:q1").onPress();
+    host.editors[0].SetText("nothing matches this");
+    host.render();
+    host.editors[0].SetText("");
+    assert.equal(byKey(host.render(), "decision-dismiss-prompt:q1").text, "Dismiss");
+    byKey(host.render(), "decision-dismiss-prompt:q1").onPress();
+    await flush();
+    assert.equal(dismisses(host).length, 0);
+});
+
 test("a settle deck is dismissed through the settle RPC", async () => {
     const host = await opened();
     byKey(host.render(), "decision-dismiss-deck:dk_1").onPress();

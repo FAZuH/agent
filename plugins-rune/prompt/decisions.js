@@ -290,7 +290,7 @@ function register(ctx, host) {
                 host.deckDismissed(row);
             } else {
                 const result = await rpc("dismiss", { sessionID: row.sessionID, promptID: row.prompt.id }, row.directory);
-                if (!result.ok && !result.duplicate) throw new Error(result.error || "That did not work.");
+                if (!result.ok) throw new Error(result.error || "That did not work.");
             }
             delete drafts[row.key];
             rows = rows.filter((item) => item.key !== row.key);
@@ -306,7 +306,9 @@ function register(ctx, host) {
 
     // Takes two presses, like the card's Dismiss: a dismissal can't be taken back.
     function dismissButton(view, row) {
-        const confirm = armed === row.key;
+        // A first press holds only for the search it was made under.
+        const isArmed = () => !!armed && armed.key === row.key && armed.search === filter.Version();
+        const confirm = isArmed();
         const text = confirm ? "Confirm" : "Dismiss";
         return ui.button({
             key: "decision-dismiss-" + row.key,
@@ -317,8 +319,8 @@ function register(ctx, host) {
             w: 68,
             disabled: dismissing.has(row.key),
             onPress: view.Handler(() => {
-                if (armed !== row.key) {
-                    armed = row.key;
+                if (!isArmed()) {
+                    armed = { key: row.key, search: filter.Version() };
                 } else {
                     armed = null;
                     dismissing.add(row.key);
