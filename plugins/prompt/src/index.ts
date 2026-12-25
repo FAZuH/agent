@@ -40,8 +40,8 @@ import {
   validateDiscordWebhookUrl,
 } from "./discord.ts"
 import { acquireSendLease, PromptLockError, sendInFlight, withSessionLock, withSessionLockSync } from "./lock.ts"
-import { setupSettle } from "../settle/plugin/src/server.ts"
-import { appendPrompt, claimPrompt, promptsDir, readMany, readPrompts, updatePrompt } from "./store.ts"
+import { setupSettle, waitingDecks } from "../settle/plugin/src/server.ts"
+import { appendPrompt, claimPrompt, promptsDir, readMany, readUnresolved, readPrompts, updatePrompt } from "./store.ts"
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -925,6 +925,48 @@ export default {
       return { ok: true }
     }
 
+    /**
+     * What the header button lists: every unresolved prompt and waiting deck across
+     * sessions, with each session's title and folder. A record whose session is
+     * gone or archived waits on nobody, so it is left out.
+     */
+    async function pendingDecisions() {
+      const prompts = readUnresolved().map(({ reportToken: _token, ...prompt }) => prompt)
+      let decks: Awaited<ReturnType<typeof waitingDecks>> = []
+      try {
+        decks = await waitingDecks(ctx)
+      } catch (error) {
+        console.error(`[prompt] deck scan failed: ${message(error)}`)
+      }
+      const sessions = new Map<string, Record<string, unknown>>()
+      const ids = [...new Set([...prompts, ...decks].map((item) => item.sessionID))]
+      await Promise.all(
+        ids.map(async (sessionID) => {
+          try {
+            const resolved: any = await ctx.session.get({ sessionID })
+            const info = resolved?.data ?? resolved
+            if (!info || info.time?.archived != null) return
+            sessions.set(sessionID, {
+              id: sessionID,
+              title: typeof info.title === "string" ? info.title : "",
+              directory: typeof info.location?.directory === "string" ? info.location.directory : "",
+              ...(info.parentID ? { parentID: info.parentID } : {}),
+            })
+          } catch (error) {
+            // A deleted session is expected; anything else hides real decisions.
+            if ((error as { _tag?: string })?._tag !== "SessionNotFoundError") {
+              console.error(`[prompt] session lookup failed for ${sessionID}: ${message(error)}`)
+            }
+          }
+        }),
+      )
+      return {
+        prompts: prompts.filter((item) => sessions.has(item.sessionID)),
+        decks: decks.filter((item) => sessions.has(item.sessionID)),
+        sessions: [...sessions.values()],
+      }
+    }
+
     if (typeof ctx.rpc?.register !== "function") {
       console.error("[prompt] ctx.rpc.register is unavailable; the view cannot list prompts")
     } else {
@@ -936,6 +978,7 @@ export default {
               : []
             return { prompts: readMany(ids.slice(0, 200)) }
           },
+          pending: async () => pendingDecisions(),
           answer: async (input: any) => {
             const sessionID = String(input?.sessionID ?? "")
             const promptID = String(input?.promptID ?? "")

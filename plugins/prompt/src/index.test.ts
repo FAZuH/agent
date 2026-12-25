@@ -27,6 +27,9 @@ let failAfterEnqueue: Error | undefined
 let duringDelivery: (() => void | Promise<void>) | undefined
 let fakeSessionTitle: string | undefined
 let failSessionGet = false
+/** Sessions by id for the pending list; a missing id is a deleted session. */
+let fakeSessions: Record<string, any> | undefined
+let fakeDecks: any[] = []
 let store: typeof import("./store.ts")
 let formEmit: (event: any) => void
 let emits: { topic: string; payload: any }[]
@@ -54,8 +57,13 @@ async function setupHost() {
     command: { transform: async (fn: any) => fn({ add: (_command: any) => {} }) },
     event: { subscribe: () => stream },
     session: {
-      get: async () => {
+      get: async (input: any) => {
         if (failSessionGet) throw new Error("session lookup failed")
+        if (fakeSessions) {
+          const info = fakeSessions[input?.sessionID]
+          if (!info) throw Object.assign(new Error("not found"), { _tag: "SessionNotFoundError" })
+          return { data: info }
+        }
         return fakeSessionTitle ? { data: { title: fakeSessionTitle } } : undefined
       },
       prompt: async (input: any) => {
@@ -87,6 +95,9 @@ async function setupHost() {
           delivery: input?.delivery,
         })
       },
+    },
+    storage: {
+      scan: async () => ({ entries: fakeDecks.map((value) => ({ value })), next: undefined }),
     },
     rpc: {
       register: async (_contract: any, registered: Record<string, any>) => {
@@ -141,12 +152,61 @@ beforeEach(() => {
   duringDelivery = undefined
   fakeSessionTitle = undefined
   failSessionGet = false
+  fakeSessions = undefined
+  fakeDecks = []
 })
 
 test("the merged plugin registers both RPC contracts and each tool once", async () => {
   const host = await setupHost()
   expect(host.contracts).toEqual(["prompt", "settle"])
   expect(host.tools.map((tool) => tool.name).sort()).toEqual(["prompt_list", "prompt_user", "settle"])
+})
+
+test("pending lists unresolved prompts and waiting decks of live sessions only", async () => {
+  const record = (sessionID: string, id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    sessionID,
+    at: 1,
+    title: id,
+    ...extra,
+  })
+  store.writePrompts("ses_pending_live", [
+    record("ses_pending_live", "waiting", { reportToken: "secret" }),
+    record("ses_pending_live", "deferred", { deferredAt: 2 }),
+    record("ses_pending_live", "answered", { answeredAt: 2 }),
+    record("ses_pending_live", "dismissed", { dismissedAt: 2 }),
+    record("ses_pending_live", "reported", { reportedAt: 2 }),
+  ])
+  store.writePrompts("ses_pending_archived", [record("ses_pending_archived", "archived")])
+  store.writePrompts("ses_pending_deleted", [record("ses_pending_deleted", "deleted")])
+  fakeSessions = {
+    ses_pending_live: { title: "Live work", parentID: "ses_root", location: { directory: "/work/app" }, time: {} },
+    ses_pending_archived: { title: "Old work", time: { archived: 5 } },
+  }
+  const deck = (id: string, extra: Record<string, unknown>) => ({
+    id,
+    sessionID: "ses_pending_live",
+    deck: { title: id },
+    status: "open",
+    created: 3,
+    ...extra,
+  })
+  fakeDecks = [
+    deck("open", {}),
+    deck("sent", { status: "sent" }),
+    deck("picked", { state: { queue: [] } }),
+    deck("gone", { status: "dismissed" }),
+    deck("orphan", { sessionID: "ses_pending_deleted" }),
+  ]
+
+  const result = await handlers.pending({})
+
+  expect(result.prompts.map((prompt: any) => prompt.id).sort()).toEqual(["deferred", "waiting"])
+  expect(result.prompts.some((prompt: any) => "reportToken" in prompt)).toBe(false)
+  expect(result.decks.map((item: any) => item.id)).toEqual(["open"])
+  expect(result.sessions).toEqual([
+    { id: "ses_pending_live", title: "Live work", directory: "/work/app", parentID: "ses_root" },
+  ])
 })
 
 describe("tools", () => {

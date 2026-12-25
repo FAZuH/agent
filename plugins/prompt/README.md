@@ -92,7 +92,7 @@ prompts included.
 Records are one JSON file per session under
 `${XDG_STATE_HOME:-~/.local/state}/opencode/prompt/prompts/`, newest last,
 capped at 50; `OPENCODE_PROMPT_STATE_HOME` overrides the root. The server
-writes them atomically and exposes `prompt.list({sessionIDs})`,
+writes them atomically and exposes `prompt.list({sessionIDs})`, `prompt.pending()`,
 `prompt.answer`, `prompt.report({sessionID, promptID, comment, choice?})`,
 `prompt.resolveReport({sessionID, promptID, delivered, reportToken?})`,
 `prompt.dismiss`, `prompt.dismissAll`, `prompt.defer`, `prompt.reopen({sessionID, promptID?})`, and a
@@ -200,6 +200,19 @@ added behind it), and **Don't open on narrow windows** (on by default)
 keeps narrow windows closed. Only creation triggers it; answers,
 dismissals, deferrals, outcomes, and reopens do not, and turning it on
 opens nothing until the next prompt.
+
+The session header also carries a **Decisions** button, beside the inbox
+plugin's, that counts what waits on the user in every session. It opens a
+searchable dialog (command **Show decisions**, no keybind): pending and
+unconfirmed prompts and waiting settle decks under **Waiting on you**, deferred
+prompts under **Deferred**, which the count leaves out. A question is answered,
+deferred, or dismissed inside the dialog; a procedure is reported or dismissed
+there; dismissing takes a second press. A settle deck, an unconfirmed outcome,
+and a prompt with more than 8 questions open in their session. A row opens its
+session on that record. The list comes from `prompt.pending`, which reads every
+stored session and drops those that are archived or deleted. Windows narrow
+enough for the host's mobile layout have no session-header row, so only the
+command opens the dialog there.
 
 Server rules the panel relies on:
 

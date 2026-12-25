@@ -1,0 +1,332 @@
+// Run with: node --test plugins-rune/prompt/decisions.test.js
+// The Decisions button and dialog on a headless host: fake @opencode/ui nodes, a fake
+// prompt RPC, and typing simulated on the host editor (text plus Version).
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const Module = require("node:module");
+
+let running = [];
+globalThis.task = {
+    spawn: (run) => {
+        running.push(Promise.resolve().then(run));
+    },
+    delay: () => {},
+    defer: (run) => run(),
+};
+
+async function flush() {
+    while (running.length > 0) {
+        const batch = running;
+        running = [];
+        await Promise.all(batch);
+    }
+}
+
+const ui = new Proxy({}, { get: (_built, name) => (...args) => ({ kind: String(name), args }) });
+
+function load() {
+    const original = Module._load;
+    Module._load = function (request) {
+        if (request === "@opencode/ui") return ui;
+        return original.apply(this, arguments);
+    };
+    try {
+        return require("./decisions.js");
+    } finally {
+        Module._load = original;
+    }
+}
+
+const decisions = load();
+
+function editor() {
+    let text = "";
+    let version = 1;
+    return {
+        Text: () => text,
+        SetText: (value) => {
+            text = value;
+            version += 1;
+        },
+        Version: () => version,
+        Focus() {},
+        Changed: { Connect: () => {} },
+    };
+}
+
+const PENDING = {
+    sessions: [
+        { id: "ses_a", title: "Add dark mode", directory: "/work/webapp" },
+        { id: "ses_b", title: "Release", directory: "/work/cli" },
+    ],
+    prompts: [
+        { id: "q1", sessionID: "ses_a", at: 30, title: "Toggle", prompts: { questions: [{ title: "Where does the toggle go?", body: "Pick one.", recommendation: "Header" }] } },
+        { id: "p1", sessionID: "ses_b", at: 20, title: "Sign", prompts: { procedures: [{ title: "Sign the release", steps: ["Run sign"] }] } },
+        { id: "q2", sessionID: "ses_b", at: 10, deferredAt: 11, title: "Later", prompts: { questions: [{ title: "Later question" }] } },
+    ],
+    decks: [{ id: "dk_1", sessionID: "ses_a", title: "Onboarding look", created: 25 }],
+};
+
+function harness(replies = {}) {
+    const host = { calls: [], opened: [], revealed: [], toasts: [], editors: [], open: false };
+    const services = {
+        Server: {
+            RpcAsync: async (_id, method, input, options) => {
+                host.calls.push({ method, input, options });
+                if (replies.unavailable && replies.unavailable[method] > 0) {
+                    replies.unavailable[method] -= 1;
+                    return { ok: false, status: 400, error: "RPC is unavailable: prompt" };
+                }
+                const reply = method === "pending" ? replies.pending || PENDING : replies[method] || { ok: true };
+                return { ok: true, json: { output: reply } };
+            },
+            OnEvent: () => ({ Connect: () => {} }),
+            Connected: { Connect: () => {} },
+        },
+        Sessions: { Get: (id) => ({ id, serverId: "local" }) },
+        Tabs: { Open: (input) => host.opened.push(input) },
+        Dialog: {
+            IsOpen: () => host.open,
+            AnyOpen: () => host.open,
+            Open: () => {
+                host.open = true;
+            },
+            Close: () => {
+                host.open = false;
+            },
+        },
+        Toast: { Success: (text) => host.toasts.push(text) },
+        Theme: { Current: () => ({ id: "dark" }), IsDark: () => true },
+    };
+    const ctx = {
+        GetService: (name) => services[name],
+        CreateSignal: () => {
+            let version = 0;
+            return { Version: () => version, Fire: () => (version += 1) };
+        },
+        CreateEditor: () => {
+            const made = editor();
+            host.editors.push(made);
+            return made;
+        },
+        AddDialog: (spec) => (host.dialog = spec),
+        AddCommand: (spec) => (host.command = spec),
+        AddSlot: (spec) => (host.slot = spec),
+    };
+    decisions.register(ctx, {
+        titleOf: (prompt) => prompt.title,
+        ago: () => "2m",
+        errorText: (error) => error.message,
+        outcomeChoices: [{ value: "worked", label: "Worked as expected" }],
+        reveal: (row) => host.revealed.push(row.key),
+    });
+    // A memo that honours its version, so a stale render shows up as one.
+    const memo = {};
+    const view = {
+        Handler: (run) => run,
+        Memo: (key, version, build) => {
+            if (!memo[key] || memo[key].version !== version) memo[key] = { version, node: build() };
+            return memo[key].node;
+        },
+    };
+    host.render = () => host.dialog.render(view);
+    host.header = () => host.slot.render(view);
+    return host;
+}
+
+function nodes(tree, out = []) {
+    if (Array.isArray(tree)) {
+        for (const item of tree) nodes(item, out);
+    } else if (tree && typeof tree === "object") {
+        if (tree.kind !== undefined) {
+            out.push(tree);
+            nodes(tree.args, out);
+        } else {
+            for (const value of Object.values(tree)) nodes(value, out);
+        }
+    }
+    return out;
+}
+
+const texts = (tree) => nodes(tree).filter((node) => node.kind === "text").map((node) => node.args[0]);
+const byKey = (tree, key) => nodes(tree).map((node) => node.args[0]).find((props) => props && props.key === key);
+
+async function opened(replies) {
+    const host = harness(replies);
+    host.command.run();
+    await flush();
+    return host;
+}
+
+test("the header counts what waits on the user, not what was deferred", async () => {
+    const host = harness();
+    await flush();
+    const trigger = byKey(host.header(), "decisions-trigger");
+    assert.equal(trigger.label, "3 decisions waiting");
+});
+
+test("the dialog lists every session's decisions, newest first, deferred last", async () => {
+    const host = await opened();
+    const tree = host.render();
+    const keys = nodes(tree)
+        .map((node) => node.args[0] && node.args[0].key)
+        .filter((key) => typeof key === "string" && key.startsWith("decision-row-"));
+    assert.deepEqual(keys, ["decision-row-prompt:q1", "decision-row-deck:dk_1", "decision-row-prompt:p1", "decision-row-prompt:q2"]);
+    assert.ok(texts(tree).includes("Waiting on you"));
+    assert.ok(texts(tree).includes("Deferred"));
+});
+
+test("search narrows the list by title, session or folder", async () => {
+    const host = await opened();
+    host.editors[0].SetText("webapp");
+    const tree = host.render();
+    assert.ok(byKey(tree, "decision-row-prompt:q1"));
+    assert.equal(byKey(tree, "decision-row-prompt:p1"), undefined);
+});
+
+test("a row opens its session on that record", async () => {
+    const host = await opened();
+    byKey(host.render(), "decision-row-prompt:p1").onPress();
+    assert.deepEqual(host.opened, [{ sessionId: "ses_b", server: "local", focus: true }]);
+    assert.deepEqual(host.revealed, ["prompt:p1"]);
+    assert.equal(host.open, false);
+});
+
+test("a question is answered inside the dialog", async () => {
+    const host = await opened();
+    byKey(host.render(), "decision-action-prompt:q1").onPress();
+    assert.equal(byKey(host.render(), "decision-send").disabled, true);
+    byKey(host.render(), "decision-recommend-0").onPress();
+    const send = byKey(host.render(), "decision-send");
+    assert.equal(send.disabled, false);
+    send.onPress();
+    await flush();
+    const call = host.calls.find((item) => item.method === "answer");
+    assert.deepEqual(call.input, { sessionID: "ses_a", promptID: "q1", answers: { 0: "Header" } });
+    assert.deepEqual(call.options, { directory: "/work/webapp" });
+    assert.deepEqual(host.toasts, ["Answer sent"]);
+    assert.ok(byKey(host.render(), "decision-row-prompt:p1"), "back on the list");
+});
+
+test("a refused answer stays on the card with its text and the reason", async () => {
+    const host = await opened({ answer: { ok: false, delivered: false, error: "Already dismissed." } });
+    byKey(host.render(), "decision-action-prompt:q1").onPress();
+    byKey(host.render(), "decision-recommend-0").onPress();
+    byKey(host.render(), "decision-send").onPress();
+    await flush();
+    const tree = host.render();
+    assert.ok(texts(tree).includes("Already dismissed."));
+    assert.equal(byKey(tree, "decision-answer-0").editor.Text(), "Header");
+});
+
+test("a procedure outcome is reported, and going back keeps the draft", async () => {
+    const host = await opened();
+    byKey(host.render(), "decision-action-prompt:p1").onPress();
+    byKey(host.render(), "decision-outcome-worked").onPress();
+    byKey(host.render(), "decision-back").onPress();
+    byKey(host.render(), "decision-action-prompt:p1").onPress();
+    byKey(host.render(), "decision-send").onPress();
+    await flush();
+    const call = host.calls.find((item) => item.method === "report");
+    assert.deepEqual(call.input, { sessionID: "ses_b", promptID: "p1", comment: "", choice: "worked" });
+});
+
+test("dismiss asks for a second press", async () => {
+    const host = await opened();
+    byKey(host.render(), "decision-action-prompt:q1").onPress();
+    byKey(host.render(), "decision-dismiss").onPress();
+    await flush();
+    assert.equal(host.calls.some((item) => item.method === "dismiss"), false);
+    assert.equal(byKey(host.render(), "decision-dismiss").text, "Confirm dismiss");
+    byKey(host.render(), "decision-dismiss").onPress();
+    await flush();
+    assert.equal(host.calls.some((item) => item.method === "dismiss"), true);
+});
+
+test("a settle deck opens in its session", async () => {
+    const host = await opened();
+    const button = byKey(host.render(), "decision-action-deck:dk_1");
+    assert.equal(button.text, "Open");
+    button.onPress();
+    assert.deepEqual(host.revealed, ["deck:dk_1"]);
+});
+
+test("an unavailable folder is asked again until it answers, and no further", () => {
+    const delayed = [];
+    const delay = task.delay;
+    task.delay = (_seconds, run) => delayed.push(run);
+    try {
+        const states = ["loading", "unavailable", "done", "unavailable"];
+        let asked = 0;
+        decisions.retryUnavailable(() => states.shift(), () => (asked += 1), 8);
+        while (delayed.length > 0) delayed.shift()();
+        assert.equal(asked, 1);
+        assert.deepEqual(states, ["unavailable"]);
+
+        let looks = 0;
+        decisions.retryUnavailable(() => ((looks += 1), "unavailable"), () => {}, 3);
+        while (delayed.length > 0) delayed.shift()();
+        assert.equal(looks, 3);
+    } finally {
+        task.delay = delay;
+    }
+});
+
+// Runs delayed work at once, for the waits between retries.
+async function withoutWaiting(run) {
+    const delay = task.delay;
+    task.delay = (_seconds, work) => work();
+    try {
+        return await run();
+    } finally {
+        task.delay = delay;
+    }
+}
+
+async function send(host) {
+    byKey(host.render(), "decision-action-prompt:q1").onPress();
+    byKey(host.render(), "decision-recommend-0").onPress();
+    byKey(host.render(), "decision-send").onPress();
+    await flush();
+}
+
+test("an answer that did not reach the agent keeps its card, text and reason", async () => {
+    const host = await opened({ answer: { ok: true, delivered: false, error: "Session is busy." } });
+    await send(host);
+    const tree = host.render();
+    assert.ok(texts(tree).includes("Session is busy."));
+    assert.equal(byKey(tree, "decision-answer-0").editor.Text(), "Header");
+    assert.deepEqual(host.toasts, []);
+});
+
+test("the list and a card action are asked again while a folder loads", () =>
+    withoutWaiting(async () => {
+        const host = await opened({ unavailable: { pending: 2, answer: 1 } });
+        assert.ok(byKey(host.render(), "decision-row-prompt:q1"));
+        await send(host);
+        assert.equal(host.calls.filter((item) => item.method === "answer").length, 2);
+        assert.deepEqual(host.toasts, ["Answer sent"]);
+    }));
+
+test("a folder that never loads ends in an error with Retry", () =>
+    withoutWaiting(async () => {
+        const host = harness({ unavailable: { pending: 100 } });
+        await flush();
+        assert.equal(host.calls.length, 6);
+        assert.ok(texts(host.render()).includes("RPC is unavailable: prompt"));
+    }));
+
+test("deferring from a card calls defer", async () => {
+    const host = await opened();
+    byKey(host.render(), "decision-action-prompt:q1").onPress();
+    byKey(host.render(), "decision-defer").onPress();
+    await flush();
+    assert.deepEqual(host.calls.find((item) => item.method === "defer").input, { sessionID: "ses_a", promptID: "q1" });
+});
+
+test("an unconfirmed outcome or too many questions is handled in the session", () => {
+    const many = Array.from({ length: 9 }, () => ({ title: "Q" }));
+    assert.equal(decisions.actionOf({ kind: "question", status: "pending", prompt: { prompts: { questions: many } } }), "open");
+    assert.equal(decisions.actionOf({ kind: "question", status: "pending", prompt: { prompts: { questions: many.slice(1) } } }), "answer");
+    assert.equal(decisions.actionOf({ kind: "procedure", status: "unconfirmed", prompt: {} }), "open");
+});

@@ -96,38 +96,48 @@ Writing a good deck:
 - Each option's blocks may be omitted (they default to []), an html block requires html content, and an image block requires src and alt.
 - Present the options evenly. Tag an option only when it matters: Recommended for a strong recommendation, Current for what exists today. Most options have no tag. A tag is one word of at most 16 characters.`
 
+/** Every stored deck, whichever session opened it. */
+async function allEntries(ctx: Plugin.Context): Promise<Entry[]> {
+  const entries: Entry[] = []
+  let after: string | undefined
+  do {
+    const page = await ctx.storage.scan({ prefix: "deck/", after, limit: 100 })
+    entries.push(...page.entries.map((entry) => entry.value as unknown as Entry))
+    after = page.next
+  } while (after)
+  return entries
+}
+
+/** A deck's status as the panel shows it: a deck with nothing left to pick is sent. */
+function statusOfEntry(entry: Entry): "open" | "sent" | "dismissed" {
+  if (entry.status === "dismissed") return "dismissed"
+  return entry.status === "sent" || entry.state?.queue.length === 0 ? "sent" : "open"
+}
+
+/** The decks still waiting on the user, newest first. */
+export async function waitingDecks(ctx: Plugin.Context) {
+  return (await allEntries(ctx))
+    .filter((entry) => statusOfEntry(entry) === "open")
+    .sort((a, b) => b.created - a.created)
+    .map((entry) => ({ id: entry.id, title: entry.deck.title, sessionID: entry.sessionID, created: entry.created }))
+}
+
 export async function setupSettle(ctx: Plugin.Context) {
   const key = (deckID: string) => `deck/${deckID}`
   const load = async (deckID: string) => (await ctx.storage.get(key(deckID))) as Entry | undefined
   const store = (entry: Entry) => ctx.storage.set(key(entry.id), entry as unknown as Parameters<typeof ctx.storage.set>[1])
 
-  const all = async () => {
-    const entries: Entry[] = []
-    let after: string | undefined
-    do {
-      const page = await ctx.storage.scan({ prefix: "deck/", after, limit: 100 })
-      entries.push(...page.entries.map((entry) => entry.value as unknown as Entry))
-      after = page.next
-    } while (after)
-    return entries
-  }
-
   const rpc = await ctx.rpc.register(Settle, {
     list: async (input) => {
       const { sessionID } = input as { sessionID?: string }
-      const entries = (await all()).filter((entry) => !sessionID || entry.sessionID === sessionID)
+      const entries = (await allEntries(ctx)).filter((entry) => !sessionID || entry.sessionID === sessionID)
       return {
         decks: entries
           .sort((a, b) => b.created - a.created)
           .map((entry) => ({
             id: entry.id,
             title: entry.deck.title,
-            status:
-              entry.status === "dismissed"
-                ? "dismissed"
-                : entry.status === "sent" || entry.state?.queue.length === 0
-                  ? "sent"
-                  : "open",
+            status: statusOfEntry(entry),
             sessionID: entry.sessionID,
           })),
       }

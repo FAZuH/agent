@@ -15,6 +15,7 @@ globalThis.task = {
         return promise;
     },
     delay: () => {},
+    defer: () => {},
 };
 
 function flush() {
@@ -176,6 +177,7 @@ function setupHost() {
         CreateSignal: () => ({ Fire: () => { changedVersion += 1; }, Version: () => changedVersion }),
         CreateEditor: (initial) => createEditor(initial),
         AddPanel: (spec) => { ctx.panel = spec; },
+        AddSlot: () => {},
         AddDialog: (spec) => { ctx.dialog = spec; },
         AddCommand: () => {},
         AddSettingsPage: () => {},
@@ -210,4 +212,49 @@ test("typing in the report dialog updates the field without another event", asyn
 
     const second = ctx.dialog.render(view);
     assert.equal(button(second, "Send to agent").disabled, false, "typing alone enables Send");
+});
+
+test("back from a deck revealed by the Decisions dialog lands on the list", async () => {
+    const { ctx, session, prompt } = setupHost();
+    const data = {
+        sessions: [{ id: session.id, title: session.title, directory: session.directory }],
+        prompts: [prompt],
+        decks: [{ id: "dk_1", sessionID: session.id, title: "Onboarding look", created: 1 }],
+    };
+    const services = ctx.GetService;
+    ctx.GetService = (name) => {
+        const service = services(name);
+        if (name === "Server") {
+            service.RpcAsync = async (_id, method) => ({ ok: true, json: { output: method === "pending" ? data : { decks: [] } } });
+        }
+        if (name === "Dialog") Object.assign(service, { IsOpen: () => false, AnyOpen: () => false });
+        if (name === "Theme") Object.assign(service, { Current: () => ({ id: "dark" }), IsDark: () => true });
+        return service;
+    };
+    const dialogs = {};
+    ctx.AddDialog = (spec) => { dialogs[spec.id] = spec; };
+    ctx.AddCommand = (spec) => { if (spec.id === "decisions") ctx.decisions = spec; };
+    loadPlugin().setup(ctx);
+    const view = createView();
+    const propsIn = { sessionId: session.id, directory: session.directory, active: true, placement: "side", width: 600, height: 800 };
+    const press = async (key) => {
+        ctx.decisions.run();
+        await flush();
+        const row = findNode(dialogs.decisions.render(createView()), (node) => props(node).key === key);
+        assert.ok(row, key);
+        props(row).onPress();
+        await flush();
+    };
+    const panel = () => ctx.panel.render(view, propsIn);
+
+    ctx.panel.onFocus(propsIn);
+    await flush();
+    await press("decision-row-prompt:pr_1");
+    assert.ok(button(panel(), "\u2190 Prompts").onPress, "the prompt's detail is on show");
+
+    await press("decision-row-deck:dk_1");
+    const back = button(panel(), "\u2190 Pending");
+    assert.ok(back.onPress, "the deck is on show");
+    back.onPress();
+    assert.equal(button(panel(), "\u2190 Prompts").onPress, undefined, "the old detail stays closed");
 });
