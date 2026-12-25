@@ -1,4 +1,5 @@
 // Prompts: a side panel for the prompt records the app's prompt RPC keeps for a session family.
+// The session-header Decisions button and its dialog, across sessions, live in decisions.js.
 // Settle decks sit in the same lists as a third kind (see prompt-rows.js): waiting decks are
 // pending, sent decks are answered, dismissed decks are dismissed, and a deck opens in place
 // (see settle-run.js, settle-format.js, settle-view.js).
@@ -10,6 +11,7 @@ const settleRun = require("./settle-run");
 const settleFormat = require("./settle-format");
 const settleLoad = require("./settle-load");
 const settleView = require("./settle-view");
+const decisions = require("./decisions");
 const { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, tabOfEntry, matchesKindFilter, emptyTextOf, mergeRows, sortSessionGroups, dismissAllDeckTargets, showDismissAll, isNewPromptEvent, settingOn } = require("./prompt-rows");
 
 const MAX_SESSION_IDS = 200;
@@ -631,6 +633,7 @@ module.exports = plugin.defineWindow((ctx) => {
         task.spawn(async () => {
             try {
                 await settleRpc(finish ? "finish" : "save", { deckID, state: next }, place);
+                settleChanged();
                 if (finish) {
                     settle.entries[deckID] = Object.assign({}, settle.entries[deckID], { status: "sent", state: next });
                     changed.Fire();
@@ -665,6 +668,11 @@ module.exports = plugin.defineWindow((ctx) => {
         settle.entries[deckID] = Object.assign({}, settle.entries[deckID], { status: "sent", state: next });
         settle.decks = settle.decks.map((deck) => (deck.id === deckID ? Object.assign({}, deck, { status: "sent" }) : deck));
         changed.Fire();
+    }
+
+    // Saving, finishing and dismissing a deck emit no server event.
+    function settleChanged() {
+        if (decisionsButton) decisionsButton.refresh();
     }
 
     function rememberSettle(sid, deckID, previous) {
@@ -785,6 +793,7 @@ module.exports = plugin.defineWindow((ctx) => {
     // Move decks dismissed on the server into the Dismissed tab locally: the deck list,
     // any loaded entry, and the deck on show (the next waiting deck takes its place).
     function markDecksDismissed(sid, directory, ids) {
+        settleChanged();
         const settle = settleState(sid);
         const gone = {};
         for (const id of ids) gone[id] = true;
@@ -1028,6 +1037,49 @@ module.exports = plugin.defineWindow((ctx) => {
         }
         return parts.join("\n\n");
     }
+
+    // A dialog row opened in its session: put the record on show in that session's panel.
+    function revealDecision(row) {
+        const s = state(row.sessionID);
+        if (row.deck) {
+            openSettle(row.sessionID, row.directory, row.deck.id, "pending");
+        } else {
+            s.tab = "pending";
+            s.kind = "all";
+            s.settle.viewing = null;
+            s.viewing = row.prompt.id;
+        }
+        // After the tab switch, so the panel opens on the session just routed.
+        task.delay(0.1, () => {
+            Layout.OpenPanel("main");
+            refresh(row.sessionID, row.directory);
+        });
+        decisions.retryUnavailable(() => revealState(row), () => reloadRevealed(row), 8);
+        changed.Fire();
+    }
+
+    function revealState(row) {
+        const s = state(row.sessionID);
+        const settle = settleState(row.sessionID);
+        const deckID = row.deck && row.deck.id;
+        if (s.loading || settle.loading || (deckID && settle.loadingDecks[deckID])) return "loading";
+        const errors = [s.error, settle.error, deckID ? settle.errors[deckID] : null];
+        return errors.some((text) => /unavailable/i.test(text || "")) ? "unavailable" : "done";
+    }
+
+    function reloadRevealed(row) {
+        refresh(row.sessionID, row.directory);
+        refreshSettle(row.sessionID, row.directory);
+        if (row.deck) loadSettle(row.sessionID, row.directory, row.deck.id, true);
+    }
+
+    const decisionsButton = decisions.register(ctx, {
+        titleOf,
+        ago,
+        errorText,
+        outcomeChoices: OUTCOME_CHOICES,
+        reveal: revealDecision,
+    });
 
     ctx.AddPanel({
         id: "main",

@@ -15,6 +15,7 @@ globalThis.task = {
         return promise;
     },
     delay: () => {},
+    defer: () => {},
 };
 
 function flush() {
@@ -176,6 +177,7 @@ function setupHost() {
         CreateSignal: () => ({ Fire: () => { changedVersion += 1; }, Version: () => changedVersion }),
         CreateEditor: (initial) => createEditor(initial),
         AddPanel: (spec) => { ctx.panel = spec; },
+        AddSlot: () => {},
         AddDialog: (spec) => { ctx.dialog = spec; },
         AddCommand: () => {},
         AddSettingsPage: () => {},
