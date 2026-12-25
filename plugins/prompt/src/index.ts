@@ -952,8 +952,11 @@ export default {
               directory: typeof info.location?.directory === "string" ? info.location.directory : "",
               ...(info.parentID ? { parentID: info.parentID } : {}),
             })
-          } catch {
-            // The session was deleted.
+          } catch (error) {
+            // A deleted session is expected; anything else hides real decisions.
+            if ((error as { _tag?: string })?._tag !== "SessionNotFoundError") {
+              console.error(`[prompt] session lookup failed for ${sessionID}: ${message(error)}`)
+            }
           }
         }),
       )

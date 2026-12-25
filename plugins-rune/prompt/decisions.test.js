@@ -73,7 +73,11 @@ function harness(replies = {}) {
         Server: {
             RpcAsync: async (_id, method, input, options) => {
                 host.calls.push({ method, input, options });
-                const reply = method === "pending" ? PENDING : replies[method] || { ok: true };
+                if (replies.unavailable && replies.unavailable[method] > 0) {
+                    replies.unavailable[method] -= 1;
+                    return { ok: false, status: 400, error: "RPC is unavailable: prompt" };
+                }
+                const reply = method === "pending" ? replies.pending || PENDING : replies[method] || { ok: true };
                 return { ok: true, json: { output: reply } };
             },
             OnEvent: () => ({ Connect: () => {} }),
@@ -266,4 +270,63 @@ test("an unavailable folder is asked again until it answers, and no further", ()
     } finally {
         task.delay = delay;
     }
+});
+
+// Runs delayed work at once, for the waits between retries.
+async function withoutWaiting(run) {
+    const delay = task.delay;
+    task.delay = (_seconds, work) => work();
+    try {
+        return await run();
+    } finally {
+        task.delay = delay;
+    }
+}
+
+async function send(host) {
+    byKey(host.render(), "decision-action-prompt:q1").onPress();
+    byKey(host.render(), "decision-recommend-0").onPress();
+    byKey(host.render(), "decision-send").onPress();
+    await flush();
+}
+
+test("an answer that did not reach the agent keeps its card, text and reason", async () => {
+    const host = await opened({ answer: { ok: true, delivered: false, error: "Session is busy." } });
+    await send(host);
+    const tree = host.render();
+    assert.ok(texts(tree).includes("Session is busy."));
+    assert.equal(byKey(tree, "decision-answer-0").editor.Text(), "Header");
+    assert.deepEqual(host.toasts, []);
+});
+
+test("the list and a card action are asked again while a folder loads", () =>
+    withoutWaiting(async () => {
+        const host = await opened({ unavailable: { pending: 2, answer: 1 } });
+        assert.ok(byKey(host.render(), "decision-row-prompt:q1"));
+        await send(host);
+        assert.equal(host.calls.filter((item) => item.method === "answer").length, 2);
+        assert.deepEqual(host.toasts, ["Answer sent"]);
+    }));
+
+test("a folder that never loads ends in an error with Retry", () =>
+    withoutWaiting(async () => {
+        const host = harness({ unavailable: { pending: 100 } });
+        await flush();
+        assert.equal(host.calls.length, 6);
+        assert.ok(texts(host.render()).includes("RPC is unavailable: prompt"));
+    }));
+
+test("deferring from a card calls defer", async () => {
+    const host = await opened();
+    byKey(host.render(), "decision-action-prompt:q1").onPress();
+    byKey(host.render(), "decision-defer").onPress();
+    await flush();
+    assert.deepEqual(host.calls.find((item) => item.method === "defer").input, { sessionID: "ses_a", promptID: "q1" });
+});
+
+test("an unconfirmed outcome or too many questions is handled in the session", () => {
+    const many = Array.from({ length: 9 }, () => ({ title: "Q" }));
+    assert.equal(decisions.actionOf({ kind: "question", status: "pending", prompt: { prompts: { questions: many } } }), "open");
+    assert.equal(decisions.actionOf({ kind: "question", status: "pending", prompt: { prompts: { questions: many.slice(1) } } }), "answer");
+    assert.equal(decisions.actionOf({ kind: "procedure", status: "unconfirmed", prompt: {} }), "open");
 });

@@ -1041,10 +1041,12 @@ module.exports = plugin.defineWindow((ctx) => {
     // A dialog row opened in its session: put the record on show in that session's panel.
     function revealDecision(row) {
         const s = state(row.sessionID);
+        s.tab = "pending";
         if (row.deck) {
+            // Back from the deck must land on the list, not on a prompt opened earlier.
+            s.viewing = null;
             openSettle(row.sessionID, row.directory, row.deck.id, "pending");
         } else {
-            s.tab = "pending";
             s.kind = "all";
             s.settle.viewing = null;
             s.viewing = row.prompt.id;

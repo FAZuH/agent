@@ -13,6 +13,10 @@ const DIALOG = "decisions";
 const ANSWER_FIELDS = 8;
 // How long a burst of server events settles before the list is read again.
 const SETTLE = 0.4;
+// An "unavailable" answer means no handler took the call: the folder's plugins are
+// still loading. It is safe to ask again, a second apart, this many times.
+const RETRIES = 5;
+const UNAVAILABLE = /rpc\.unavailable|RPC is unavailable/i;
 
 const LIST = Object.freeze({ key: "decisions-list", direction: "col", role: "list", focusGroup: true, w: "full", px: 6, pb: 6, gap: 2, grow: 1, shrink: true, minH: 0, scrollY: true });
 const GROUP = Object.freeze({ w: "full", h: 30, pt: 8, px: 8, gap: 6, align: "center" });
@@ -123,8 +127,14 @@ function register(ctx, host) {
     let confirming = false;
 
     async function rpc(method, input, directory) {
-        const response = await Server.RpcAsync("prompt", method, input, directory ? { directory } : {});
-        if (!response || !response.ok) throw new Error(response ? response.error || response.text || "HTTP " + response.status : "Server unavailable");
+        let response;
+        for (let attempt = 0; ; attempt++) {
+            response = await Server.RpcAsync("prompt", method, input, directory ? { directory } : {});
+            if (response && response.ok) break;
+            const failure = response ? response.error || response.text || "HTTP " + response.status : "Server unavailable";
+            if (attempt >= RETRIES || !UNAVAILABLE.test(failure)) throw new Error(failure);
+            await new Promise((resolve) => task.delay(1, resolve));
+        }
         const json = response.json || {};
         const output = json.output !== undefined ? json.output : json.data && json.data.output;
         if (!output || typeof output !== "object") throw new Error("Invalid RPC response");
@@ -219,7 +229,9 @@ function register(ctx, host) {
         changed.Fire();
         try {
             const result = await rpc(method, Object.assign({ sessionID: row.sessionID, promptID: row.prompt.id }, input), row.directory);
-            if (!result.ok && !result.duplicate) {
+            // ok with delivered false and an error: the send to the agent failed and the
+            // record is still waiting.
+            if ((!result.ok && !result.duplicate) || (result.delivered === false && result.error)) {
                 cardError = result.error || result.reason || "That did not work.";
             } else {
                 delete drafts[row.key];

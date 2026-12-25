@@ -61,7 +61,7 @@ async function setupHost() {
         if (failSessionGet) throw new Error("session lookup failed")
         if (fakeSessions) {
           const info = fakeSessions[input?.sessionID]
-          if (!info) throw new Error("not found")
+          if (!info) throw Object.assign(new Error("not found"), { _tag: "SessionNotFoundError" })
           return { data: info }
         }
         return fakeSessionTitle ? { data: { title: fakeSessionTitle } } : undefined
