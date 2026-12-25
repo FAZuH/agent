@@ -61,6 +61,19 @@ export const Contract = {
         additionalProperties: false,
       },
     },
+    pending: {
+      input: { type: "object", properties: {}, additionalProperties: false },
+      output: {
+        type: "object",
+        properties: {
+          prompts: { type: "array", items: { type: "object", additionalProperties: true } },
+          decks: { type: "array", items: { type: "object", additionalProperties: true } },
+          sessions: { type: "array", items: { type: "object", additionalProperties: true } },
+        },
+        required: ["prompts", "decks", "sessions"],
+        additionalProperties: false,
+      },
+    },
     answer: {
       input: {
         type: "object",

@@ -10,7 +10,7 @@
  * Mutations are serialized across processes by `lock.ts`; this module only
  * reads and writes.
  */
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
@@ -69,6 +69,23 @@ export function readMany(sessionIDs: readonly string[], limit = 100): Prompt[] {
   const merged = sessionIDs.flatMap((sessionID) => readPrompts(sessionID))
   merged.sort((a, b) => a.at - b.at)
   return merged.length > limit ? merged.slice(merged.length - limit) : merged
+}
+
+/** Every session's prompts still waiting on the user: not answered, dismissed or reported. */
+export function readUnresolved(): Prompt[] {
+  let files: string[]
+  try {
+    files = readdirSync(promptsDir())
+  } catch {
+    return []
+  }
+  return files
+    .filter((file) => file.endsWith(".json"))
+    .flatMap((file) => {
+      const sessionID = file.slice(0, -".json".length)
+      return SAFE_ID.test(sessionID) ? readPrompts(sessionID) : []
+    })
+    .filter((prompt) => prompt.answeredAt == null && prompt.dismissedAt == null && prompt.reportedAt == null)
 }
 
 /** Write a session's whole list atomically. */
