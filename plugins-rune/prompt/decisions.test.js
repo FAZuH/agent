@@ -113,7 +113,7 @@ function harness(replies = {}) {
         AddCommand: (spec) => (host.command = spec),
         AddSlot: (spec) => (host.slot = spec),
     };
-    decisions.register(ctx, {
+    const registered = decisions.register(ctx, {
         titleOf: (prompt) => prompt.title,
         ago: () => "2m",
         errorText: (error) => error.message,
@@ -129,6 +129,7 @@ function harness(replies = {}) {
             return memo[key].node;
         },
     };
+    host.refresh = registered.refresh;
     host.render = () => host.dialog.render(view);
     host.header = () => host.slot.render(view);
     return host;
@@ -329,4 +330,30 @@ test("an unconfirmed outcome or too many questions is handled in the session", (
     assert.equal(decisions.actionOf({ kind: "question", status: "pending", prompt: { prompts: { questions: many } } }), "open");
     assert.equal(decisions.actionOf({ kind: "question", status: "pending", prompt: { prompts: { questions: many.slice(1) } } }), "answer");
     assert.equal(decisions.actionOf({ kind: "procedure", status: "unconfirmed", prompt: {} }), "open");
+});
+
+test("an outcome that may have been sent offers no way to send again", async () => {
+    const replies = { report: { ok: false, unconfirmed: true, error: "The outcome may not have reached the agent." } };
+    const host = await opened(replies);
+    byKey(host.render(), "decision-action-prompt:p1").onPress();
+    byKey(host.render(), "decision-outcome-worked").onPress();
+    byKey(host.render(), "decision-send").onPress();
+    await flush();
+    // The server marks the record as sending, and the list is read again.
+    replies.pending = Object.assign({}, PENDING, {
+        prompts: PENDING.prompts.map((item) => (item.id === "p1" ? Object.assign({ reportingAt: 40 }, item) : item)),
+    });
+    const retry = byKey(host.render(), "decision-send");
+    assert.ok(retry, "still the report card before the list is read again");
+    retry.onPress();
+    await flush();
+    // Any successful write reads the list again; so does a server event.
+    host.refresh();
+    await flush();
+    const tree = host.render();
+    assert.ok(byKey(tree, "decision-open"), "the card stays, with the way into the session");
+    assert.ok(texts(tree).includes("The outcome may not have reached the agent."));
+    assert.equal(byKey(tree, "decision-send"), undefined);
+    assert.equal(byKey(tree, "decision-defer"), undefined);
+    assert.equal(byKey(tree, "decision-answer-0"), undefined);
 });
