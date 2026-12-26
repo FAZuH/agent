@@ -176,6 +176,18 @@ function decide(env) {
                 decision.context ? ui.markdown({ source: decision.context, size: 12, w: "full" }) : null,
             ].filter(Boolean)),
             pair,
+            env.noteEditor
+                ? ui.field({
+                    key: "settle-note",
+                    editor: env.noteEditor,
+                    multiline: true,
+                    w: "full",
+                    minH: 56,
+                    placeholder: "Extra note (optional)\u2026",
+                    label: "Extra note",
+                    disabled: env.noteDisabled === true,
+                })
+                : null,
         ]),
         ui.divider(),
         ui.row(FOOT, [

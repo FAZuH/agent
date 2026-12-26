@@ -136,6 +136,7 @@ function register(ctx, host) {
     const comment = ctx.CreateEditor();
     const fields = [];
     for (let i = 0; i < ANSWER_FIELDS; i++) fields.push(ctx.CreateEditor());
+    const note = ctx.CreateEditor();
 
     let rows = [];
     let settings = null;
@@ -297,6 +298,7 @@ function register(ctx, host) {
         const draft = drafts[row.key] || [];
         fields.forEach((field, i) => field.SetText(draft[i] || ""));
         comment.SetText(draft.comment || "");
+        note.SetText(draft.note || "");
         choice = draft.choice || null;
         changed.Fire();
     }
@@ -306,6 +308,7 @@ function register(ctx, host) {
         if (cardKey) {
             const draft = fields.map((field) => field.Text());
             draft.comment = comment.Text();
+            draft.note = note.Text();
             draft.choice = choice;
             drafts[cardKey] = draft;
         }
@@ -359,7 +362,7 @@ function register(ctx, host) {
         }
     }
 
-    function answersOf(row) {
+    function questionAnswersOf(row) {
         const answers = {};
         questionsOf(row).forEach((_question, i) => {
             const text = fields[i] ? fields[i].Text().trim() : "";
@@ -368,9 +371,16 @@ function register(ctx, host) {
         return answers;
     }
 
+    function answersOf(row) {
+        const answers = questionAnswersOf(row);
+        const text = note.Text().trim();
+        if (text) answers.note = text;
+        return answers;
+    }
+
     function sendAnswers(row) {
+        if (Object.keys(questionAnswersOf(row)).length === 0) return;
         const answers = answersOf(row);
-        if (Object.keys(answers).length === 0) return;
         task.spawn(() => act(row, "answer", { answers }, "Answer sent"));
     }
 
@@ -526,7 +536,8 @@ function register(ctx, host) {
     }
 
     function questionCard(view, row, body) {
-        questionsOf(row).forEach((question, i) => {
+        const questions = questionsOf(row);
+        questions.forEach((question, i) => {
             const kids = [ui.text(question.title || "Question", { size: 13, weight: "semibold", color: "text-strong", wrap: true })];
             if (question.body) kids.push(ui.markdown({ source: question.body, size: 13, w: "full" }));
             if (question.recommendation) {
@@ -549,6 +560,9 @@ function register(ctx, host) {
             kids.push(ui.field({ key: "decision-answer-" + i, editor: fields[i], multiline: true, w: "full", minH: 56, placeholder: "Your answer\u2026", label: question.title || "Your answer", disabled: busy }));
             body.push(ui.col({ w: "full", gap: 6 }, kids));
         });
+        if (questions.length > 0) {
+            body.push(ui.field({ key: "decision-note", editor: note, multiline: true, w: "full", minH: 56, placeholder: "Extra note (optional)\u2026", label: "Extra note", disabled: busy }));
+        }
     }
 
     function procedureCard(view, row, body) {
@@ -588,7 +602,7 @@ function register(ctx, host) {
         else if (!cardError) body.push(ui.text("Open the session to finish this one.", WEAK));
         if (cardError) body.push(ui.text(cardError, DANGER));
 
-        const ready = report ? !!(choice || comment.Text().trim()) : Object.keys(answersOf(row)).length > 0;
+        const ready = report ? !!(choice || comment.Text().trim()) : Object.keys(questionAnswersOf(row)).length > 0;
         const foot = [];
         // The server refuses to dismiss a record whose outcome may still arrive.
         if (row.status !== "unconfirmed") {
@@ -638,7 +652,7 @@ function register(ctx, host) {
 
     // Every keystroke moves an editor's version; the memo must see it.
     function typed() {
-        return [filter, comment, ...fields].map((editor) => editor.Version()).join(".");
+        return [filter, comment, ...fields, note].map((editor) => editor.Version()).join(".");
     }
 
     function toggle() {
@@ -734,6 +748,7 @@ function register(ctx, host) {
     });
     filter.Changed.Connect(() => changed.Fire());
     comment.Changed.Connect(() => changed.Fire());
+    note.Changed.Connect(() => changed.Fire());
     for (const field of fields) field.Changed.Connect(() => changed.Fire());
     if (ctx && ctx.Disposing && typeof ctx.Disposing.Connect === "function") {
         ctx.Disposing.Connect(dispose);

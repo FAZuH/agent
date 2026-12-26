@@ -252,7 +252,10 @@ export function answerText(prompt: Prompt, answers: Record<string, string>): str
     const answer = answers[String(index)]?.trim() || NOT_ANSWERED
     pairs.push(`${question.title.trim()}\n${answer}`)
   }
-  return [`# Prompt: ${descriptionOf(prompt)}`, ...pairs].join("\n\n").trimEnd()
+  const lines = [`# Prompt: ${descriptionOf(prompt)}`, ...pairs]
+  const note = answers.note?.trim()
+  if (note) lines.push(`Note: ${note}`)
+  return lines.join("\n\n").trimEnd()
 }
 
 function minuteStamp(at: number): string {
@@ -389,10 +392,11 @@ export function formDescription(body: string | undefined): string | undefined {
 
 /**
  * The inline form fields for a prompt record: one string field per question,
- * with the recommendation as the first option and free text still allowed.
+ * with the recommendation as the first option and free text still allowed,
+ * followed by one optional trailing note field for the whole card.
  */
 export function formFieldsOf(prompt: Prompt): FormField[] {
-  return (prompt.prompts?.questions ?? []).map((question, index) => {
+  const fields: FormField[] = (prompt.prompts?.questions ?? []).map((question, index) => {
     const recommendation = question.recommendation?.trim()
     const title = question.title?.trim() || `Question ${index + 1}`
     const body = formDescription(question.body)
@@ -414,20 +418,40 @@ export function formFieldsOf(prompt: Prompt): FormField[] {
         : {}),
     }
   })
+  if (fields.length === 0) return fields
+  fields.push({
+    key: "note",
+    title: "Extra note",
+    description: "Extra note",
+    type: "string",
+    custom: true,
+    required: false,
+    placeholder: "Extra note (optional)…",
+  })
+  return fields
+}
+
+function formAnswerText(value: unknown): string {
+  return Array.isArray(value)
+    ? value.map((item) => String(item)).filter(Boolean).join(", ")
+    : value === undefined || value === null
+      ? ""
+      : String(value).trim()
 }
 
 /** The record's answers, from a native form's `q0` style answer map. */
 export function answersOfForm(answer: Record<string, unknown> | undefined): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [key, value] of Object.entries(answer ?? {})) {
-    const index = String(key).replace(/^q/, "")
+    const name = String(key)
+    const text = formAnswerText(value)
+    if (name === "note") {
+      if (text) out.note = text
+      continue
+    }
+    const index = name.replace(/^q/, "")
     if (!/^\d+$/.test(index)) continue
-    const answerText = Array.isArray(value)
-      ? value.map((item) => String(item)).filter(Boolean).join(", ")
-      : value === undefined || value === null
-        ? ""
-        : String(value).trim()
-    if (answerText) out[index] = answerText
+    if (text) out[index] = text
   }
   return out
 }

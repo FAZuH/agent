@@ -89,6 +89,17 @@ test("a deck counts as done once every decision is picked, even if a save lands 
   expect(decks[0]!.status).toBe("sent")
 })
 
+test("a deck note saves in the state notes map and comes back on get", async () => {
+  const { tools, emitted, call } = await load()
+  await tools.find((item) => item.name === "settle")!.execute(input, { sessionID: "ses_1" })
+  const { deckID } = emitted[0]!.data as { deckID: string }
+  const entry = (await call("get", { deckID })) as { deck: Parameters<typeof run.start>[0] }
+  const state = run.note(run.start(entry.deck), "picker", "  extra  ")
+  await call("save", { deckID, state })
+  const saved = (await call("get", { deckID })) as { state: State }
+  expect(saved.state.notes.picker).toBe("  extra  ")
+})
+
 test("the settle tool schema carries no id pattern, and natural ids are accepted", async () => {
   const { tools } = await load()
   const tool = tools.find((item) => item.name === "settle")!

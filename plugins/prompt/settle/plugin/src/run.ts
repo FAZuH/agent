@@ -96,7 +96,7 @@ export function reopen(state: State, id: string): State {
 }
 
 export function note(state: State, id: string, text: string): State {
-  return { ...state, notes: { ...state.notes, [id]: text } }
+  return { ...state, notes: { ...(state.notes ?? {}), [id]: text } }
 }
 
 /** Picks made out of picks needed, so progress moves with every pick. A discarded decision counts as done. */
@@ -140,7 +140,7 @@ export function result(deck: Deck, state: State, decidedAt = new Date()): Result
     const run = state.runs[decision.id]
     if (run?.chosen === undefined) return []
     const chosen = decision.options[run.chosen]!
-    const text = state.notes[decision.id]?.trim()
+    const text = state.notes?.[decision.id]?.trim()
     return [
       {
         decision: decision.id,

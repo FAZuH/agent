@@ -88,6 +88,13 @@ function reopen(state, id) {
     return Object.assign({}, state, { queue, runs });
 }
 
+// Stores the free-text note for one decision, apart from its picks.
+function note(state, id, text) {
+    const notes = Object.assign({}, state.notes);
+    notes[id] = text;
+    return Object.assign({}, state, { notes });
+}
+
 // Picks made out of picks needed, so progress moves with every pick.
 // A discarded decision counts as done.
 function steps(deck, state) {
@@ -141,4 +148,4 @@ function result(deck, state, decidedAt) {
     return { deck: deck.id, title: deck.title, decidedAt: (decidedAt || new Date()).toISOString(), outcomes };
 }
 
-module.exports = { start, current, pick, snooze, discard, reopen, steps, handled, result };
+module.exports = { start, current, pick, snooze, discard, reopen, note, steps, handled, result };
