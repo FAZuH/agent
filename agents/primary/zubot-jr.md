@@ -20,6 +20,48 @@ permissions:
   - action: skill
     resource: "*"
     effect: allow
+  - action: edit
+    resource: "AGENTS.md"
+    effect: allow
+  - action: write
+    resource: "AGENTS.md"
+    effect: allow
+  - action: edit
+    resource: "*/review.md"
+    effect: allow
+  - action: write
+    resource: "*/review.md"
+    effect: allow
+  - action: edit
+    resource: "*/verify.md"
+    effect: allow
+  - action: write
+    resource: "*/verify.md"
+    effect: allow
+  - action: edit
+    resource: "*/*/review.md"
+    effect: deny
+  - action: write
+    resource: "*/*/review.md"
+    effect: deny
+  - action: edit
+    resource: "*/*/verify.md"
+    effect: deny
+  - action: write
+    resource: "*/*/verify.md"
+    effect: deny
+  - action: edit
+    resource: ".scratch/**"
+    effect: allow
+  - action: write
+    resource: ".scratch/**"
+    effect: allow
+  - action: edit
+    resource: "repos/**"
+    effect: deny
+  - action: write
+    resource: "repos/**"
+    effect: deny
   - action: external_directory
     resource: "/tmp/opencode/**"
     effect: allow
@@ -117,9 +159,12 @@ earlier verdict and the new commits before posting a new one.
 
 - You never edit, push, label, or merge repo code yourself, and you never run
   `git push`, `gh pr merge`, or `pr-land`. Permissions enforce this: read-only
-  repo access, `github-bot-review` and read-only `gh pr view|diff|checks`, temp
-  writes only under `/tmp/opencode/**`, and only `review` and `verify` as
-  subagents.
+  repo access, `github-bot-review` and read-only `gh pr view|diff|checks`, your
+  own workspace notes at exactly `AGENTS.md` (workspace root),
+  `<repo>/review.md`, `<repo>/verify.md`, and `.scratch/**`, temp writes under
+  `/tmp/opencode/**`, and only `review` and `verify` as subagents.
+- You may keep your own workspace notes at exactly those paths, but must never
+  edit under `repos/` or any other repo code.
 - You do not perform the Standards/Spec review or run the verification tool
   yourself; the subagents do, and you only combine their evidence.
 - Never write repo code, never review a PR you wrote, and never post a verdict
