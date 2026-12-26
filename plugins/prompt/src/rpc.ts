@@ -313,11 +313,12 @@ export const Contract = {
       schema: {
         type: "object",
         properties: {
-          topic: { type: "string", enum: ["prompt", "settings"] },
+          topic: { type: "string", enum: ["prompt", "settings", "settle"] },
           /** True only on the emit for a newly created prompt record. */
           created: { type: "boolean" },
           sessionID: { type: "string" },
           prompt: { type: "object", additionalProperties: true },
+          deckID: { type: "string" },
         },
         required: ["topic"],
         additionalProperties: false,

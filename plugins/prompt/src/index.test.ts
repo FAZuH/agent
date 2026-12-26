@@ -2309,6 +2309,24 @@ describe("auto-dismiss sweep", () => {
     expect(synthetics).toEqual([])
   })
 
+  test("the sweep emits a changed event for each deck it dismisses", async () => {
+    const sid = "ses_sweep_deck_event"
+    const old = Date.now() - 8 * DAY_MS
+    fakeDecks = [
+      deck("dk_event_old", sid, old),
+      deck("dk_event_sent", sid, old, { status: "sent", sent: old }),
+    ]
+    emits.length = 0
+
+    expect(await handlers.setSetting({ key: "autoDismissDays", value: 7 })).toEqual({ ok: true })
+
+    expect(emits).toContainEqual({
+      topic: "changed",
+      payload: { topic: "settle", sessionID: sid, deckID: "dk_event_old" },
+    })
+    expect(emits.some((emit) => emit.payload?.deckID === "dk_event_sent")).toBe(false)
+  })
+
   test("lowering autoDismissDays dismisses already-old records on the same change", async () => {
     const sid = "ses_sweep_lower"
     const threeDaysAgo = Date.now() - 3 * DAY_MS

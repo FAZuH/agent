@@ -173,6 +173,55 @@ function register(ctx, host) {
         return settingNumber(settings, "hideOldHours");
     }
 
+    // A row crossing hideOldHours changes the fold and the header dim state. A timer
+    // scheduled for the soonest crossing invalidates the memos without waiting for an
+    // RPC event; it is rescheduled on every refresh and cleared on dispose.
+    let ageTimer = null;
+    let ageTimerToken = 0;
+    let disposed = false;
+
+    function clearAgeTimer() {
+        if (ageTimer != null) {
+            try {
+                clearTimeout(ageTimer);
+            } catch {
+                // A host without timers still drops the handle below.
+            }
+        }
+        ageTimer = null;
+        ageTimerToken += 1;
+    }
+
+    function scheduleAgeTimer() {
+        clearAgeTimer();
+        if (disposed) return;
+        const hours = hideOldHours();
+        if (!(hours > 0) || rows.length === 0) return;
+        const now = Date.now();
+        let next = Infinity;
+        for (const row of rows) {
+            if (!(row.at > 0)) continue;
+            const boundary = row.at + hours * HOUR_MS;
+            if (boundary > now && boundary < next) next = boundary;
+        }
+        if (!Number.isFinite(next)) return;
+        const token = ageTimerToken;
+        const delay = Math.min(Math.max(0, next - now) + 1, 2147483647);
+        const handle = setTimeout(() => {
+            if (disposed || ageTimerToken !== token) return;
+            ageTimer = null;
+            changed.Fire();
+            scheduleAgeTimer();
+        }, delay);
+        ageTimer = handle;
+        if (handle && typeof handle.unref === "function") handle.unref();
+    }
+
+    function dispose() {
+        disposed = true;
+        clearAgeTimer();
+    }
+
     // Global settings load on register, on open/refresh, and on settings changes.
     // A failed read keeps the last known values, or falls back to the defaults.
     let settingsReading = "idle";
@@ -190,6 +239,7 @@ function register(ctx, host) {
                 } catch {
                     // Defaults in prompt-rows cover an unavailable settings RPC.
                 }
+                scheduleAgeTimer();
                 changed.Fire();
             } while (settingsReading === "again");
             settingsReading = "idle";
@@ -215,6 +265,7 @@ function register(ctx, host) {
                 } catch (failure) {
                     error = host.errorText(failure);
                 }
+                scheduleAgeTimer();
                 if (cardKey && !rows.some((row) => row.key === cardKey)) closeCard();
                 changed.Fire();
             } while (reading === "again");
@@ -679,9 +730,12 @@ function register(ctx, host) {
     filter.Changed.Connect(() => changed.Fire());
     comment.Changed.Connect(() => changed.Fire());
     for (const field of fields) field.Changed.Connect(() => changed.Fire());
+    if (ctx && ctx.Disposing && typeof ctx.Disposing.Connect === "function") {
+        ctx.Disposing.Connect(dispose);
+    }
     task.defer(refresh);
 
-    return { refresh };
+    return { refresh, dispose };
 }
 
 module.exports = { register, rowsOf, countOf, matches, actionOf, retryUnavailable, isOld, allCountedOld };

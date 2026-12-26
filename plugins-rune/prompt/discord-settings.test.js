@@ -150,6 +150,7 @@ function setupHost(options) {
     const session = { id: "ses_1", directory: "/repo", serverId: "local", title: "Main session" };
     const calls = [];
     const openedSettings = [];
+    const events = {};
     const remote = {
         configured: !!opts.configured,
         settings: {
@@ -160,6 +161,7 @@ function setupHost(options) {
             hideOldHours: 24,
         },
         failNextList: false,
+        failNextSetSetting: null,
     };
     let changedVersion = 0;
     const services = {
@@ -191,6 +193,11 @@ function setupHost(options) {
                     return { ok: true, json: { output: { ok: true } } };
                 }
                 if (path.includes("/prompt/setSetting")) {
+                    if (remote.failNextSetSetting) {
+                        const error = remote.failNextSetSetting;
+                        remote.failNextSetSetting = null;
+                        return { ok: false, error: error };
+                    }
                     const key = body.input && body.input.key;
                     if (Object.prototype.hasOwnProperty.call(remote.settings, key)) {
                         remote.settings[key] = body.input.value;
@@ -217,7 +224,12 @@ function setupHost(options) {
                             : { decks: [] },
                 },
             }),
-            OnEvent: () => ({ Connect: () => () => {} }),
+            OnEvent: (name) => ({
+                Connect: (handler) => {
+                    events[name] = (events[name] || []).concat(handler);
+                    return () => {};
+                },
+            }),
             Connected: { Connect: () => () => {} },
         },
         Sessions: {
@@ -245,7 +257,10 @@ function setupHost(options) {
         AddCommand: (spec) => { ctx.commands.push(spec); },
         AddSettingsPage: (spec) => { ctx.settingsPage = spec; },
     };
-    return { ctx, session, calls, remote, openedSettings };
+    const emit = (name, event) => {
+        for (const handler of events[name] || []) handler(event);
+    };
+    return { ctx, session, calls, remote, openedSettings, events, emit };
 }
 
 // Render the native Settings page for the routed session; returns the rendered tree as
@@ -543,4 +558,50 @@ test("the panel no longer has a Settings tab button", async () => {
     const panel = host.ctx.panel.render(view, propsIn);
     assert.equal(button(panel, "Pending").text, "Pending", "the Pending tab remains");
     assert.equal(button(panel, "Settings").text, undefined, "no Settings tab remains");
+});
+test("a failed retention save shows an error and a successful retry clears it", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+
+    numericField(panel, "Auto-dismiss days").editor.SetText("3");
+    host.remote.failNextSetSetting = "Could not save settings.";
+    button(panel, "Save retention").onPress();
+    await settle();
+
+    let shown = host.ctx.settingsPage.render(view, {});
+    assert.ok(texts(shown).join("\n").includes("Could not save settings."), "the failed save error is visible");
+    assert.equal(host.remote.settings.autoDismissDays, 7, "the failed save did not change the stored setting");
+
+    button(shown, "Save retention").onPress();
+    await settle();
+
+    shown = host.ctx.settingsPage.render(view, {});
+    assert.ok(!texts(shown).join("\n").includes("Could not save settings."), "the error clears after a successful retry");
+    assert.equal(host.remote.settings.autoDismissDays, 3, "the retry saves the value");
+    assert.equal(numericField(shown, "Auto-dismiss days").editor.Text(), "3");
+});
+
+test("external settings changes refresh clean retention fields but keep an edited one", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+
+    host.remote.settings.autoDismissDays = 5;
+    host.emit("rpc.prompt.changed", { data: { topic: "settings" } });
+    await settle();
+
+    let shown = host.ctx.settingsPage.render(view, {});
+    assert.equal(numericField(shown, "Auto-dismiss days").editor.Text(), "5", "a clean field follows an external change");
+    assert.equal(numericField(shown, "Hide old hours").editor.Text(), "24");
+
+    numericField(shown, "Auto-dismiss days").editor.SetText("9");
+    host.remote.settings.autoDismissDays = 6;
+    host.remote.settings.hideOldHours = 12;
+    host.emit("rpc.prompt.changed", { data: { topic: "settings" } });
+    await settle();
+
+    shown = host.ctx.settingsPage.render(view, {});
+    assert.equal(numericField(shown, "Auto-dismiss days").editor.Text(), "9", "an unsaved edit is not clobbered");
+    assert.equal(numericField(shown, "Hide old hours").editor.Text(), "12", "another clean field still refreshes");
 });

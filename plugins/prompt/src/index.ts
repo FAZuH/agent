@@ -176,6 +176,7 @@ type BlockOutcome =
 type ChangedEvent =
   | { topic: "prompt"; sessionID: string; prompt: Prompt; created?: boolean }
   | { topic: "settings" }
+  | { topic: "settle"; sessionID: string; deckID: string }
 
 /**
  * Host state that must outlive one plugin setup. The server loads the plugin
@@ -302,6 +303,13 @@ export default {
         .catch((cause) =>
           console.error(`[prompt] emit failed: ${message(cause)}`),
         )
+    }
+
+    function emitDeckChanged(entry: { id: string; sessionID: string }): void {
+      if (!runtime.emit) return
+      void runtime
+        .emit({ topic: "settle", sessionID: entry.sessionID, deckID: entry.id })
+        .catch((cause) => console.error(`[prompt] deck emit failed: ${message(cause)}`))
     }
 
     /**
@@ -901,7 +909,7 @@ export default {
         }
       }
       try {
-        count += await dismissOldDecks(ctx, cutoff)
+        count += await dismissOldDecks(ctx, cutoff, emitDeckChanged)
       } catch (error) {
         console.error(`[prompt] deck sweep failed: ${message(error)}`)
       }

@@ -153,6 +153,7 @@ function harness(replies = {}) {
         },
     };
     host.refresh = registered.refresh;
+    host.dispose = registered.dispose;
     host.render = () => host.dialog.render(view);
     host.header = () => host.slot.render(view);
     return host;
@@ -458,6 +459,84 @@ test("settings load on open and refresh, and refresh the fold live on a settings
     host.events["rpc.prompt.changed"]({ data: { topic: "settings" } });
     await flush();
     assert.equal(byKey(host.render(), "decision-older-waiting").text, "Show 1 older than 1 hour");
+});
+
+test("the fold and header follow rows crossing hideOldHours without an RPC event", async () => {
+    const originalSetTimeout = globalThis.setTimeout;
+    const originalClearTimeout = globalThis.clearTimeout;
+    const originalNow = Date.now;
+    let now = NOW;
+    let nextId = 1;
+    const timers = new Map();
+    globalThis.setTimeout = (callback, ms) => {
+        const id = nextId++;
+        timers.set(id, { callback, ms });
+        return { id, unref() {} };
+    };
+    globalThis.clearTimeout = (handle) => {
+        if (handle && typeof handle === "object" && handle.id) timers.delete(handle.id);
+    };
+    Date.now = () => now;
+    try {
+        const soon = NOW - (HOUR - 60 * 1000);
+        const pending = {
+            sessions: PENDING.sessions,
+            prompts: [{ id: "q1", sessionID: "ses_a", at: soon, title: "Soon", prompts: { questions: [{ title: "Soon?" }] } }],
+            decks: [],
+        };
+        const host = await headerHost({ pending, getSettings: Object.assign({}, DEFAULT_SETTINGS, { hideOldHours: 1 }) });
+        assert.equal(triggerIcon(host).args[1].opacity, undefined, "the header starts bright");
+        assert.equal(timers.size, 1, "one timer waits for the fold boundary");
+        const timer = [...timers.values()][0];
+        assert.ok(timer.ms > 0 && timer.ms <= 61000, "the timer waits until the row crosses");
+
+        now += 61000;
+        timers.clear();
+        timer.callback();
+        const icon = triggerIcon(host);
+        assert.ok(icon.args[1].opacity >= 0.4 && icon.args[1].opacity <= 0.5, "the header dims when every decision becomes old");
+
+        const asked = host.calls.filter((call) => call.method === "pending").length;
+        host.command.run();
+        await flush();
+        assert.equal(host.calls.filter((call) => call.method === "pending").length, asked + 1, "no RPC event was needed");
+        assert.equal(byKey(host.render(), "decision-older-waiting").text, "Show 1 older than 1 hour");
+        host.dispose();
+    } finally {
+        globalThis.setTimeout = originalSetTimeout;
+        globalThis.clearTimeout = originalClearTimeout;
+        Date.now = originalNow;
+    }
+});
+
+test("the fold boundary timer is cleared on dispose", async () => {
+    const originalSetTimeout = globalThis.setTimeout;
+    const originalClearTimeout = globalThis.clearTimeout;
+    let nextId = 1;
+    const timers = new Map();
+    globalThis.setTimeout = (callback, ms) => {
+        const id = nextId++;
+        timers.set(id, { callback, ms });
+        return { id, unref() {} };
+    };
+    globalThis.clearTimeout = (handle) => {
+        if (handle && typeof handle === "object" && handle.id) timers.delete(handle.id);
+    };
+    try {
+        const soon = NOW - (HOUR - 60 * 1000);
+        const pending = {
+            sessions: PENDING.sessions,
+            prompts: [{ id: "q1", sessionID: "ses_a", at: soon, title: "Soon", prompts: { questions: [{ title: "Soon?" }] } }],
+            decks: [],
+        };
+        const host = await headerHost({ pending, getSettings: Object.assign({}, DEFAULT_SETTINGS, { hideOldHours: 1 }) });
+        assert.equal(timers.size, 1, "a boundary timer is pending");
+        host.dispose();
+        assert.equal(timers.size, 0, "dispose clears the pending timer");
+    } finally {
+        globalThis.setTimeout = originalSetTimeout;
+        globalThis.clearTimeout = originalClearTimeout;
+    }
 });
 
 test("the dialog falls back to the default fold when settings are unavailable", () =>

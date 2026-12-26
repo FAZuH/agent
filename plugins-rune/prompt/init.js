@@ -167,7 +167,13 @@ module.exports = plugin.defineWindow((ctx) => {
             editor: hideOldHoursEditor,
         },
     ];
+    for (const field of retentionFields) {
+        if (field.editor.FocusChanged && typeof field.editor.FocusChanged.Connect === "function") {
+            field.editor.FocusChanged.Connect(() => changed.Fire());
+        }
+    }
     let settingsEditorsKey = null;
+    const retentionShown = {};
     // Which session+directory the Settings page last asked to load settings for; the page has no
     // focus signal, so this guard keeps a failed load from respawning on every redraw.
     let settingsLoadKey = null;
@@ -366,8 +372,31 @@ module.exports = plugin.defineWindow((ctx) => {
         if (await action(sid, directory, "setDiscordWebhook", { value: "" })) discordWebhookUrl.SetText("");
     }
 
-    function populateRetentionEditors(settings) {
-        for (const field of retentionFields) field.editor.SetText(String(settingNumber(settings, field.key)));
+    // Sync the retention fields to the server settings without clobbering text the
+    // user has typed but not saved yet. A clean field follows external changes.
+    function syncRetentionEditors(settings, key) {
+        const keyChanged = settingsEditorsKey !== key;
+        settingsEditorsKey = key;
+        for (const field of retentionFields) {
+            const next = String(settingNumber(settings, field.key));
+            const current = field.editor.Text();
+            const shown = retentionShown[field.key];
+            if (keyChanged || shown === undefined) {
+                if (current !== next) field.editor.SetText(next);
+                retentionShown[field.key] = next;
+                continue;
+            }
+            if (shown === next) continue;
+            if (current.trim() === next) {
+                retentionShown[field.key] = next;
+                continue;
+            }
+            const dirty = current.trim() !== shown;
+            const focused = typeof field.editor.Focused === "function" && field.editor.Focused();
+            if (dirty || focused) continue;
+            field.editor.SetText(next);
+            retentionShown[field.key] = next;
+        }
     }
 
     function retentionEditorsVersion() {
@@ -1574,10 +1603,7 @@ module.exports = plugin.defineWindow((ctx) => {
             }
         }
         const settingsKey = sid + "\n" + directory;
-        if (s && s.settings && settingsEditorsKey !== settingsKey) {
-            populateRetentionEditors(s.settings);
-            settingsEditorsKey = settingsKey;
-        }
+        if (s && s.settings) syncRetentionEditors(s.settings, settingsKey);
         const version = sid + ":" + directory + ":" + changed.Version() + ":" + discordWebhookUrl.Version() + ":" + retentionEditorsVersion() + ":" + (s && s.settings ? "loaded" : "unloaded");
         return v.Memo("prompts-settings", version, () => {
             const switchRow = (setting) =>
@@ -1619,6 +1645,15 @@ module.exports = plugin.defineWindow((ctx) => {
                     text: "Retry", variant: "ghost-muted", size: "small",
                     onPress: () => { settingsLoadKey = null; refresh(sid, directory); },
                 }));
+            }
+            if (s && s.settings && s.error) {
+                children.push(ui.row({ gap: 8, wrap: true }, [
+                    ui.text(s.error, { size: 12, color: "status-danger", wrap: true }),
+                    ui.button({
+                        text: "Retry", variant: "ghost-muted", size: "small",
+                        onPress: () => { settingsLoadKey = null; refresh(sid, directory); },
+                    }),
+                ]));
             }
             children.push(ui.settingsList({ title: "Retention", w: "full" }, retentionFields.map(numberRow)));
             children.push(ui.row({ gap: 8, wrap: true }, [

@@ -96,6 +96,23 @@ Writing a good deck:
 - Each option's blocks may be omitted (they default to []), an html block requires html content, and an image block requires src and alt.
 - Present the options evenly. Tag an option only when it matters: Recommended for a strong recommendation, Current for what exists today. Most options have no tag. A tag is one word of at most 16 characters.`
 
+/** Per-deck tail promises so a read-modify-write cannot interleave with another. */
+const deckLocks = new Map<string, Promise<void>>()
+
+function withDeckLock<T>(deckID: string, work: () => Promise<T>): Promise<T> {
+  const previous = deckLocks.get(deckID) ?? Promise.resolve()
+  const result = previous.catch(() => {}).then(work)
+  const tail = result.then(
+    () => {},
+    () => {},
+  )
+  deckLocks.set(deckID, tail)
+  void tail.then(() => {
+    if (deckLocks.get(deckID) === tail) deckLocks.delete(deckID)
+  })
+  return result
+}
+
 /** Every stored deck, whichever session opened it. */
 async function allEntries(ctx: Plugin.Context): Promise<Entry[]> {
   const entries: Entry[] = []
@@ -122,18 +139,29 @@ export async function waitingDecks(ctx: Plugin.Context) {
     .map((entry) => ({ id: entry.id, title: entry.deck.title, sessionID: entry.sessionID, created: entry.created }))
 }
 
-/** Silently dismiss waiting decks created before `cutoff` (epoch ms). */
-export async function dismissOldDecks(ctx: Plugin.Context, cutoff: number): Promise<number> {
+/** Silently dismiss waiting decks created before `cutoff` (epoch ms), skipping ones no longer open. */
+export async function dismissOldDecks(
+  ctx: Plugin.Context,
+  cutoff: number,
+  onDismissed?: (entry: Entry) => void,
+): Promise<number> {
   const entries = await allEntries(ctx)
   let count = 0
-  for (const entry of entries) {
-    if (statusOfEntry(entry) !== "open") continue
-    if (!(entry.created < cutoff)) continue
-    await ctx.storage.set(
-      `deck/${entry.id}`,
-      { ...entry, status: "dismissed", dismissed: Date.now() } as unknown as Parameters<typeof ctx.storage.set>[1],
-    )
+  for (const scanned of entries) {
+    if (!(scanned.created < cutoff)) continue
+    if (statusOfEntry(scanned) !== "open") continue
+    const dismissed = await withDeckLock(scanned.id, async () => {
+      const entry = (await ctx.storage.get(`deck/${scanned.id}`)) as Entry | undefined
+      if (!entry) return undefined
+      if (!(entry.created < cutoff)) return undefined
+      if (statusOfEntry(entry) !== "open") return undefined
+      const next: Entry = { ...entry, status: "dismissed", dismissed: Date.now() }
+      await ctx.storage.set(`deck/${entry.id}`, next as unknown as Parameters<typeof ctx.storage.set>[1])
+      return next
+    })
+    if (!dismissed) continue
     count++
+    onDismissed?.(dismissed)
   }
   return count
 }
@@ -166,25 +194,31 @@ export async function setupSettle(ctx: Plugin.Context) {
     },
     save: async (input, context) => {
       const { deckID, state } = input as { deckID: string; state: State }
-      const entry = await load(deckID)
-      if (!entry || entry.status === "dismissed") return context.error("not_found", "No deck with that ID.", {})
-      // Done follows the picks, so a save that lands after finish can't reopen the deck.
-      await store({ ...entry, state, status: state.queue.length === 0 ? "sent" : "open" })
-      return {}
+      return withDeckLock(deckID, async () => {
+        const entry = await load(deckID)
+        if (!entry || entry.status === "dismissed") return context.error("not_found", "No deck with that ID.", {})
+        // Done follows the picks, so a save that lands after finish can't reopen the deck.
+        await store({ ...entry, state, status: state.queue.length === 0 ? "sent" : "open" })
+        return {}
+      })
     },
     finish: async (input, context) => {
       const { deckID, state } = input as { deckID: string; state: State }
-      const entry = await load(deckID)
-      if (!entry || entry.status === "dismissed") return context.error("not_found", "No deck with that ID.", {})
-      await store({ ...entry, state, status: "sent", sent: Date.now() })
-      return {}
+      return withDeckLock(deckID, async () => {
+        const entry = await load(deckID)
+        if (!entry || entry.status === "dismissed") return context.error("not_found", "No deck with that ID.", {})
+        await store({ ...entry, state, status: "sent", sent: Date.now() })
+        return {}
+      })
     },
     dismiss: async (input, context) => {
       const { deckID } = input as { deckID: string }
-      const entry = await load(deckID)
-      if (!entry) return context.error("not_found", "No deck with that ID.", {})
-      if (entry.status !== "dismissed") await store({ ...entry, status: "dismissed", dismissed: Date.now() })
-      return {}
+      return withDeckLock(deckID, async () => {
+        const entry = await load(deckID)
+        if (!entry) return context.error("not_found", "No deck with that ID.", {})
+        if (entry.status !== "dismissed") await store({ ...entry, status: "dismissed", dismissed: Date.now() })
+        return {}
+      })
     },
   })
 
