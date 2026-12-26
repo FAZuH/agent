@@ -246,6 +246,9 @@ function register(ctx, host) {
             // record is still waiting.
             if ((!result.ok && !result.duplicate) || (result.delivered === false && result.error)) {
                 cardError = result.error || result.reason || "That did not work.";
+                // The record now waits on the user, and nothing announces a refusal:
+                // read it so the card stops offering to send.
+                if (result.unconfirmed) refresh();
             } else {
                 delete drafts[row.key];
                 if (cardKey === row.key) cardKey = null;

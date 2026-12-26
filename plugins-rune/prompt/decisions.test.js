@@ -361,18 +361,8 @@ test("an outcome that may have been sent offers no way to send again", async () 
     const host = await opened(replies);
     byKey(host.render(), "decision-action-prompt:p1").onPress();
     byKey(host.render(), "decision-outcome-worked").onPress();
+    replies.pending = SENDING;
     byKey(host.render(), "decision-send").onPress();
-    await flush();
-    // The server marks the record as sending, and the list is read again.
-    replies.pending = Object.assign({}, PENDING, {
-        prompts: PENDING.prompts.map((item) => (item.id === "p1" ? Object.assign({ reportingAt: 40 }, item) : item)),
-    });
-    const retry = byKey(host.render(), "decision-send");
-    assert.ok(retry, "still the report card before the list is read again");
-    retry.onPress();
-    await flush();
-    // Any successful write reads the list again; so does a server event.
-    host.refresh();
     await flush();
     const tree = host.render();
     assert.ok(byKey(tree, "decision-open"), "the card stays, with the way into the session");
