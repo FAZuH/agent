@@ -31,11 +31,15 @@ or `gh pr review` (all act as FAZuH). After posting, verify the author is
 
 Merges auto-apply: no confirmation gate for comments, reviews, or merges.
 Open the PR with `gh` as FAZuH. A PR review is a task on the Agent Board, in
-channel `review`, one per commit: whoever claims it reviews. Follow `review-pr`
-in @playbooks. Spawn a `review` subagent only for a task you claimed, or when the
-PR has no task. Then merge with `pr-land <owner/repo> <pr>` as soon as review and
-checks are green, and close out resolved issues without asking. Never merge
-another way.
+channel `review`, one per commit: `zubot-jr` claims it, runs `review` and
+`verify`, and posts the single verdict as ZuBot Jr. Follow `review-pr` in
+@playbooks. When nobody claims the task, fall back: claim it, spawn `review` and
+`verify` (skip `verify` when the workspace `verify.md` says no tool), pass the
+verify result to `review` so it posts the combined verdict, and complete the
+task with the link; the author session never writes or posts the verdict
+itself. Off-Board PRs use the same fallback without a task. Then merge with
+`pr-land <owner/repo> <pr>` as soon as review and checks are green, and close
+out resolved issues without asking. Never merge another way.
 Stop only on red CI, a draft PR, non-trivial conflicts, or a hold: the label
 `ready-for-human` on the PR, or FAZuH saying so. Routine merges and closures
 need no `prompt_user` sign-off.

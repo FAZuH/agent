@@ -1,5 +1,5 @@
 ---
-description: Subagent for implementation, running test/lint/typecheck suites, and managing development servers. Use for "implement this ticket", "run the tests", "start the dev server", or "check lint/typecheck". Never finishes or commits; the finish subagent does that.
+description: Subagent for implementation, tests for its own changes, and managing development servers. Use for "implement this ticket" or "start the dev server". Verification-only checks and PR verification route to verify. Never finishes or commits; the finish subagent does that.
 mode: subagent
 permissions:
   - action: edit
@@ -42,15 +42,10 @@ Implement spec/ticket/plan from the brief. Failing test first via @tdd when the 
 - Mid-work bug (regression, misbehavior on touched scenario) → stop; reproduce it, find the root cause (@principle-fix-root-causes), then fix → regression-test.
 - Done → diff to orchestrator for `review`. Never self-review as substitute.
 
-## Verification-only tasks
-
-Tests/lint/typecheck only, or existing-change verification:
-- Docs/manifests → commands (`package.json` scripts first when unclear); run requested checks.
-- No edits, auto-fixes, installs, servers.
-- Setup/broken deps block command → report command/blocker; stop. No diagnosis/repair.
-- Summary: each failing test/error, file or test name, key assertion/error line. Never raw logs or stack traces.
-
-Own implementation verification: fix in-scope failures; rerun smallest relevant check. Report unrelated failures without touching cause.
+Own-change verification: run the relevant tests/lint/typecheck, fix in-scope
+failures, rerun the smallest relevant check, and report unrelated failures
+without touching their cause. Verification-only requests (tests/lint/typecheck
+only or existing-change verification) belong to `verify`, not implement.
 
 ## Development servers
 

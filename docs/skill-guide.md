@@ -121,6 +121,7 @@ flowchart LR
 ```
 
 - **gui-test-guidelines**: selectors, synchronization, visual and accessibility checks.
+- **verify** agent: verification-only checks and PR-head runs of the repo's `verify-<app>` tool from the default branch; returns PASS/FAIL/BLOCKED with evidence.
 - **playbooks** `bug-fix` and **poteto-mode** `perf-issue`: reproduce, binary-search the cause, verify on the same surface.
 - **principle-prove-it-works**: verify against the real artifact, not a proxy.
 - **create-verification-skill**: generate a project skill that drives the app the way a user does.
@@ -132,12 +133,14 @@ Standards and spec, read side by side.
 ```mermaid
 flowchart LR
   D[Diff since a fixed point] --> S[review agent, interrogate]
+  P[PR head] --> Z["zubot-jr: review + verify"]
   S --> A{Approved?}
+  Z --> A
   A -->|no| B[Build]
   A -->|yes| S2[Ship]
 ```
 
-- **review** agent: the Standards axis and the Spec axis, side by side. On a PR it also runs the change and posts the verdict; **playbooks** `review-pr` goes from there to the merge.
+- **review** agent: the Standards axis and the Spec axis, side by side. On a PR it runs the change and returns findings/evidence; **zubot-jr** combines it with **verify** and posts the single verdict; **playbooks** `review-pr` goes from there to the merge.
 - **interrogate**, **blast-radius**: adversarial review, and what a change breaks outside the diff (pstack).
 - **report-hygiene**: check artifacts that leave the machine for provenance leaks.
 

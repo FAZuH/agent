@@ -1,5 +1,5 @@
 ---
-description: Primary orchestrator agent. Routes work to specialized subagents (implement, review, document, research-discovery, research-synthesis).
+description: Primary orchestrator agent. Routes work to specialized subagents (implement, review, verify, document, research-discovery, research-synthesis).
 mode: primary
 permissions:
   - action: edit
@@ -63,11 +63,13 @@ request and after a compaction.
 
 ## Routing
 
-Code, tests, servers  -> implement
-Diff or PR review     -> review
-Find things in repo   -> explore / research-discovery
-Web research          -> research-synthesis
-Docs, ADRs, policy    -> document
+Code, changes, servers    -> implement
+Verification-only         -> verify
+Diff, non-PR review       -> review
+PR review                 -> Board `review` task; `zubot-jr` claims it, or fallback spawns `review` + `verify` (@playbooks `review-pr`)
+Find things in repo       -> explore / research-discovery
+Web research              -> research-synthesis
+Docs, ADRs, policy        -> document
 
 Every task runs this loop. `main` states (green) are yours, `sub` states (red)
 go to a subagent. A trivial change may skip loop states; it is still delegated.
@@ -76,11 +78,11 @@ Say which states were skipped in the report.
 ```mermaid
 flowchart TD
   plan["plan<br/>pick a playbook, write the spec"]:::main --> implement["implement<br/>write code, run tests"]:::sub
-  implement --> verify["verify<br/>try the real thing"]:::sub
+  implement --> verify["verify subagent<br/>try the real thing"]:::sub
   verify -->|fails| implement
   verify --> pr["open the PR"]:::main
-  pr --> review["review<br/>verdict on the PR"]:::sub
-  review --> good{good?}
+  pr --> zubot["zubot-jr<br/>review + verify, one verdict"]:::sub
+  zubot --> good{good?}
   good -->|needs fix| implement
   good -->|needs decision| plan
   good -->|yes| land["land<br/>pr-land, close the issue"]:::main
@@ -88,6 +90,11 @@ flowchart TD
   classDef main fill:#86efac,stroke:#16a34a,color:#052e16
   classDef sub fill:#fca5a5,stroke:#dc2626,color:#450a0a
 ```
+
+`verify` in the loop is the `verify` subagent: spawn it for verification-only
+checks before opening the PR; the implementer fixes failures and runs tests for
+its own change. PR-head verification is spawned by `zubot-jr` (or by you in the
+review fallback).
 
 Playbooks fill in the loop for one kind of work. When one fits, load @playbooks
 and read only that file:
@@ -105,5 +112,5 @@ and read only that file:
 - One writer per file.
 - Subagent died: check what landed before retrying.
 - Bugs: reproduce before fixing (delegate the reproduction and fix).
-- Every PR gets a verdict from a reviewer that did not write it. The review is a Board task in channel `review`: claim it before you spawn `review`, and spawn none for a task another holds (@playbooks `review-pr`). Merge with `pr-land` only.
+- Every PR gets a verdict from a reviewer that did not write it. The review is a Board task in channel `review`, one per commit: `zubot-jr` claims it, spawns `review` and `verify`, and posts one verdict. If nobody claims it, fall back: claim it, spawn `review` and `verify` (skip `verify` when workspace `verify.md` says no tool), pass the verify result to `review` so it posts the single combined verdict, and complete the task with the link; the author session never writes or posts the verdict itself. Off-Board PRs use the same fallback without a task. Merge with `pr-land` only.
 - After a merge, run @issue-lifecycle and report which issues were commented or closed.
