@@ -568,6 +568,29 @@ refresh_clone() { # <ref>
     || die "cannot fetch ref '$ref' from $REPO"
   git -C "$CLONE" checkout -q -B "$ref" "origin/$ref" || die "cannot check out ref '$ref' in $CLONE"
   git -C "$CLONE" reset -q --hard "origin/$ref"
+  # A submodule dropped from the ref leaves its worktree behind: git cannot
+  # remove a nested repo, so the old plugin would stay in the clone and keep
+  # deploying. Remove registered submodules the new tree no longer tracks.
+  local key name path wt
+  while IFS= read -r key; do
+    [[ -n "$key" ]] || continue
+    name="${key#submodule.}"
+    name="${name%.url}"
+    path="$(git -C "$CLONE" config --get "submodule.$name.path" || true)"
+    if [[ -z "$path" ]]; then
+      wt="$(git -C "$CLONE" config --file "$CLONE/.git/modules/$name/config" --get core.worktree 2>/dev/null || true)"
+      if [[ -n "$wt" ]]; then
+        path="$(realpath -m "$CLONE/.git/modules/$name/$wt")"
+        path="${path#"$CLONE"/}"
+      fi
+    fi
+    [[ -n "$path" ]] || path="$name"
+    if [[ "$(git -C "$CLONE" ls-tree HEAD -- "$path" | cut -f1)" != "160000" ]]; then
+      rm -rf "${CLONE:?}/$path"
+      git -C "$CLONE" config --remove-section "submodule.$name" 2>/dev/null || true
+      rm -rf "${CLONE:?}/.git/modules/$name"
+    fi
+  done < <(git -C "$CLONE" config --file "$CLONE/.git/config" --get-regexp '^submodule\..*\.url$' 2>/dev/null | awk '{print $1}' || true)
   if [[ -f "$CLONE/.gitmodules" ]]; then
     git -C "$CLONE" submodule update --init --recursive --quiet \
       || die "cannot initialize submodules in $CLONE"

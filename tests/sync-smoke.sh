@@ -298,6 +298,51 @@ else
   bad "submodule plugin missing or linked empty"; printf '%s\n' "$out"
 fi
 
+# ── case 7b: a dropped Rune plugin submodule is removed and pruned ──────────
+FIX7B="$WORK/repo7b"
+SUB7B="$WORK/sub7b"
+mkdir -p "$FIX7B/plugins-rune" "$FIX7B/skills/cat/alpha" "$SUB7B"
+cp "$SYNC_SH" "$FIX7B/sync.sh"
+chmod +x "$FIX7B/sync.sh"
+printf 'id = "act"\n' > "$SUB7B/plugin.toml"
+printf 'x\n' > "$SUB7B/init.js"
+printf 'x\n' > "$FIX7B/skills/cat/alpha/SKILL.md"
+git -C "$SUB7B" init -q -b main
+git -C "$SUB7B" add -A
+git -C "$SUB7B" -c user.name=t -c user.email=t@example.invalid commit -qm sub
+git -C "$FIX7B" init -q -b main
+git -C "$FIX7B" add -A
+git -C "$FIX7B" -c user.name=t -c user.email=t@example.invalid commit -qm fixture
+git -C "$FIX7B" -c protocol.file.allow=always -c user.name=t -c user.email=t@example.invalid \
+  submodule add -q "$SUB7B" plugins-rune/act
+git -C "$FIX7B" -c user.name=t -c user.email=t@example.invalid commit -qm add-submodule
+H7B="$WORK/h7b"
+mkdir -p "$H7B"
+out="$( cd "$FIX7B" && env HOME="$H7B" XDG_DATA_HOME="$H7B/.local/share" TMPDIR="$WORK/tmp" \
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always \
+  ./sync.sh deploy main )" && rc=0 || rc=$?
+if [[ $rc -eq 0 && -L "$H7B/.local/share/rune-opencode/plugins/act" ]]; then
+  pass "Rune submodule plugin linked"
+else
+  bad "Rune submodule plugin not linked"; printf '%s\n' "$out"
+fi
+git -C "$FIX7B" rm -q plugins-rune/act
+git -C "$FIX7B" -c user.name=t -c user.email=t@example.invalid commit -qm drop-submodule
+out="$( cd "$FIX7B" && env HOME="$H7B" XDG_DATA_HOME="$H7B/.local/share" TMPDIR="$WORK/tmp" \
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always \
+  ./sync.sh deploy main )" && rc=0 || rc=$?
+if [[ $rc -eq 0 ]]; then pass "Rune submodule removal deploy exits 0"; else bad "Rune submodule removal deploy exits $rc"; printf '%s\n' "$out"; fi
+if [[ ! -e "$H7B/.local/share/fazuh-agent/config/plugins-rune/act" ]]; then
+  pass "dropped Rune submodule is removed from the clone"
+else
+  bad "dropped Rune submodule stays in the clone"; printf '%s\n' "$out"
+fi
+if [[ ! -L "$H7B/.local/share/rune-opencode/plugins/act" ]]; then
+  pass "dropped Rune submodule plugin is pruned"
+else
+  bad "dropped Rune submodule plugin link remains"; printf '%s\n' "$out"
+fi
+
 # ── case 8: dry run plans Rune from the ref preview, not the clone ──────────
 FIX8="$WORK/repo8"
 mkdir -p "$FIX8/plugins-rune/old" "$FIX8/skills/cat/alpha"
