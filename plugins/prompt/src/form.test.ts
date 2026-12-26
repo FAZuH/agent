@@ -60,6 +60,13 @@ describe("openNativeForm", () => {
     expect(calls[0]!.body.fields[0].title).toBe("Pick one")
     expect(calls[0]!.body.fields[0].description).toBe("[Pick one]\n\nwhy")
     expect(calls[0]!.body.fields[0].options[0].value).toBe("first")
+    expect(calls[0]!.body.fields.at(-1)).toMatchObject({
+      key: "note",
+      title: "Extra note",
+      description: "Extra note",
+      type: "string",
+      required: false,
+    })
   })
 
   test("a reopen gets a new id", async () => {

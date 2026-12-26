@@ -21,6 +21,8 @@ const LIST_CAP = 100;
 const EMBED_LIMIT = 12;
 // How long a button that takes two presses waits for the second.
 const DISARM_AFTER = 5;
+// How long a settle note waits after the last keystroke before it is saved.
+const NOTE_SAVE_DELAY = 0.5;
 const TABS = [
     { key: "pending", label: "Pending" },
     { key: "answered", label: "Responses" },
@@ -118,6 +120,8 @@ function responseLines(item) {
         const answer = item.answers ? item.answers[String(index)] : undefined;
         lines.push("Q" + (index + 1) + " " + (question.title || "Question") + ": " + (answer || "Not answered"));
     });
+    const note = item.answers && item.answers.note ? String(item.answers.note).trim() : "";
+    if (note) lines.push("Note: " + note);
     if (item.outcome) {
         const label = item.outcome.choice ? outcomeChoiceLabel(item.outcome.choice) : "";
         const detail = [label, item.outcome.comment || ""].filter(Boolean).join(" \u00b7 ");
@@ -729,6 +733,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 if (!entry || !entry.deck) throw new Error("No deck with that ID.");
                 settle.entries[deckID] = entry;
                 if (!settle.states[deckID]) settle.states[deckID] = entry.state || settleRun.start(entry.deck);
+                dropSettleNotes(deckID);
                 delete settle.errors[deckID];
             } catch (error) {
                 settle.errors[deckID] = errorText(error);
@@ -741,7 +746,9 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function persistSettle(sid, directory, deckID, next, finish) {
         const settle = settleState(sid);
-        if (!settle.entries[deckID]) return;
+        const entry = settle.entries[deckID];
+        if (!entry) return;
+        if (!finish && entry.status === "dismissed") return;
         const place = settlePlace(sid, directory);
         task.spawn(async () => {
             try {
@@ -755,6 +762,101 @@ module.exports = plugin.defineWindow((ctx) => {
                 Toast.Error("Couldn't save the deck", errorText(error));
             }
         });
+    }
+
+    // Settle notes: one editor per decision, kept in the deck state's `notes` map and
+    // saved (not finished) shortly after typing stops.
+    const settleNoteEditors = new Map();
+    const settleNoteSaves = {};
+    const settleNoteShown = {};
+    const settleNoteSyncing = new Set();
+    let settleNoteRevision = 0;
+
+    function settleNoteKey(deckID, decisionID) {
+        return deckID + "\n" + decisionID;
+    }
+
+    function clearSettleNoteEditors(deckID) {
+        const prefix = deckID + "\n";
+        for (const key of [...settleNoteEditors.keys()]) {
+            if (key.startsWith(prefix)) settleNoteEditors.delete(key);
+        }
+        delete settleNoteShown[deckID];
+    }
+
+    // A finished or dismissed deck has no pending note save or cached editors left.
+    function dropSettleNotes(deckID) {
+        delete settleNoteSaves[deckID];
+        clearSettleNoteEditors(deckID);
+    }
+
+    function settleNoteEditor(sid, directory, deckID, decisionID, initial) {
+        const key = settleNoteKey(deckID, decisionID);
+        let editor = settleNoteEditors.get(key);
+        if (editor) return editor;
+        editor = ctx.CreateEditor();
+        editor.SetText(initial || "");
+        settleNoteEditors.set(key, editor);
+        const target = { sid, directory, deckID, decisionID, key };
+        if (editor.Changed && typeof editor.Changed.Connect === "function") {
+            editor.Changed.Connect(() => {
+                if (settleNoteSyncing.has(key)) return;
+                writeSettleNote(target, editor.Text());
+            });
+        }
+        return editor;
+    }
+
+    // A restored or newly shown decision takes its cached editor's text from the state.
+    function visibleSettleNoteEditor(sid, directory, deckID, decisionID, note) {
+        const key = settleNoteKey(deckID, decisionID);
+        const editor = settleNoteEditor(sid, directory, deckID, decisionID, note);
+        if (settleNoteShown[deckID] !== key) {
+            settleNoteShown[deckID] = key;
+            if (editor.Text() !== note) {
+                settleNoteSyncing.add(key);
+                try {
+                    editor.SetText(note);
+                } finally {
+                    settleNoteSyncing.delete(key);
+                }
+            }
+        }
+        return editor;
+    }
+
+    function writeSettleNote(target, text) {
+        const settle = settleState(target.sid);
+        const entry = settle.entries[target.deckID];
+        const current = settle.states[target.deckID];
+        if (!entry || !current || entry.status === "dismissed" || entry.status === "sent") return;
+        const existing = current.notes && current.notes[target.decisionID] !== undefined ? current.notes[target.decisionID] : "";
+        if (existing === text) return;
+        const next = settleRun.note(current, target.decisionID, text);
+        settle.states[target.deckID] = next;
+        const token = ++settleNoteRevision;
+        settleNoteSaves[target.deckID] = token;
+        task.delay(NOTE_SAVE_DELAY, () => {
+            if (settleNoteSaves[target.deckID] !== token) return;
+            delete settleNoteSaves[target.deckID];
+            const latestSettle = settleState(target.sid);
+            const latestEntry = latestSettle.entries[target.deckID];
+            const latest = latestSettle.states[target.deckID];
+            if (!latestEntry || !latest || latestEntry.status === "dismissed" || latestEntry.status === "sent") return;
+            persistSettle(target.sid, target.directory, target.deckID, latest, false);
+        });
+    }
+
+    // The note on the decision on show, read from its editor before the state moves on.
+    function captureSettleNote(deckID, state) {
+        const decisionID = state && state.queue[0];
+        if (!decisionID) return state;
+        const editor = settleNoteEditors.get(settleNoteKey(deckID, decisionID));
+        if (!editor) return state;
+        const text = editor.Text();
+        const existing = state.notes && state.notes[decisionID] !== undefined ? state.notes[decisionID] : "";
+        if (existing === text) return state;
+        return settleRun.note(state, decisionID, text);
     }
 
     // Every decision answered: attach the answers as a note on the composer, or copy them
@@ -780,6 +882,7 @@ module.exports = plugin.defineWindow((ctx) => {
         }
         settle.entries[deckID] = Object.assign({}, settle.entries[deckID], { status: "sent", state: next });
         settle.decks = settle.decks.map((deck) => (deck.id === deckID ? Object.assign({}, deck, { status: "sent" }) : deck));
+        dropSettleNotes(deckID);
         changed.Fire();
     }
 
@@ -811,9 +914,10 @@ module.exports = plugin.defineWindow((ctx) => {
         const current = settle.states[deckID];
         if (!entry || !current || !settleRun.current(entry.deck, current)) return;
         if (settleDismissed(sid, deckID)) return;
-        const next = settleRun.pick(entry.deck, current, side);
-        if (next === current) return;
-        rememberSettle(sid, deckID, current);
+        const withNote = captureSettleNote(deckID, current);
+        const next = settleRun.pick(entry.deck, withNote, side);
+        if (next === withNote) return;
+        rememberSettle(sid, deckID, withNote);
         settle.states[deckID] = next;
         changed.Fire();
         const finished = next.queue.length === 0;
@@ -826,8 +930,9 @@ module.exports = plugin.defineWindow((ctx) => {
         if (settleDismissed(sid, deckID)) return;
         const current = settle.states[deckID];
         if (!current || current.queue.length < 2) return;
-        const next = settleRun.snooze(current);
-        rememberSettle(sid, deckID, current);
+        const withNote = captureSettleNote(deckID, current);
+        const next = settleRun.snooze(withNote);
+        rememberSettle(sid, deckID, withNote);
         settle.states[deckID] = next;
         changed.Fire();
         persistSettle(sid, directory, deckID, next, false);
@@ -838,8 +943,9 @@ module.exports = plugin.defineWindow((ctx) => {
         if (settleDismissed(sid, deckID)) return;
         const current = settle.states[deckID];
         if (!current || current.queue.length === 0) return;
-        const next = settleRun.discard(current);
-        rememberSettle(sid, deckID, current);
+        const withNote = captureSettleNote(deckID, current);
+        const next = settleRun.discard(withNote);
+        rememberSettle(sid, deckID, withNote);
         settle.states[deckID] = next;
         changed.Fire();
         const finished = next.queue.length === 0;
@@ -854,6 +960,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const previous = history[history.length - 1];
         if (!previous) return;
         settle.histories[deckID] = history.slice(0, -1);
+        dropSettleNotes(deckID);
         settle.states[deckID] = previous;
         // The save reopens a sent deck on the server; mirror it here so the card leaves
         // Responses now instead of at the next refresh.
@@ -912,6 +1019,7 @@ module.exports = plugin.defineWindow((ctx) => {
         for (const id of ids) gone[id] = true;
         settle.decks = settle.decks.map((item) => (gone[item.id] ? Object.assign({}, item, { status: "dismissed" }) : item));
         for (const id of ids) {
+            dropSettleNotes(id);
             if (settle.entries[id]) settle.entries[id] = Object.assign({}, settle.entries[id], { status: "dismissed" });
         }
         if (settle.viewing && gone[settle.viewing]) settle.viewing = null;
@@ -1131,6 +1239,11 @@ module.exports = plugin.defineWindow((ctx) => {
             const answer = item.answers ? item.answers[String(i)] : undefined;
             parts.push("Answer: " + (answer || "Not answered"));
         }
+        const note = item.answers && item.answers.note ? String(item.answers.note).trim() : "";
+        if (note) {
+            parts.push("### Extra note");
+            parts.push(note);
+        }
         if (item.outcome) {
             const label = item.outcome.choice ? outcomeChoiceLabel(item.outcome.choice) : "";
             parts.push("### Outcome" + (label ? ": " + label : ""));
@@ -1344,6 +1457,10 @@ module.exports = plugin.defineWindow((ctx) => {
                     canSnooze: deckState ? deckState.queue.length >= 2 : false,
                     canUndo: history.length > 0,
                     attachedNow: !!settle.attached[deckID],
+                    noteEditor: now
+                        ? visibleSettleNoteEditor(sid, directory, deckID, now.decision.id, ((deckState && deckState.notes) || {})[now.decision.id] || "")
+                        : null,
+                    noteDisabled: !entry || entry.status === "dismissed",
                     // The waiting decks as pills, when there is more than one to switch between.
                     decks: settle.decks.filter((deck) => tabOfDeck(deck) === "pending").map((deck) => ({ id: deck.id, title: deck.title, active: deck.id === deckID })),
                     selectDeck: (id) => {

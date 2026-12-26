@@ -498,3 +498,235 @@ for (const [records, label] of [[99, "Confirm dismiss 99"], [100, "Confirm dismi
         assert.ok(button(panel.render(), label).onPress);
     });
 }
+
+function allTexts(tree) {
+    const out = [];
+    walk(tree, (node) => {
+        const first = node.args && node.args[0];
+        if (node.kind === "text" && typeof first === "string") out.push(first);
+        else if (node.kind === "markdown" && first && typeof first.source === "string") out.push(first.source);
+    });
+    return out;
+}
+
+function nodeProps(node) {
+    const args = (node && node.args) || [];
+    return args.find((arg) => arg && typeof arg === "object" && !Array.isArray(arg) && arg.key !== undefined) || props(node);
+}
+
+test("the Responses card and detail view show the extra note", async () => {
+    const answered = {
+        answeredAt: Date.now(),
+        prompts: { questions: [{ title: "Where?", body: "" }], procedures: [] },
+        answers: { "0": "Header", note: "keep it in the sidebar" },
+    };
+    const panel = await panelWith(answered);
+    await panel.press("Responses");
+    assert.ok(allTexts(panel.render()).some((text) => text.includes("Note: keep it in the sidebar")));
+    await panel.press("View");
+    const detail = panel.render();
+    const note = findNode(detail, (node) => node.kind === "markdown" && String(props(node).source || "").includes("### Extra note"));
+    assert.ok(note, "the detail view renders an Extra note section");
+    assert.ok(props(note).source.includes("keep it in the sidebar"));
+});
+
+function captureDelays(run) {
+    const delayed = [];
+    const previousDelay = task.delay;
+    task.delay = (_seconds, callback) => delayed.push(callback);
+    try {
+        run();
+    } finally {
+        task.delay = previousDelay;
+    }
+    return delayed;
+}
+
+async function settleHost(decisions) {
+    const host = setupHost();
+    host.prompt.dismissedAt = 1;
+    const list = decisions || [
+        {
+            id: "d1",
+            axis: "look",
+            question: "Which?",
+            options: [
+                { id: "a", title: "A", blocks: [] },
+                { id: "b", title: "B", blocks: [] },
+            ],
+        },
+    ];
+    const deck = { id: "dk_1", title: "Onboarding look", axes: [{ id: "look", title: "Look" }], decisions: list };
+    const runs = {};
+    for (const decision of list) {
+        runs[decision.id] = { left: 0, right: 1, next: 2, picks: [], skips: 0 };
+    }
+    const entry = {
+        id: "dk_1",
+        sessionID: host.session.id,
+        directory: host.session.directory,
+        deck,
+        status: "open",
+        created: Date.now(),
+        state: { queue: list.map((decision) => decision.id), runs, notes: {} },
+    };
+    const settleCalls = [];
+    const copied = [];
+    const services = host.ctx.GetService;
+    host.ctx.GetService = (name) => {
+        const service = services(name);
+        if (name === "Server") {
+            service.RpcAsync = async (id, method, input) => {
+                if (id === "settle") {
+                    settleCalls.push({ method, input });
+                    if (method === "list") return { ok: true, json: { output: { decks: [{ id: "dk_1", title: deck.title, status: entry.status, sessionID: host.session.id, created: entry.created }] } } };
+                    if (method === "get") return { ok: true, json: { output: entry } };
+                    return { ok: true, json: { output: {} } };
+                }
+                if (method === "getSettings") {
+                    return { ok: true, json: { output: { openOnNewPrompt: false, narrowNoAutoOpen: true, discordWebhookEnabled: true, autoDismissDays: 7, hideOldHours: 24 } } };
+                }
+                return { ok: true, json: { output: { decks: [] } } };
+            };
+        }
+        if (name === "System") service.CopyText = (text) => copied.push(text);
+        return service;
+    };
+    const baseEditor = createEditor;
+    host.ctx.CreateEditor = () => {
+        const editor = baseEditor();
+        const listeners = [];
+        return {
+            Text: () => editor.Text(),
+            SetText: (value) => editor.SetText(value),
+            Insert: (value) => {
+                editor.Insert(value);
+                for (const listener of listeners) listener();
+            },
+            Version: () => editor.Version(),
+            Changed: { Connect: (listener) => void listeners.push(listener) },
+            Focus() {},
+            Blur() {},
+        };
+    };
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    const propsIn = { sessionId: host.session.id, directory: host.session.directory, active: true, placement: "side", width: 600, height: 800 };
+    host.ctx.panel.onFocus(propsIn);
+    const flushAll = async () => {
+        for (let i = 0; i < 4; i++) await flush();
+    };
+    await flushAll();
+    const render = () => host.ctx.panel.render(view, propsIn);
+    const openDeck = async () => {
+        const viewButton = button(render(), "View");
+        assert.ok(viewButton.onPress, "the deck card offers View");
+        viewButton.onPress();
+        await flushAll();
+        return render();
+    };
+    const noteField = () => props(findNode(render(), (node) => node.kind === "field" && props(node).key === "settle-note"));
+    const optionCard = (side) => nodeProps(findNode(render(), (node) => nodeProps(node).key === "card-" + (side || "left")));
+    return { host, deck, entry, settleCalls, copied, render, flushAll, openDeck, noteField, optionCard };
+}
+
+test("a settle deck note saves without finishing and lands in the attached answers", async () => {
+    const panel = await settleHost();
+    await panel.openDeck();
+    const noteField = panel.noteField();
+    assert.ok(noteField, "the deck decision shows its note field");
+    assert.equal(noteField.multiline, true);
+    assert.equal(noteField.label, "Extra note");
+    assert.equal(noteField.placeholder, "Extra note (optional)…");
+    assert.equal(noteField.disabled, false);
+    const delayed = captureDelays(() => noteField.editor.Insert("  extra context  "));
+    while (delayed.length > 0) delayed.shift()();
+    await panel.flushAll();
+    const saved = panel.settleCalls.find((call) => call.method === "save");
+    assert.ok(saved, "typing a note saves the deck state");
+    assert.equal(saved.input.deckID, "dk_1");
+    assert.equal(saved.input.state.notes.d1.trim(), "extra context");
+    assert.equal(panel.settleCalls.some((call) => call.method === "finish"), false, "a note save does not finish the deck");
+
+    const card = panel.optionCard("left");
+    assert.ok(card && card.onPress, "the option card stays pressable with the note field present");
+    card.onPress();
+    await panel.flushAll();
+    assert.ok(panel.settleCalls.some((call) => call.method === "finish"), "choosing the option finishes the deck");
+    assert.ok(panel.copied.length > 0 && panel.copied[0].includes("Note: extra context"), "the attached answers carry the note");
+});
+
+test("finishing within the note debounce cancels the pending note save", async () => {
+    const panel = await settleHost();
+    await panel.openDeck();
+    const delayed = captureDelays(() => panel.noteField().editor.Insert("quick finish note"));
+    assert.equal(delayed.length, 1, "typing schedules the debounced save");
+    panel.optionCard("left").onPress();
+    await panel.flushAll();
+    assert.equal(panel.settleCalls.filter((call) => call.method === "finish").length, 1);
+    assert.equal(panel.settleCalls.some((call) => call.method === "save"), false);
+    while (delayed.length > 0) delayed.shift()();
+    await panel.flushAll();
+    assert.equal(panel.settleCalls.some((call) => call.method === "save"), false, "no save fires after finish");
+    assert.equal(panel.settleCalls.filter((call) => call.method === "finish").length, 1);
+    assert.ok(panel.copied[0].includes("Note: quick finish note"));
+});
+
+test("dismissing within the note debounce cancels the pending note save", async () => {
+    const panel = await settleHost();
+    await panel.openDeck();
+    const delayed = captureDelays(() => panel.noteField().editor.Insert("pending note"));
+    assert.equal(delayed.length, 1, "typing schedules the debounced save");
+    button(panel.render(), "← Pending").onPress();
+    await panel.flushAll();
+    button(panel.render(), "Dismiss").onPress();
+    await panel.flushAll();
+    button(panel.render(), "Confirm").onPress();
+    await panel.flushAll();
+    assert.equal(panel.settleCalls.filter((call) => call.method === "dismiss").length, 1);
+    assert.equal(panel.settleCalls.some((call) => call.method === "save"), false);
+    while (delayed.length > 0) delayed.shift()();
+    await panel.flushAll();
+    assert.equal(panel.settleCalls.some((call) => call.method === "save"), false, "no save fires on a dismissed deck");
+});
+
+test("undo clears a cached note editor when a decision comes back on show", async () => {
+    const panel = await settleHost([
+        {
+            id: "a",
+            axis: "look",
+            question: "A?",
+            options: [
+                { id: "a1", title: "A1", blocks: [] },
+                { id: "a2", title: "A2", blocks: [] },
+            ],
+        },
+        {
+            id: "b",
+            axis: "look",
+            question: "B?",
+            options: [
+                { id: "b1", title: "B1", blocks: [] },
+                { id: "b2", title: "B2", blocks: [] },
+            ],
+        },
+    ]);
+    await panel.openDeck();
+    panel.noteField().editor.Insert("note A");
+    await panel.flushAll();
+    panel.optionCard("left").onPress();
+    await panel.flushAll();
+    panel.noteField().editor.Insert("note B");
+    await panel.flushAll();
+    button(panel.render(), "Undo").onPress();
+    await panel.flushAll();
+    assert.equal(panel.noteField().editor.Text(), "note A");
+    panel.optionCard("left").onPress();
+    await panel.flushAll();
+    assert.equal(panel.noteField().editor.Text(), "", "the undone B note is not shown again");
+    panel.optionCard("left").onPress();
+    await panel.flushAll();
+    assert.ok(panel.copied.length > 0);
+    assert.ok(panel.copied[0].includes("Note: note A"));
+    assert.equal(panel.copied[0].includes("note B"), false, "the undone B note is not resurrected");
+});

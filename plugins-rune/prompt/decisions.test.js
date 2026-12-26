@@ -150,13 +150,16 @@ function harness(replies = {}) {
     });
     // A memo that honours its version, so a stale render shows up as one.
     const memo = {};
+    const versions = {};
     const view = {
         Handler: (run) => run,
         Memo: (key, version, build) => {
+            versions[key] = version;
             if (!memo[key] || memo[key].version !== version) memo[key] = { version, node: build() };
             return memo[key].node;
         },
     };
+    host.versions = versions;
     host.refresh = registered.refresh;
     host.dispose = registered.dispose;
     host.render = () => host.dialog.render(view);
@@ -668,4 +671,88 @@ test("an unconfirmed outcome has no Dismiss, which the server would refuse", asy
     const host = await opened({ pending });
     assert.ok(byKey(host.render(), "decision-action-prompt:p1"));
     assert.equal(byKey(host.render(), "decision-dismiss-prompt:p1"), undefined);
+});
+
+test("a question card ends with an extra note field, while procedure cards keep their comment", async () => {
+    const host = await opened();
+    byKey(host.render(), "decision-action-prompt:q1").onPress();
+    const tree = host.render();
+    const field = byKey(tree, "decision-note");
+    assert.ok(field, "the note field is rendered");
+    assert.equal(field.multiline, true);
+    assert.equal(field.label, "Extra note");
+    assert.equal(field.placeholder, "Extra note (optional)…");
+    assert.equal(field.disabled, false);
+    const keys = nodes(tree)
+        .map((node) => node.args[0] && node.args[0].key)
+        .filter((key) => typeof key === "string" && (key.startsWith("decision-answer-") || key === "decision-note"));
+    assert.deepEqual(keys, ["decision-answer-0", "decision-note"]);
+
+    byKey(host.render(), "decision-back").onPress();
+    byKey(host.render(), "decision-action-prompt:p1").onPress();
+    const procedure = host.render();
+    assert.ok(byKey(procedure, "decision-comment"));
+    assert.equal(byKey(procedure, "decision-note"), undefined);
+});
+
+test("a note alone cannot make a question card ready to send", async () => {
+    const host = await opened();
+    byKey(host.render(), "decision-action-prompt:q1").onPress();
+    byKey(host.render(), "decision-note").editor.SetText("only a note");
+    assert.equal(byKey(host.render(), "decision-send").disabled, true);
+    byKey(host.render(), "decision-send").onPress();
+    await flush();
+    assert.equal(host.calls.some((item) => item.method === "answer"), false);
+});
+
+test("typing in the note redraws the card", async () => {
+    const host = await opened();
+    byKey(host.render(), "decision-action-prompt:q1").onPress();
+    host.render();
+    const before = host.versions.decisions;
+    byKey(host.render(), "decision-note").editor.SetText("typed note");
+    host.render();
+    assert.notEqual(host.versions.decisions, before);
+});
+
+test("a question answer sends the trimmed note with the answers", async () => {
+    const host = await opened();
+    byKey(host.render(), "decision-action-prompt:q1").onPress();
+    byKey(host.render(), "decision-recommend-0").onPress();
+    byKey(host.render(), "decision-note").editor.SetText("  extra context  ");
+    byKey(host.render(), "decision-send").onPress();
+    await flush();
+    const call = host.calls.find((item) => item.method === "answer");
+    assert.deepEqual(call.input, {
+        sessionID: "ses_a",
+        promptID: "q1",
+        answers: { 0: "Header", note: "extra context" },
+    });
+});
+
+test("a question card draft keeps its note, and a sent answer clears it", async () => {
+    const host = await opened();
+    byKey(host.render(), "decision-action-prompt:q1").onPress();
+    byKey(host.render(), "decision-note").editor.SetText("draft note");
+    byKey(host.render(), "decision-back").onPress();
+    byKey(host.render(), "decision-action-prompt:q1").onPress();
+    assert.equal(byKey(host.render(), "decision-note").editor.Text(), "draft note");
+
+    byKey(host.render(), "decision-recommend-0").onPress();
+    byKey(host.render(), "decision-send").onPress();
+    await flush();
+    assert.deepEqual(host.toasts, ["Answer sent"]);
+    byKey(host.render(), "decision-action-prompt:q1").onPress();
+    assert.equal(byKey(host.render(), "decision-note").editor.Text(), "");
+});
+
+test("a question row with no questions renders no extra note field", async () => {
+    const pending = Object.assign({}, PENDING, {
+        prompts: [{ id: "q0", sessionID: "ses_a", at: NOW - 500, title: "Empty", prompts: { questions: [] } }],
+    });
+    const host = await opened({ pending });
+    byKey(host.render(), "decision-action-prompt:q0").onPress();
+    const tree = host.render();
+    assert.equal(byKey(tree, "decision-note"), undefined);
+    assert.equal(byKey(tree, "decision-send").disabled, true);
 });

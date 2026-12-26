@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { parseDeck } from "../plugin/src/deck.ts"
+import { answerText } from "../plugin/src/format.ts"
 import * as run from "../plugin/src/run.ts"
+import type { State } from "../plugin/src/run.ts"
 
 const deck = parseDeck({
   id: "test",
@@ -69,6 +71,26 @@ describe("run", () => {
     const result = run.result(deck, state, new Date(0))
     expect(result.outcomes.map((outcome) => outcome.chosen.id)).toEqual(["a", "y"])
     expect(result.outcomes[0]!.rejected.map((option) => option.id)).toEqual(["b", "c"])
+  })
+})
+
+describe("notes", () => {
+  test("a note is kept apart from picks, trimmed in the result, and shown in the answer text", () => {
+    let state = run.note(run.start(deck), "three", "  keep this  ")
+    expect(state.notes.three).toBe("  keep this  ")
+    state = run.pick(deck, state, "left")
+    state = run.pick(deck, state, "left")
+    const result = run.result(deck, state, new Date(0))
+    expect(result.outcomes[0]!.note).toBe("keep this")
+    expect(answerText(deck, "test", result)).toContain("  Note: keep this")
+  })
+
+  test("an old deck state without notes does not throw and accepts a note", () => {
+    const old = { queue: ["two"], runs: { two: { left: 0, right: 1, next: 2, picks: [], skips: 0 } } } as Partial<State> & Record<string, unknown>
+    const picked = run.pick(deck, old as State, "left")
+    expect(() => run.result(deck, picked)).not.toThrow()
+    expect(run.result(deck, picked).outcomes[0]!.note).toBeUndefined()
+    expect(run.note(old as State, "two", "after").notes).toEqual({ two: "after" })
   })
 })
 

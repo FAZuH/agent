@@ -557,6 +557,29 @@ describe("tools", () => {
     expect(stored.answeredAt).toBeGreaterThan(0)
   })
 
+  test("answer stores and delivers the trailing whole-card note", async () => {
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    const created = await prompt.execute(
+      { description: "Pick with note", questions: [{ title: "pick", body: "why" }] },
+      { sessionID: "ses_note" },
+    )
+    const id = String(created.content).match(/([a-z0-9-]+);/)?.[1]
+    const result = await handlers.answer({
+      sessionID: "ses_note",
+      promptID: id,
+      answers: { "0": "one", note: "  extra context  " },
+    })
+    expect(result.ok).toBe(true)
+    expect(result.delivered).toBe(true)
+    expect(prompts.at(-1)).toBe("# Prompt: Pick with note\n\npick\none\n\nNote: extra context")
+    const stored = store.readPrompts("ses_note")[0]!
+    expect(stored.answers).toEqual({ "0": "one", note: "extra context" })
+    const list = tools.find((tool) => tool.name === "prompt_list")
+    const listed = await list.execute({}, { sessionID: "ses_note" })
+    const parsed = JSON.parse(listed.content)
+    expect(parsed.prompts[0].answers).toEqual({ "0": "one", note: "extra context" })
+  })
+
   test("a repeated answer delivers nothing the second time", async () => {
     const prompt = tools.find((tool) => tool.name === "prompt_user")
     const created = await prompt.execute(
@@ -1240,6 +1263,32 @@ describe("tools", () => {
     expect(result.content).toContain("no session")
   })
 
+  test("block waits for the answer and includes the whole-card note", async () => {
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    const pending = prompt.execute(
+      {
+        description: "Block note",
+        block: true,
+        questions: [{ title: "block q", body: "wait for it" }],
+      },
+      { sessionID: "ses_blocknote" },
+    )
+    const id = store.readPrompts("ses_blocknote")[0]!.id
+    const before = prompts.length
+    const result = await handlers.answer({
+      sessionID: "ses_blocknote",
+      promptID: id,
+      answers: { "0": "yes", note: "later detail" },
+    })
+    expect(result.delivered).toBe(true)
+    const toolResult = await pending
+    expect(toolResult.content).toContain("block q\nyes")
+    expect(toolResult.content).toContain("Note: later detail")
+    expect(prompts.length).toBe(before)
+    const stored = store.readPrompts("ses_blocknote")[0]!
+    expect(stored.answers).toEqual({ "0": "yes", note: "later detail" })
+  })
+
   test("block waits for the answer and returns it without a second prompt", async () => {
     const prompt = tools.find((tool) => tool.name === "prompt_user")
     const pending = prompt.execute(
@@ -1800,6 +1849,32 @@ describe("dismissal notices", () => {
     }
   })
 })
+
+  test("a native-card reply passes the whole-card note through", async () => {
+    const prompt = tools.find((tool) => tool.name === "prompt_user")
+    const pending = prompt.execute(
+      {
+        description: "Card note",
+        block: true,
+        questions: [{ title: "card q", body: "wait" }],
+      },
+      { sessionID: "ses_cardnote" },
+    )
+    const id = store.readPrompts("ses_cardnote")[0]!.id
+    formEmit({
+      type: "form.replied",
+      data: {
+        id: `frm_prompt_${id}`,
+        sessionID: "ses_cardnote",
+        answer: { q0: "yes", note: "  from the card  ", foreign: "ignored" },
+      },
+    })
+    const result = await pending
+    expect(result.content).toContain("card q\nyes")
+    expect(result.content).toContain("Note: from the card")
+    const answered = store.readPrompts("ses_cardnote")[0]
+    expect(answered?.answers).toEqual({ "0": "yes", note: "from the card" })
+  })
 
   test("an empty native-card answer stays unanswered", async () => {
     const prompt = tools.find((tool) => tool.name === "prompt_user")

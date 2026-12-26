@@ -24,6 +24,14 @@ prompt in the reply.
   is recorded with no answer and shown as "Not answered" in the agent's text
   and the views. The recommendation stays a hint on the card and is never used
   as an answer.
+- Both the native question card and the Decisions dialog question card end with
+  one optional **Extra note** free-text field per card (not per question). Its
+  trimmed text is stored under the reserved non-numeric key `note` in the
+  record's `answers` map, delivered as a trailing `Note: ...` block in the
+  agent's answer text, and shown in the Rune panel's Responses card and detail
+  view. The native form field is keyed `note` with title and description
+  **Extra note**. On the Decisions card the note alone never enables sending
+  and is not counted toward the 8-question open fallback.
 - A procedure opens no question card. The user reports what happened from the
   Rune Prompts panel, optionally with a quick choice plus notes or notes
   alone. The server sends that report to the record's own session as a new
@@ -233,11 +241,15 @@ looks through it. The dialog loads settings when it opens, refreshes them on
 cannot be read. The header icon is gray with no count at zero, dim blue when
 every counted decision is folded away, and bright blue otherwise, keeping the
 metric when anything waits. A question is answered or deferred
-inside the dialog; a procedure is reported there. Every row has **Dismiss**, as
+inside the dialog; a procedure is reported there. Each question card ends with
+an optional multiline **Extra note** field (`decision-note`); it is kept in the
+card's draft, redraws as it is typed, and is sent as `answers.note`, but a note
+alone cannot enable **Send answer**. Every row has **Dismiss**, as
 do the answer and report cards; dismissing takes a second press. An unconfirmed
 outcome has none until it is marked sent or retried. A settle deck, an
 unconfirmed outcome, and a prompt with more than 8 questions open in their
-session. A row opens its
+session. A question answered with a note shows `Note: ...` on its Responses
+card and an **Extra note** section in its detail view. A row opens its
 session on that record. The list comes from `prompt.pending`, which reads every
 stored session and drops those that are archived or deleted. Windows narrow
 enough for the host's mobile layout have no session-header row, so only the
@@ -306,7 +318,11 @@ The same plugin carries the settle deck, vendored from `opencode-settle` under
 decisions as a deck, and the `settle` RPC (`list`, `get`, `save`, `finish`,
 `dismiss`) backs the Rune deck view and the `/settle` command. Each
 decision shows two options at a time; keeping one advances until one is left,
-with snooze, discard, undo, and Markdown copy. When the last decision is
+with snooze, discard, undo, and Markdown copy. Each decision also has a trailing
+optional **Extra note** field; its text is kept in the deck state's per-decision
+`notes` map and saved (not finished) shortly after typing stops, and appears as
+a `Note:` line under that decision in the answers attached to the composer.
+When the last decision is
 settled the answers are attached to the composer. In Rune's Prompts panel decks
 list as cards in the Pending, Responses, and Dismissed tabs beside prompts
 (the kind filter has a **Settles** entry): **View** opens the deck in place and

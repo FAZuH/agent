@@ -240,6 +240,24 @@ describe("answerText", () => {
     )
     expect(text).toBe("# Prompt: First?\n\nFirst?\none\n\nSecond?\nNot answered")
   })
+
+  test("appends a trailing note block when the whole-card note is present", () => {
+    const text = answerText(
+      {
+        ...base,
+        description: "Pick",
+        prompts: { questions: [{ title: "First?", body: "" }, { title: "Second?", body: "" }] },
+      },
+      { "0": "one", "1": "two", note: "  keep the header  " },
+    )
+    expect(text).toBe("# Prompt: Pick\n\nFirst?\none\n\nSecond?\ntwo\n\nNote: keep the header")
+  })
+
+  test("a blank or missing note adds no block", () => {
+    const prompt = { ...base, prompts: { questions: [{ title: "First?", body: "" }] } }
+    expect(answerText(prompt, { "0": "one", note: "   " })).toBe("# Prompt: First?\n\nFirst?\none")
+    expect(answerText(prompt, { "0": "one" })).toBe("# Prompt: First?\n\nFirst?\none")
+  })
 })
 
 describe("dismissalText", () => {
@@ -378,10 +396,23 @@ describe("formFieldsOf", () => {
     },
   }
 
-  test("one string field per question, keyed q0, q1", () => {
+  test("one string field per question, keyed q0, q1, then the optional trailing note", () => {
     const fields = formFieldsOf(prompt)
-    expect(fields.map((field) => field.key)).toEqual(["q0", "q1"])
+    expect(fields.map((field) => field.key)).toEqual(["q0", "q1", "note"])
     expect(fields.every((field) => field.type === "string" && field.custom === true)).toBe(true)
+  })
+
+  test("the trailing note field is optional with title and description Extra note", () => {
+    const fields = formFieldsOf(prompt)
+    expect(fields.at(-1)).toEqual({
+      key: "note",
+      title: "Extra note",
+      description: "Extra note",
+      type: "string",
+      custom: true,
+      required: false,
+      placeholder: "Extra note (optional)…",
+    })
   })
 
   test("the recommendation is the first option and the placeholder", () => {
@@ -444,6 +475,14 @@ describe("answersOfForm", () => {
   test("empty answers and foreign keys are left out", () => {
     expect(answersOfForm({ q0: "", q1: "  ", key: "x", q2: null })).toEqual({})
     expect(answersOfForm(undefined)).toEqual({})
+  })
+
+  test("passes the trailing note key through trimmed and ignores blank notes", () => {
+    expect(answersOfForm({ q0: "one", note: "  extra context  ", key: "x" })).toEqual({
+      "0": "one",
+      note: "extra context",
+    })
+    expect(answersOfForm({ q0: "one", note: "   " })).toEqual({ "0": "one" })
   })
 })
 
