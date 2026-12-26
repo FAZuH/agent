@@ -12,7 +12,7 @@ const settleFormat = require("./settle-format");
 const settleLoad = require("./settle-load");
 const settleView = require("./settle-view");
 const decisions = require("./decisions");
-const { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, tabOfEntry, matchesKindFilter, emptyTextOf, mergeRows, sortSessionGroups, dismissAllDeckTargets, dismissAllPrompts, showDismissAll, isNewPromptEvent, settingOn } = require("./prompt-rows");
+const { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, tabOfEntry, matchesKindFilter, emptyTextOf, mergeRows, sortSessionGroups, dismissAllDeckTargets, dismissAllPrompts, showDismissAll, isNewPromptEvent, settingOn, settingNumber } = require("./prompt-rows");
 
 const MAX_SESSION_IDS = 200;
 // The most records one list request returns (readMany in the server plugin).
@@ -85,6 +85,15 @@ function shortTitle(value) {
     return text.length > 28 ? text.slice(0, 27) + "\u2026" : text;
 }
 
+function parseNumberField(field, raw) {
+    const text = String(raw == null ? "" : raw).trim();
+    const error = field.title + " must be a number greater than or equal to 0.";
+    if (text === "") return { ok: false, error: error };
+    const value = Number(text);
+    if (!Number.isFinite(value) || value < 0) return { ok: false, error: error };
+    return { ok: true, value: value };
+}
+
 function groupBySession(items) {
     const byID = {};
     const groups = [];
@@ -139,6 +148,26 @@ module.exports = plugin.defineWindow((ctx) => {
     // The Discord webhook field in Settings. Made once like the report editor;
     // it starts empty and is cleared after a successful save, never prefilled.
     const discordWebhookUrl = ctx.CreateEditor();
+    // Retention numeric fields, made once so typed text survives redraws.
+    const autoDismissDaysEditor = ctx.CreateEditor();
+    const hideOldHoursEditor = ctx.CreateEditor();
+    const retentionFields = [
+        {
+            key: "autoDismissDays",
+            title: "Auto-dismiss days",
+            note: "Silently dismiss unresolved prompts and waiting decks older than this many days; 0 disables",
+            placeholder: "7",
+            editor: autoDismissDaysEditor,
+        },
+        {
+            key: "hideOldHours",
+            title: "Hide old hours",
+            note: "Fold decisions older than this many hours in the Decisions dialog; 0 disables",
+            placeholder: "24",
+            editor: hideOldHoursEditor,
+        },
+    ];
+    let settingsEditorsKey = null;
     // Which session+directory the Settings page last asked to load settings for; the page has no
     // focus signal, so this guard keeps a failed load from respawning on every redraw.
     let settingsLoadKey = null;
@@ -153,6 +182,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 viewing: null,
                 prompts: [],
                 settings: null,
+                fieldErrors: {},
                 loading: false,
                 busy: false,
                 // The button that was pressed once and awaits its second press.
@@ -251,7 +281,10 @@ module.exports = plugin.defineWindow((ctx) => {
             s.prompts = prompts;
             const [settings] = await rpc("getSettings", {}, directory);
             if (s.generation !== generation) return;
-            if (settings) s.settings = settings;
+            if (settings) {
+                s.settings = settings;
+                s.fieldErrors = {};
+            }
         } catch (error) {
             if (s.generation === generation) s.error = errorText(error);
         } finally {
@@ -331,6 +364,59 @@ module.exports = plugin.defineWindow((ctx) => {
         const s = state(sid);
         if (s.busy) return;
         if (await action(sid, directory, "setDiscordWebhook", { value: "" })) discordWebhookUrl.SetText("");
+    }
+
+    function populateRetentionEditors(settings) {
+        for (const field of retentionFields) field.editor.SetText(String(settingNumber(settings, field.key)));
+    }
+
+    function retentionEditorsVersion() {
+        return retentionFields.map((field) => field.editor.Version()).join(",");
+    }
+
+    async function saveRetention(sid, directory) {
+        const s = state(sid);
+        if (!s.settings || s.busy) return;
+        const errors = {};
+        const changes = [];
+        for (const field of retentionFields) {
+            const parsed = parseNumberField(field, field.editor.Text());
+            if (!parsed.ok) {
+                errors[field.key] = parsed.error;
+                continue;
+            }
+            if (parsed.value !== settingNumber(s.settings, field.key)) {
+                changes.push({ key: field.key, value: parsed.value });
+            }
+        }
+        s.fieldErrors = errors;
+        s.error = null;
+        if (Object.keys(errors).length > 0) {
+            changed.Fire();
+            return;
+        }
+        if (changes.length === 0) {
+            changed.Fire();
+            return;
+        }
+        s.busy = true;
+        changed.Fire();
+        try {
+            for (const change of changes) {
+                const [result, err] = await rpc("setSetting", { key: change.key, value: change.value }, directory);
+                if (err || !result || !result.ok) {
+                    s.error = err || (result && result.error) || "Action failed";
+                    return;
+                }
+                s.settings[change.key] = change.value;
+            }
+            await load(sid, directory);
+        } catch (error) {
+            s.error = errorText(error);
+        } finally {
+            s.busy = false;
+            changed.Fire();
+        }
     }
 
     // What can't be taken back takes two presses: the first arms the button, the second
@@ -1487,7 +1573,12 @@ module.exports = plugin.defineWindow((ctx) => {
                 refresh(sid, directory);
             }
         }
-        const version = sid + ":" + directory + ":" + changed.Version() + ":" + discordWebhookUrl.Version() + ":" + (s && s.settings ? "loaded" : "unloaded");
+        const settingsKey = sid + "\n" + directory;
+        if (s && s.settings && settingsEditorsKey !== settingsKey) {
+            populateRetentionEditors(s.settings);
+            settingsEditorsKey = settingsKey;
+        }
+        const version = sid + ":" + directory + ":" + changed.Version() + ":" + discordWebhookUrl.Version() + ":" + retentionEditorsVersion() + ":" + (s && s.settings ? "loaded" : "unloaded");
         return v.Memo("prompts-settings", version, () => {
             const switchRow = (setting) =>
                 ui.settingsRow({ id: "prompts-setting-" + setting.key, title: setting.title, description: setting.note },
@@ -1500,6 +1591,25 @@ module.exports = plugin.defineWindow((ctx) => {
                         },
                     })
                 );
+            const numberRow = (field) => {
+                const error = s && s.fieldErrors ? s.fieldErrors[field.key] : null;
+                const control = [
+                    ui.field({
+                        label: field.title,
+                        editor: field.editor,
+                        w: "full",
+                        placeholder: field.placeholder,
+                        disabled: !s || !s.settings || s.busy,
+                        invalid: !!error,
+                        onSubmit: () => task.spawn(() => saveRetention(sid, directory)),
+                    }),
+                ];
+                if (error) control.push(ui.text(error, { size: 12, color: "status-danger", wrap: true }));
+                return ui.settingsRow(
+                    { id: "prompts-setting-" + field.key, title: field.title, description: field.note },
+                    ui.col({ w: 220, gap: 4, shrink: false }, control)
+                );
+            };
             const children = [];
             if (!s) {
                 children.push(ui.text("Open a session to change Prompts settings.", { size: 12, color: "text-weak", wrap: true }));
@@ -1510,9 +1620,16 @@ module.exports = plugin.defineWindow((ctx) => {
                     onPress: () => { settingsLoadKey = null; refresh(sid, directory); },
                 }));
             }
-            children.push(ui.settingsList({ title: "General", w: "full" }, [
-                switchRow({ key: "sidebar", title: "Sidebar", note: "Master visibility toggle" }),
-                switchRow({ key: "showPrompts", title: "Prompts", note: "Prompts section" }),
+            children.push(ui.settingsList({ title: "Retention", w: "full" }, retentionFields.map(numberRow)));
+            children.push(ui.row({ gap: 8, wrap: true }, [
+                ui.button({
+                    text: "Save retention",
+                    variant: "neutral",
+                    size: "small",
+                    disabled: !s || !s.settings || s.busy,
+                    loading: s ? s.busy : false,
+                    onPress: () => task.spawn(() => saveRetention(sid, directory)),
+                }),
             ]));
             children.push(ui.settingsList({ title: "Opening", w: "full" }, [
                 switchRow({ key: "openOnNewPrompt", title: "Open on new prompt", note: "Open the Prompts view when a new prompt arrives in this session family" }),
@@ -1548,8 +1665,8 @@ module.exports = plugin.defineWindow((ctx) => {
         title: "Prompts",
         description: "Behaviour of the Prompts panel and its Discord notifications.",
         entries: [
-            { id: "prompts-setting-sidebar", title: "Sidebar" },
-            { id: "prompts-setting-showPrompts", title: "Prompts" },
+            { id: "prompts-setting-autoDismissDays", title: "Auto-dismiss days" },
+            { id: "prompts-setting-hideOldHours", title: "Hide old hours" },
             { id: "prompts-setting-openOnNewPrompt", title: "Open on new prompt" },
             { id: "prompts-setting-narrowNoAutoOpen", title: "Don't open on narrow windows" },
             { id: "prompts-setting-discordWebhookEnabled", title: "Discord notifications" },

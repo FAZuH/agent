@@ -153,11 +153,11 @@ function setupHost(options) {
     const remote = {
         configured: !!opts.configured,
         settings: {
-            sidebar: true,
-            showPrompts: true,
             openOnNewPrompt: false,
             narrowNoAutoOpen: true,
             discordWebhookEnabled: opts.enabled === undefined ? true : !!opts.enabled,
+            autoDismissDays: 7,
+            hideOldHours: 24,
         },
         failNextList: false,
     };
@@ -193,7 +193,7 @@ function setupHost(options) {
                 if (path.includes("/prompt/setSetting")) {
                     const key = body.input && body.input.key;
                     if (Object.prototype.hasOwnProperty.call(remote.settings, key)) {
-                        remote.settings[key] = !!(body.input && body.input.value);
+                        remote.settings[key] = body.input.value;
                     }
                     return { ok: true, json: { output: { ok: true } } };
                 }
@@ -202,7 +202,21 @@ function setupHost(options) {
                 }
                 return { ok: true, json: { output: {} } };
             },
-            RpcAsync: async () => ({ ok: true, json: { output: { decks: [] } } }),
+            RpcAsync: async (_id, method) => ({
+                ok: true,
+                json: {
+                    output:
+                        method === "getSettings"
+                            ? {
+                                  openOnNewPrompt: false,
+                                  narrowNoAutoOpen: true,
+                                  discordWebhookEnabled: true,
+                                  autoDismissDays: 7,
+                                  hideOldHours: 24,
+                              }
+                            : { decks: [] },
+                },
+            }),
             OnEvent: () => ({ Connect: () => () => {} }),
             Connected: { Connect: () => () => {} },
         },
@@ -248,6 +262,12 @@ async function openSettingsPage(host) {
 function webhookField(panel) {
     const node = findNode(panel, (n) => n.kind === "field" && props(n).label === "Discord webhook URL");
     assert.ok(node, "the Discord webhook field exists");
+    return props(node);
+}
+
+function numericField(panel, label) {
+    const node = findNode(panel, (n) => n.kind === "field" && props(n).label === label);
+    assert.ok(node, "the " + label + " field exists");
     return props(node);
 }
 
@@ -358,13 +378,18 @@ test("settings page toggles write through setSetting", async () => {
     assert.deepEqual(
         host.ctx.settingsPage.entries.map((entry) => entry.id),
         [
-            "prompts-setting-sidebar",
-            "prompts-setting-showPrompts",
+            "prompts-setting-autoDismissDays",
+            "prompts-setting-hideOldHours",
             "prompts-setting-openOnNewPrompt",
             "prompts-setting-narrowNoAutoOpen",
             "prompts-setting-discordWebhookEnabled",
         ],
-        "search entries name each switch row id"
+        "search entries name each settings row id"
+    );
+    assert.equal(
+        host.ctx.settingsPage.entries.some((entry) => entry.id === "prompts-setting-sidebar" || entry.id === "prompts-setting-showPrompts"),
+        false,
+        "removed dead settings have no search entries"
     );
     const discordEntry = host.ctx.settingsPage.entries.find((entry) => entry.id === "prompts-setting-discordWebhookEnabled");
     assert.equal(discordEntry.title, "Discord notifications", "the search entry names the Discord notifications switch");
@@ -432,6 +457,71 @@ test("saving and clearing the webhook URL preserve the Discord notifications swi
     await settle();
     const reloaded = host.ctx.settingsPage.render(view, {});
     assert.equal(findSwitch(reloaded).checked, false, "clearing the URL keeps the switch off");
+});
+
+test("settings page shows numeric retention fields with their stored values and no dead switches", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { panel } = await openSettingsPage(host);
+
+    const days = numericField(panel, "Auto-dismiss days");
+    const hours = numericField(panel, "Hide old hours");
+    assert.equal(days.editor.Text(), "7", "autoDismissDays starts from the server setting");
+    assert.equal(hours.editor.Text(), "24", "hideOldHours starts from the server setting");
+    assert.equal(findNode(panel, (n) => n.kind === "switch" && props(n).label === "Sidebar"), null);
+    assert.equal(findNode(panel, (n) => n.kind === "switch" && props(n).label === "Prompts"), null);
+});
+
+test("numeric retention fields save through setSetting and reload their values", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+
+    numericField(panel, "Auto-dismiss days").editor.SetText("3");
+    numericField(panel, "Hide old hours").editor.SetText("12");
+    button(panel, "Save retention").onPress();
+    await settle();
+
+    const writes = rpcCalls(host.calls, "setSetting");
+    assert.deepEqual(writes.map((call) => call.input), [
+        { key: "autoDismissDays", value: 3 },
+        { key: "hideOldHours", value: 12 },
+    ]);
+    assert.equal(host.remote.settings.autoDismissDays, 3);
+    assert.equal(host.remote.settings.hideOldHours, 12);
+
+    const reloaded = host.ctx.settingsPage.render(view, {});
+    assert.equal(numericField(reloaded, "Auto-dismiss days").editor.Text(), "3");
+    assert.equal(numericField(reloaded, "Hide old hours").editor.Text(), "12");
+});
+
+test("invalid retention numbers stay local with an error and are not saved", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+
+    const days = numericField(panel, "Auto-dismiss days");
+    days.editor.SetText("-2");
+    numericField(panel, "Hide old hours").editor.SetText("");
+    button(panel, "Save retention").onPress();
+    await settle();
+
+    assert.equal(rpcCalls(host.calls, "setSetting").length, 0, "invalid values post no setSetting");
+    const shown = host.ctx.settingsPage.render(view, {});
+    assert.ok(texts(shown).join("\n").includes("Auto-dismiss days must be a number greater than or equal to 0."));
+    assert.ok(texts(shown).join("\n").includes("Hide old hours must be a number greater than or equal to 0."));
+    assert.equal(numericField(shown, "Auto-dismiss days").invalid, true);
+    assert.equal(numericField(shown, "Hide old hours").invalid, true);
+
+    numericField(shown, "Auto-dismiss days").editor.SetText("0");
+    numericField(shown, "Hide old hours").editor.SetText("6");
+    button(shown, "Save retention").onPress();
+    await settle();
+    const writes = rpcCalls(host.calls, "setSetting");
+    assert.deepEqual(writes.map((call) => call.input), [
+        { key: "autoDismissDays", value: 0 },
+        { key: "hideOldHours", value: 6 },
+    ]);
 });
 
 test("the settings command opens the native page", async () => {

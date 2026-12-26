@@ -149,7 +149,12 @@ function setupHost() {
                 if (path.includes("/prompt/getSettings")) return { ok: true, json: { output: {} } };
                 return { ok: true, json: { output: {} } };
             },
-            RpcAsync: async () => ({ ok: true, json: { output: { decks: [] } } }),
+            RpcAsync: async (_service, method) => {
+                if (method === "getSettings") {
+                    return { ok: true, json: { output: { openOnNewPrompt: false, narrowNoAutoOpen: true, discordWebhookEnabled: true, autoDismissDays: 7, hideOldHours: 24 } } };
+                }
+                return { ok: true, json: { output: { decks: [] } } };
+            },
             OnEvent: () => ({ Connect: () => () => {} }),
             Connected: { Connect: () => () => {} },
         },
@@ -228,7 +233,17 @@ test("back from a deck revealed by the Decisions dialog lands on the list", asyn
     ctx.GetService = (name) => {
         const service = services(name);
         if (name === "Server") {
-            service.RpcAsync = async (_id, method) => ({ ok: true, json: { output: method === "pending" ? data : { decks: [] } } });
+            service.RpcAsync = async (_id, method) => ({
+                ok: true,
+                json: {
+                    output:
+                        method === "pending"
+                            ? data
+                            : method === "getSettings"
+                              ? { openOnNewPrompt: false, narrowNoAutoOpen: true, discordWebhookEnabled: true, autoDismissDays: 7, hideOldHours: 24 }
+                              : { decks: [] },
+                },
+            });
         }
         if (name === "Dialog") Object.assign(service, { IsOpen: () => false, AnyOpen: () => false });
         if (name === "Theme") Object.assign(service, { Current: () => ({ id: "dark" }), IsDark: () => true });
@@ -272,7 +287,17 @@ test("a deck dismissed from the Decisions dialog leaves the open panel", async (
     ctx.GetService = (name) => {
         const service = services(name);
         if (name === "Server") {
-            service.RpcAsync = async (_id, method) => ({ ok: true, json: { output: method === "pending" ? data : { decks: [deck] } } });
+            service.RpcAsync = async (_id, method) => ({
+                ok: true,
+                json: {
+                    output:
+                        method === "pending"
+                            ? data
+                            : method === "getSettings"
+                              ? { openOnNewPrompt: false, narrowNoAutoOpen: true, discordWebhookEnabled: true, autoDismissDays: 7, hideOldHours: 24 }
+                              : { decks: [deck] },
+                },
+            });
         }
         if (name === "Dialog") Object.assign(service, { IsOpen: () => false, AnyOpen: () => false });
         if (name === "Theme") Object.assign(service, { Current: () => ({ id: "dark" }), IsDark: () => true });
@@ -320,6 +345,12 @@ async function panelWith(extra, decks = [], more = []) {
             };
             service.RpcAsync = async (id, method) => {
                 if (method === "dismiss") writes.push(id + ".dismiss");
+                if (method === "getSettings") {
+                    return {
+                        ok: true,
+                        json: { output: { openOnNewPrompt: false, narrowNoAutoOpen: true, discordWebhookEnabled: true, autoDismissDays: 7, hideOldHours: 24 } },
+                    };
+                }
                 const listed = decks.map((deck) => Object.assign({ sessionID: host.session.id, status: "open" }, deck));
                 return { ok: true, json: { output: { decks: listed } } };
             };

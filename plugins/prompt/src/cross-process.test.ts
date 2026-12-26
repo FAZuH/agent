@@ -36,7 +36,7 @@ function seed(dir: string, overrides: Record<string, unknown> = {}): void {
   const record = {
     id: PROMPT,
     sessionID: SESSION,
-    at: 1,
+    at: Date.now(),
     title: "Cross process",
     description: "Cross process",
     prompts: { procedures: [{ title: "Cross process", steps: PROMPT_STEPS }] },

@@ -98,6 +98,12 @@ async function setupHost() {
     },
     storage: {
       scan: async () => ({ entries: fakeDecks.map((value) => ({ value })), next: undefined }),
+      get: async (key: string) => fakeDecks.find((item) => `deck/${item.id}` === key),
+      set: async (key: string, value: any) => {
+        const index = fakeDecks.findIndex((item) => `deck/${item.id}` === key)
+        if (index >= 0) fakeDecks[index] = value
+        else fakeDecks.push(value)
+      },
     },
     rpc: {
       register: async (_contract: any, registered: Record<string, any>) => {
@@ -1385,7 +1391,7 @@ describe("tools", () => {
       store.appendPrompt({
         id: promptID,
         sessionID,
-        at: 1,
+        at: Date.now(),
         title: "Choose target",
         prompts: { questions: [{ title: "Choose target", body: "Staging or production?" }] },
       })
@@ -2073,56 +2079,62 @@ describe("prompt timers (#27)", () => {
 
 describe("settings RPC", () => {
   const file = () => join(dir, "settings.json")
+  const defaults = {
+    openOnNewPrompt: false,
+    narrowNoAutoOpen: true,
+    discordWebhookEnabled: true,
+    autoDismissDays: 7,
+    hideOldHours: 24,
+    discordWebhookConfigured: false,
+    discordWebhookHint: "",
+  }
 
   // Each test owns the settings file: the store is one JSON in the state home.
   beforeEach(() => rmSync(file(), { force: true }))
 
   test("getSettings returns the shipped defaults when no file exists", async () => {
-    expect(await handlers.getSettings({})).toEqual({
-      sidebar: true,
-      showPrompts: true,
-      openOnNewPrompt: false,
-      narrowNoAutoOpen: true,
-      discordWebhookEnabled: true,
-      discordWebhookConfigured: false,
-      discordWebhookHint: "",
-    })
+    expect(await handlers.getSettings({})).toEqual(defaults)
   })
 
-  test("setSetting persists one toggle and getSettings reads it back", async () => {
-    expect(await handlers.setSetting({ key: "showPrompts", value: false })).toEqual({ ok: true })
+  test("setSetting persists boolean and numeric settings and getSettings reads them back", async () => {
+    expect(await handlers.setSetting({ key: "openOnNewPrompt", value: true })).toEqual({ ok: true })
+    expect(await handlers.setSetting({ key: "autoDismissDays", value: 3 })).toEqual({ ok: true })
+    expect(await handlers.setSetting({ key: "hideOldHours", value: 0 })).toEqual({ ok: true })
     expect(await handlers.getSettings({})).toEqual({
-      sidebar: true,
-      showPrompts: false,
-      openOnNewPrompt: false,
+      ...defaults,
+      openOnNewPrompt: true,
+      autoDismissDays: 3,
+      hideOldHours: 0,
+    })
+    expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({
+      openOnNewPrompt: true,
       narrowNoAutoOpen: true,
       discordWebhookEnabled: true,
-      discordWebhookConfigured: false,
-      discordWebhookHint: "",
+      autoDismissDays: 3,
+      hideOldHours: 0,
     })
-    expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({ sidebar: true, showPrompts: false, openOnNewPrompt: false, narrowNoAutoOpen: true, discordWebhookEnabled: true })
   })
 
   test("settings follow the state home at call time, not the one captured at import", async () => {
     const second = mkdtempSync(join(tmpdir(), "prompt-plugin-second-"))
     const prior = process.env.OPENCODE_PROMPT_STATE_HOME
     try {
-      expect(await handlers.setSetting({ key: "sidebar", value: false })).toEqual({ ok: true })
+      expect(await handlers.setSetting({ key: "autoDismissDays", value: 5 })).toEqual({ ok: true })
       process.env.OPENCODE_PROMPT_STATE_HOME = second
-      expect(await handlers.setSetting({ key: "sidebar", value: false })).toEqual({ ok: true })
+      expect(await handlers.setSetting({ key: "autoDismissDays", value: 5 })).toEqual({ ok: true })
       expect(JSON.parse(readFileSync(join(second, "settings.json"), "utf8"))).toEqual({
-        sidebar: false,
-        showPrompts: true,
         openOnNewPrompt: false,
         narrowNoAutoOpen: true,
         discordWebhookEnabled: true,
+        autoDismissDays: 5,
+        hideOldHours: 24,
       })
       expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"))).toEqual({
-        sidebar: false,
-        showPrompts: true,
         openOnNewPrompt: false,
         narrowNoAutoOpen: true,
         discordWebhookEnabled: true,
+        autoDismissDays: 5,
+        hideOldHours: 24,
       })
     } finally {
       if (prior === undefined) delete process.env.OPENCODE_PROMPT_STATE_HOME
@@ -2131,75 +2143,261 @@ describe("settings RPC", () => {
     }
   })
 
-  test("setSetting refuses a key outside the real settings", async () => {
-    const result = await handlers.setSetting({ key: "theme", value: true })
-    expect(result.ok).toBe(false)
-    expect(result.error).toContain("key")
+  test("setSetting refuses keys outside the real settings", async () => {
+    for (const key of ["theme", "sidebar", "showPrompts"]) {
+      const result = await handlers.setSetting({ key, value: true })
+      expect(result.ok).toBe(false)
+      expect(result.error).toContain("key")
+    }
     expect(existsSync(file())).toBe(false)
   })
 
-  test("setSetting refuses a non-boolean value", async () => {
-    const result = await handlers.setSetting({ key: "sidebar", value: "yes" })
-    expect(result.ok).toBe(false)
-    expect(result.error).toContain("boolean")
+  test("setSetting refuses wrong types and out-of-range numbers", async () => {
+    for (const bad of [
+      { key: "openOnNewPrompt", value: "yes" },
+      { key: "discordWebhookEnabled", value: 1 },
+      { key: "autoDismissDays", value: true },
+      { key: "autoDismissDays", value: "7" },
+      { key: "autoDismissDays", value: -1 },
+      { key: "autoDismissDays", value: Number.NaN },
+      { key: "autoDismissDays", value: Number.POSITIVE_INFINITY },
+      { key: "hideOldHours", value: null },
+    ]) {
+      const result = await handlers.setSetting(bad)
+      expect(result.ok).toBe(false)
+      expect(result.error).toMatch(/boolean|number/)
+    }
+    expect(existsSync(file())).toBe(false)
   })
 
-  test("openOnNewPrompt defaults off in a partial file and survives other toggles", async () => {
-    writeFileSync(file(), `${JSON.stringify({ sidebar: false })}\n`)
-    expect(await handlers.getSettings({})).toEqual({
-      sidebar: false,
-      showPrompts: true,
-      openOnNewPrompt: false,
-      narrowNoAutoOpen: true,
-      discordWebhookEnabled: true,
-      discordWebhookConfigured: false,
-      discordWebhookHint: "",
-    })
+  test("old removed settings keys are ignored and dropped on the next write", async () => {
+    writeFileSync(file(), `${JSON.stringify({ sidebar: false, showPrompts: false, openOnNewPrompt: false })}\n`)
+    expect(await handlers.getSettings({})).toEqual(defaults)
     expect(await handlers.setSetting({ key: "openOnNewPrompt", value: true })).toEqual({ ok: true })
-    expect(await handlers.setSetting({ key: "sidebar", value: true })).toEqual({ ok: true })
-    expect(await handlers.getSettings({})).toEqual({
-      sidebar: true,
-      showPrompts: true,
+    expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({
       openOnNewPrompt: true,
       narrowNoAutoOpen: true,
       discordWebhookEnabled: true,
-      discordWebhookConfigured: false,
-      discordWebhookHint: "",
+      autoDismissDays: 7,
+      hideOldHours: 24,
     })
   })
 
-  test("discordWebhookEnabled defaults true in partial and broken files and survives other toggles", async () => {
-    writeFileSync(file(), `${JSON.stringify({ sidebar: false })}\n`)
+  test("openOnNewPrompt defaults off in a partial file and survives other changes", async () => {
+    writeFileSync(file(), `${JSON.stringify({ autoDismissDays: 2 })}\n`)
+    expect(await handlers.getSettings({})).toEqual({ ...defaults, autoDismissDays: 2 })
+    expect(await handlers.setSetting({ key: "openOnNewPrompt", value: true })).toEqual({ ok: true })
+    expect(await handlers.setSetting({ key: "hideOldHours", value: 12 })).toEqual({ ok: true })
+    expect(await handlers.getSettings({})).toEqual({
+      ...defaults,
+      openOnNewPrompt: true,
+      autoDismissDays: 2,
+      hideOldHours: 12,
+    })
+  })
+
+  test("stored retention numbers fall back to their defaults when invalid or broken", async () => {
+    writeFileSync(file(), `${JSON.stringify({ autoDismissDays: -3, hideOldHours: "24" })}\n`)
+    expect(await handlers.getSettings({})).toMatchObject({ autoDismissDays: 7, hideOldHours: 24 })
+
+    writeFileSync(file(), `${JSON.stringify({ autoDismissDays: 0, hideOldHours: 0 })}\n`)
+    expect(await handlers.getSettings({})).toMatchObject({ autoDismissDays: 0, hideOldHours: 0 })
+
+    writeFileSync(file(), "{ not valid json")
+    expect(await handlers.getSettings({})).toEqual(defaults)
+  })
+
+  test("discordWebhookEnabled defaults true in partial and broken files and survives other changes", async () => {
+    writeFileSync(file(), `${JSON.stringify({ openOnNewPrompt: true })}\n`)
     expect((await handlers.getSettings({})).discordWebhookEnabled).toBe(true)
 
     writeFileSync(file(), "{ not valid json")
-    expect(await handlers.getSettings({})).toEqual({
-      sidebar: true,
-      showPrompts: true,
-      openOnNewPrompt: false,
-      narrowNoAutoOpen: true,
-      discordWebhookEnabled: true,
-      discordWebhookConfigured: false,
-      discordWebhookHint: "",
-    })
+    expect(await handlers.getSettings({})).toEqual(defaults)
 
     expect(await handlers.setSetting({ key: "discordWebhookEnabled", value: false })).toEqual({ ok: true })
-    expect(await handlers.setSetting({ key: "sidebar", value: false })).toEqual({ ok: true })
+    expect(await handlers.setSetting({ key: "hideOldHours", value: 6 })).toEqual({ ok: true })
     const settings = await handlers.getSettings({})
     expect(settings.discordWebhookEnabled).toBe(false)
-    expect(settings.sidebar).toBe(false)
+    expect(settings.hideOldHours).toBe(6)
   })
 
   test("a successful mutation emits changed with the settings topic", async () => {
     emits.length = 0
-    await handlers.setSetting({ key: "sidebar", value: false })
+    await handlers.setSetting({ key: "openOnNewPrompt", value: true })
     expect(emits).toContainEqual({ topic: "changed", payload: { topic: "settings" } })
   })
 
   test("a rejected mutation emits nothing", async () => {
     emits.length = 0
-    await handlers.setSetting({ key: "sidebar", value: 1 })
+    await handlers.setSetting({ key: "openOnNewPrompt", value: 1 })
     expect(emits).toEqual([])
+  })
+})
+
+describe("auto-dismiss sweep", () => {
+  const file = () => join(dir, "settings.json")
+  const DAY_MS = 24 * 60 * 60 * 1000
+  const record = (sessionID: string, id: string, at: number, extra: Record<string, unknown> = {}) => ({
+    id,
+    sessionID,
+    at,
+    title: id,
+    ...extra,
+  })
+  const deck = (id: string, sessionID: string, created: number, extra: Record<string, unknown> = {}) => ({
+    id,
+    sessionID,
+    deck: { title: id },
+    status: "open",
+    created,
+    ...extra,
+  })
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+  const waitFor = async (check: () => boolean): Promise<boolean> => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (check()) return true
+      await sleep(10)
+    }
+    return check()
+  }
+
+  beforeEach(() => {
+    rmSync(file(), { force: true })
+    emits.length = 0
+    synthetics.length = 0
+    fakeDecks = []
+  })
+
+  test("a settings change dismisses old unresolved prompts and waiting decks silently", async () => {
+    const now = Date.now()
+    const old = now - 8 * DAY_MS
+    const oldDismissedAt = old - 1000
+    const sid = "ses_sweep_old"
+    store.writePrompts(sid, [
+      record(sid, "old-pending", old),
+      record(sid, "old-deferred", old, { deferredAt: old + 100 }),
+      record(sid, "old-answered", old, { answeredAt: old + 100 }),
+      record(sid, "old-reported", old, { reportedAt: old + 100 }),
+      record(sid, "old-reporting", old, { reportingAt: old + 100 }),
+      record(sid, "old-dismissed", old, { dismissedAt: oldDismissedAt }),
+      record(sid, "new-pending", now),
+    ])
+    fakeDecks = [
+      deck("dk_old", sid, old),
+      deck("dk_sent", sid, old, { status: "sent", sent: old }),
+      deck("dk_gone", sid, old, { status: "dismissed", dismissed: oldDismissedAt }),
+      deck("dk_new", sid, now),
+    ]
+
+    expect(await handlers.setSetting({ key: "autoDismissDays", value: 7 })).toEqual({ ok: true })
+
+    const byId = Object.fromEntries(store.readPrompts(sid).map((item: any) => [item.id, item]))
+    expect(byId["old-pending"].dismissedAt).toBeGreaterThan(0)
+    expect(byId["old-deferred"].dismissedAt).toBeGreaterThan(0)
+    expect(byId["old-answered"].dismissedAt).toBeUndefined()
+    expect(byId["old-reported"].dismissedAt).toBeUndefined()
+    expect(byId["old-reporting"].dismissedAt).toBeUndefined()
+    expect(byId["old-dismissed"].dismissedAt).toBe(oldDismissedAt)
+    expect(byId["new-pending"].dismissedAt).toBeUndefined()
+
+    const decks = Object.fromEntries(fakeDecks.map((item) => [item.id, item]))
+    expect(decks.dk_old.status).toBe("dismissed")
+    expect(decks.dk_old.dismissed).toBeGreaterThan(0)
+    expect(decks.dk_sent.status).toBe("sent")
+    expect(decks.dk_gone.dismissed).toBe(oldDismissedAt)
+    expect(decks.dk_new.status).toBe("open")
+    expect(synthetics).toEqual([])
+  })
+
+  test("lowering autoDismissDays dismisses already-old records on the same change", async () => {
+    const sid = "ses_sweep_lower"
+    const threeDaysAgo = Date.now() - 3 * DAY_MS
+    store.writePrompts(sid, [record(sid, "three-days", threeDaysAgo)])
+
+    expect(await handlers.setSetting({ key: "hideOldHours", value: 24 })).toEqual({ ok: true })
+    expect(store.readPrompts(sid)[0]!.dismissedAt).toBeUndefined()
+
+    expect(await handlers.setSetting({ key: "autoDismissDays", value: 2 })).toEqual({ ok: true })
+    expect(store.readPrompts(sid)[0]!.dismissedAt).toBeGreaterThan(0)
+  })
+
+  test("autoDismissDays 0 disables the sweep for prompts and decks", async () => {
+    const sid = "ses_sweep_disabled"
+    const old = Date.now() - 30 * DAY_MS
+    store.writePrompts(sid, [record(sid, "very-old", old)])
+    fakeDecks = [deck("dk_very_old", sid, old)]
+
+    expect(await handlers.setSetting({ key: "autoDismissDays", value: 0 })).toEqual({ ok: true })
+    expect(await handlers.setSetting({ key: "hideOldHours", value: 12 })).toEqual({ ok: true })
+
+    expect(store.readPrompts(sid)[0]!.dismissedAt).toBeUndefined()
+    expect(fakeDecks[0]!.status).toBe("open")
+  })
+
+  test("the startup sweep dismisses old unresolved prompts and decks silently", async () => {
+    const sid = "ses_sweep_startup"
+    const now = Date.now()
+    const old = now - 9 * DAY_MS
+    store.writePrompts(sid, [
+      record(sid, "startup-old", old),
+      record(sid, "startup-deferred", old, { deferredAt: old + 1 }),
+      record(sid, "startup-answered", old, { answeredAt: old + 1 }),
+      record(sid, "startup-reported", old, { reportedAt: old + 1 }),
+      record(sid, "startup-new", now),
+    ])
+    fakeDecks = [deck("dk_startup_old", sid, old), deck("dk_startup_new", sid, now)]
+
+    await setupHost()
+
+    const byId = Object.fromEntries(store.readPrompts(sid).map((item: any) => [item.id, item]))
+    expect(byId["startup-old"].dismissedAt).toBeGreaterThan(0)
+    expect(byId["startup-deferred"].dismissedAt).toBeGreaterThan(0)
+    expect(byId["startup-answered"].dismissedAt).toBeUndefined()
+    expect(byId["startup-reported"].dismissedAt).toBeUndefined()
+    expect(byId["startup-new"].dismissedAt).toBeUndefined()
+
+    const decks = Object.fromEntries(fakeDecks.map((item) => [item.id, item]))
+    expect(decks.dk_startup_old.status).toBe("dismissed")
+    expect(decks.dk_startup_new.status).toBe("open")
+    expect(synthetics).toEqual([])
+  })
+
+  test("the hourly unref'd sweep dismisses records that become old while running", async () => {
+    const originalSetInterval = globalThis.setInterval
+    let tick: (() => void) | undefined
+    let intervalMs: number | undefined
+    let unrefCalled = false
+    globalThis.setInterval = ((handler: () => void, timeout?: number) => {
+      if (timeout === 60 * 60 * 1000) {
+        tick = handler
+        intervalMs = timeout
+        return { unref: () => (unrefCalled = true) } as any
+      }
+      return originalSetInterval(handler, timeout)
+    }) as typeof setInterval
+    try {
+      await setupHost()
+    } finally {
+      globalThis.setInterval = originalSetInterval
+    }
+    expect(intervalMs).toBe(60 * 60 * 1000)
+    expect(unrefCalled).toBe(true)
+    expect(typeof tick).toBe("function")
+
+    const sid = "ses_sweep_hourly"
+    const old = Date.now() - 10 * DAY_MS
+    store.writePrompts(sid, [record(sid, "hourly-old", old)])
+    fakeDecks = [deck("dk_hourly_old", sid, old)]
+    expect(store.readPrompts(sid)[0]!.dismissedAt).toBeUndefined()
+
+    tick!()
+    expect(
+      await waitFor(
+        () => store.readPrompts(sid)[0]!.dismissedAt != null && fakeDecks[0]!.status === "dismissed",
+      ),
+    ).toBe(true)
+    expect(fakeDecks[0]!.status).toBe("dismissed")
+    expect(synthetics).toEqual([])
   })
 })
 
@@ -2332,11 +2530,11 @@ describe("discord webhook notifications", () => {
     const serialized = JSON.stringify(settings)
 
     expect(settings).toEqual({
-      sidebar: true,
-      showPrompts: true,
       openOnNewPrompt: false,
       narrowNoAutoOpen: true,
       discordWebhookEnabled: true,
+      autoDismissDays: 7,
+      hideOldHours: 24,
       discordWebhookConfigured: true,
       discordWebhookHint: "wxyz",
     })
@@ -2374,13 +2572,13 @@ describe("discord webhook notifications", () => {
     expect(fetchCalls).toHaveLength(1)
   })
 
-  test("flipping a visibility toggle preserves the stored webhook URL", async () => {
+  test("changing a setting preserves the stored webhook URL", async () => {
     await handlers.setDiscordWebhook({ value: webhookUrl })
 
-    expect(await handlers.setSetting({ key: "sidebar", value: false })).toEqual({ ok: true })
+    expect(await handlers.setSetting({ key: "openOnNewPrompt", value: true })).toEqual({ ok: true })
 
     expect(await handlers.getSettings({})).toMatchObject({
-      sidebar: false,
+      openOnNewPrompt: true,
       discordWebhookConfigured: true,
       discordWebhookHint: "wxyz",
     })
@@ -2395,7 +2593,7 @@ describe("discord webhook notifications", () => {
   test("old partial settings without the toggle still send notifications", async () => {
     writeFileSync(
       settingsFile(),
-      `${JSON.stringify({ sidebar: true, discordWebhookUrl: webhookUrl })}\n`,
+      `${JSON.stringify({ discordWebhookUrl: webhookUrl })}\n`,
       { encoding: "utf8", mode: 0o600 },
     )
 
@@ -2551,8 +2749,6 @@ describe("discord webhook notifications", () => {
       settingsFile(),
       `${JSON.stringify(
         {
-          sidebar: true,
-          showPrompts: true,
           discordWebhookUrl: "http://discord.com/api/webhooks/1234567890/FAKEtokenwxyz",
         },
         null,
@@ -2581,8 +2777,6 @@ describe("discord webhook notifications", () => {
       settingsFile(),
       `${JSON.stringify(
         {
-          sidebar: true,
-          showPrompts: true,
           discordWebhookUrl: "https://example.com/api/webhooks/1234567890/FAKEtokenwxyz",
         },
         null,

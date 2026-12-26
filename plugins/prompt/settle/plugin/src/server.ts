@@ -122,6 +122,22 @@ export async function waitingDecks(ctx: Plugin.Context) {
     .map((entry) => ({ id: entry.id, title: entry.deck.title, sessionID: entry.sessionID, created: entry.created }))
 }
 
+/** Silently dismiss waiting decks created before `cutoff` (epoch ms). */
+export async function dismissOldDecks(ctx: Plugin.Context, cutoff: number): Promise<number> {
+  const entries = await allEntries(ctx)
+  let count = 0
+  for (const entry of entries) {
+    if (statusOfEntry(entry) !== "open") continue
+    if (!(entry.created < cutoff)) continue
+    await ctx.storage.set(
+      `deck/${entry.id}`,
+      { ...entry, status: "dismissed", dismissed: Date.now() } as unknown as Parameters<typeof ctx.storage.set>[1],
+    )
+    count++
+  }
+  return count
+}
+
 export async function setupSettle(ctx: Plugin.Context) {
   const key = (deckID: string) => `deck/${deckID}`
   const load = async (deckID: string) => (await ctx.storage.get(key(deckID))) as Entry | undefined

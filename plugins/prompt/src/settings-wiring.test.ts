@@ -15,14 +15,20 @@ describe("Prompt settings RPC contract", () => {
     expect(rpc).toMatch(/\bgetSettings\s*:\s*\{/)
     expect(rpc).toMatch(/\bsetSetting\s*:\s*\{/)
     expect(rpc, "key enum must be exactly the five real settings").toMatch(
-      /\bkey\s*:\s*\{[\s\S]*?enum\s*:\s*\[\s*"sidebar"\s*,\s*"showPrompts"\s*,\s*"openOnNewPrompt"\s*,\s*"narrowNoAutoOpen"\s*,\s*"discordWebhookEnabled"\s*\]/,
+      /\bkey\s*:\s*\{[\s\S]*?enum\s*:\s*\[\s*"autoDismissDays"\s*,\s*"hideOldHours"\s*,\s*"openOnNewPrompt"\s*,\s*"narrowNoAutoOpen"\s*,\s*"discordWebhookEnabled"\s*\]/,
     )
+    expect(rpc, "removed dead settings must not stay in the contract").not.toMatch(/["'](sidebar|showPrompts)["']/)
     expect(rpc, "changed event must carry a topic so settings emit is distinguishable").toMatch(
       /required:\s*\[\s*"topic"\s*\]/,
     )
     expect(rpc, "getSettings must expose the masked webhook state").toMatch(/discordWebhookConfigured/)
     expect(rpc, "getSettings must expose the masked webhook hint").toMatch(/discordWebhookHint/)
     expect(rpc, "getSettings must expose the notification toggle").toMatch(/discordWebhookEnabled/)
+    expect(rpc, "getSettings must expose the retention numbers").toMatch(/autoDismissDays:\s*\{\s*type:\s*"number"/)
+    expect(rpc, "getSettings must expose the hide-old number").toMatch(/hideOldHours:\s*\{\s*type:\s*"number"/)
+    expect(rpc, "setSetting must accept boolean or numeric values").toMatch(
+      /value:\s*\{\s*type:\s*\[\s*"boolean"\s*,\s*"number"\s*\]/,
+    )
     expect(rpc, "the webhook write must be a dedicated RPC").toMatch(/\bsetDiscordWebhook\s*:\s*\{/)
     expect(rpc, "the webhook test must be a dedicated RPC").toMatch(/\btestDiscordWebhook\s*:\s*\{/)
   })
@@ -39,6 +45,15 @@ describe("Prompt settings server handlers", () => {
     expect(index, "creation must emit changed with the created flag").toMatch(/emitChanged\(prompt,\s*true\)/)
     expect(index, "server must default narrowNoAutoOpen on unless stored false").toMatch(/narrowNoAutoOpen:\s*row\?\.narrowNoAutoOpen !== false/)
     expect(index, "server must default discordWebhookEnabled on unless stored false").toMatch(/discordWebhookEnabled:\s*row\?\.discordWebhookEnabled !== false/)
+    expect(index, "server must default autoDismissDays from the shipped default").toMatch(
+      /autoDismissDays:\s*nonNegativeNumber\(row\?\.autoDismissDays,\s*DEFAULT_SETTINGS\.autoDismissDays\)/,
+    )
+    expect(index, "server must default hideOldHours from the shipped default").toMatch(
+      /hideOldHours:\s*nonNegativeNumber\(row\?\.hideOldHours,\s*DEFAULT_SETTINGS\.hideOldHours\)/,
+    )
+    expect(index, "removed dead settings must not stay in the server").not.toMatch(/["'](sidebar|showPrompts)["']/)
+    expect(index, "retention sweeps on startup and settings changes").toMatch(/sweepOldDecisions/)
+    expect(index, "the periodic sweep timer must be unref'd").toMatch(/unref\(\).*|unrefSweep/)
     expect(index, "mutation must emit the changed event with topic settings").toMatch(
       /emit\(\s*["']changed["']\s*,\s*\{\s*topic\s*:\s*["']settings["']/,
     )

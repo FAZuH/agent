@@ -139,11 +139,27 @@ function isNewPromptEvent(event) {
     return !!event && event.created === true && event.topic !== "settings" && !!event.sessionID;
 }
 
+// Shipped defaults for the boolean and numeric settings the panel reads.
+const SETTING_DEFAULTS = Object.freeze({
+    openOnNewPrompt: false,
+    narrowNoAutoOpen: true,
+    discordWebhookEnabled: true,
+    autoDismissDays: 7,
+    hideOldHours: 24,
+});
+
 // A setting as the switch shows it: the stored value, else the shipped
 // default (everything on except open-on-new-prompt).
 function settingOn(settings, key) {
     if (settings && settings[key] !== undefined) return settings[key] === true;
-    return key !== "openOnNewPrompt";
+    return SETTING_DEFAULTS[key] !== false;
 }
 
-module.exports = { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, kindOfEntry, tabOfEntry, matchesKindFilter, emptyTextOf, rowAt, mergeRows, sortSessionGroups, dismissAllDeckTargets, dismissAllPrompts, showDismissAll, isNewPromptEvent, settingOn };
+// A numeric setting: a stored finite number >= 0, else the shipped default.
+function settingNumber(settings, key) {
+    const value = settings ? settings[key] : undefined;
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value;
+    return SETTING_DEFAULTS[key];
+}
+
+module.exports = { kindOf, kindLabel, statusOf, statusLabel, tabOf, tabOfDeck, deckStatusLabel, kindOfEntry, tabOfEntry, matchesKindFilter, emptyTextOf, rowAt, mergeRows, sortSessionGroups, dismissAllDeckTargets, dismissAllPrompts, showDismissAll, isNewPromptEvent, settingOn, settingNumber, SETTING_DEFAULTS };

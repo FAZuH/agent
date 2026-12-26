@@ -195,7 +195,24 @@ pressed once disarms after 5 seconds, or when the tab, kind filter, or
 session changes. This plugin is server-only: the panel
 drives it over RPC; this plugin ships no UI half of its own.
 
-The Settings tab's **Opening** section holds **Open on new prompt** (off by
+The Settings page's **Retention** section holds two numeric settings:
+**Auto-dismiss days** (default 7, 0 disables) and **Hide old hours** (default 24,
+0 disables). Both must be finite numbers greater than or equal to 0; invalid
+input stays on the page with an error and is not saved. The server writes
+`settings.json` atomically and ignores unknown or removed keys, dropping them
+on the next write.
+
+The server silently dismisses unresolved prompts and waiting settle decks
+older than **Auto-dismiss days**, including deferred prompts, using the normal
+dismissal state (`dismissedAt`, timer cancelled, blocking waiter resolved as
+dismissed) with no dismissal notice. Answered, reported, already-dismissed,
+and still-reporting records are never touched, and a dismissed record is not
+restored. The sweep runs at server startup, immediately after a settings
+change, and hourly on an unref'd timer, so already-old records are dismissed
+when the server starts or the cutoff shrinks. Archived or deleted sessions do
+not break it.
+
+The Settings page's **Opening** section holds **Open on new prompt** (off by
 default): a newly created prompt in the routed session or its family opens
 the panel, following the taskgraph reveal pattern — a visible panel stays,
 a tab being read in the open side region is not taken over (Prompts is
@@ -209,8 +226,13 @@ plugin's, that counts what waits on the user in every session. It opens a
 searchable dialog (command **Show decisions**, no keybind): pending and
 unconfirmed prompts and waiting settle decks under **Waiting on you**, deferred
 prompts under **Deferred**, which the count leaves out. Each group folds what is
-older than 7 days behind a **Show N older than 7 days** button; the count still
-includes it, and a search looks through it. A question is answered or deferred
+older than **Hide old hours** (default 24; 0 disables the fold) behind a
+**Show N older than 24 hours** button; the count still includes it, and a search
+looks through it. The dialog loads settings when it opens, refreshes them on
+`prompt.changed` settings events, and falls back to the defaults when they
+cannot be read. The header icon is gray with no count at zero, dim blue when
+every counted decision is folded away, and bright blue otherwise, keeping the
+metric when anything waits. A question is answered or deferred
 inside the dialog; a procedure is reported there. Every row has **Dismiss**, as
 do the answer and report cards; dismissing takes a second press. An unconfirmed
 outcome has none until it is marked sent or retried. A settle deck, an
