@@ -2438,6 +2438,16 @@ test("the panel follows the sidebar setting and hides when disabled", async () =
     assert.equal(rpcCalls(host.calls, "getSettings").length, 1, "the loaded setting is reused");
 });
 
+test("a failed sidebar setting read is not retried on every render", async () => {
+    const host = setupHost({ failGet: true });
+    loadPlugin().setup(host.ctx);
+    for (let i = 0; i < 5; i++) {
+        assert.equal(host.ctx.panel.enabled(), true, "the panel stays offered on failure");
+        await settle();
+    }
+    assert.equal(rpcCalls(host.calls, "getSettings").length, 1, "the failed read runs once");
+});
+
 test("the sidebar switch and settingsChanged update the Rune panel", async () => {
     const host = setupHost();
     loadPlugin().setup(host.ctx);
