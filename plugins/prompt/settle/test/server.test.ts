@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import plugin from "../plugin/src/server.ts"
+import plugin, { dismissOldDecks } from "../plugin/src/server.ts"
 import * as run from "../plugin/src/run.ts"
 import type { State } from "../plugin/src/run.ts"
 
@@ -39,7 +39,7 @@ async function load() {
   await plugin.setup(ctx as never)
   const error = (type: unknown, message: unknown) => ({ error: type, message })
   const call = (name: string, input: unknown) => handlers[name]!(input, { error })
-  return { tools, emitted, call }
+  return { tools, emitted, call, ctx, stored }
 }
 
 const input = {
@@ -146,4 +146,76 @@ test("dismissing a deck lands it in the dismissed status and blocks save and fin
 test("dismissing an unknown deck is reported, not thrown", async () => {
   const { call } = await load()
   expect(await call("dismiss", { deckID: "dk_missing" })).toEqual({ error: "not_found", message: "No deck with that ID." })
+})
+
+test("the sweep re-reads under the deck lock and does not overwrite a finish that lands during the scan", async () => {
+  const { tools, emitted, call, ctx, stored } = await load()
+  await tools.find((item) => item.name === "settle")!.execute(input, { sessionID: "ses_1" })
+  const { deckID } = emitted[0]!.data as { deckID: string }
+  const key = `deck/${deckID}`
+  const entry = stored.get(key) as Record<string, any>
+  entry.created = 1
+
+  const originalScan = ctx.storage.scan
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  let scanned!: () => void
+  const scanReturned = new Promise<void>((resolve) => (scanned = resolve))
+  ctx.storage.scan = async (options: never) => {
+    const page = await (originalScan as (value: never) => Promise<unknown>)(options)
+    scanned()
+    await gate
+    return page
+  }
+
+  const dismissed: string[] = []
+  const sweep = dismissOldDecks(ctx as never, 1000, (item) => dismissed.push(item.id))
+  await scanReturned
+  const deck = (await call("get", { deckID })) as { deck: Parameters<typeof run.start>[0] }
+  const done: State = run.pick(deck.deck, run.start(deck.deck), "left")
+  expect(await call("finish", { deckID, state: done })).toEqual({})
+  release()
+
+  expect(await sweep).toBe(0)
+  expect(dismissed).toEqual([])
+  const after = stored.get(key) as Record<string, any>
+  expect(after.status).toBe("sent")
+  expect(after.state).toEqual(done)
+  expect(after.dismissed).toBeUndefined()
+})
+
+test("the sweep re-reads an open deck before dismissing so saved picks survive", async () => {
+  const { tools, emitted, call, ctx, stored } = await load()
+  await tools.find((item) => item.name === "settle")!.execute(input, { sessionID: "ses_1" })
+  const { deckID } = emitted[0]!.data as { deckID: string }
+  const key = `deck/${deckID}`
+  const entry = stored.get(key) as Record<string, any>
+  entry.created = 1
+
+  const originalScan = ctx.storage.scan
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  let scanned!: () => void
+  const scanReturned = new Promise<void>((resolve) => (scanned = resolve))
+  ctx.storage.scan = async (options: never) => {
+    const page = await (originalScan as (value: never) => Promise<unknown>)(options)
+    scanned()
+    await gate
+    return page
+  }
+
+  const dismissed: string[] = []
+  const sweep = dismissOldDecks(ctx as never, 1000, (item) => dismissed.push(item.id))
+  await scanReturned
+  const deck = (await call("get", { deckID })) as { deck: Parameters<typeof run.start>[0] }
+  const partial: State = run.note(run.start(deck.deck), "picker", "keep this pick")
+  expect(await call("save", { deckID, state: partial })).toEqual({})
+  release()
+
+  expect(await sweep).toBe(1)
+  expect(dismissed).toEqual([deckID])
+  const after = stored.get(key) as Record<string, any>
+  expect(after.status).toBe("dismissed")
+  expect(after.state).toEqual(partial)
+  expect(after.dismissed).toBeGreaterThan(0)
 })

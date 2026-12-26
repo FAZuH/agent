@@ -71,8 +71,8 @@ export function readMany(sessionIDs: readonly string[], limit = 100): Prompt[] {
   return merged.length > limit ? merged.slice(merged.length - limit) : merged
 }
 
-/** Every session's prompts still waiting on the user: not answered, dismissed or reported. */
-export function readUnresolved(): Prompt[] {
+/** Every session's prompts grouped by session, skipping unsafe or broken files. */
+export function readAllPromptsBySession(): { sessionID: string; prompts: Prompt[] }[] {
   let files: string[]
   try {
     files = readdirSync(promptsDir())
@@ -81,10 +81,16 @@ export function readUnresolved(): Prompt[] {
   }
   return files
     .filter((file) => file.endsWith(".json"))
-    .flatMap((file) => {
-      const sessionID = file.slice(0, -".json".length)
-      return SAFE_ID.test(sessionID) ? readPrompts(sessionID) : []
-    })
+    .map((file) => file.slice(0, -".json".length))
+    .filter((sessionID) => SAFE_ID.test(sessionID))
+    .map((sessionID) => ({ sessionID, prompts: readPrompts(sessionID) }))
+    .filter((entry) => entry.prompts.length > 0)
+}
+
+/** Every session's prompts still waiting on the user: not answered, dismissed or reported. */
+export function readUnresolved(): Prompt[] {
+  return readAllPromptsBySession()
+    .flatMap((entry) => entry.prompts)
     .filter((prompt) => prompt.answeredAt == null && prompt.dismissedAt == null && prompt.reportedAt == null)
 }
 

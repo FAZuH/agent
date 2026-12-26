@@ -7,7 +7,10 @@ import { dirname, join } from "node:path"
 import { cancelNativeForm, openNativeForm } from "./form.ts"
 import {
   Contract,
+  DEFAULT_SETTINGS,
+  NUMERIC_SETTING_KEYS,
   SETTING_KEYS,
+  type NumericSettingKey,
   type SettingKey,
   type SettingsInfo,
 } from "./rpc.ts"
@@ -40,10 +43,22 @@ import {
   validateDiscordWebhookUrl,
 } from "./discord.ts"
 import { acquireSendLease, PromptLockError, sendInFlight, withSessionLock, withSessionLockSync } from "./lock.ts"
-import { setupSettle, waitingDecks } from "../settle/plugin/src/server.ts"
-import { appendPrompt, claimPrompt, promptsDir, readMany, readUnresolved, readPrompts, updatePrompt } from "./store.ts"
+import { dismissOldDecks, setupSettle, waitingDecks } from "../settle/plugin/src/server.ts"
+import {
+  appendPrompt,
+  claimPrompt,
+  promptsDir,
+  readAllPromptsBySession,
+  readMany,
+  readUnresolved,
+  readPrompts,
+  updatePrompt,
+} from "./store.ts"
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+const DAY_MS = 24 * 60 * 60 * 1000
+const SWEEP_INTERVAL_MS = 60 * 60 * 1000
 
 /** The visibility toggles live beside the prompt records, in the current state home. */
 function settingsFile(): string {
@@ -52,31 +67,41 @@ function settingsFile(): string {
 
 /** What settings.json holds, including the stored-only webhook URL. */
 interface StoredSettings {
-  sidebar: boolean
-  showPrompts: boolean
   openOnNewPrompt: boolean
   narrowNoAutoOpen: boolean
   discordWebhookEnabled: boolean
+  autoDismissDays: number
+  hideOldHours: number
   discordWebhookUrl?: string
 }
 
-/** The stored settings. The URL stays here, server-side only. */
+function nonNegativeNumber(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback
+}
+
+/** The stored settings. The URL stays here, server-side only. Removed keys are ignored. */
 function readStoredSettings(): StoredSettings {
   try {
     const row = JSON.parse(readFileSync(settingsFile(), "utf8")) as Record<string, unknown> | null
     const url = typeof row?.discordWebhookUrl === "string" ? row.discordWebhookUrl.trim() : ""
     return {
-      sidebar: row?.sidebar !== false,
-      showPrompts: row?.showPrompts !== false,
       // Opt-in, so a missing or partial file means off here, unlike the
       // visibility defaults around it.
       openOnNewPrompt: row?.openOnNewPrompt === true,
       narrowNoAutoOpen: row?.narrowNoAutoOpen !== false,
       discordWebhookEnabled: row?.discordWebhookEnabled !== false,
+      autoDismissDays: nonNegativeNumber(row?.autoDismissDays, DEFAULT_SETTINGS.autoDismissDays),
+      hideOldHours: nonNegativeNumber(row?.hideOldHours, DEFAULT_SETTINGS.hideOldHours),
       ...(url ? { discordWebhookUrl: url } : {}),
     }
   } catch {
-    return { sidebar: true, showPrompts: true, openOnNewPrompt: false, narrowNoAutoOpen: true, discordWebhookEnabled: true }
+    return {
+      openOnNewPrompt: DEFAULT_SETTINGS.openOnNewPrompt,
+      narrowNoAutoOpen: DEFAULT_SETTINGS.narrowNoAutoOpen,
+      discordWebhookEnabled: DEFAULT_SETTINGS.discordWebhookEnabled,
+      autoDismissDays: DEFAULT_SETTINGS.autoDismissDays,
+      hideOldHours: DEFAULT_SETTINGS.hideOldHours,
+    }
   }
 }
 
@@ -89,7 +114,7 @@ function writeStoredSettings(next: StoredSettings): void {
 }
 
 /**
- * The wire settings: the toggles, the auto-open flags, and the webhook's
+ * The wire settings: the toggles, the retention numbers, and the webhook's
  * presence and hint.
  * The URL itself never leaves the server. Missing, partial, or broken
  * settings fall back to the shipped defaults.
@@ -99,22 +124,29 @@ export function readSettings(): SettingsInfo {
   const validated = stored.discordWebhookUrl ? validateDiscordWebhookUrl(stored.discordWebhookUrl) : undefined
   const configured = validated?.ok === true
   return {
-    sidebar: stored.sidebar,
-    showPrompts: stored.showPrompts,
     openOnNewPrompt: stored.openOnNewPrompt,
     narrowNoAutoOpen: stored.narrowNoAutoOpen,
     discordWebhookEnabled: stored.discordWebhookEnabled,
+    autoDismissDays: stored.autoDismissDays,
+    hideOldHours: stored.hideOldHours,
     discordWebhookConfigured: configured,
     discordWebhookHint: configured ? discordWebhookHint(validated.href) : "",
   }
 }
 
-/** Validate one toggle and persist it atomically, preserving the stored webhook URL. */
+/** Validate one setting and persist it atomically, preserving the stored webhook URL. */
 export function writeSetting(key: unknown, value: unknown): { ok: boolean; error?: string } {
   if (!SETTING_KEYS.includes(key as SettingKey)) return { ok: false, error: "invalid setting key" }
-  if (typeof value !== "boolean") return { ok: false, error: "value must be a boolean" }
+  if (NUMERIC_SETTING_KEYS.includes(key as NumericSettingKey)) {
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+      return { ok: false, error: "value must be a non-negative number" }
+    }
+  } else if (typeof value !== "boolean") {
+    return { ok: false, error: "value must be a boolean" }
+  }
   // Spread the raw stored settings, not the wire shape: the wire shape has no
-  // URL, so spreading it here would drop a stored webhook on every flip.
+  // URL, so spreading it here would drop a stored webhook on every flip. Old
+  // removed keys are not part of StoredSettings and are dropped on write.
   writeStoredSettings({ ...readStoredSettings(), [key as SettingKey]: value })
   return { ok: true }
 }
@@ -144,6 +176,7 @@ type BlockOutcome =
 type ChangedEvent =
   | { topic: "prompt"; sessionID: string; prompt: Prompt; created?: boolean }
   | { topic: "settings" }
+  | { topic: "settle"; sessionID: string; deckID: string }
 
 /**
  * Host state that must outlive one plugin setup. The server loads the plugin
@@ -156,6 +189,7 @@ interface PromptRuntime {
   forms: Map<string, string>
   timers: Map<string, ReturnType<typeof setTimeout>>
   emit?: (event: ChangedEvent) => Promise<void>
+  sweepTimer?: ReturnType<typeof setInterval>
 }
 
 const runtimeKey = Symbol.for("fazuh.prompt.runtime")
@@ -167,6 +201,7 @@ const runtime: PromptRuntime = ((globalThis as any)[runtimeKey] = {
   forms: previous.forms ?? new Map(),
   timers: previous.timers ?? new Map(),
   emit: previous.emit,
+  sweepTimer: previous.sweepTimer,
 })
 
 const promptInput = {
@@ -268,6 +303,13 @@ export default {
         .catch((cause) =>
           console.error(`[prompt] emit failed: ${message(cause)}`),
         )
+    }
+
+    function emitDeckChanged(entry: { id: string; sessionID: string }): void {
+      if (!runtime.emit) return
+      void runtime
+        .emit({ topic: "settle", sessionID: entry.sessionID, deckID: entry.id })
+        .catch((cause) => console.error(`[prompt] deck emit failed: ${message(cause)}`))
     }
 
     /**
@@ -836,6 +878,44 @@ export default {
       return { ok: true, prompt: updated, blocked: waiter != null }
     }
 
+    /**
+     * Silently dismiss unresolved prompts and waiting decks older than the
+     * configured autoDismissDays. Includes deferred prompts and resolves
+     * blocking waiters; skips answered, reported, dismissed, and reporting
+     * records, and sends no dismissal notice. 0 disables the sweep.
+     */
+    async function sweepOldDecisions(now = Date.now()): Promise<number> {
+      const days = readSettings().autoDismissDays
+      if (!(days > 0)) return 0
+      const cutoff = now - days * DAY_MS
+      let count = 0
+      for (const { sessionID, prompts: records } of readAllPromptsBySession()) {
+        for (const record of records) {
+          if (!(record.at < cutoff)) continue
+          if (
+            record.answeredAt != null ||
+            record.dismissedAt != null ||
+            record.reportedAt != null ||
+            record.reportingAt != null
+          ) {
+            continue
+          }
+          try {
+            const result = await settleDismiss(sessionID, record.id, false)
+            if (result.ok && result.prompt) count++
+          } catch (error) {
+            console.error(`[prompt] auto-dismiss failed for ${record.id}: ${message(error)}`)
+          }
+        }
+      }
+      try {
+        count += await dismissOldDecks(ctx, cutoff, emitDeckChanged)
+      } catch (error) {
+        console.error(`[prompt] deck sweep failed: ${message(error)}`)
+      }
+      return count
+    }
+
     async function settleDefer(sessionID: string, promptID: string) {
       let updated: Prompt | undefined
       try {
@@ -1054,6 +1134,9 @@ export default {
             if (result.ok) {
               void registration.events.emit("changed", { topic: "settings" }).catch((cause: unknown) =>
                 console.error(`[prompt] settings emit failed: ${message(cause)}`),
+              )
+              await sweepOldDecisions().catch((cause: unknown) =>
+                console.error(`[prompt] auto-dismiss sweep failed: ${message(cause)}`),
               )
             }
             return result
@@ -1320,5 +1403,25 @@ export default {
       })
     })
     await setupSettle(ctx)
+
+    // Dismiss already-old records at startup and hourly while the server runs.
+    await sweepOldDecisions().catch((cause: unknown) =>
+      console.error(`[prompt] auto-dismiss sweep failed: ${message(cause)}`),
+    )
+    if (runtime.sweepTimer) {
+      try {
+        clearInterval(runtime.sweepTimer)
+      } catch {
+        // A fake or already-cleared timer handle is harmless.
+      }
+    }
+    const sweepTimer = setInterval(() => {
+      void sweepOldDecisions().catch((cause: unknown) =>
+        console.error(`[prompt] auto-dismiss sweep failed: ${message(cause)}`),
+      )
+    }, SWEEP_INTERVAL_MS)
+    const unrefSweep = (sweepTimer as { unref?: unknown }).unref
+    if (typeof unrefSweep === "function") unrefSweep.call(sweepTimer)
+    runtime.sweepTimer = sweepTimer
   },
 }

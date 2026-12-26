@@ -5,29 +5,35 @@
 import { OUTCOME_CHOICES } from "./shared.ts"
 
 /** The boolean settings stored beside the prompt records. */
-export type SettingKey = "sidebar" | "showPrompts" | "openOnNewPrompt" | "narrowNoAutoOpen" | "discordWebhookEnabled"
+export type BooleanSettingKey = "openOnNewPrompt" | "narrowNoAutoOpen" | "discordWebhookEnabled"
+/** The numeric settings stored beside the prompt records: finite numbers >= 0, 0 disables. */
+export type NumericSettingKey = "autoDismissDays" | "hideOldHours"
+export type SettingKey = BooleanSettingKey | NumericSettingKey
 export interface SettingsInfo {
-  sidebar: boolean
-  showPrompts: boolean
   /** Open the Prompts panel when a new prompt is created. Off by default. */
   openOnNewPrompt: boolean
   /** Do not auto-open the Prompts panel on narrow windows. On by default. */
   narrowNoAutoOpen: boolean
   /** Post new prompts to the stored Discord webhook. On by default. */
   discordWebhookEnabled: boolean
+  /** Silently dismiss unresolved prompts and waiting decks older than this many days. Default 7; 0 disables. */
+  autoDismissDays: number
+  /** Fold decisions older than this many hours in the Decisions dialog. Default 24; 0 disables. */
+  hideOldHours: number
   /** Whether a Discord webhook URL is stored. The URL itself is write-only. */
   discordWebhookConfigured: boolean
   /** The last 4 characters of the webhook token, or "" when unset. */
   discordWebhookHint: string
 }
 
-export const SETTING_KEYS: readonly SettingKey[] = ["sidebar", "showPrompts", "openOnNewPrompt", "narrowNoAutoOpen", "discordWebhookEnabled"]
+export const SETTING_KEYS: readonly SettingKey[] = ["autoDismissDays", "hideOldHours", "openOnNewPrompt", "narrowNoAutoOpen", "discordWebhookEnabled"]
+export const NUMERIC_SETTING_KEYS: readonly NumericSettingKey[] = ["autoDismissDays", "hideOldHours"]
 export const DEFAULT_SETTINGS: SettingsInfo = {
-  sidebar: true,
-  showPrompts: true,
   openOnNewPrompt: false,
   narrowNoAutoOpen: true,
   discordWebhookEnabled: true,
+  autoDismissDays: 7,
+  hideOldHours: 24,
   discordWebhookConfigured: false,
   discordWebhookHint: "",
 }
@@ -238,15 +244,15 @@ export const Contract = {
       output: {
         type: "object",
         properties: {
-          sidebar: { type: "boolean" },
-          showPrompts: { type: "boolean" },
           openOnNewPrompt: { type: "boolean" },
           narrowNoAutoOpen: { type: "boolean" },
           discordWebhookEnabled: { type: "boolean" },
+          autoDismissDays: { type: "number", minimum: 0 },
+          hideOldHours: { type: "number", minimum: 0 },
           discordWebhookConfigured: { type: "boolean" },
           discordWebhookHint: { type: "string" },
         },
-        required: ["sidebar", "showPrompts", "openOnNewPrompt", "narrowNoAutoOpen", "discordWebhookEnabled", "discordWebhookConfigured", "discordWebhookHint"],
+        required: ["openOnNewPrompt", "narrowNoAutoOpen", "discordWebhookEnabled", "autoDismissDays", "hideOldHours", "discordWebhookConfigured", "discordWebhookHint"],
         additionalProperties: false,
       },
     },
@@ -285,8 +291,8 @@ export const Contract = {
       input: {
         type: "object",
         properties: {
-          key: { type: "string", enum: ["sidebar", "showPrompts", "openOnNewPrompt", "narrowNoAutoOpen", "discordWebhookEnabled"] },
-          value: { type: "boolean" },
+          key: { type: "string", enum: ["autoDismissDays", "hideOldHours", "openOnNewPrompt", "narrowNoAutoOpen", "discordWebhookEnabled"] },
+          value: { type: ["boolean", "number"], minimum: 0 },
         },
         required: ["key", "value"],
         additionalProperties: false,
@@ -307,11 +313,12 @@ export const Contract = {
       schema: {
         type: "object",
         properties: {
-          topic: { type: "string", enum: ["prompt", "settings"] },
+          topic: { type: "string", enum: ["prompt", "settings", "settle"] },
           /** True only on the emit for a newly created prompt record. */
           created: { type: "boolean" },
           sessionID: { type: "string" },
           prompt: { type: "object", additionalProperties: true },
+          deckID: { type: "string" },
         },
         required: ["topic"],
         additionalProperties: false,

@@ -54,9 +54,17 @@ function editor() {
     };
 }
 
-// Minutes old, so nothing here falls behind the 7-day fold unless a test says so.
+// Minutes old, so nothing here falls behind the default 24-hour fold unless a test says so.
 const NOW = Date.now();
-const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+const DEFAULT_SETTINGS = {
+    openOnNewPrompt: false,
+    narrowNoAutoOpen: true,
+    discordWebhookEnabled: true,
+    autoDismissDays: 7,
+    hideOldHours: 24,
+};
 
 const PENDING = {
     sessions: [
@@ -72,7 +80,7 @@ const PENDING = {
 };
 
 function harness(replies = {}) {
-    const host = { calls: [], opened: [], revealed: [], toasts: [], errors: [], gone: [], editors: [], open: false };
+    const host = { calls: [], opened: [], revealed: [], toasts: [], errors: [], gone: [], editors: [], events: {}, open: false };
     const services = {
         Server: {
             RpcAsync: async (id, method, input, options) => {
@@ -81,10 +89,20 @@ function harness(replies = {}) {
                     replies.unavailable[method] -= 1;
                     return { ok: false, status: 400, error: "RPC is unavailable: prompt" };
                 }
-                const reply = method === "pending" ? replies.pending || PENDING : replies[method] || { ok: true };
+                const reply =
+                    method === "pending"
+                        ? replies.pending || PENDING
+                        : method === "getSettings"
+                          ? replies.getSettings || DEFAULT_SETTINGS
+                          : replies[method] || { ok: true };
                 return { ok: true, json: { output: reply } };
             },
-            OnEvent: () => ({ Connect: () => {} }),
+            OnEvent: (name) => ({
+                Connect: (handler) => {
+                    host.events[name] = handler;
+                    return () => {};
+                },
+            }),
             Connected: { Connect: () => {} },
         },
         Sessions: { Get: (id) => ({ id, serverId: "local" }) },
@@ -135,6 +153,7 @@ function harness(replies = {}) {
         },
     };
     host.refresh = registered.refresh;
+    host.dispose = registered.dispose;
     host.render = () => host.dialog.render(view);
     host.header = () => host.slot.render(view);
     return host;
@@ -318,7 +337,7 @@ test("a folder that never loads ends in an error with Retry", () =>
     withoutWaiting(async () => {
         const host = harness({ unavailable: { pending: 100 } });
         await flush();
-        assert.equal(host.calls.length, 6);
+        assert.equal(host.calls.filter((item) => item.method === "pending").length, 6);
         assert.ok(texts(host.render()).includes("RPC is unavailable: prompt"));
     }));
 
@@ -363,7 +382,7 @@ test("an outcome that may have been sent offers no way to send again", async () 
     assert.equal(byKey(tree, "decision-answer-0"), undefined);
 });
 
-// q1 and q2 are over a week old; the deck and the procedure are not.
+// q1 and q2 are over a day old; the deck and the procedure are not.
 const AGED = Object.assign({}, PENDING, {
     prompts: PENDING.prompts.map((item) => (item.id === "p1" ? item : Object.assign({}, item, { at: NOW - 8 * DAY }))),
 });
@@ -374,11 +393,11 @@ const rowKeys = (tree) =>
         .filter((key) => typeof key === "string" && key.startsWith("decision-row-"))
         .map((key) => key.slice("decision-row-".length));
 
-test("decisions older than 7 days wait behind an expand button in their group", async () => {
+test("decisions older than the configured hours wait behind an expand button in their group", async () => {
     const host = await opened({ pending: AGED });
     assert.deepEqual(rowKeys(host.render()), ["deck:dk_1", "prompt:p1"]);
-    assert.equal(byKey(host.render(), "decision-older-waiting").text, "Show 1 older than 7 days");
-    assert.equal(byKey(host.render(), "decision-older-deferred").text, "Show 1 older than 7 days");
+    assert.equal(byKey(host.render(), "decision-older-waiting").text, "Show 1 older than 24 hours");
+    assert.equal(byKey(host.render(), "decision-older-deferred").text, "Show 1 older than 24 hours");
     byKey(host.render(), "decision-older-waiting").onPress();
     assert.deepEqual(rowKeys(host.render()), ["deck:dk_1", "prompt:p1", "prompt:q1"]);
     byKey(host.render(), "decision-older-waiting").onPress();
@@ -400,6 +419,178 @@ test("search finds an old decision without expanding", async () => {
     host.editors[0].SetText("toggle");
     assert.deepEqual(rowKeys(host.render()), ["prompt:q1"]);
     assert.equal(byKey(host.render(), "decision-older-waiting"), undefined);
+});
+
+const THREE_HOURS_AGED = Object.assign({}, PENDING, {
+    prompts: PENDING.prompts.map((item) => (item.id === "q1" ? Object.assign({}, item, { at: NOW - 3 * HOUR }) : item)),
+});
+
+const ALL_OLD = Object.assign({}, PENDING, {
+    prompts: PENDING.prompts.map((item) => Object.assign({}, item, { at: NOW - 2 * DAY })),
+    decks: PENDING.decks.map((item) => Object.assign({}, item, { created: NOW - 2 * DAY })),
+});
+
+test("hideOldHours sets the fold threshold and its label, including singular hours", async () => {
+    const two = await opened({ pending: THREE_HOURS_AGED, getSettings: Object.assign({}, DEFAULT_SETTINGS, { hideOldHours: 2 }) });
+    assert.equal(byKey(two.render(), "decision-older-waiting").text, "Show 1 older than 2 hours");
+    const one = await opened({ pending: THREE_HOURS_AGED, getSettings: Object.assign({}, DEFAULT_SETTINGS, { hideOldHours: 1 }) });
+    assert.equal(byKey(one.render(), "decision-older-waiting").text, "Show 1 older than 1 hour");
+});
+
+test("hideOldHours 0 disables the fold", async () => {
+    const host = await opened({ pending: AGED, getSettings: Object.assign({}, DEFAULT_SETTINGS, { hideOldHours: 0 }) });
+    assert.ok(byKey(host.render(), "decision-row-prompt:q1"));
+    assert.ok(byKey(host.render(), "decision-row-prompt:q2"));
+    assert.equal(byKey(host.render(), "decision-older-waiting"), undefined);
+    assert.equal(byKey(host.render(), "decision-older-deferred"), undefined);
+});
+
+test("settings load on open and refresh, and refresh the fold live on a settings event", async () => {
+    const replies = { pending: THREE_HOURS_AGED };
+    const host = await opened(replies);
+    assert.equal(byKey(host.render(), "decision-older-waiting"), undefined);
+
+    replies.getSettings = Object.assign({}, DEFAULT_SETTINGS, { hideOldHours: 2 });
+    host.refresh();
+    await flush();
+    assert.equal(byKey(host.render(), "decision-older-waiting").text, "Show 1 older than 2 hours");
+
+    replies.getSettings = Object.assign({}, DEFAULT_SETTINGS, { hideOldHours: 1 });
+    host.events["rpc.prompt.changed"]({ data: { topic: "settings" } });
+    await flush();
+    assert.equal(byKey(host.render(), "decision-older-waiting").text, "Show 1 older than 1 hour");
+});
+
+test("the fold and header follow rows crossing hideOldHours without an RPC event", async () => {
+    const originalSetTimeout = globalThis.setTimeout;
+    const originalClearTimeout = globalThis.clearTimeout;
+    const originalNow = Date.now;
+    let now = NOW;
+    let nextId = 1;
+    const timers = new Map();
+    globalThis.setTimeout = (callback, ms) => {
+        const id = nextId++;
+        timers.set(id, { callback, ms });
+        return { id, unref() {} };
+    };
+    globalThis.clearTimeout = (handle) => {
+        if (handle && typeof handle === "object" && handle.id) timers.delete(handle.id);
+    };
+    Date.now = () => now;
+    try {
+        const soon = NOW - (HOUR - 60 * 1000);
+        const pending = {
+            sessions: PENDING.sessions,
+            prompts: [{ id: "q1", sessionID: "ses_a", at: soon, title: "Soon", prompts: { questions: [{ title: "Soon?" }] } }],
+            decks: [],
+        };
+        const host = await headerHost({ pending, getSettings: Object.assign({}, DEFAULT_SETTINGS, { hideOldHours: 1 }) });
+        assert.equal(triggerIcon(host).args[1].opacity, undefined, "the header starts bright");
+        assert.equal(timers.size, 1, "one timer waits for the fold boundary");
+        const timer = [...timers.values()][0];
+        assert.ok(timer.ms > 0 && timer.ms <= 61000, "the timer waits until the row crosses");
+
+        now += 61000;
+        timers.clear();
+        timer.callback();
+        const icon = triggerIcon(host);
+        assert.ok(icon.args[1].opacity >= 0.4 && icon.args[1].opacity <= 0.5, "the header dims when every decision becomes old");
+
+        const asked = host.calls.filter((call) => call.method === "pending").length;
+        host.command.run();
+        await flush();
+        assert.equal(host.calls.filter((call) => call.method === "pending").length, asked + 1, "no RPC event was needed");
+        assert.equal(byKey(host.render(), "decision-older-waiting").text, "Show 1 older than 1 hour");
+        host.dispose();
+    } finally {
+        globalThis.setTimeout = originalSetTimeout;
+        globalThis.clearTimeout = originalClearTimeout;
+        Date.now = originalNow;
+    }
+});
+
+test("the fold boundary timer is cleared on dispose", async () => {
+    const originalSetTimeout = globalThis.setTimeout;
+    const originalClearTimeout = globalThis.clearTimeout;
+    let nextId = 1;
+    const timers = new Map();
+    globalThis.setTimeout = (callback, ms) => {
+        const id = nextId++;
+        timers.set(id, { callback, ms });
+        return { id, unref() {} };
+    };
+    globalThis.clearTimeout = (handle) => {
+        if (handle && typeof handle === "object" && handle.id) timers.delete(handle.id);
+    };
+    try {
+        const soon = NOW - (HOUR - 60 * 1000);
+        const pending = {
+            sessions: PENDING.sessions,
+            prompts: [{ id: "q1", sessionID: "ses_a", at: soon, title: "Soon", prompts: { questions: [{ title: "Soon?" }] } }],
+            decks: [],
+        };
+        const host = await headerHost({ pending, getSettings: Object.assign({}, DEFAULT_SETTINGS, { hideOldHours: 1 }) });
+        assert.equal(timers.size, 1, "a boundary timer is pending");
+        host.dispose();
+        assert.equal(timers.size, 0, "dispose clears the pending timer");
+    } finally {
+        globalThis.setTimeout = originalSetTimeout;
+        globalThis.clearTimeout = originalClearTimeout;
+    }
+});
+
+test("the dialog falls back to the default fold when settings are unavailable", () =>
+    withoutWaiting(async () => {
+        const host = await opened({ pending: AGED, unavailable: { getSettings: 100 } });
+        assert.equal(byKey(host.render(), "decision-older-waiting").text, "Show 1 older than 24 hours");
+    }));
+
+const triggerIcon = (host) => nodes(host.header()).find((node) => node.kind === "icon");
+const triggerMetric = (host) => nodes(host.header()).find((node) => node.kind === "metric");
+
+async function headerHost(replies) {
+    const host = harness(replies);
+    await flush();
+    return host;
+}
+
+test("the header is gray with no metric when nothing waits", async () => {
+    const host = await headerHost({ pending: { sessions: [], prompts: [], decks: [] } });
+    const icon = triggerIcon(host);
+    assert.equal(icon.args[1].color, "icon-weak");
+    assert.equal(icon.args[1].opacity, undefined);
+    assert.equal(triggerMetric(host), undefined);
+});
+
+test("the header is bright blue when counted decisions are visible", async () => {
+    const host = await headerHost();
+    const icon = triggerIcon(host);
+    assert.equal(icon.args[1].color, "accent");
+    assert.equal(icon.args[1].opacity, undefined);
+    assert.equal(triggerMetric(host).args[0].value, 3);
+});
+
+test("the header is bright when only some counted decisions are folded", async () => {
+    const host = await headerHost({ pending: AGED });
+    const icon = triggerIcon(host);
+    assert.equal(icon.args[1].color, "accent");
+    assert.equal(icon.args[1].opacity, undefined);
+});
+
+test("the header is dim blue with the metric kept when every counted decision is folded", async () => {
+    const host = await headerHost({ pending: ALL_OLD });
+    const icon = triggerIcon(host);
+    assert.equal(icon.args[1].color, "accent");
+    assert.ok(icon.args[1].opacity >= 0.4 && icon.args[1].opacity <= 0.5);
+    assert.equal(triggerMetric(host).args[0].value, 3);
+});
+
+test("the header stays bright when the fold is disabled even if every decision is old", async () => {
+    const host = await headerHost({ pending: ALL_OLD, getSettings: Object.assign({}, DEFAULT_SETTINGS, { hideOldHours: 0 }) });
+    const icon = triggerIcon(host);
+    assert.equal(icon.args[1].color, "accent");
+    assert.equal(icon.args[1].opacity, undefined);
+    assert.equal(triggerMetric(host).args[0].value, 3);
 });
 
 const dismisses = (host) => host.calls.filter((item) => item.method === "dismiss");

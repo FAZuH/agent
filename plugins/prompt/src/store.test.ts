@@ -92,6 +92,21 @@ describe("appendPrompt / readPrompts", () => {
     const raw = readFileSync(join(store.promptsDir(), "ses_1.json"), "utf8")
     expect(() => JSON.parse(raw)).not.toThrow()
   })
+
+  test("readAllPromptsBySession groups every safe session file and skips broken ones", () => {
+    store.appendPrompt(prompt("group-a", "ses_group_a", 1))
+    store.appendPrompt(prompt("group-b", "ses_group_a", 2))
+    store.appendPrompt(prompt("group-c", "ses_group_b", 3))
+    writeFileSync(join(store.promptsDir(), "ses_group_bad.json"), "{not json")
+    const grouped = Object.fromEntries(
+      store
+        .readAllPromptsBySession()
+        .map((entry) => [entry.sessionID, entry.prompts.map((item) => item.id)]),
+    )
+    expect(grouped.ses_group_a).toEqual(["group-a", "group-b"])
+    expect(grouped.ses_group_b).toEqual(["group-c"])
+    expect(grouped.ses_group_bad).toBeUndefined()
+  })
 })
 
 describe("state home resolution", () => {

@@ -5,14 +5,15 @@
 // composer. The list comes from the prompt server's `pending` RPC.
 
 const ui = require("@opencode/ui");
-const { kindOf, kindLabel, statusOf } = require("./prompt-rows");
+const { kindOf, kindLabel, statusOf, settingNumber } = require("./prompt-rows");
 
 const DIALOG = "decisions";
 // Typed answers: one field per question, reused across cards. A prompt with more
 // questions than this is answered in its session.
 const ANSWER_FIELDS = 8;
-// Older decisions fold behind a button, so the list leads with what is current.
-const OLD_AFTER = 7 * 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+// Dim opacity for the header icon when every counted decision is folded away.
+const DIM_OPACITY = 0.45;
 // How long a burst of server events settles before the list is read again.
 const SETTLE = 0.4;
 // An "unavailable" answer means no handler took the call: the folder's plugins are
@@ -67,8 +68,12 @@ function rowsOf(data, titleOf) {
 }
 
 // Deferred records are listed but not counted: the user already put them off.
+function countedRows(rows) {
+    return rows.filter((row) => row.status !== "deferred");
+}
+
 function countOf(rows) {
-    return rows.filter((row) => row.status !== "deferred").length;
+    return countedRows(rows).length;
 }
 
 function matches(row, query) {
@@ -76,8 +81,18 @@ function matches(row, query) {
     return [row.title, row.session, row.folder, kindLabel(row.kind)].some((value) => String(value).toLowerCase().includes(query));
 }
 
-function isOld(row, now) {
-    return row.at > 0 && now - row.at > OLD_AFTER;
+function isOld(row, now, hideOldHours) {
+    if (!(hideOldHours > 0)) return false;
+    return row.at > 0 && now - row.at > hideOldHours * HOUR_MS;
+}
+
+function allCountedOld(rows, now, hideOldHours) {
+    const counted = countedRows(rows);
+    return counted.length > 0 && counted.every((row) => isOld(row, now, hideOldHours));
+}
+
+function ageLabel(hours) {
+    return hours + " hour" + (hours === 1 ? "" : "s");
 }
 
 // What the row's own button does: answer and report happen in the dialog, the rest in the session.
@@ -123,6 +138,7 @@ function register(ctx, host) {
     for (let i = 0; i < ANSWER_FIELDS; i++) fields.push(ctx.CreateEditor());
 
     let rows = [];
+    let settings = null;
     let loaded = false;
     let error = null;
     // The row whose card is on show, what was typed per card, and the card's own state.
@@ -153,9 +169,87 @@ function register(ctx, host) {
         return output;
     }
 
+    function hideOldHours() {
+        return settingNumber(settings, "hideOldHours");
+    }
+
+    // A row crossing hideOldHours changes the fold and the header dim state. A timer
+    // scheduled for the soonest crossing invalidates the memos without waiting for an
+    // RPC event; it is rescheduled on every refresh and cleared on dispose.
+    let ageTimer = null;
+    let ageTimerToken = 0;
+    let disposed = false;
+
+    function clearAgeTimer() {
+        if (ageTimer != null) {
+            try {
+                clearTimeout(ageTimer);
+            } catch {
+                // A host without timers still drops the handle below.
+            }
+        }
+        ageTimer = null;
+        ageTimerToken += 1;
+    }
+
+    function scheduleAgeTimer() {
+        clearAgeTimer();
+        if (disposed) return;
+        const hours = hideOldHours();
+        if (!(hours > 0) || rows.length === 0) return;
+        const now = Date.now();
+        let next = Infinity;
+        for (const row of rows) {
+            if (!(row.at > 0)) continue;
+            const boundary = row.at + hours * HOUR_MS;
+            if (boundary > now && boundary < next) next = boundary;
+        }
+        if (!Number.isFinite(next)) return;
+        const token = ageTimerToken;
+        const delay = Math.min(Math.max(0, next - now) + 1, 2147483647);
+        const handle = setTimeout(() => {
+            if (disposed || ageTimerToken !== token) return;
+            ageTimer = null;
+            changed.Fire();
+            scheduleAgeTimer();
+        }, delay);
+        ageTimer = handle;
+        if (handle && typeof handle.unref === "function") handle.unref();
+    }
+
+    function dispose() {
+        disposed = true;
+        clearAgeTimer();
+    }
+
+    // Global settings load on register, on open/refresh, and on settings changes.
+    // A failed read keeps the last known values, or falls back to the defaults.
+    let settingsReading = "idle";
+    function loadSettings() {
+        if (settingsReading !== "idle") {
+            settingsReading = "again";
+            return;
+        }
+        settingsReading = "running";
+        task.spawn(async () => {
+            do {
+                settingsReading = "running";
+                try {
+                    settings = await rpc("getSettings", {});
+                } catch {
+                    // Defaults in prompt-rows cover an unavailable settings RPC.
+                }
+                scheduleAgeTimer();
+                changed.Fire();
+            } while (settingsReading === "again");
+            settingsReading = "idle";
+        });
+    }
+
     // One read at a time: a read asked for while one runs runs once more after it.
     let reading = "idle";
     function refresh() {
+        loadSettings();
         if (reading !== "idle") {
             reading = "again";
             return;
@@ -171,6 +265,7 @@ function register(ctx, host) {
                 } catch (failure) {
                     error = host.errorText(failure);
                 }
+                scheduleAgeTimer();
                 if (cardKey && !rows.some((row) => row.key === cardKey)) closeCard();
                 changed.Fire();
             } while (reading === "again");
@@ -378,11 +473,12 @@ function register(ctx, host) {
         const shown = rows.filter((row) => matches(row, query));
         const list = [];
         const now = Date.now();
+        const hideHours = hideOldHours();
         function group(id, title, entries) {
             if (entries.length === 0) return;
             list.push(ui.row(GROUP, { key: "decision-group-" + id }, [ui.text(title, GROUP_TEXT), ui.text(String(entries.length), GROUP_TEXT)]));
             // A search looks through everything, so nothing folds while one is typed.
-            const older = query ? [] : entries.filter((row) => isOld(row, now));
+            const older = query ? [] : entries.filter((row) => isOld(row, now, hideHours));
             for (const row of entries) {
                 if (!older.includes(row)) list.push(listRow(view, row));
             }
@@ -391,7 +487,7 @@ function register(ctx, host) {
             list.push(ui.row({ w: "full", px: 8 }, [
                 ui.button({
                     key: "decision-older-" + id,
-                    text: (open ? "Hide " : "Show ") + older.length + " older than 7 days",
+                    text: (open ? "Hide " : "Show ") + older.length + " older than " + ageLabel(hideHours),
                     size: "small",
                     variant: "ghost-muted",
                     onPress: view.Handler(() => {
@@ -583,8 +679,14 @@ function register(ctx, host) {
         render: (view) => {
             if (Dialog.AnyOpen()) return null;
             const count = countOf(rows);
-            return view.Memo("decisions-header", count + ":" + Theme.Current().id + ":" + Theme.IsDark(), () => {
-                const children = [ui.icon("checklist", { size: 16, color: count > 0 ? "accent" : "icon-weak" })];
+            const hours = hideOldHours();
+            const dim = allCountedOld(rows, Date.now(), hours);
+            const mode = count === 0 ? "gray" : dim ? "dim" : "bright";
+            return view.Memo("decisions-header", count + ":" + mode + ":" + hours + ":" + Theme.Current().id + ":" + Theme.IsDark(), () => {
+                const icon = dim
+                    ? { size: 16, color: "accent", opacity: DIM_OPACITY }
+                    : { size: 16, color: count > 0 ? "accent" : "icon-weak" };
+                const children = [ui.icon("checklist", icon)];
                 if (count > 0) {
                     children.push(ui.metric({ value: count, text: String(count), tabular: true, size: 13, weight: "regular", lineHeight: 20, color: "text-faint" }));
                 }
@@ -609,7 +711,15 @@ function register(ctx, host) {
         },
     });
 
-    Server.OnEvent("rpc.prompt.changed").Connect(refreshSoon);
+    Server.OnEvent("rpc.prompt.changed").Connect((event) => {
+        const data = event && event.data && typeof event.data === "object" ? event.data : {};
+        const payload = data.properties && typeof data.properties === "object" ? Object.assign({}, data, data.properties) : data;
+        if (payload.topic === "settings") {
+            refresh();
+            return;
+        }
+        refreshSoon();
+    });
     Server.OnEvent("rpc.settle.opened", { server: "*" }).Connect(refreshSoon);
     for (const name of ["session.deleted", "session.archived", "session.unarchived"]) {
         Server.OnEvent(name).Connect(refreshSoon);
@@ -620,9 +730,12 @@ function register(ctx, host) {
     filter.Changed.Connect(() => changed.Fire());
     comment.Changed.Connect(() => changed.Fire());
     for (const field of fields) field.Changed.Connect(() => changed.Fire());
+    if (ctx && ctx.Disposing && typeof ctx.Disposing.Connect === "function") {
+        ctx.Disposing.Connect(dispose);
+    }
     task.defer(refresh);
 
-    return { refresh };
+    return { refresh, dispose };
 }
 
-module.exports = { register, rowsOf, countOf, matches, actionOf, retryUnavailable };
+module.exports = { register, rowsOf, countOf, matches, actionOf, retryUnavailable, isOld, allCountedOld };

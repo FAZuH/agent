@@ -128,16 +128,32 @@ test("isNewPromptEvent only matches a flagged prompt creation", () => {
     assert.equal(rows.isNewPromptEvent(null), false);
 });
 
-test("settingOn falls back to each key shipped default", () => {
-    assert.equal(rows.settingOn(null, "sidebar"), true);
-    assert.equal(rows.settingOn(undefined, "showPrompts"), true);
+test("settingOn falls back to each boolean key shipped default", () => {
     assert.equal(rows.settingOn({}, "openOnNewPrompt"), false);
     assert.equal(rows.settingOn({ openOnNewPrompt: true }, "openOnNewPrompt"), true);
-    assert.equal(rows.settingOn({ sidebar: false }, "sidebar"), false);
     assert.equal(rows.settingOn({}, "narrowNoAutoOpen"), true);
     assert.equal(rows.settingOn({ narrowNoAutoOpen: false }, "narrowNoAutoOpen"), false);
     assert.equal(rows.settingOn(null, "discordWebhookEnabled"), true);
     assert.equal(rows.settingOn({}, "discordWebhookEnabled"), true);
     assert.equal(rows.settingOn({ discordWebhookEnabled: true }, "discordWebhookEnabled"), true);
     assert.equal(rows.settingOn({ discordWebhookEnabled: false }, "discordWebhookEnabled"), false);
+    assert.deepEqual(Object.keys(rows.SETTING_DEFAULTS).sort(), [
+        "autoDismissDays",
+        "discordWebhookEnabled",
+        "hideOldHours",
+        "narrowNoAutoOpen",
+        "openOnNewPrompt",
+    ]);
+});
+
+test("settingNumber reads finite non-negative numbers with shipped defaults", () => {
+    assert.equal(rows.settingNumber(null, "autoDismissDays"), 7);
+    assert.equal(rows.settingNumber(undefined, "hideOldHours"), 24);
+    assert.equal(rows.settingNumber({}, "autoDismissDays"), 7);
+    assert.equal(rows.settingNumber({ autoDismissDays: 0 }, "autoDismissDays"), 0);
+    assert.equal(rows.settingNumber({ autoDismissDays: 2.5 }, "autoDismissDays"), 2.5);
+    assert.equal(rows.settingNumber({ hideOldHours: 0 }, "hideOldHours"), 0);
+    assert.equal(rows.settingNumber({ hideOldHours: -1 }, "hideOldHours"), 24);
+    assert.equal(rows.settingNumber({ hideOldHours: "12" }, "hideOldHours"), 24);
+    assert.equal(rows.settingNumber({ hideOldHours: Number.POSITIVE_INFINITY }, "hideOldHours"), 24);
 });
