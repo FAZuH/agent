@@ -105,8 +105,9 @@ Take the first that fits:
 
 Every change to a repo, yours or a session's, runs one loop: pick a playbook
 (@playbooks), implement, verify on the real thing, open the PR, get its verdict
-(the review is a task on the Board, claimed before any `review` subagent:
-`review-pr`), merge with `pr-land`, close the issue (@issue-lifecycle).
+(the review is a task on the Board in channel `review`: `zubot-jr` claims it,
+runs `review` and `verify`, and posts one verdict; fallback per `review-pr`),
+merge with `pr-land`, close the issue (@issue-lifecycle).
 
 - **Go comes from the user**: an order, an approval, or a queue they approved.
   An idea without a go is an item in the backlog.

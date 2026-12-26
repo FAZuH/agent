@@ -3,12 +3,14 @@
 For the session that owns the PR. No PR merges without an approval of its latest
 commit by a reviewer that did not write it.
 
-A review is a task on Agent Board, in channel `review`, one per commit. Whoever
-claims it does the review and nobody else, so no commit is reviewed twice.
+A review is a task on Agent Board, in channel `review`, one per commit.
+`zubot-jr` normally claims it, runs `review` and `verify`, and posts the single
+verdict. Whoever claims the task owns that commit's verdict, and nobody else
+reviews it.
 
 ```mermaid
 flowchart TD
-  opened([own PR is open]) --> review["review task<br/>whoever claims it reviews"]:::sub
+  opened([own PR is open]) --> review["review task<br/>claimant runs review and verify"]:::sub
   review -->|approved, CI green| land["pr-land<br/>then @issue-lifecycle"]:::main
   review -->|approved, CI red| fix["fix<br/>who wrote it, push once"]:::sub
   review -->|changes requested| judge["judge each point<br/>try it yourself"]:::main
@@ -30,13 +32,28 @@ flowchart TD
   `follow: true`, schedule one check in 20 minutes (the automation tools), and
   end your turn: the verdict wakes you.
   At a check with no verdict: task claimed, schedule one more (a dead reviewer's
-  claim runs out within the hour). Task still `ready`: claim it with
-  `board_task`, spawn `review`, and `complete` the task with the verdict. A
-  refused claim means someone has it: wait.
-  No thread or task after that minute: the PR is not on the Board, spawn `review`
-  without one.
-  Give a reviewer the repo, the PR number, and where the spec is, nothing about
-  how sure you are. It posts the verdict itself; never post one for it.
+  claim runs out within the hour). Task still `ready`: nobody claimed it, so use
+  the fallback.
+  Normal: `zubot-jr` claims the review task, runs `review` and `verify`, posts
+  one verdict as ZuBot Jr, and completes the task. Never spawn a second reviewer
+  for a claimed task; wait for the verdict.
+  Fallback when the task stays `ready` at a check (nobody claimed it): claim it
+  with `board_task` and spawn `review` and `verify` in parallel for the PR head,
+  skipping `verify` when the workspace `verify.md` says skip (`no tool: skip
+  verification`). Give reviewers the repo, PR number, full head commit, and spec
+  location; give `verify` the workspace `verify.md` path. When `verify` returns,
+  pass its result (or the skip) to `review` (resume it). `review` posts the
+  single combined verdict as ZuBot Jr; you `complete` the Board task with the
+  verdict and link. The author session never writes or posts the verdict itself.
+  A refused claim means someone has it: wait.
+  No thread or task after that minute: the PR is not on the Board; run the same
+  fallback without a task. Spawn `review` and `verify` (or skip `verify` for
+  `verify.md` no tool as above), pass the verify result to `review`, and let
+  `review` post the single verdict; the author session never writes or posts
+  it. There is no Board task to complete.
+  When `review` posts, never post the verdict yourself; verify the author is
+  `zubot-jr[bot]`. If the repo has no verification tool (workspace `verify.md`
+  skip or `verify` reports no tool), the verdict says verification was skipped.
 - **fix**: resume the subagent that wrote the code.
 - **answer**: `github-bot-review <owner/repo> <pr> --body-file <file>`.
 - **back to review**: every push makes the approval void, also a small one. A

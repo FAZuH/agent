@@ -7,10 +7,21 @@ description: >-
 
 # Verify change
 
-Tests and lint are the floor, not proof. Try the change itself.
+Tests and lint are the floor, not proof. Try the change itself. Other agents
+spawn `verify` for these lanes; `verify` applies them itself and never spawns
+itself.
 
 1. Pick the closest way to exercise it:
-   - the repo has a `verify-<app>` skill: use it
+   - PR-head verification: the caller spawns `verify`; it runs the repo's
+     `.opencode/skills/verify-<app>` tool from the default branch on the PR
+     head, touched features only, and returns `PASS | FAIL | BLOCKED` with
+     evidence. When the workspace `verify.md` says skip (`no tool: skip
+     verification`) or the default branch has no `verify-<app>` tool, record
+     PR-head verification as skipped (`NOT VERIFIED`) and never claim a pass.
+   - verification-only checks (tests/lint/typecheck/commands): the caller spawns
+     `verify`; it runs the requested checks without edits.
+   - the repo has a `verify-<app>` skill: use it for the change you are
+     verifying (for a PR head, `verify` runs main's copy as above)
    - a rule that must hold for any input, or ordering and concurrency: @tear
    - UI or plugin panel: @opencode-plugin-gui-verify or @rune-ui-verify
    - otherwise: run it
