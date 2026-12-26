@@ -299,8 +299,9 @@ test("a deck dismissed from the Decisions dialog leaves the open panel", async (
 });
 
 // The panel on a host that records its writes and has no confirm dialog to fall back on.
-async function panelWith(extra, decks = [], more = []) {
+async function panelWith(extra, decks = [], more = [], children = []) {
     const host = setupHost();
+    host.ctx.GetService("Sessions").List = () => [host.session, ...children.map((id) => ({ ...host.session, id, parentId: host.session.id }))];
     Object.assign(host.prompt, extra);
     const others = more.map((item) => Object.assign({}, host.prompt, { reportingAt: undefined }, item));
     const writes = [];
@@ -338,7 +339,12 @@ async function panelWith(extra, decks = [], more = []) {
         found.onPress();
         for (let i = 0; i < 4; i++) await flush();
     };
-    return { writes, render, press };
+    const choose = (key, value) => {
+        const found = props(findNode(render(), (node) => node.kind === "select" && props(node).key === key));
+        assert.ok(found.onChange, "select " + key);
+        found.onChange({ value });
+    };
+    return { writes, render, press, choose };
 }
 
 for (const [first, second, write, extra] of [
@@ -399,6 +405,51 @@ test("switching tabs disarms a panel button", async () => {
     await panel.press("Responses");
     await panel.press("Pending");
     assert.equal(button(panel.render(), "Confirm").onPress, undefined);
+});
+
+test("changing the kind filter disarms a panel button", async () => {
+    const panel = await panelWith({});
+    await panel.press("Dismiss");
+    panel.choose("kind-filter", "procedure");
+    assert.equal(button(panel.render(), "Confirm").onPress, undefined);
+    assert.ok(button(panel.render(), "Dismiss").onPress);
+});
+
+test("picking another session disarms a panel button", async () => {
+    const panel = await panelWith({}, [], [{ id: "pr_2", sessionID: "ses_2" }], ["ses_2"]);
+    await panel.press("Dismiss all");
+    panel.choose("session-select", "ses_2");
+    assert.equal(button(panel.render(), "Confirm dismiss 2").onPress, undefined);
+});
+
+test("Show all types disarms a panel button", async () => {
+    const panel = await panelWith({});
+    panel.choose("kind-filter", "question");
+    await panel.press("Dismiss all");
+    await panel.press("Show all types");
+    assert.equal(button(panel.render(), "Confirm dismiss 1").onPress, undefined);
+});
+
+test("the timer of an earlier arm leaves a newly armed button alone", async () => {
+    const delayed = [];
+    const delay = task.delay;
+    task.delay = (seconds, run) => delayed.push({ seconds, run });
+    try {
+        const panel = await panelWith({});
+        await panel.press("Dismiss");
+        await panel.press("Dismiss all");
+        const [first] = delayed.filter((item) => item.seconds === 5);
+        first.run();
+        assert.ok(button(panel.render(), "Confirm dismiss 1").onPress);
+    } finally {
+        task.delay = delay;
+    }
+});
+
+test("Dismiss all counts the waiting decks too", async () => {
+    const panel = await panelWith({}, [{ id: "dk_1", title: "Onboarding look", created: Date.now() }]);
+    await panel.press("Dismiss all");
+    assert.ok(button(panel.render(), "Confirm dismiss 2").onPress);
 });
 
 test("an armed panel button still names its record", async () => {
