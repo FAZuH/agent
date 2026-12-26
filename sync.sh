@@ -585,7 +585,7 @@ refresh_clone() { # <ref>
       fi
     fi
     [[ -n "$path" ]] || path="$name"
-    if [[ "$(git -C "$CLONE" ls-tree HEAD -- "$path" | cut -f1)" != "160000" ]]; then
+    if [[ "$(git -C "$CLONE" ls-tree HEAD -- "$path" | awk '{print $1}')" != "160000" ]]; then
       rm -rf "${CLONE:?}/$path"
       git -C "$CLONE" config --remove-section "submodule.$name" 2>/dev/null || true
       rm -rf "${CLONE:?}/.git/modules/$name"
