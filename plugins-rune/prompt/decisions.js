@@ -341,6 +341,9 @@ function register(ctx, host) {
             // record is still waiting.
             if ((!result.ok && !result.duplicate) || (result.delivered === false && result.error)) {
                 cardError = result.error || result.reason || "That did not work.";
+                // The record now waits on the user, and nothing announces a refusal:
+                // read it so the card stops offering to send.
+                if (result.unconfirmed) refresh();
             } else {
                 delete drafts[row.key];
                 if (cardKey === row.key) cardKey = null;
@@ -586,8 +589,10 @@ function register(ctx, host) {
         if (cardError) body.push(ui.text(cardError, DANGER));
 
         const ready = report ? !!(choice || comment.Text().trim()) : Object.keys(answersOf(row)).length > 0;
-        const foot = [
-            ui.button({
+        const foot = [];
+        // The server refuses to dismiss a record whose outcome may still arrive.
+        if (row.status !== "unconfirmed") {
+            foot.push(ui.button({
                 key: "decision-dismiss",
                 text: confirming ? "Confirm dismiss" : "Dismiss",
                 variant: confirming ? "neutral" : "ghost-muted",
@@ -601,8 +606,8 @@ function register(ctx, host) {
                     }
                     task.spawn(() => act(row, "dismiss", {}, "Prompt dismissed"));
                 }),
-            }),
-        ];
+            }));
+        }
         if (action === "answer" && row.status !== "deferred") {
             foot.push(ui.button({ key: "decision-defer", text: "Defer", variant: "ghost-muted", size: "small", disabled: busy, onPress: view.Handler(() => task.spawn(() => act(row, "defer", {}))) }));
         }
