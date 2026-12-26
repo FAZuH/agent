@@ -71,6 +71,11 @@ const PENDING = {
     decks: [{ id: "dk_1", sessionID: "ses_a", title: "Onboarding look", created: NOW - 2000 }],
 };
 
+// The same list once p1's outcome is being sent: the server has marked the record.
+const SENDING = Object.assign({}, PENDING, {
+    prompts: PENDING.prompts.map((item) => (item.id === "p1" ? Object.assign({ reportingAt: 40 }, item) : item)),
+});
+
 function harness(replies = {}) {
     const host = { calls: [], opened: [], revealed: [], toasts: [], errors: [], gone: [], editors: [], open: false };
     const services = {
@@ -335,6 +340,20 @@ test("an unconfirmed outcome or too many questions is handled in the session", (
     assert.equal(decisions.actionOf({ kind: "question", status: "pending", prompt: { prompts: { questions: many } } }), "open");
     assert.equal(decisions.actionOf({ kind: "question", status: "pending", prompt: { prompts: { questions: many.slice(1) } } }), "answer");
     assert.equal(decisions.actionOf({ kind: "procedure", status: "unconfirmed", prompt: {} }), "open");
+});
+
+test("a card that turns unconfirmed loses its Dismiss", async () => {
+    const replies = {};
+    const host = await opened(replies);
+    byKey(host.render(), "decision-action-prompt:p1").onPress();
+    assert.ok(byKey(host.render(), "decision-dismiss"));
+    // Another window starts sending this record's outcome.
+    replies.pending = SENDING;
+    host.refresh();
+    await flush();
+    const tree = host.render();
+    assert.ok(byKey(tree, "decision-open"));
+    assert.equal(byKey(tree, "decision-dismiss"), undefined);
 });
 
 test("an outcome that may have been sent offers no way to send again", async () => {

@@ -490,8 +490,10 @@ function register(ctx, host) {
         if (cardError) body.push(ui.text(cardError, DANGER));
 
         const ready = report ? !!(choice || comment.Text().trim()) : Object.keys(answersOf(row)).length > 0;
-        const foot = [
-            ui.button({
+        const foot = [];
+        // The server refuses to dismiss a record whose outcome may still arrive.
+        if (row.status !== "unconfirmed") {
+            foot.push(ui.button({
                 key: "decision-dismiss",
                 text: confirming ? "Confirm dismiss" : "Dismiss",
                 variant: confirming ? "neutral" : "ghost-muted",
@@ -505,8 +507,8 @@ function register(ctx, host) {
                     }
                     task.spawn(() => act(row, "dismiss", {}, "Prompt dismissed"));
                 }),
-            }),
-        ];
+            }));
+        }
         if (action === "answer" && row.status !== "deferred") {
             foot.push(ui.button({ key: "decision-defer", text: "Defer", variant: "ghost-muted", size: "small", disabled: busy, onPress: view.Handler(() => task.spawn(() => act(row, "defer", {}))) }));
         }
