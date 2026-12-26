@@ -976,6 +976,10 @@ module.exports = plugin.defineWindow((ctx) => {
             } catch {
                 // A missing server setting leaves the panel available.
             } finally {
+                // One attempt per window: enabled() runs every render, so a
+                // failed read must not refetch, and the settings page applies
+                // the setting when it loads.
+                sidebarLoaded = true;
                 sidebarLoading = false;
             }
         });

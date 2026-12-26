@@ -297,6 +297,15 @@ if [[ -L "$H7/.config/opencode/plugins/watch" && -f "$H7/.config/opencode/plugin
 else
   bad "submodule plugin missing or linked empty"; printf '%s\n' "$out"
 fi
+printf 'marker\n' > "$H7/.local/share/fazuh-agent/config/plugins/watch/untracked-marker"
+out="$( cd "$FIX7" && env HOME="$H7" XDG_DATA_HOME="$H7/.local/share" TMPDIR="$WORK/tmp" \
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always \
+  ./sync.sh deploy main )" && rc=0 || rc=$?
+if [[ $rc -eq 0 && -f "$H7/.local/share/fazuh-agent/config/plugins/watch/untracked-marker" ]]; then
+  pass "tracked submodule stays in the clone across redeploy"
+else
+  bad "tracked submodule was reinitialized"; printf '%s\n' "$out"
+fi
 
 # ── case 7b: a dropped Rune plugin submodule is removed and pruned ──────────
 FIX7B="$WORK/repo7b"
