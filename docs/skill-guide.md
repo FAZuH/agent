@@ -140,7 +140,7 @@ flowchart LR
   A -->|yes| S2[Ship]
 ```
 
-- **review** agent: the Standards axis and the Spec axis, side by side, done by the reviewer itself. On a PR it runs the change and returns findings/evidence; **zubot-jr** runs **verify** after a clean first-round review or in parallel on a re-review and posts the single verdict; **playbooks** `review-pr` goes from there to the merge.
+- **review** agent: the Standards axis and the Spec axis, side by side, done by the reviewer itself. On a PR it reads the repo's review memory read-only and runs the change, returning findings/evidence; **zubot-jr** reads the review memory, runs **verify** after a clean first-round review or in parallel on a re-review, posts the single verdict, and adds a few own-words lessons to that repo's store; **playbooks** `review-pr` goes from there to the merge.
 - **interrogate**, **blast-radius**: adversarial review, and what a change breaks outside the diff (pstack).
 - **report-hygiene**: check artifacts that leave the machine for provenance leaks.
 
