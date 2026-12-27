@@ -127,8 +127,12 @@ def root_path(value):
     if value:
         root = Path(value).expanduser().resolve()
     else:
-        runtime = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
-        root = (Path(runtime) / DEFAULT_ROOT_NAME).resolve()
+        runtime = os.environ.get("XDG_RUNTIME_DIR")
+        if runtime:
+            root = (Path(runtime) / DEFAULT_ROOT_NAME).resolve()
+        else:
+            uid = os.getuid() if hasattr(os, "getuid") else "user"
+            root = (Path("/tmp") / f"{DEFAULT_ROOT_NAME}-{uid}").resolve()
     if root == root.parent:
         die("refusing to use / as root")
     return root
@@ -169,13 +173,31 @@ def fixture_path(value):
     return default_fixture_path()
 
 
+def is_logprob_token_path(prefix):
+    parts = [part for part in prefix.split(".") if part]
+    return (
+        len(parts) >= 2
+        and "logprobs" in parts
+        and parts[-1].isdigit()
+        and parts[-2] in ("content", "top_logprobs")
+    )
+
+
+def sensitive_key(key, prefix=""):
+    name = str(key).lower().replace("-", "_")
+    if name not in SENSITIVE_KEYS:
+        return False
+    if name == "token" and is_logprob_token_path(prefix):
+        return False
+    return True
+
+
 def sensitive_fields(value, prefix=""):
     found = []
     if isinstance(value, dict):
         for key, item in value.items():
-            name = str(key).lower().replace("-", "_")
             path = f"{prefix}{key}"
-            if name in SENSITIVE_KEYS:
+            if sensitive_key(key, prefix):
                 found.append(path)
             found.extend(sensitive_fields(item, f"{path}."))
     elif isinstance(value, list):
@@ -195,17 +217,16 @@ def assert_secret_free(fixture):
             die("fixture contains a credential-like value")
 
 
-def strip_sensitive(value):
+def strip_sensitive(value, prefix=""):
     if isinstance(value, dict):
         cleaned = {}
         for key, item in value.items():
-            name = str(key).lower().replace("-", "_")
-            if name in SENSITIVE_KEYS:
+            if sensitive_key(key, prefix):
                 continue
-            cleaned[key] = strip_sensitive(item)
+            cleaned[key] = strip_sensitive(item, f"{prefix}{key}.")
         return cleaned
     if isinstance(value, list):
-        return [strip_sensitive(item) for item in value]
+        return [strip_sensitive(item, f"{prefix}{index}.") for index, item in enumerate(value)]
     return value
 
 
@@ -215,7 +236,7 @@ def load_fixture(value):
         fixture = copy.deepcopy(SAMPLE)
     else:
         try:
-            fixture = json.loads(path.read_text())
+            fixture = json.loads(path.read_text(encoding="utf-8"))
         except OSError as error:
             die(f"cannot read fixture {path}: {error}")
         except ValueError:
@@ -381,13 +402,15 @@ def cmd_serve(options):
 
 def write_json(path, payload, mode=0o644):
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(payload, indent=2) + "\n")
+    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     os.chmod(tmp, mode)
     os.replace(tmp, path)
 
 
 def cmd_start(options):
     root = root_path(options.get("root"))
+    if root.exists() and not root.is_dir():
+        die(f"root {root} is not a directory")
     key = default_key()
     fixture = fixture_path(options.get("fixture"))
     port = parse_port(options.get("port"), 0)
@@ -395,10 +418,18 @@ def cmd_start(options):
         port = free_port()
     elif not port_free(port):
         die(f"port {port} is already in use")
-    if root.exists() and any(root.iterdir()):
-        die(f"root {root} is not empty; run 'stop' first")
-    root.mkdir(parents=True, exist_ok=True)
-    os.chmod(root, 0o700)
+    if root.exists():
+        try:
+            nonempty = any(root.iterdir())
+        except OSError as error:
+            die(f"cannot read root {root}: {error}")
+        if nonempty:
+            die(f"root {root} is not empty; run 'stop' first")
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        os.chmod(root, 0o700)
+    except OSError as error:
+        die(f"cannot create root {root}: {error}")
     log_path = root / "server.log"
     pid_path = root / "pid"
     service_path = root / "service.json"
@@ -407,6 +438,7 @@ def cmd_start(options):
     if fixture is not None:
         command += ["--fixture", str(fixture)]
     env = {**os.environ, "FAKE_PROVIDER_ROOT": str(root), "FAKE_PROVIDER_KEY": key}
+    env.pop("FAKE_PROVIDER_UPSTREAM_KEY", None)
     with open(log_path, "wb") as log:
         process = subprocess.Popen(
             command,
@@ -416,7 +448,7 @@ def cmd_start(options):
             env=env,
             start_new_session=True,
         )
-    pid_path.write_text(f"{process.pid}\n")
+    pid_path.write_text(f"{process.pid}\n", encoding="utf-8")
     write_json(
         service_path,
         {
@@ -429,13 +461,14 @@ def cmd_start(options):
         mode=0o600,
     )
 
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     deadline = time.monotonic() + 10
     ready = False
     while time.monotonic() < deadline:
         if process.poll() is not None:
             break
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/models", timeout=0.5) as response:
+            with opener.open(f"http://127.0.0.1:{port}/v1/models", timeout=0.5) as response:
                 if response.status == 200:
                     ready = True
                     break
@@ -449,7 +482,7 @@ def cmd_start(options):
             except subprocess.TimeoutExpired:
                 process.kill()
         try:
-            tail = log_path.read_text(errors="replace").strip().splitlines()[-5:]
+            tail = log_path.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-5:]
         except OSError:
             tail = []
         shutil.rmtree(root, ignore_errors=True)
@@ -488,11 +521,20 @@ def cmd_stop(options):
     service_path = root / "service.json"
     if not service_path.is_file():
         print(f"not running (no service.json at {root})")
+        if root.is_dir():
+            try:
+                leftovers = any(root.iterdir())
+            except OSError:
+                leftovers = False
+            if leftovers:
+                print(f"root {root} is not empty; remove it or use another --root")
         return
     try:
-        service = json.loads(service_path.read_text())
+        service = json.loads(service_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         die(f"cannot read {service_path}")
+    if service.get("root") != str(root):
+        die(f"service.json root does not match {root}; refusing to stop or delete")
     pid = service.get("pid")
     if not isinstance(pid, int) or not pid_alive(pid):
         print(f"stale PID {pid}; cleaning up {root}")
@@ -526,13 +568,13 @@ def upstream_url(value):
 
 
 def upstream_error(raw, key):
-    message = raw.strip()[:300]
+    message = raw
     try:
         payload = json.loads(raw)
         if isinstance(payload, dict):
             error = payload.get("error")
             if isinstance(error, dict):
-                message = str(error.get("message") or error.get("type") or message)
+                message = str(error.get("message") or error.get("type") or raw)
             elif isinstance(error, str):
                 message = error
             elif payload.get("message"):
@@ -542,7 +584,9 @@ def upstream_error(raw, key):
     message = " ".join(message.split())
     if key:
         message = message.replace(key, "<redacted>")
-    return message
+    for pattern in SECRET_PATTERNS:
+        message = pattern.sub("<redacted>", message)
+    return message[:300]
 
 
 def cmd_record(options):
@@ -593,7 +637,7 @@ def cmd_record(options):
         die("upstream response echoes the key; refusing to write fixture")
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.name + ".tmp")
-    tmp.write_text(text)
+    tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, out)
     print(f"recorded {out}")
 

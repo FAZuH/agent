@@ -23,6 +23,7 @@ SCRIPT = Path(__file__).resolve().with_name("fake-provider")
 FIXTURE = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "fake-provider-chat-completion.json"
 FAKE_KEY = "test-upstream-token"
 SENSITIVE = {"authorization", "api_key", "account_id", "headers"}
+NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def free_port():
@@ -55,9 +56,14 @@ class UpstreamHandler(http.server.BaseHTTPRequestHandler):
             "body": json.loads(raw.decode()),
         }
         status, payload = self.server.response
-        body = json.dumps(payload).encode()
+        if isinstance(payload, str):
+            body = payload.encode()
+            content_type = "text/plain"
+        else:
+            body = json.dumps(payload).encode()
+            content_type = "application/json"
         self.send_response(status)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -142,7 +148,7 @@ class FakeProviderTest(unittest.TestCase):
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(request, timeout=10) as response:
+        with NO_PROXY_OPENER.open(request, timeout=10) as response:
             return response.status, json.loads(response.read().decode())
 
     def test_help_is_short_and_names_commands(self):
@@ -171,7 +177,7 @@ class FakeProviderTest(unittest.TestCase):
         self.assertEqual(payload, json.loads(FIXTURE.read_text()))
         self.assertEqual(payload["choices"][0]["message"]["content"], "pong")
 
-        with urllib.request.urlopen(f"{base}/models", timeout=10) as response:
+        with NO_PROXY_OPENER.open(f"{base}/models", timeout=10) as response:
             models = json.loads(response.read().decode())
         self.assertEqual([model["id"] for model in models["data"]], ["fake-model"])
 
@@ -191,7 +197,7 @@ class FakeProviderTest(unittest.TestCase):
             headers={"Authorization": "Bearer dummy-key", "Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(request, timeout=10) as response:
+        with NO_PROXY_OPENER.open(request, timeout=10) as response:
             self.assertIn("text/event-stream", response.headers["Content-Type"])
             raw = response.read().decode()
         events = [line[6:] for line in raw.splitlines() if line.startswith("data: ")]
@@ -348,6 +354,157 @@ class FakeProviderTest(unittest.TestCase):
         self.assertIn("echoes the key", result.stderr)
         self.assertNotIn(FAKE_KEY, result.stderr)
         self.assertFalse(out.exists())
+
+    def test_start_succeeds_with_http_proxy_environment(self):
+        root = self.tmp / "root-proxy"
+        self.roots.append(root)
+        env = self.env(
+            {
+                "HTTP_PROXY": "http://127.0.0.1:9",
+                "http_proxy": "http://127.0.0.1:9",
+                "NO_PROXY": "",
+                "no_proxy": "",
+            }
+        )
+        result = self.run_command([str(SCRIPT), "start", "--root", str(root)], env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(len(lines), 2, lines)
+        base = lines[0].split("=", 1)[1]
+        status, payload = self.post_chat(
+            base,
+            "dummy-key",
+            {"model": "fake-model", "messages": [{"role": "user", "content": "ping"}], "stream": False},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["choices"][0]["message"]["content"], "pong")
+        self.stop(root)
+
+    def test_start_honors_fake_provider_key_override(self):
+        root = self.tmp / "root-key"
+        self.roots.append(root)
+        result = self.run_command(
+            [str(SCRIPT), "start", "--root", str(root)],
+            env=self.env({"FAKE_PROVIDER_KEY": "custom-key"}),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[1], "key=custom-key")
+        base = lines[0].split("=", 1)[1]
+        status, payload = self.post_chat(
+            base,
+            "custom-key",
+            {"model": "fake-model", "messages": [{"role": "user", "content": "ping"}], "stream": False},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["choices"][0]["message"]["content"], "pong")
+        self.stop(root)
+
+    def test_start_rejects_root_that_is_a_file(self):
+        root_file = self.tmp / "not-a-dir"
+        root_file.write_text("file")
+        result = self.run_command([str(SCRIPT), "start", "--root", str(root_file)])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("is not a directory", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_start_does_not_pass_upstream_key_to_serve_child(self):
+        root = self.tmp / "root-env"
+        self.roots.append(root)
+        result = self.run_command(
+            [str(SCRIPT), "start", "--root", str(root)],
+            env=self.env({"FAKE_PROVIDER_UPSTREAM_KEY": FAKE_KEY}),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        service = json.loads((root / "service.json").read_text())
+        environ = Path(f"/proc/{service['pid']}/environ").read_bytes().split(b"\0")
+        self.assertFalse(
+            any(part.startswith(b"FAKE_PROVIDER_UPSTREAM_KEY=") for part in environ),
+            environ,
+        )
+        self.assertTrue(any(part.startswith(b"FAKE_PROVIDER_ROOT=") for part in environ))
+        self.stop(root)
+
+    def test_stop_rejects_mismatched_service_root(self):
+        root = self.tmp / "bad-root"
+        root.mkdir()
+        service = {
+            "port": 1,
+            "key": "dummy-key",
+            "fixture": "",
+            "root": str(self.tmp / "elsewhere"),
+            "pid": 1,
+        }
+        (root / "service.json").write_text(json.dumps(service))
+        result = self.run_command([str(SCRIPT), "stop", "--root", str(root)])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("does not match", result.stderr)
+        self.assertTrue(root.exists())
+        self.assertTrue((root / "service.json").exists())
+
+    def test_record_failure_redacts_secret_patterns_in_upstream_error(self):
+        sk_value = "sk-1234567890abcdef"
+        bearer_value = "Bearer abcdefgh12345678"
+        cases = [
+            {"error": {"message": f"bad token {sk_value} and {bearer_value}"}},
+            f"unauthorized: {bearer_value} {sk_value}",
+        ]
+        for index, payload in enumerate(cases):
+            out = self.tmp / f"pattern-{index}.json"
+            with Upstream(401, payload) as upstream:
+                result = self.run_command(
+                    [
+                        str(SCRIPT),
+                        "record",
+                        "--upstream",
+                        upstream.url,
+                        "--model",
+                        "mock-model",
+                        "--out",
+                        str(out),
+                    ],
+                    env=self.env({"FAKE_PROVIDER_UPSTREAM_KEY": "other-key"}),
+                )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("upstream returned HTTP 401", result.stderr)
+            self.assertIn("<redacted>", result.stderr)
+            self.assertNotIn(sk_value, result.stderr)
+            self.assertNotIn(bearer_value, result.stderr)
+            self.assertNotIn("abcdefgh12345678", result.stderr)
+            self.assertNotIn("Bearer", result.stderr)
+            self.assertFalse(out.exists())
+
+    def test_record_keeps_logprobs_token_fields(self):
+        raw_response = json.loads(FIXTURE.read_text())
+        raw_response["choices"][0]["logprobs"] = {
+            "content": [
+                {
+                    "token": "pong",
+                    "logprob": -0.1,
+                    "top_logprobs": [{"token": "ping", "logprob": -1.0}],
+                }
+            ]
+        }
+        out = self.tmp / "logprobs.json"
+        with Upstream(200, raw_response) as upstream:
+            result = self.run_command(
+                [
+                    str(SCRIPT),
+                    "record",
+                    "--upstream",
+                    upstream.url,
+                    "--model",
+                    "fake-model",
+                    "--out",
+                    str(out),
+                ],
+                env=self.env(),
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        fixture = json.loads(out.read_text())
+        content = fixture["choices"][0]["logprobs"]["content"]
+        self.assertEqual(content[0]["token"], "pong")
+        self.assertEqual(content[0]["top_logprobs"][0]["token"], "ping")
 
 
 if __name__ == "__main__":
