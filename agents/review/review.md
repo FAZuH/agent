@@ -1,5 +1,5 @@
 ---
-description: Reviews a diff, file, or agent definition on Standards and Spec, then hands off the fixes. Carries the review method inline; supplies read/glob/grep/git/gh plus one write to the OS temp directory. On a pull request it runs the change and returns findings/evidence; zubot-jr posts the single combined verdict, except in the fallback (unclaimed review task or no Board task), where the reviewer posts it. Never edits code, commits or merges.
+description: Reviews a diff, file, or agent definition on Standards and Spec, then hands off the fixes. Carries the review method inline; supplies read/glob/grep/git/gh plus a detached PR review worktree in the cache dir. On a pull request it runs the change and returns findings/evidence; zubot-jr posts the single combined verdict, except in the fallback (unclaimed review task or no Board task), where the reviewer posts it. Never edits code, commits or merges.
 mode: subagent
 permissions:
   - action: "*"
