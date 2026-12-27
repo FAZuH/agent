@@ -225,6 +225,102 @@ describe("routerplus-cost plugin", () => {
     await harness.invoke(event)
     expect(event.response).toBe(nullBody)
   })
+
+  test("passes through a response whose body errors without throwing", async () => {
+    const harness = await setupPlugin()
+    const original = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.error(new Error("boom"))
+        },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    )
+    const event = eventFor(original)
+
+    await harness.invoke(event)
+
+    expect(event.response).toBe(original)
+  })
+
+  test("passes through a non-Response event.response untouched", async () => {
+    const harness = await setupPlugin()
+    const passthrough = {}
+    const event = { ...eventFor(undefined), response: passthrough }
+
+    await harness.invoke(event)
+
+    expect(event.response).toBe(passthrough)
+  })
+
+  test("preserves statusText on rewritten JSON and SSE responses", async () => {
+    const harness = await setupPlugin()
+    const jsonBody = '{"usage":{"cost":0,"total_tokens":1}}'
+    const jsonOriginal = new Response(jsonBody, {
+      status: 201,
+      statusText: "Created",
+      headers: { "content-type": "application/json" },
+    })
+    const jsonEvent = eventFor(jsonOriginal)
+
+    await harness.invoke(jsonEvent)
+
+    expect(jsonEvent.response).not.toBe(jsonOriginal)
+    expect(jsonEvent.response.status).toBe(201)
+    expect(jsonEvent.response.statusText).toBe("Created")
+    expect(await jsonEvent.response.text()).toBe('{"usage":{"total_tokens":1}}')
+
+    const sseBody = 'data: {"usage":{"cost":0}}\n\n'
+    const sseOriginal = new Response(sseBody, {
+      status: 202,
+      statusText: "Accepted",
+      headers: { "content-type": "text/event-stream" },
+    })
+    const sseEvent = eventFor(sseOriginal)
+
+    await harness.invoke(sseEvent)
+
+    expect(sseEvent.response).not.toBe(sseOriginal)
+    expect(sseEvent.response.status).toBe(202)
+    expect(sseEvent.response.statusText).toBe("Accepted")
+    expect(await sseEvent.response.text()).toBe('data: {"usage":{}}\n\n')
+  })
+
+  test("rewrites SSE when multibyte characters and the zero cost split across chunks", async () => {
+    const harness = await setupPlugin()
+    const full =
+      'data: {"id":"cmpl","choices":[{"delta":{"content":"héllo 😀"}}],"usage":{"prompt_tokens":1,"cost":0}}\n\n'
+    const expected = full.replace(',"cost":0', "")
+    const encoder = new TextEncoder()
+    const bytes = encoder.encode(full)
+    const splitPoints = [
+      encoder.encode(full.slice(0, full.indexOf("é"))).length + 1,
+      encoder.encode(full.slice(0, full.indexOf("😀"))).length + 2,
+      encoder.encode(full.slice(0, full.indexOf("cost") + 3)).length,
+      encoder.encode(full.slice(0, full.indexOf(":0"))).length,
+    ]
+    const chunks: Uint8Array[] = []
+    let previous = 0
+    for (const point of [...splitPoints, bytes.length]) {
+      chunks.push(bytes.slice(previous, point))
+      previous = point
+    }
+    const original = new Response(
+      new ReadableStream({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(chunk)
+          controller.close()
+        },
+      }),
+      { headers: { "content-type": "text/event-stream" } },
+    )
+    const event = eventFor(original)
+
+    await harness.invoke(event)
+
+    expect(event.response).not.toBe(original)
+    expect(await event.response.text()).toBe(expected)
+  })
 })
 
 describe("cost helpers", () => {
