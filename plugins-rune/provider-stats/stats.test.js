@@ -621,7 +621,7 @@ test("machineStats keeps the top 8 sessions by cost", () => {
     assert.equal(result.topSessions[7].title, "S2");
 });
 
-test("bucketChart maps bucket output to chart points", () => {
+test("bucketChart maps bucket output to chart points and fills the width", () => {
     const buckets = [
         { index: 0, label: "Mon", output: 100 },
         { index: 1, label: "Tue", output: null },
@@ -633,9 +633,41 @@ test("bucketChart maps bucket output to chart points", () => {
     assert.equal(chart.points[0].value, 100);
     assert.equal(chart.points[1].value, null);
     assert.equal(chart.top, 300);
-    assert.equal(chart.capped, true);
-    assert.equal(chart.barMaxW, 48);
-    assert.equal(chart.maxColW, 50);
+    assert.equal(chart.capped, false);
+    assert.equal(chart.barMaxW, null);
+    assert.equal(chart.maxColW, null);
+    assert.equal(chart.colW, 192);
+});
+
+test("bucketChart fills the width for 7d, 24h and 30d windows", () => {
+    const now = new Date(2026, 0, 15, 12, 0, 0).getTime();
+    for (const [window, count] of [
+        ["24h", 24],
+        ["7d", 7],
+        ["30d", 30],
+    ]) {
+        const win = stats.machineWindow(window, now);
+        const buckets = win.buckets.map((bucket) => ({ ...bucket, output: 100 }));
+        const chart = stats.bucketChart(buckets, 1376);
+        assert.equal(chart.count, count);
+        assert.equal(chart.capped, false);
+        assert.equal(chart.barMaxW, null);
+        assert.equal(chart.maxColW, null);
+        assert.equal(chart.colW, 1376 / count);
+    }
+});
+
+test("bucketChart narrows buckets to the width without capping bar width", () => {
+    const now = new Date(2026, 0, 15, 12, 0, 0).getTime();
+    const win = stats.machineWindow("30d", now);
+    const buckets = win.buckets.map((bucket) => ({ ...bucket, output: 100 }));
+    const chart = stats.bucketChart(buckets, 176);
+    assert.equal(chart.count, 29);
+    assert.equal(chart.truncated, true);
+    assert.equal(chart.capped, false);
+    assert.equal(chart.barMaxW, null);
+    assert.equal(chart.maxColW, null);
+    assert.equal(chart.colW, 176 / 29);
 });
 
 test("turnMetrics exposes created, noStreamed and per-turn values", () => {

@@ -1386,6 +1386,55 @@ test("machine page shows totals, buckets, by model, top sessions, and opens a se
     assert.deepEqual(host.tabsOpened[0], { server: "local", sessionId: "ses_a", focus: true });
 });
 
+test("machine 7d chart bars fill the width and the now label sits at the right", async () => {
+    const now = Date.now();
+    const host = setupHost({
+        list: () => [machineSession("ses_a", now - 1000)],
+        request: async () => ({
+            ok: true,
+            json: { data: machineMessages(now - 3600 * 1000), cursor: { next: null } },
+        }),
+    });
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps());
+    await flush();
+    let tree = host.ctx.panel.render(view, panelProps());
+    props(findButton(tree, "Machine")).onPress();
+    await flush();
+    tree = host.ctx.panel.render(view, panelProps());
+    for (const [window, count] of [
+        ["7d", 7],
+        ["24h", 24],
+        ["30d", 30],
+    ]) {
+        if (window !== "7d") {
+            props(findButton(tree, window)).onPress();
+            await flush();
+            tree = host.ctx.panel.render(view, panelProps());
+        }
+        const chart = section(tree, "ps-m-chart");
+        const cols = barColumns(chart);
+        assert.equal(cols.length, count);
+        for (const col of cols) {
+            assert.equal(props(col).grow, 1);
+            assert.equal(props(col).maxW, undefined);
+        }
+        const barsRow = findNode(chart, (node) => node.kind === "row" && props(node).key === "bars");
+        assert.equal(props(barsRow).justify, "end");
+        const axis = findNode(chart, (node) => node.kind === "row" && props(node).key === "axis");
+        const labels = axis.args[2].map((node) => node.args[0]);
+        assert.equal(labels[labels.length - 1], "now");
+        if (window === "7d") {
+            const lastLabel = props(cols[cols.length - 1]).label;
+            hoverBar(cols[cols.length - 1], true);
+            tree = host.ctx.panel.render(view, panelProps());
+            assert.ok(findText(tree, lastLabel));
+            assert.equal(findText(tree, "Output per day"), null);
+        }
+    }
+});
+
 test("machine page renders loading progress as sessions finish", async () => {
     const now = Date.now();
     const deferred = {};
