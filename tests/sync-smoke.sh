@@ -3,22 +3,121 @@
 # deleted item keeps ignored files, Rune links and dry-run planning from the
 # deploy ref, and redeploy idempotence for flattened skills and agents.
 #
-# Builds a throwaway fixture repo under a temp dir; never touches the real
-# HOME or config. Run from anywhere: tests/sync-smoke.sh
+# Builds a throwaway fixture repo under a per-run dir in the user cache dir;
+# never touches the real opencode config. Run from anywhere: tests/sync-smoke.sh
 # Override the script under test with SYNC_SH=/path/to/sync.sh.
+# Override the fixture root with SYNC_SMOKE_DIR=/path/on/a/larger/filesystem
+# (default ${XDG_CACHE_HOME:-$HOME/.cache}/fazuh-agent). It needs at least
+# SYNC_SMOKE_MIN_MB MB free (default 128).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SELF="$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")"
 SYNC_SH="${SYNC_SH:-$(cd "$SCRIPT_DIR/.." && pwd)/sync.sh}"
 [[ -f "$SYNC_SH" ]] || { echo "sync.sh not found at $SYNC_SH" >&2; exit 1; }
 
-WORK="$(mktemp -d)"
+CACHE_DIR="$(realpath -m "${SYNC_SMOKE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/fazuh-agent}")"
+MIN_FREE_MB="${SYNC_SMOKE_MIN_MB:-128}"
+MIN_FREE_MAX_MB=999999999
+if [[ ! "$MIN_FREE_MB" =~ ^(0|[1-9][0-9]{0,8})$ ]]; then
+  printf 'sync-smoke: SYNC_SMOKE_MIN_MB must be between 0 and %s MB (whole number, no leading zeros), got %q\n' \
+    "$MIN_FREE_MAX_MB" "$MIN_FREE_MB" >&2
+  exit 1
+fi
+if ! mkdir -p "$CACHE_DIR"; then
+  printf 'sync-smoke: cannot create fixture directory %s\n' "$CACHE_DIR" >&2
+  printf 'sync-smoke: set SYNC_SMOKE_DIR to a writable directory on a larger filesystem\n' >&2
+  exit 1
+fi
+avail="$(df -Pm "$CACHE_DIR" 2>/dev/null | awk 'NR == 2 { print $4 }')" || avail=""
+if [[ ! "$avail" =~ ^(0|[1-9][0-9]{0,8})$ ]] || (( 10#$avail < 10#$MIN_FREE_MB )); then
+  printf 'sync-smoke: only %s MB free in %s; need at least %s MB\n' \
+    "${avail:-unknown}" "$CACHE_DIR" "$MIN_FREE_MB" >&2
+  printf 'sync-smoke: set SYNC_SMOKE_DIR to a directory on a larger filesystem\n' >&2
+  exit 1
+fi
+WORK="$(mktemp -d "$CACHE_DIR/sync-smoke.XXXXXX")" || {
+  printf 'sync-smoke: cannot create a run directory under %s\n' "$CACHE_DIR" >&2
+  printf 'sync-smoke: set SYNC_SMOKE_DIR to a writable directory on a larger filesystem\n' >&2
+  exit 1
+}
 trap 'rm -rf "$WORK"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 mkdir -p "$WORK/tmp"
 
 fail=0
 pass() { printf 'ok   %s\n' "$1"; }
 bad()  { printf 'FAIL %s\n' "$1"; fail=1; }
+
+# ── case 0: preflight rejects bad limits and low space before fixtures ──────
+PREFLIGHT_DIR="$WORK/preflight"
+mkdir -p "$PREFLIGHT_DIR"
+no_fixture() { [[ -z "$(find "$PREFLIGHT_DIR" -mindepth 1 -maxdepth 1 -print -quit)" ]]; }
+
+for value in abc 08 18446744073709551616 9223372036854775808; do
+  out="$(SYNC_SMOKE_DIR="$PREFLIGHT_DIR" SYNC_SMOKE_MIN_MB="$value" \
+    bash "$SELF" </dev/null 2>&1)" && rc=0 || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    pass "invalid SYNC_SMOKE_MIN_MB=$value is rejected"
+  else
+    bad "invalid SYNC_SMOKE_MIN_MB=$value was accepted"; printf '%s\n' "$out"
+  fi
+  if grep -qF 'SYNC_SMOKE_MIN_MB' <<<"$out" && grep -qF -- "$value" <<<"$out" \
+    && grep -qF '999999999' <<<"$out"; then
+    pass "invalid value message names $value and the limit"
+  else
+    bad "invalid value message misses $value or the limit"; printf '%s\n' "$out"
+  fi
+  if no_fixture; then
+    pass "invalid SYNC_SMOKE_MIN_MB=$value leaves no fixture"
+  else
+    bad "invalid SYNC_SMOKE_MIN_MB=$value created a fixture"
+  fi
+done
+
+# A valid limit must get past the preflight; a failing mktemp stops it before
+# the rest of the suite runs.
+FAKEBIN="$WORK/fakebin"
+mkdir -p "$FAKEBIN"
+printf '#!/bin/sh\nexit 1\n' > "$FAKEBIN/mktemp"
+chmod +x "$FAKEBIN/mktemp"
+out="$(PATH="$FAKEBIN:$PATH" SYNC_SMOKE_DIR="$PREFLIGHT_DIR" SYNC_SMOKE_MIN_MB=0 \
+  bash "$SELF" </dev/null 2>&1)" && rc=0 || rc=$?
+if [[ $rc -ne 0 ]] && grep -qF 'cannot create a run directory' <<<"$out" \
+  && ! grep -qF 'SYNC_SMOKE_MIN_MB must be' <<<"$out"; then
+  pass "SYNC_SMOKE_MIN_MB=0 passes preflight"
+else
+  bad "SYNC_SMOKE_MIN_MB=0 did not reach fixture creation"; printf '%s\n' "$out"
+fi
+if no_fixture; then
+  pass "valid SYNC_SMOKE_MIN_MB=0 leaves no fixture"
+else
+  bad "valid SYNC_SMOKE_MIN_MB=0 created a fixture"
+fi
+
+out="$(SYNC_SMOKE_DIR="$PREFLIGHT_DIR" SYNC_SMOKE_MIN_MB=999999999 \
+  bash "$SELF" </dev/null 2>&1)" && rc=0 || rc=$?
+if [[ $rc -ne 0 ]]; then
+  pass "low free space is rejected before fixtures"
+else
+  bad "low free space was not rejected"; printf '%s\n' "$out"
+fi
+if grep -qF "$PREFLIGHT_DIR" <<<"$out" && grep -qF '999999999' <<<"$out"; then
+  pass "preflight message names the directory and threshold"
+else
+  bad "preflight message misses directory or threshold"; printf '%s\n' "$out"
+fi
+if grep -qF 'SYNC_SMOKE_DIR' <<<"$out"; then
+  pass "preflight message names the override"
+else
+  bad "preflight message misses the override"; printf '%s\n' "$out"
+fi
+if no_fixture; then
+  pass "preflight leaves no fixture behind"
+else
+  bad "preflight created fixtures before failing"
+fi
 
 run_sync() { # <home> <repo> <tmpdir> <args...>
   local home="$1" repo="$2" tmpdir="$3"
