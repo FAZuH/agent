@@ -8,17 +8,26 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ISOLATED="$(cd "$SCRIPT_DIR/.." && pwd)/scripts/isolated-service"
+REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
+ISOLATED="$REPO/scripts/isolated-service"
+FAKE="$REPO/scripts/fake-provider"
 [[ -x "$ISOLATED" ]] || { echo "isolated-service not found at $ISOLATED" >&2; exit 1; }
+[[ -x "$FAKE" ]] || { echo "fake-provider not found at $FAKE" >&2; exit 1; }
 
 WORK="$(mktemp -d)"
 ROOTS=()
+FAKE_ROOTS=()
 # shellcheck disable=SC2329 # invoked from the EXIT trap below
 cleanup() {
   local root
   for root in "${ROOTS[@]}"; do
     if [[ -f "$root/pid" ]]; then
       "$ISOLATED" stop --root "$root" >/dev/null 2>&1 || true
+    fi
+  done
+  for root in "${FAKE_ROOTS[@]}"; do
+    if [[ -n "$root" ]]; then
+      "$FAKE" stop --root "$root" >/dev/null 2>&1 || true
     fi
   done
   rm -rf "$WORK"
@@ -197,5 +206,103 @@ else
   bad "db: seeded auth.json is 0600"
 fi
 if "$ISOLATED" stop --root "$ROOT_B" >/dev/null 2>&1; then pass "db: isolated-service stop"; else bad "db: isolated-service stop"; fi
+
+# ── fake-provider: offline provider config with the printed dummy key ──────
+H_C="$WORK/c"
+mkdir -p "$H_C/home" "$H_C/live-config" "$H_C/live-data"
+FAKE_ROOT="$WORK/fake-root"
+FAKE_ROOTS+=("$FAKE_ROOT")
+if fake_out="$(env -i PATH="$PATH" HOME="$H_C/home" \
+    XDG_CONFIG_HOME="$H_C/config" XDG_DATA_HOME="$H_C/data" \
+    XDG_RUNTIME_DIR="$H_C/run" "$FAKE" start --root "$FAKE_ROOT" 2>&1)"; then
+  pass "fake: one-command start"
+else
+  bad "fake: one-command start"
+  printf '%s\n' "$fake_out" | head -10
+fi
+if python3 - "$fake_out" <<'PY'
+import re, sys
+lines = sys.argv[1].splitlines()
+assert len(lines) == 2, lines
+assert re.fullmatch(r"baseURL=http://127\.0\.0\.1:\d+/v1", lines[0]), lines[0]
+assert re.fullmatch(r"key=\S+", lines[1]), lines[1]
+PY
+then
+  pass "fake: prints only baseURL and key"
+else
+  bad "fake: prints only baseURL and key"
+fi
+FAKE_BASE="$(printf '%s\n' "$fake_out" | sed -n 's/^baseURL=//p')"
+FAKE_KEY="$(printf '%s\n' "$fake_out" | sed -n 's/^key=//p')"
+
+python3 - "$H_C/live-config/opencode.json" "$FAKE_BASE" <<'PY'
+import json, sys
+path, base = sys.argv[1], sys.argv[2]
+with open(path, "w") as handle:
+    json.dump(
+        {
+            "providers": {
+                "fixture": {
+                    "name": "Fixture",
+                    "package": "@ai-sdk/openai-compatible",
+                    "settings": {"baseURL": base},
+                    "models": {"fake-model": {"name": "Fake model"}},
+                }
+            }
+        },
+        handle,
+        indent=2,
+    )
+PY
+python3 - "$H_C/live-data/auth.json" "$FAKE_KEY" <<'PY'
+import json, sys
+path, key = sys.argv[1], sys.argv[2]
+with open(path, "w") as handle:
+    json.dump({"fixture": {"type": "api", "key": key}}, handle)
+PY
+chmod 600 "$H_C/live-data/auth.json"
+
+ROOT_C="$WORK/root-c"
+ROOTS+=("$ROOT_C")
+PORT_C="$(free_port)"
+if out="$(env HOME="$H_C/home" OPENCODE_LIVE_CONFIG_DIR="$H_C/live-config" \
+    OPENCODE_LIVE_DATA_DIR="$H_C/live-data" \
+    ISOLATED_SERVICE_PLUGINS=" " ISOLATED_SERVICE_LIBS=" " \
+    OPENCODE_BIN="$STUB/opencode" "$ISOLATED" start --root "$ROOT_C" --port "$PORT_C" 2>&1)"; then
+  pass "fake: isolated-service start with fake provider config"
+else
+  bad "fake: isolated-service start with fake provider config"
+  printf '%s\n' "$out" | head -10
+fi
+if python3 - "$ROOT_C/config/opencode.json" "$ROOT_C/data/opencode/auth.json" "$FAKE_BASE" "$FAKE_KEY" <<'PY'
+import json, sys
+config = json.load(open(sys.argv[1]))
+assert config["providers"]["fixture"]["settings"]["baseURL"] == sys.argv[3], config
+auth = json.load(open(sys.argv[2]))
+assert auth["fixture"]["key"] == sys.argv[4], auth
+PY
+then
+  pass "fake: sandbox config points at fake-provider with dummy key"
+else
+  bad "fake: sandbox config points at fake-provider with dummy key"
+fi
+if response="$(env -i PATH="$PATH" curl -fsS -H "Authorization: Bearer $FAKE_KEY" \
+    -H 'Content-Type: application/json' \
+    -d '{"model":"fake-model","messages":[{"role":"user","content":"ping"}],"stream":false}' \
+    "$FAKE_BASE/chat/completions" 2>&1)" \
+  && python3 - "$response" <<'PY'
+import json, sys
+payload = json.loads(sys.argv[1])
+assert payload["choices"][0]["message"]["content"] == "pong", payload
+PY
+then
+  pass "fake: chat completion replays offline with no live credentials"
+else
+  bad "fake: chat completion replays offline with no live credentials"
+  printf '%s\n' "$response" | head -5
+fi
+if "$ISOLATED" stop --root "$ROOT_C" >/dev/null 2>&1; then pass "fake: isolated-service stop"; else bad "fake: isolated-service stop"; fi
+if "$FAKE" stop --root "$FAKE_ROOT" >/dev/null 2>&1; then pass "fake: stop"; else bad "fake: stop"; fi
+if [[ ! -e "$FAKE_ROOT" ]]; then pass "fake: stop removes root"; else bad "fake: stop removes root"; fi
 
 exit "$fail"

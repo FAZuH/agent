@@ -14,7 +14,9 @@ The `prompt_user` tool stores a question or procedure for the user.
 
 ## Driving it with control-agent
 
-Needs a real model.
+The `prompt_user` tool call needs a real model. For the offline plumbing check
+(provider map, auth path, prompt flow), use
+[Offline provider](offline-provider.md) and its canned fixture reply.
 
 ```sh
 $C launch && $C doctor

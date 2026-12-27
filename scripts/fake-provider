@@ -1,0 +1,664 @@
+#!/usr/bin/env python3
+"""Offline OpenAI-compatible chat provider for agent-interaction tests.
+
+Usage:
+  fake-provider start [--port N] [--fixture PATH] [--root DIR]
+  fake-provider stop [--root DIR]
+  fake-provider serve [--port N] [--fixture PATH]
+  fake-provider record --upstream URL --model MODEL [--out PATH]
+
+start runs in the background and prints two lines: baseURL and key.
+serve runs in the foreground. Replay serves a secret-free fixture (default:
+tests/fixtures/fake-provider-chat-completion.json, else the built-in one).
+record sends one chat completion upstream (key in FAKE_PROVIDER_UPSTREAM_KEY)
+and saves only the response payload. Env: FAKE_PROVIDER_KEY sets the printed
+dummy key (default: dummy-key).
+"""
+
+import copy
+import http.server
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+DEFAULT_KEY = "dummy-key"
+DEFAULT_ROOT_NAME = "fake-provider"
+
+SAMPLE = {
+    "id": "chatcmpl-fake-provider",
+    "object": "chat.completion",
+    "created": 1700000000,
+    "model": "fake-model",
+    "choices": [
+        {
+            "index": 0,
+            "message": {"role": "assistant", "content": "pong"},
+            "finish_reason": "stop",
+        }
+    ],
+    "usage": {"prompt_tokens": 8, "completion_tokens": 1, "total_tokens": 9},
+}
+
+ALLOWED_TOP = {
+    "id",
+    "object",
+    "created",
+    "model",
+    "choices",
+    "usage",
+    "system_fingerprint",
+    "service_tier",
+    "prompt_filter_results",
+}
+
+SENSITIVE_KEYS = {
+    "account",
+    "account_id",
+    "accountid",
+    "api_key",
+    "apikey",
+    "authorization",
+    "client_secret",
+    "cookie",
+    "cookies",
+    "headers",
+    "id_token",
+    "key",
+    "org_id",
+    "orgid",
+    "organization",
+    "password",
+    "refresh_token",
+    "secret",
+    "session",
+    "session_id",
+    "token",
+    "access_token",
+}
+
+SECRET_PATTERNS = (
+    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{8,}"),
+)
+
+
+def die(message):
+    sys.stderr.write(f"fake-provider: {message}\n")
+    raise SystemExit(1)
+
+
+def parse_options(argv, known):
+    options = {}
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg in ("-h", "--help"):
+            sys.stdout.write(__doc__)
+            raise SystemExit(0)
+        if not arg.startswith("--"):
+            die(f"unexpected argument: {arg}")
+        name, equals, value = arg[2:].partition("=")
+        if name not in known:
+            die(f"unknown option: --{name}")
+        if not equals:
+            index += 1
+            if index >= len(argv):
+                die(f"--{name} needs a value")
+            value = argv[index]
+        options[name] = value
+        index += 1
+    return options
+
+
+def default_key():
+    return os.environ.get("FAKE_PROVIDER_KEY") or DEFAULT_KEY
+
+
+def root_path(value):
+    if value:
+        root = Path(value).expanduser().resolve()
+    else:
+        runtime = os.environ.get("XDG_RUNTIME_DIR")
+        if runtime:
+            root = (Path(runtime) / DEFAULT_ROOT_NAME).resolve()
+        else:
+            uid = os.getuid() if hasattr(os, "getuid") else "user"
+            root = (Path("/tmp") / f"{DEFAULT_ROOT_NAME}-{uid}").resolve()
+    if root == root.parent:
+        die("refusing to use / as root")
+    return root
+
+
+def repo_fixture_dir():
+    repo = Path(__file__).resolve().parent.parent
+    if (repo / "tests" / "fixtures").is_dir():
+        return repo / "tests" / "fixtures"
+    return None
+
+
+def default_fixture_path():
+    repo_dir = repo_fixture_dir()
+    candidates = []
+    if repo_dir:
+        candidates.append(repo_dir / "fake-provider-chat-completion.json")
+    candidates.append(Path.cwd() / "tests" / "fixtures" / "fake-provider-chat-completion.json")
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def default_out_path():
+    repo_dir = repo_fixture_dir()
+    if repo_dir:
+        return repo_dir / "fake-provider-chat-completion.json"
+    return Path.cwd() / "tests" / "fixtures" / "fake-provider-chat-completion.json"
+
+
+def fixture_path(value):
+    if value:
+        path = Path(value).expanduser()
+        if not path.is_file():
+            die(f"fixture not found: {path}")
+        return path.resolve()
+    return default_fixture_path()
+
+
+def is_logprob_token_path(prefix):
+    parts = [part for part in prefix.split(".") if part]
+    return (
+        len(parts) >= 2
+        and "logprobs" in parts
+        and parts[-1].isdigit()
+        and parts[-2] in ("content", "top_logprobs")
+    )
+
+
+def sensitive_key(key, prefix=""):
+    name = str(key).lower().replace("-", "_")
+    if name not in SENSITIVE_KEYS:
+        return False
+    if name == "token" and is_logprob_token_path(prefix):
+        return False
+    return True
+
+
+def sensitive_fields(value, prefix=""):
+    found = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            path = f"{prefix}{key}"
+            if sensitive_key(key, prefix):
+                found.append(path)
+            found.extend(sensitive_fields(item, f"{path}."))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            found.extend(sensitive_fields(item, f"{prefix}{index}."))
+    return found
+
+
+def assert_secret_free(fixture):
+    fields = sensitive_fields(fixture)
+    if fields:
+        names = ", ".join(sorted(set(fields)))
+        die(f"fixture has sensitive field(s): {names}")
+    text = json.dumps(fixture, ensure_ascii=False)
+    for pattern in SECRET_PATTERNS:
+        if pattern.search(text):
+            die("fixture contains a credential-like value")
+
+
+def strip_sensitive(value, prefix=""):
+    if isinstance(value, dict):
+        cleaned = {}
+        for key, item in value.items():
+            if sensitive_key(key, prefix):
+                continue
+            cleaned[key] = strip_sensitive(item, f"{prefix}{key}.")
+        return cleaned
+    if isinstance(value, list):
+        return [strip_sensitive(item, f"{prefix}{index}.") for index, item in enumerate(value)]
+    return value
+
+
+def load_fixture(value):
+    path = fixture_path(value)
+    if path is None:
+        fixture = copy.deepcopy(SAMPLE)
+    else:
+        try:
+            fixture = json.loads(path.read_text(encoding="utf-8"))
+        except OSError as error:
+            die(f"cannot read fixture {path}: {error}")
+        except ValueError:
+            die(f"fixture is not JSON: {path}")
+    if not isinstance(fixture, dict) or not isinstance(fixture.get("choices"), list) or not fixture["choices"]:
+        die(f"fixture has no choices: {path or 'built-in'}")
+    assert_secret_free(fixture)
+    return fixture
+
+
+def parse_port(value, default):
+    if value is None:
+        return default
+    if not value.isdigit():
+        die(f"invalid port: {value}")
+    port = int(value)
+    if port < 0 or port > 65535:
+        die(f"invalid port: {value}")
+    return port
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def port_free(port):
+    with socket.socket() as sock:
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+def make_handler(fixture):
+    model = fixture.get("model") or "fake-model"
+    created = fixture.get("created") or 0
+    completion_id = fixture.get("id") or "chatcmpl-fake-provider"
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        server_version = "fake-provider/1.0"
+
+        def log_message(self, fmt, *args):
+            sys.stderr.write(f"fake-provider: {fmt % args}\n")
+            sys.stderr.flush()
+
+        def send_json(self, status, payload):
+            body = json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+            self.close_connection = True
+
+        def do_GET(self):
+            path = self.path.split("?", 1)[0]
+            if path in ("/v1/models", "/models"):
+                self.send_json(
+                    200,
+                    {
+                        "object": "list",
+                        "data": [
+                            {
+                                "id": model,
+                                "object": "model",
+                                "created": created,
+                                "owned_by": "fake-provider",
+                            }
+                        ],
+                    },
+                )
+            elif path in ("/health", "/v1/health"):
+                self.send_json(200, {"status": "ok"})
+            else:
+                self.send_json(404, {"error": {"message": f"unknown path: {path}", "type": "not_found"}})
+
+        def do_POST(self):
+            path = self.path.split("?", 1)[0]
+            if not path.endswith("/chat/completions"):
+                self.send_json(404, {"error": {"message": f"unknown path: {path}", "type": "not_found"}})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = 0
+            raw = self.rfile.read(length) if length > 0 else b""
+            try:
+                request = json.loads(raw.decode()) if raw else {}
+            except ValueError:
+                self.send_json(400, {"error": {"message": "request body is not JSON", "type": "invalid_request"}})
+                return
+            if not isinstance(request, dict):
+                self.send_json(400, {"error": {"message": "request body is not a JSON object", "type": "invalid_request"}})
+                return
+            if request.get("stream"):
+                self.stream_completion()
+            else:
+                self.send_json(200, fixture)
+
+        def stream_completion(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+
+            def chunk(choices):
+                payload = {
+                    "id": completion_id,
+                    "object": "chat.completion.chunk",
+                    "created": created,
+                    "model": model,
+                    "choices": choices,
+                }
+                return f"data: {json.dumps(payload)}\n\n".encode()
+
+            choices = fixture["choices"]
+            for position, choice in enumerate(choices):
+                index = choice.get("index", position)
+                message = choice.get("message") or {}
+                delta = {key: value for key, value in message.items() if key != "role"}
+                delta["role"] = message.get("role", "assistant")
+                self.wfile.write(chunk([{"index": index, "delta": delta, "finish_reason": None}]))
+                self.wfile.flush()
+            for position, choice in enumerate(choices):
+                index = choice.get("index", position)
+                finish = choice.get("finish_reason") or "stop"
+                self.wfile.write(chunk([{"index": index, "delta": {}, "finish_reason": finish}]))
+                self.wfile.flush()
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+
+    return Handler
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def cmd_serve(options):
+    port = parse_port(options.get("port"), 0)
+    fixture = load_fixture(options.get("fixture"))
+    try:
+        server = Server(("127.0.0.1", port), make_handler(fixture))
+    except OSError as error:
+        die(f"cannot bind 127.0.0.1:{port}: {error}")
+    actual = server.server_address[1]
+    print(f"baseURL=http://127.0.0.1:{actual}/v1", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+def write_json(path, payload, mode=0o644):
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def cmd_start(options):
+    root = root_path(options.get("root"))
+    if root.exists() and not root.is_dir():
+        die(f"root {root} is not a directory")
+    key = default_key()
+    fixture = fixture_path(options.get("fixture"))
+    port = parse_port(options.get("port"), 0)
+    if port == 0:
+        port = free_port()
+    elif not port_free(port):
+        die(f"port {port} is already in use")
+    if root.exists():
+        try:
+            nonempty = any(root.iterdir())
+        except OSError as error:
+            die(f"cannot read root {root}: {error}")
+        if nonempty:
+            die(f"root {root} is not empty; run 'stop' first")
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        os.chmod(root, 0o700)
+    except OSError as error:
+        die(f"cannot create root {root}: {error}")
+    log_path = root / "server.log"
+    pid_path = root / "pid"
+    service_path = root / "service.json"
+
+    command = [sys.executable, str(Path(__file__).resolve()), "serve", "--port", str(port)]
+    if fixture is not None:
+        command += ["--fixture", str(fixture)]
+    env = {**os.environ, "FAKE_PROVIDER_ROOT": str(root), "FAKE_PROVIDER_KEY": key}
+    env.pop("FAKE_PROVIDER_UPSTREAM_KEY", None)
+    with open(log_path, "wb") as log:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            env=env,
+            start_new_session=True,
+        )
+    pid_path.write_text(f"{process.pid}\n", encoding="utf-8")
+    write_json(
+        service_path,
+        {
+            "port": port,
+            "key": key,
+            "fixture": str(fixture) if fixture else "",
+            "root": str(root),
+            "pid": process.pid,
+        },
+        mode=0o600,
+    )
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    deadline = time.monotonic() + 10
+    ready = False
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            break
+        try:
+            with opener.open(f"http://127.0.0.1:{port}/v1/models", timeout=0.5) as response:
+                if response.status == 200:
+                    ready = True
+                    break
+        except Exception:
+            time.sleep(0.05)
+    if not ready:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        try:
+            tail = log_path.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-5:]
+        except OSError:
+            tail = []
+        shutil.rmtree(root, ignore_errors=True)
+        detail = f": {' | '.join(tail)}" if tail else ""
+        die(f"provider did not become ready{detail}")
+
+    print(f"baseURL=http://127.0.0.1:{port}/v1")
+    print(f"key={key}")
+
+
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def ours(pid, root):
+    try:
+        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        environ = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+    except OSError:
+        return False
+    if b"serve" not in cmdline:
+        return False
+    if not any(b"fake-provider" in part for part in cmdline[:2]):
+        return False
+    return f"FAKE_PROVIDER_ROOT={root}".encode() in environ
+
+
+def cmd_stop(options):
+    root = root_path(options.get("root"))
+    service_path = root / "service.json"
+    if not service_path.is_file():
+        print(f"not running (no service.json at {root})")
+        if root.is_dir():
+            try:
+                leftovers = any(root.iterdir())
+            except OSError:
+                leftovers = False
+            if leftovers:
+                print(f"root {root} is not empty; remove it or use another --root")
+        return
+    try:
+        service = json.loads(service_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        die(f"cannot read {service_path}")
+    if service.get("root") != str(root):
+        die(f"service.json root does not match {root}; refusing to stop or delete")
+    pid = service.get("pid")
+    if not isinstance(pid, int) or not pid_alive(pid):
+        print(f"stale PID {pid}; cleaning up {root}")
+    else:
+        if not ours(pid, root):
+            die(f"PID {pid} is not this fake-provider on root {root}; refusing to kill")
+        os.kill(pid, signal.SIGTERM)
+        for _ in range(50):
+            if not pid_alive(pid):
+                break
+            time.sleep(0.1)
+        if pid_alive(pid):
+            if not ours(pid, root):
+                die(f"PID {pid} changed identity; refusing to kill")
+            os.kill(pid, signal.SIGKILL)
+            for _ in range(20):
+                if not pid_alive(pid):
+                    break
+                time.sleep(0.1)
+        if pid_alive(pid):
+            die(f"PID {pid} did not exit")
+        print(f"stopped PID {pid}")
+    shutil.rmtree(root)
+
+
+def upstream_url(value):
+    value = value.rstrip("/")
+    if value.endswith("/chat/completions"):
+        return value
+    return f"{value}/chat/completions"
+
+
+def upstream_error(raw, key):
+    message = raw
+    try:
+        payload = json.loads(raw)
+        if isinstance(payload, dict):
+            error = payload.get("error")
+            if isinstance(error, dict):
+                message = str(error.get("message") or error.get("type") or raw)
+            elif isinstance(error, str):
+                message = error
+            elif payload.get("message"):
+                message = str(payload["message"])
+    except ValueError:
+        pass
+    message = " ".join(message.split())
+    if key:
+        message = message.replace(key, "<redacted>")
+    for pattern in SECRET_PATTERNS:
+        message = pattern.sub("<redacted>", message)
+    return message[:300]
+
+
+def cmd_record(options):
+    upstream = options.get("upstream")
+    model = options.get("model")
+    if not upstream:
+        die("record needs --upstream URL")
+    if not model:
+        die("record needs --model MODEL")
+    key = os.environ.get("FAKE_PROVIDER_UPSTREAM_KEY") or ""
+    out = Path(options["out"]).expanduser().resolve() if options.get("out") else default_out_path()
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": "Reply with one word: pong"}],
+        "max_tokens": 8,
+        "stream": False,
+    }
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": os.environ.get("FAKE_PROVIDER_UPSTREAM_USER_AGENT") or "fake-provider/1.0",
+    }
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    request = urllib.request.Request(
+        upstream_url(upstream), data=json.dumps(payload).encode(), headers=headers, method="POST"
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as error:
+        raw = error.read().decode(errors="replace")
+        die(f"upstream returned HTTP {error.code}: {upstream_error(raw, key)}")
+    except urllib.error.URLError as error:
+        die(f"upstream failed: {error.reason}")
+    try:
+        data = json.loads(raw.decode())
+    except ValueError:
+        die(f"upstream response is not JSON ({len(raw)} bytes)")
+    if not isinstance(data, dict):
+        die("upstream response is not a JSON object")
+    fixture = strip_sensitive({name: value for name, value in data.items() if name in ALLOWED_TOP})
+    if not isinstance(fixture.get("choices"), list) or not fixture["choices"]:
+        die("upstream response has no choices")
+    assert_secret_free(fixture)
+    text = json.dumps(fixture, indent=2, ensure_ascii=False) + "\n"
+    if key and key in text:
+        die("upstream response echoes the key; refusing to write fixture")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, out)
+    print(f"recorded {out}")
+
+
+def main():
+    command = sys.argv[1] if len(sys.argv) > 1 else ""
+    argv = sys.argv[2:]
+    if command in ("", "-h", "--help", "help"):
+        sys.stdout.write(__doc__)
+        return
+    if command == "start":
+        cmd_start(parse_options(argv, {"port", "fixture", "root"}))
+    elif command == "stop":
+        cmd_stop(parse_options(argv, {"root"}))
+    elif command == "serve":
+        cmd_serve(parse_options(argv, {"port", "fixture"}))
+    elif command == "record":
+        cmd_record(parse_options(argv, {"upstream", "model", "out"}))
+    else:
+        die(f"unknown command: {command}")
+
+
+if __name__ == "__main__":
+    main()
