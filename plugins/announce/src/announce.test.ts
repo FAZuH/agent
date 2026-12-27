@@ -18,6 +18,7 @@ import {
   recentRootIDs,
   requireMessage,
   requireSession,
+  resolveCli,
   runningIDs,
   RUNNING_JOBS_PATH,
   SESSION_INDEX_PATH,
@@ -38,6 +39,20 @@ describe("requireMessage", () => {
 
   test("throws a usage error for empty text", () => {
     expect(() => requireMessage("   ")).toThrow(/Usage:/)
+  })
+})
+
+describe("resolveCli", () => {
+  test("prefers opencode2 when it is on PATH", () => {
+    expect(resolveCli((command) => (command === "opencode2" ? "/bin/opencode2" : null))).toBe("opencode2")
+  })
+
+  test("falls back to opencode when opencode2 is missing", () => {
+    expect(resolveCli((command) => (command === "opencode" ? "/bin/opencode" : null))).toBe("opencode")
+  })
+
+  test("throws a clear error naming both commands when neither is found", () => {
+    expect(() => resolveCli(() => null)).toThrow(/opencode2.*opencode/)
   })
 })
 

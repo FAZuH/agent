@@ -37,6 +37,17 @@ export type SendOne = (sessionID: string, text: string) => Promise<unknown>
 export const SESSION_INDEX_PATH = "/api/session?parentID=null&archived=false&order=desc&limit=500"
 export const RUNNING_JOBS_PATH = "/api/experimental/job?status=running"
 
+export const CLI_CANDIDATES = ["opencode2", "opencode"] as const
+export type Which = (command: string) => string | null | undefined
+
+/** The OpenCode CLI to spawn: opencode2 when present, else opencode. */
+export function resolveCli(which: Which): string {
+  for (const command of CLI_CANDIDATES) {
+    if (which(command)) return command
+  }
+  throw new Error(`announce failed: no OpenCode CLI found on PATH (tried ${CLI_CANDIDATES.join(", ")})`)
+}
+
 /** The message after the command name, or a usage error when there is none. */
 export function requireMessage(text: unknown): string {
   const message = String(text ?? "").trim()

@@ -17,16 +17,20 @@ import { RUNNING_JOBS_PATH, SESSION_INDEX_PATH } from "./shared.ts"
 let dir: string
 let priorOverride: string | undefined
 let originalSpawn: typeof Bun.spawn
+let originalWhich: typeof Bun.which
 
 beforeEach(() => {
   priorOverride = process.env.OPENCODE_ANNOUNCE_STATE_HOME
   originalSpawn = Bun.spawn
+  originalWhich = Bun.which
+  ;(Bun as any).which = (command: string) => (command === "opencode2" ? "/bin/opencode2" : null)
   dir = mkdtempSync(join(tmpdir(), "announce-commands-"))
   process.env.OPENCODE_ANNOUNCE_STATE_HOME = dir
 })
 
 afterEach(() => {
   ;(Bun as any).spawn = originalSpawn
+  ;(Bun as any).which = originalWhich
   if (priorOverride === undefined) delete process.env.OPENCODE_ANNOUNCE_STATE_HOME
   else process.env.OPENCODE_ANNOUNCE_STATE_HOME = priorOverride
   rmSync(dir, { recursive: true, force: true })
@@ -42,7 +46,9 @@ function fakeProc(stdout: string, stderr = "", exit = 0) {
 
 function mockSpawn(routes: Record<string, { stdout: string; stderr?: string; exit?: number } | Array<{ stdout: string; stderr?: string; exit?: number }>>) {
   const paths: string[] = []
+  const argvs: string[][] = []
   ;(Bun as any).spawn = (argv: string[]) => {
+    argvs.push(argv)
     const path = argv[argv.length - 1]
     paths.push(path)
     const route = routes[path]
@@ -54,7 +60,7 @@ function mockSpawn(routes: Record<string, { stdout: string; stderr?: string; exi
     }
     return fakeProc(route.stdout, route.stderr ?? "", route.exit ?? 0)
   }
-  return paths
+  return Object.assign(paths, { argvs })
 }
 
 async function setupHost() {
@@ -223,6 +229,28 @@ describe("/announce-global", () => {
     } finally {
       error.mockRestore()
     }
+  })
+})
+
+describe("CLI resolution", () => {
+  test("falls back to opencode when opencode2 is not on PATH", async () => {
+    ;(Bun as any).which = (command: string) => (command === "opencode" ? "/bin/opencode" : null)
+    const paths = mockSpawn({ "/api/session/active": { stdout: JSON.stringify({ data: {} }) } })
+    const host = await setupHost()
+    await host.commands.get("announce-session").execute({ sessionID: "ses_caller", prompt: { text: "hi" } })
+    expect(paths.argvs).toEqual([["opencode", "api", "get", "/api/session/active"]])
+    expect(host.prompts.map((p) => p.sessionID)).toEqual(["ses_caller"])
+  })
+
+  test("fails with a clear error naming the commands when neither CLI is on PATH", async () => {
+    ;(Bun as any).which = () => null
+    const paths = mockSpawn({})
+    const host = await setupHost()
+    await expect(
+      host.commands.get("announce-session").execute({ sessionID: "ses_caller", prompt: { text: "hi" } }),
+    ).rejects.toThrow(/opencode2.*opencode/)
+    expect(paths).toEqual([])
+    expect(host.prompts).toEqual([])
   })
 })
 

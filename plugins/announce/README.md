@@ -5,6 +5,12 @@ target set plus the session it is invoked from. `/announce-session <message>`
 sends it to the calling session and its running descendants. The server owns
 both commands. They have no TUI half and take no flags in v1.
 
+## CLI
+
+The plugin reads the OpenCode API through the CLI: `opencode2 api get <path>`,
+falling back to `opencode api get <path>` when `opencode2` is not on PATH. If
+neither command is found, the announcement fails with an error naming both.
+
 ## Target selection
 
 Global targets are the deduped, non-blank session ids from:
