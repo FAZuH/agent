@@ -128,6 +128,8 @@ Style example (a verdict body):
 
 ## Review flow
 
+Verify-skip flow diagram: [review-verify-flow.md](../../docs/diagrams/review-verify-flow.md)
+
 1. Claim the review task in channel `review` with `board_task` before starting.
    Read the task for the PR reference and full head commit. Renew the claim
    while work is long.
