@@ -65,6 +65,8 @@ writes to the verify tool fix lane below; never edit the PR under review.
 
 ## PR verification
 
+Verify-skip flow diagram: [review-verify-flow.md](../../docs/diagrams/review-verify-flow.md)
+
 - Read the workspace's `verify.md` when present (the caller points it). If it
   says skip (`no tool: skip verification`), report `NOT VERIFIED` with reason
   `no tool` and skipped; do not look for or create a tool.

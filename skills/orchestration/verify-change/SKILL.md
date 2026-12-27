@@ -11,6 +11,8 @@ Tests and lint are the floor, not proof. Try the change itself. Other agents
 spawn `verify` for these lanes; `verify` applies them itself and never spawns
 itself.
 
+Verify-skip flow diagram: [review-verify-flow.md](../../../docs/diagrams/review-verify-flow.md)
+
 1. Pick the closest way to exercise it:
    - PR-head verification: the caller spawns `verify`; it runs the repo's
      `.opencode/skills/verify-<app>` tool from the default branch on the PR

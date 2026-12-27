@@ -8,6 +8,8 @@ A review is a task on Agent Board, in channel `review`, one per commit.
 verdict. Whoever claims the task owns that commit's verdict, and nobody else
 reviews it.
 
+Verify-skip flow diagram: [review-verify-flow.md](../../../../docs/diagrams/review-verify-flow.md)
+
 ```mermaid
 flowchart TD
   opened([own PR is open]) --> review["review task<br/>claimant runs review and verify"]:::sub
