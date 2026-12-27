@@ -218,6 +218,32 @@ test("multi-model grouping uses the TTFT step's model, else the first step, and 
     assert.equal(analysis.byModel[1].ttft, 100);
 });
 
+test("turn model follows the TTFT step, not a later step with a model", () => {
+    const messages = [
+        user(1000),
+        assistant(1100, {
+            firstToken: undefined,
+            streamed: 2000,
+            completed: 2100,
+            model: { id: "gpt-y", providerID: "openai" },
+        }),
+        assistant(2200, {
+            firstToken: 2300,
+            streamed: 3000,
+            completed: 3100,
+            model: null,
+        }),
+        assistant(3200, {
+            firstToken: 3300,
+            streamed: 4000,
+            completed: 4100,
+            model: { id: "claude-x", providerID: "anthropic" },
+        }),
+    ];
+    const analysis = stats.analyze(messages, 30);
+    assert.equal(analysis.latest.model.id, "gpt-y");
+});
+
 test("flat model fields are normalized", () => {
     const message = assistant(1100, {
         model: undefined,
@@ -310,6 +336,9 @@ test("formatting matches the panel rules", () => {
     assert.equal(stats.formatDuration(840), "840 ms");
     assert.equal(stats.formatDuration(1240), "1.24 s");
     assert.equal(stats.formatDuration(18200), "18.2 s");
+    assert.equal(stats.formatDuration(59940), "59.9 s");
+    assert.equal(stats.formatDuration(59960), "1m 00s");
+    assert.equal(stats.formatDuration(119600), "2m 00s");
     assert.equal(stats.formatDuration(125000), "2m 05s");
     assert.equal(stats.formatDuration(null), "\u2013");
 
@@ -319,7 +348,12 @@ test("formatting matches the panel rules", () => {
     assert.equal(stats.formatTps(null), "\u2013");
 
     assert.equal(stats.formatTokens(999), "999");
+    assert.equal(stats.formatTokens(999.4), "999");
+    assert.equal(stats.formatTokens(999.6), "1.0k");
     assert.equal(stats.formatTokens(1400), "1.4k");
+    assert.equal(stats.formatTokens(9949), "9.9k");
+    assert.equal(stats.formatTokens(9950), "10k");
+    assert.equal(stats.formatTokens(9999), "10k");
     assert.equal(stats.formatTokens(88000), "88k");
     assert.equal(stats.formatTokens(1200000), "1.2M");
 

@@ -121,6 +121,21 @@ function findButton(tree, text) {
     return findNode(tree, (node) => node.kind === "button" && props(node).text === text);
 }
 
+function sectionStatValue(tree, sectionKey, label) {
+    const section = findNode(tree, (node) => node.kind === "col" && props(node).key === sectionKey);
+    if (!section) return null;
+    const row = findNode(section, (node) => {
+        if (node.kind !== "row") return false;
+        const p = props(node);
+        if (!p.key || !String(p.key).startsWith("stat-")) return false;
+        const children = node.args[2] || [];
+        return children[0] && children[0].kind === "text" && children[0].args[0] === label;
+    });
+    if (!row) return null;
+    const children = row.args[2] || [];
+    return children[1] ? children[1].args[0] : null;
+}
+
 function createView() {
     const memo = new Map();
     return {
@@ -148,7 +163,7 @@ function assistant(created, opts) {
     return {
         id: o.id || "a" + created,
         type: "assistant",
-        model: o.model || { id: "claude-x", providerID: "anthropic", variant: "high" },
+        model: o.model !== undefined ? o.model : { id: "claude-x", providerID: "anthropic", variant: "high" },
         time,
         tokens: o.tokens || { input: 100, output: 200, reasoning: 50, cache: { read: 1000, write: 100 } },
         cost: o.cost !== undefined ? o.cost : 0.01,
@@ -165,7 +180,9 @@ function setupHost(options) {
     const opened = [];
     const events = {};
     const connected = [];
+    const sessionsChanged = [];
     const requests = [];
+    const state = { routed: session, panelState: "visible" };
     const services = {
         Server: {
             EncodeUri: (value) => encodeURIComponent(value),
@@ -190,8 +207,14 @@ function setupHost(options) {
         Sessions: {
             Get: (id) => sessions.get(id) || null,
             List: () => Array.from(sessions.values()),
-            Routed: () => session,
-            Changed: { Version: () => 0 },
+            Routed: () => state.routed,
+            Changed: {
+                Version: () => 0,
+                Connect: (cb) => {
+                    sessionsChanged.push(cb);
+                    return () => {};
+                },
+            },
         },
         Store: {
             Value: (name, defaultValue) => {
@@ -210,7 +233,10 @@ function setupHost(options) {
                 };
             },
         },
-        Layout: { OpenPanel: (id) => opened.push(id) },
+        Layout: {
+            OpenPanel: (id) => opened.push(id),
+            PanelState: () => state.panelState,
+        },
         I18n: { Date: () => "14:02" },
     };
     const ctx = {
@@ -222,7 +248,7 @@ function setupHost(options) {
         AddPanel: (spec) => { ctx.panel = spec; },
         AddCommand: (spec) => { (ctx.commands = ctx.commands || []).push(spec); },
     };
-    return { ctx, session, sessions, storeValues, opened, events, connected, requests };
+    return { ctx, session, sessions, storeValues, opened, events, connected, sessionsChanged, requests, state };
 }
 
 function panelProps(sessionId, extra) {
@@ -667,4 +693,289 @@ test("a slow TTFT bar turns status-warning and its tooltip says over 2x median",
     assert.ok(slow);
     assert.ok(props(slow).help.includes("Turn 6"));
     assert.equal(props(slow.args[2][0]).fill, "status-warning");
+});
+
+test("a refresh drops reverted turns when page 1 has no cursor", async () => {
+    const first = [
+        user(1000, "u1"),
+        assistant(1100, { id: "a1", firstToken: 1300, streamed: 2300, completed: 2400 }),
+        user(3000, "u2"),
+        assistant(3100, { id: "a2", firstToken: 3300, streamed: 4300, completed: 4400 }),
+    ];
+    let data = first;
+    const host = setupHost({
+        request: async () => ({ ok: true, json: { data, cursor: { next: null } } }),
+    });
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps());
+    await flush();
+    const before = host.ctx.panel.render(view, panelProps());
+    assert.equal(sectionStatValue(before, "ps-session", "Turns"), "2");
+    assert.equal(sectionStatValue(before, "ps-session", "Output"), "400");
+
+    data = first.slice(0, 2);
+    fireEvent(host, "session.execution.succeeded", { sessionID: "ses_1" });
+    runDelays(0.5);
+    await flush();
+    const after = host.ctx.panel.render(view, panelProps());
+    assert.equal(sectionStatValue(after, "ps-session", "Turns"), "1");
+    assert.equal(sectionStatValue(after, "ps-session", "Output"), "200");
+});
+
+test("a refresh clears the cache when the session is cleared", async () => {
+    const first = [
+        user(1000, "u1"),
+        assistant(1100, { id: "a1", firstToken: 1300, streamed: 2300, completed: 2400 }),
+    ];
+    let data = first;
+    const host = setupHost({
+        request: async () => ({ ok: true, json: { data, cursor: { next: null } } }),
+    });
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps());
+    await flush();
+    const before = host.ctx.panel.render(view, panelProps());
+    assert.ok(findText(before, "TTFT"));
+
+    data = [];
+    fireEvent(host, "session.execution.succeeded", { sessionID: "ses_1" });
+    runDelays(0.5);
+    await flush();
+    const after = host.ctx.panel.render(view, panelProps());
+    assert.ok(findText(after, "No responses yet."));
+    assert.equal(findText(after, "TTFT"), null);
+});
+
+test("a refresh with a cursor drops deleted messages newer than the page-1 boundary", async () => {
+    const m01 = user(1000, "m01");
+    const m02 = assistant(1100, { id: "m02", firstToken: 1300, streamed: 2300, completed: 2400 });
+    const m03 = user(3000, "m03");
+    const m04 = assistant(3100, { id: "m04", firstToken: 3300, streamed: 4300, completed: 4400 });
+    const m05 = user(5000, "m05");
+    const m06 = assistant(5100, { id: "m06", firstToken: 5300, streamed: 6300, completed: 6400 });
+    const m07 = user(7000, "m07");
+    const m08 = assistant(7100, { id: "m08", firstToken: 7300, streamed: 8300, completed: 8400 });
+    let phase = 0;
+    const host = setupHost({
+        request: async (method, path) => {
+            if (path.includes("cursor=")) {
+                return { ok: true, json: { data: [m04, m03, m02, m01], cursor: { next: null } } };
+            }
+            if (phase === 0) {
+                phase = 1;
+                return { ok: true, json: { data: [m08, m07, m06, m05], cursor: { next: "c1" } } };
+            }
+            return { ok: true, json: { data: [m06, m05, m04, m03], cursor: { next: "c1" } } };
+        },
+    });
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps());
+    await flush();
+    const before = host.ctx.panel.render(view, panelProps());
+    assert.equal(sectionStatValue(before, "ps-session", "Turns"), "4");
+
+    fireEvent(host, "session.execution.succeeded", { sessionID: "ses_1" });
+    runDelays(0.5);
+    await flush();
+    const after = host.ctx.panel.render(view, panelProps());
+    assert.equal(sectionStatValue(after, "ps-session", "Turns"), "3");
+});
+
+test("switching back to a cached session renders the cache then refreshes in the background", async () => {
+    const sessionB = { id: "ses_b", directory: "/repo", serverId: "local", busy: false, version: 1 };
+    const messagesA = (output) => [
+        user(1000, "ua"),
+        assistant(1100, {
+            id: "aa",
+            firstToken: 1300,
+            streamed: 2300,
+            completed: 2400,
+            tokens: { input: 1, output, reasoning: 0, cache: { read: 0, write: 0 } },
+        }),
+    ];
+    const messagesB = [
+        user(1000, "ub"),
+        assistant(1100, {
+            id: "ab",
+            firstToken: 1200,
+            streamed: 2200,
+            completed: 2300,
+            tokens: { input: 1, output: 222, reasoning: 0, cache: { read: 0, write: 0 } },
+        }),
+    ];
+    let aCalls = 0;
+    let resolveSecondA;
+    const secondA = new Promise((resolve) => {
+        resolveSecondA = resolve;
+    });
+    const host = setupHost({
+        request: async (method, path) => {
+            if (path.includes("ses_a")) {
+                aCalls += 1;
+                if (aCalls === 1) return { ok: true, json: { data: messagesA(111), cursor: { next: null } } };
+                return secondA;
+            }
+            return { ok: true, json: { data: messagesB, cursor: { next: null } } };
+        },
+    });
+    host.sessions.set("ses_a", { id: "ses_a", directory: "/repo", serverId: "local", busy: false, version: 1 });
+    host.sessions.set("ses_b", sessionB);
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps("ses_a"));
+    await flush();
+    const aFirst = host.ctx.panel.render(view, panelProps("ses_a"));
+    assert.ok(findText(aFirst, "111"));
+
+    host.ctx.panel.render(view, panelProps("ses_b"));
+    await flush();
+    const bTree = host.ctx.panel.render(view, panelProps("ses_b"));
+    assert.ok(findText(bTree, "222"));
+
+    const aCached = host.ctx.panel.render(view, panelProps("ses_a"));
+    assert.ok(findText(aCached, "111"));
+    await flush();
+    assert.equal(aCalls, 2);
+    const aLoading = host.ctx.panel.render(view, panelProps("ses_a"));
+    assert.ok(findText(aLoading, "111"));
+    resolveSecondA({ ok: true, json: { data: messagesA(555), cursor: { next: null } } });
+    await flush();
+    const aRefreshed = host.ctx.panel.render(view, panelProps("ses_a"));
+    assert.ok(findText(aRefreshed, "555"));
+    assert.equal(findText(aRefreshed, "111"), null);
+});
+
+test("Server.Connected triggers a refresh for the current session", async () => {
+    const messages = [user(1000), assistant(1100, { firstToken: 1300, streamed: 2300, completed: 2400 })];
+    const host = setupHost({
+        request: async () => ({ ok: true, json: { data: messages, cursor: { next: null } } }),
+    });
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps());
+    await flush();
+    assert.equal(host.requests.length, 1);
+    host.connected[0](false);
+    await flush();
+    assert.equal(host.requests.length, 1);
+    host.connected[0](true);
+    await flush();
+    assert.equal(host.requests.length, 2);
+});
+
+test("Sessions.Changed re-renders the panel", async () => {
+    const messages = [
+        user(1000),
+        assistant(1100, { firstToken: 1300, streamed: 2300, completed: 2400, model: null }),
+    ];
+    const host = setupHost({
+        request: async () => ({ ok: true, json: { data: messages, cursor: { next: null } } }),
+    });
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps());
+    await flush();
+    const before = host.ctx.panel.render(view, panelProps());
+    assert.equal(findText(before, "openai"), null);
+    host.session.providerId = "openai";
+    host.session.modelId = "gpt-z";
+    for (const cb of host.sessionsChanged) cb(host.session);
+    const after = host.ctx.panel.render(view, panelProps());
+    assert.ok(findText(after, "openai \u00b7 gpt-z"));
+});
+
+test("running poll stops when the panel is not visible", async () => {
+    const messages = [
+        user(1000),
+        assistant(1100, { firstToken: 1300, streamed: undefined, completed: undefined }),
+    ];
+    const host = setupHost({
+        request: async () => ({ ok: true, json: { data: messages, cursor: { next: null } } }),
+    });
+    host.session.busy = true;
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps());
+    await flush();
+    assert.equal(host.requests.length, 1);
+    assert.ok(takeDelays(3).length >= 1);
+    host.state.panelState = "listed";
+    runDelays(3);
+    await flush();
+    assert.equal(host.requests.length, 1);
+    assert.equal(takeDelays(3).length, 0);
+});
+
+test("running poll stops when the routed session changes", async () => {
+    const messages = [
+        user(1000),
+        assistant(1100, { firstToken: 1300, streamed: undefined, completed: undefined }),
+    ];
+    const host = setupHost({
+        request: async () => ({ ok: true, json: { data: messages, cursor: { next: null } } }),
+    });
+    host.session.busy = true;
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps());
+    await flush();
+    assert.ok(takeDelays(3).length >= 1);
+    host.state.routed = { id: "ses_other", directory: "/repo", serverId: "local", busy: false, version: 1 };
+    runDelays(3);
+    await flush();
+    assert.equal(host.requests.length, 1);
+    assert.equal(takeDelays(3).length, 0);
+});
+
+test("a busy session with a new user message keeps the last turn caption", async () => {
+    const messages = [
+        user(1000),
+        assistant(1100, { firstToken: 1300, streamed: 2300, completed: 2400 }),
+        user(3000),
+    ];
+    const host = setupHost({
+        request: async () => ({ ok: true, json: { data: messages, cursor: { next: null } } }),
+    });
+    host.session.busy = true;
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps());
+    await flush();
+    const tree = host.ctx.panel.render(view, panelProps());
+    assert.ok(findText(tree, "last turn \u00b7 median 200 ms"));
+    assert.equal(findText(tree, "running \u00b7 median"), null);
+});
+
+test("a scheduled retry does not load an evicted entry", async () => {
+    const host = setupHost({
+        request: async () => ({
+            ok: true,
+            json: {
+                data: [user(1000), assistant(1100, { firstToken: 1300, streamed: 2300, completed: 2400 })],
+                cursor: { next: null },
+            },
+        }),
+    });
+    for (let i = 0; i < 9; i += 1) {
+        host.sessions.set("ses_" + i, { id: "ses_" + i, directory: "/repo", serverId: "local", busy: false, version: 1 });
+    }
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps("ses_0"));
+    await flush();
+    assert.equal(host.requests.length, 1);
+    host.ctx.panel.onFocus({ sessionId: "ses_0" });
+    const retryDelays = takeDelays();
+    assert.ok(retryDelays.length >= 1);
+    for (let i = 1; i < 9; i += 1) {
+        host.ctx.panel.render(view, panelProps("ses_" + i));
+        await flush();
+    }
+    assert.equal(host.requests.length, 9);
+    for (const item of retryDelays) item.cb();
+    await flush();
+    assert.equal(host.requests.length, 9);
 });

@@ -9,7 +9,7 @@ command `Provider Stats` (View group) opens it.
 - **Header**: title, latest model (`provider · model (variant)`) 2 px under
   it, and range buttons `10`, `30`, `100` with a `turns` label. The range is
   kept in the plugin's `range` store and applies to the charts, medians, and
-  By model table; the Session sums use every loaded message. The range buttons
+  By model table; the Session sums use every loaded turn. The range buttons
   are hidden when there is no session or no assistant steps.
 - **Hero cards**: latest turn's TTFT and TPS, with a caption: `last turn ·
   median X` normally, `running · median X` while the latest turn is running,
@@ -61,8 +61,11 @@ command `Provider Stats` (View group) opens it.
 
 - Reads `GET /api/session/{sid}/message?limit=100&order=desc`, paging back with
   `cursor.next` until 100 turns are covered or 5 pages are read, then sorts
-  ascending. Refresh reads page 1 and merges by message id; a gap falls back to
-  a full read.
+  ascending. Refresh reads page 1: with no cursor it replaces the cache (so
+  reverted and cleared sessions drop deleted messages); with a cursor it drops
+  cached messages newer than the oldest page-1 message that are absent from
+  page 1, keeps older cached messages, and falls back to a full read when page
+  1 does not overlap the cache.
 - Caches per `serverId|sessionId`, keeping the 8 most recent entries. A session
   switch renders its cache at once and refreshes in the background; a stale
   generation is discarded.
@@ -70,7 +73,7 @@ command `Provider Stats` (View group) opens it.
   `session.execution.succeeded|failed|interrupted` for the routed session.
   Debounced 500 ms, at most one request per second, single-flight with one
   queued follow-up. A running turn also polls every 3 s while the panel is
-  active.
+  visible and the routed session is unchanged.
 - States: no session (`Open a session to see provider stats.`), first load
   (loader and `Loading stats…`), no assistant steps (`No responses yet.`),
   running turn (caption `running · median X`, TPS `–` until a step has

@@ -167,7 +167,10 @@ function turnCost(turn) {
 
 function turnModel(turn) {
     for (const step of turn.steps) {
-        if (step.firstToken !== null && step.created !== null && step.model) return step.model;
+        if (step.firstToken !== null && step.created !== null) {
+            if (step.model) return step.model;
+            break;
+        }
     }
     for (const step of turn.steps) {
         if (step.model) return step.model;
@@ -331,9 +334,15 @@ function formatDuration(ms) {
     const rounded = Math.round(value);
     if (rounded < 1000) return rounded + " ms";
     const seconds = value / 1000;
-    if (seconds < 10) return seconds.toFixed(2) + " s";
-    if (seconds < 60) return seconds.toFixed(1) + " s";
-    const total = Math.floor(seconds);
+    if (seconds < 10) {
+        const fixed = seconds.toFixed(2);
+        if (Number(fixed) < 10) return fixed + " s";
+    }
+    if (seconds < 60) {
+        const fixed = seconds.toFixed(1);
+        if (Number(fixed) < 60) return fixed + " s";
+    }
+    const total = Math.round(seconds);
     const minutes = Math.floor(total / 60);
     const rest = total % 60;
     return minutes + "m " + String(rest).padStart(2, "0") + "s";
@@ -352,8 +361,15 @@ function formatTps(value) {
 function formatTokens(value) {
     if (typeof value !== "number" || !Number.isFinite(value)) return DASH;
     const v = Math.max(0, value);
-    if (v < 1000) return String(Math.round(v));
-    if (v < 10000) return (v / 1000).toFixed(1) + "k";
+    if (v < 1000) {
+        const rounded = Math.round(v);
+        if (rounded < 1000) return String(rounded);
+    }
+    if (v < 10000) {
+        const k = Math.round(v / 100) / 10;
+        if (k < 10) return k.toFixed(1) + "k";
+        return "10k";
+    }
     if (v < 999500) return Math.round(v / 1000) + "k";
     return (v / 1000000).toFixed(1) + "M";
 }

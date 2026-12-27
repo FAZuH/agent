@@ -35,6 +35,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const rangeStore = Store && typeof Store.Value === "function" ? Store.Value("range", DEFAULT_RANGE) : null;
     const cache = new Map();
     let currentView = null;
+    let lastViewKey = "";
     let eventScheduled = false;
     let pollToken = 0;
     let pollKey = null;
@@ -82,8 +83,13 @@ module.exports = plugin.defineWindow((ctx) => {
         };
         cache.set(key, entry);
         while (cache.size > CACHE_LIMIT) {
-            const oldest = cache.keys().next().value;
-            cache.delete(oldest);
+            const oldestKey = cache.keys().next().value;
+            const oldest = cache.get(oldestKey);
+            if (oldest) {
+                oldest.retryToken += 1;
+                oldest.retryTimer = false;
+            }
+            cache.delete(oldestKey);
         }
         return entry;
     }
@@ -140,18 +146,58 @@ module.exports = plugin.defineWindow((ctx) => {
         return { ok: true, messages, truncated, loadedCount: messages.length };
     }
 
+    function rawId(raw) {
+        return raw && typeof raw.id === "string" ? raw.id : "";
+    }
+
+    function rawCreated(raw) {
+        const time = raw && raw.time && typeof raw.time === "object" ? raw.time : raw;
+        const created = time ? time.created : null;
+        return typeof created === "number" && Number.isFinite(created) ? created : null;
+    }
+
+    function pageBoundary(pageData) {
+        let id = "";
+        let created = null;
+        for (const raw of pageData) {
+            const messageId = rawId(raw);
+            if (messageId && (id === "" || messageId < id)) id = messageId;
+            const messageCreated = rawCreated(raw);
+            if (messageCreated !== null && (created === null || messageCreated < created)) created = messageCreated;
+        }
+        return { id, created };
+    }
+
+    function newerThanBoundary(message, boundary) {
+        if (message.id && boundary.id) return message.id > boundary.id;
+        if (message.created !== null && boundary.created !== null) return message.created > boundary.created;
+        return false;
+    }
+
     async function loadIncremental(entry, sid, serverId) {
         const page = await fetchPage(sid, serverId, null);
         if (!page.ok) return page;
+        if (!page.cursor) {
+            const messages = stats.normalizeMessages(page.data);
+            return { ok: true, messages, truncated: false, loadedCount: messages.length };
+        }
         const pageIds = new Set();
         for (const raw of page.data) {
-            if (raw && typeof raw.id === "string" && raw.id.length > 0) pageIds.add(raw.id);
+            const id = rawId(raw);
+            if (id) pageIds.add(id);
         }
         const overlaps = entry.messages.some((message) => message.id && pageIds.has(message.id));
-        if (page.cursor && entry.messages.length > 0 && !overlaps) {
+        if (entry.messages.length > 0 && !overlaps) {
             return loadFull(sid, serverId);
         }
-        const messages = stats.normalizeMessages(mergeRaw([page.data, entry.messages]));
+        const boundary = pageBoundary(page.data);
+        const kept = [];
+        for (const message of entry.messages) {
+            if (message.id && pageIds.has(message.id)) continue;
+            if (newerThanBoundary(message, boundary)) continue;
+            kept.push(message);
+        }
+        const messages = stats.normalizeMessages(mergeRaw([page.data, kept]));
         return { ok: true, messages, truncated: entry.truncated, loadedCount: messages.length };
     }
 
@@ -163,6 +209,7 @@ module.exports = plugin.defineWindow((ctx) => {
         task.delay(Math.max(0, delayMs) / 1000, () => {
             if (entry.retryToken !== token) return;
             entry.retryTimer = false;
+            if (cache.get(entry.key) !== entry) return;
             requestLoad(entry, { force: true });
         });
     }
@@ -221,7 +268,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 const pendingForce = entry.pendingForce;
                 entry.pending = false;
                 entry.pendingForce = false;
-                if (pending) requestLoad(entry, { force: pendingForce });
+                if (pending && cache.get(entry.key) === entry) requestLoad(entry, { force: pendingForce });
             }
         }
     }
@@ -229,6 +276,15 @@ module.exports = plugin.defineWindow((ctx) => {
     function stopPoll() {
         pollToken += 1;
         pollKey = null;
+    }
+
+    function panelVisible(sessionId) {
+        if (Layout && typeof Layout.PanelState === "function") {
+            const state = Layout.PanelState(PANEL_ID, sessionId);
+            if (state === "visible") return true;
+            if (state === "closed" || state === "listed" || state === "selected") return false;
+        }
+        return !!(currentView && currentView.active);
     }
 
     function schedulePoll(entry) {
@@ -240,6 +296,9 @@ module.exports = plugin.defineWindow((ctx) => {
             if (token !== pollToken) return;
             pollKey = null;
             if (!currentView || !currentView.active || !currentView.sessionId) return;
+            const routed = Sessions && typeof Sessions.Routed === "function" ? Sessions.Routed() : null;
+            if (routed && routed.id && routed.id !== currentView.sessionId) return;
+            if (!panelVisible(currentView.sessionId)) return;
             const current = cache.get(cacheKey(currentView.serverId, currentView.sessionId));
             if (!current) return;
             const session = Sessions.Get(currentView.sessionId);
@@ -314,10 +373,17 @@ module.exports = plugin.defineWindow((ctx) => {
         const serverId = session && typeof session.serverId === "string" && session.serverId.length > 0 ? session.serverId : "local";
         const active = options.active !== false;
         currentView = { sessionId: sid, serverId, active };
+        const viewKey = sid ? cacheKey(serverId, sid) : "";
+        const switched = viewKey !== lastViewKey;
+        lastViewKey = viewKey;
         let entry = null;
         if (sid) {
             entry = entryFor(sid, serverId);
-            if (!entry.loading && !entry.loadedAt && !entry.error) requestLoad(entry, { full: true });
+            if (!entry.loading && !entry.loadedAt && !entry.error) {
+                requestLoad(entry, { full: true });
+            } else if (switched && active && entry.loadedAt && !entry.loading) {
+                requestLoad(entry, { force: true });
+            }
             if (active && session && session.busy) schedulePoll(entry);
             else stopPoll();
         } else {

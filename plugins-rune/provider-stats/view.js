@@ -254,7 +254,6 @@ function render(env, v, props) {
     const range = env.range;
     const entry = env.entry;
     const session = env.session;
-    const busy = !!(session && session.busy);
     const rootProps = { key: "ps-root", pad: tight ? 8 : 12 };
 
     if (!sid) {
@@ -306,7 +305,7 @@ function render(env, v, props) {
     }
 
     const latest = analysis.latest;
-    const running = busy || !!(latest && latest.running);
+    const running = !!(latest && latest.running);
     const ttftRaw = latest ? latest.ttft : null;
     const tpsRaw = latest ? latest.tps : null;
     const ttftMedian = analysis.medians.ttft;
