@@ -1,0 +1,369 @@
+#!/usr/bin/env python3
+"""Watch a pull request for a review or state change without polling.
+
+Usage: pr-watch [<pr-number>|<pr-url>] [--timeout DURATION]
+
+No target watches the pull request of the current branch's upstream. A number
+resolves in the current repository; a URL names its repository.
+
+Reads PR state with gh pr view, waits for review.submitted and state.changed
+events with gh event listen, and prints the pull request state on every normal exit:
+
+  number: <number>
+  url: <url>
+  state: <OPEN|MERGED|CLOSED>
+  draft: <true|false>
+  head: <full head commit oid>
+  branch: <head branch name>
+  reviewDecision: <value or none>
+  reviews: <count>
+  review: <author> <state> commit=<7-char oid> submitted=<timestamp>
+  watch=<reason>
+
+One review: line appears per review. watch=<reason> is one of:
+  settled-before-listen  PR merged/closed, or a review at the head commit, at first read
+  settled-after-attach   the listen attached, then a state read found it settled
+  review-submitted       a review.submitted event arrived
+  state-changed          a state.changed event arrived, or the second state read differed
+  event                  an event arrived but its type was missing or unknown
+  timeout                the listen timed out
+
+The first state read happens before listening. A review at an older head commit
+does not settle the watch. The listener attaches before the second state read,
+so events between the first read and attach are not missed.
+
+--timeout accepts a duration such as 30s, 10m, or 2h, or a number of seconds.
+It defaults to 30m and is passed to gh event listen.
+
+Exit: 0 settled, event arrived, or state changed; 8 timeout (state printed);
+2 bad usage or a failed gh command; 130 interrupted.
+"""
+
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+FIELDS = "number,url,state,isDraft,headRefOid,headRefName,reviewDecision,reviews"
+EVENT_TYPES = (
+    "com.github.pull_request.review.submitted.v1",
+    "com.github.pull_request.state.changed.v1",
+)
+EVENT_REASONS = {
+    EVENT_TYPES[0]: "review-submitted",
+    EVENT_TYPES[1]: "state-changed",
+}
+DEFAULT_TIMEOUT = "30m"
+USAGE = "Usage: pr-watch [<pr-number>|<pr-url>] [--timeout DURATION]"
+ATTACH_TEXT = "listening for events"
+UNITS = {"ns": 1e-9, "us": 1e-6, "µs": 1e-6, "μs": 1e-6, "ms": 1e-3, "s": 1, "m": 60, "h": 3600}
+DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|s|m|h)")
+
+
+class CommandError(Exception):
+    pass
+
+
+class UsageError(Exception):
+    pass
+
+
+def parse_duration(text):
+    if re.fullmatch(r"\d+(?:\.\d+)?", text):
+        seconds = float(text)
+    else:
+        pos = 0
+        seconds = 0.0
+        for match in DURATION_PART.finditer(text):
+            if match.start() != pos:
+                raise ValueError("not a duration")
+            seconds += float(match.group(1)) * UNITS[match.group(2)]
+            pos = match.end()
+        if pos == 0 or pos != len(text):
+            raise ValueError("not a duration")
+    if seconds <= 0:
+        raise ValueError("must be positive")
+    return seconds
+
+
+def parse_args(argv):
+    if any(arg in ("-h", "--help") for arg in argv):
+        return None
+    target = None
+    raw_timeout = DEFAULT_TIMEOUT
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg == "--timeout":
+            if index + 1 >= len(argv):
+                raise UsageError("--timeout needs a value")
+            raw_timeout = argv[index + 1]
+            index += 2
+        elif arg.startswith("--timeout="):
+            raw_timeout = arg.split("=", 1)[1]
+            index += 1
+        elif arg.startswith("-"):
+            raise UsageError(f"unknown option {arg}")
+        else:
+            if target is not None:
+                raise UsageError("expected at most one PR target")
+            if not (re.fullmatch(r"\d+", arg) or arg.startswith(("http://", "https://"))):
+                raise UsageError(f"not a PR number or URL: {arg}")
+            target = arg
+            index += 1
+    try:
+        seconds = parse_duration(raw_timeout)
+    except ValueError as error:
+        raise UsageError(f"invalid --timeout {raw_timeout!r}: {error}")
+    return target, raw_timeout, seconds
+
+
+def gh_pr_view(target):
+    args = ["gh", "pr", "view"]
+    if target is not None:
+        args.append(target)
+    args.extend(["--json", FIELDS])
+    done = subprocess.run(args, capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        raise CommandError(f"gh pr view failed: {done.stderr.strip() or 'no message'}")
+    try:
+        state = json.loads(done.stdout)
+    except json.JSONDecodeError as error:
+        raise CommandError(f"gh pr view returned invalid JSON: {error}")
+    if not isinstance(state, dict):
+        raise CommandError("gh pr view returned no pull request")
+    return state
+
+
+def review_line(review):
+    author = (review.get("author") or {}).get("login") or "unknown"
+    state = review.get("state") or "UNKNOWN"
+    oid = ((review.get("commit") or {}).get("oid") or "")[:7] or "none"
+    submitted = review.get("submittedAt") or "none"
+    return f"review: {author} {state} commit={oid} submitted={submitted}"
+
+
+def print_state(pr, reason):
+    lines = [
+        f"number: {pr.get('number')}",
+        f"url: {pr.get('url')}",
+        f"state: {pr.get('state')}",
+        f"draft: {'true' if pr.get('isDraft') else 'false'}",
+        f"head: {pr.get('headRefOid')}",
+        f"branch: {pr.get('headRefName')}",
+        f"reviewDecision: {pr.get('reviewDecision') or 'none'}",
+        f"reviews: {len(pr.get('reviews') or [])}",
+    ]
+    lines.extend(review_line(review) for review in pr.get("reviews") or [])
+    lines.append(f"watch={reason}")
+    print("\n".join(lines))
+
+
+def settled(pr):
+    if pr.get("state") != "OPEN":
+        return True
+    head = pr.get("headRefOid")
+    if not head:
+        return False
+    for review in pr.get("reviews") or []:
+        if review.get("state") in ("DISMISSED", "PENDING"):
+            continue
+        if (review.get("commit") or {}).get("oid") == head:
+            return True
+    return False
+
+
+def snapshot(pr):
+    reviews = tuple(sorted(
+        (
+            review.get("id") or "",
+            (review.get("author") or {}).get("login") or "",
+            review.get("state") or "",
+            (review.get("commit") or {}).get("oid") or "",
+            review.get("submittedAt") or "",
+        )
+        for review in pr.get("reviews") or []
+    ))
+    return (pr.get("state"), pr.get("headRefOid"), pr.get("reviewDecision") or "", reviews)
+
+
+def event_reason(lines):
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        event_type = event.get("type")
+        if event_type in EVENT_REASONS:
+            return EVENT_REASONS[event_type]
+        if event_type:
+            return "event"
+    return "event"
+
+
+class Listener:
+    def __init__(self, args):
+        self.proc = subprocess.Popen(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+            start_new_session=True,
+        )
+        self.attached = threading.Event()
+        self.stdout_lines = []
+        self.stderr_lines = []
+        self._lock = threading.Lock()
+        self._threads = [
+            threading.Thread(target=self._read, args=(self.proc.stdout, self.stdout_lines, False), daemon=True),
+            threading.Thread(target=self._read, args=(self.proc.stderr, self.stderr_lines, True), daemon=True),
+        ]
+        for thread in self._threads:
+            thread.start()
+
+    def _read(self, stream, dest, watch_attach):
+        for raw in stream:
+            line = raw.rstrip("\r\n")
+            with self._lock:
+                dest.append(line)
+            if watch_attach and ATTACH_TEXT in line.lower():
+                self.attached.set()
+        stream.close()
+
+    def wait_attached(self, deadline):
+        while True:
+            if self.attached.is_set():
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            if self.attached.wait(timeout=min(0.05, remaining)):
+                return True
+            if self.proc.poll() is not None:
+                return False
+
+    def wait(self, deadline):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 and self.proc.poll() is None:
+            return None
+        try:
+            code = self.proc.wait(timeout=max(remaining, 0))
+        except subprocess.TimeoutExpired:
+            return None
+        self._join()
+        return code
+
+    def _join(self):
+        for thread in self._threads:
+            thread.join(timeout=1)
+
+    def terminate(self):
+        if self.proc.poll() is None:
+            try:
+                os.killpg(self.proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                self.proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(self.proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                try:
+                    self.proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    pass
+        self._join()
+
+    def event_lines(self):
+        with self._lock:
+            return list(self.stdout_lines)
+
+    def stderr_message(self):
+        with self._lock:
+            return "\n".join(self.stderr_lines).strip()
+
+
+def watch(target, timeout_raw, timeout_seconds):
+    s0 = gh_pr_view(target)
+    if settled(s0):
+        print_state(s0, "settled-before-listen")
+        return 0
+    url = s0.get("url")
+    if not url:
+        raise CommandError("gh pr view returned no pull request URL")
+    listener = None
+    try:
+        deadline = time.monotonic() + timeout_seconds
+        listener = Listener([
+            "gh", "event", "listen",
+            "--resource", url,
+            "--event", ",".join(EVENT_TYPES),
+            "--timeout", timeout_raw,
+        ])
+        attached = listener.wait_attached(deadline)
+        s1 = gh_pr_view(target)
+        if settled(s1) or snapshot(s1) != snapshot(s0):
+            listener.terminate()
+            reason = "settled-after-attach" if attached and settled(s1) else "state-changed"
+            print_state(s1, reason)
+            return 0
+        if listener.proc.poll() is None and not attached:
+            listener.terminate()
+            s2 = gh_pr_view(target)
+            print_state(s2, "timeout")
+            return 8
+        code = listener.wait(deadline)
+        if code is None:
+            listener.terminate()
+            s2 = gh_pr_view(target)
+            print_state(s2, "timeout")
+            return 8
+        if code == 0:
+            s2 = gh_pr_view(target)
+            print_state(s2, event_reason(listener.event_lines()))
+            return 0
+        if code == 8:
+            s2 = gh_pr_view(target)
+            print_state(s2, "timeout")
+            return 8
+        raise CommandError(f"gh event listen failed: {listener.stderr_message() or f'exit {code}'}")
+    finally:
+        if listener is not None:
+            listener.terminate()
+
+
+def main(argv):
+    try:
+        parsed = parse_args(argv)
+    except UsageError as error:
+        print(f"pr-watch: {error}", file=sys.stderr)
+        print(USAGE, file=sys.stderr)
+        return 2
+    if parsed is None:
+        print(__doc__.strip())
+        return 0
+    target, timeout_raw, timeout_seconds = parsed
+    return watch(target, timeout_raw, timeout_seconds)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except (CommandError, OSError) as error:
+        print(f"pr-watch: {error}", file=sys.stderr)
+        sys.exit(2)
