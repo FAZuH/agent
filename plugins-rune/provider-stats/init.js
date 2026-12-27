@@ -449,9 +449,7 @@ module.exports = plugin.defineWindow((ctx) => {
         Sessions.Changed.Connect(() => changed.Fire());
     }
 
-    function machineAnalysisFor(machineState) {
-        const now = Date.now();
-        const bucketKey = Math.floor(now / 60000);
+    function machineAnalysisFor(machineState, now, bucketKey) {
         const key = machineState.version + ":" + machineState.window + ":" + bucketKey;
         if (machineAnalysisKey !== key) {
             machineAnalysisValue = stats.machineStats(machineState.results, machineState.window, now);
@@ -508,7 +506,9 @@ module.exports = plugin.defineWindow((ctx) => {
             }
             analysis = entry.analysis;
         }
-        const machineAnalysis = page === "machine" ? machineAnalysisFor(machineState) : null;
+        const now = Date.now();
+        const minuteBucket = Math.floor(now / 60000);
+        const machineAnalysis = page === "machine" ? machineAnalysisFor(machineState, now, minuteBucket) : null;
         const version = [
             changed.Version(),
             rangeStore ? rangeStore.Version() : 0,
@@ -528,6 +528,7 @@ module.exports = plugin.defineWindow((ctx) => {
             session && session.busy ? "1" : "0",
             machineState.version,
             machineState.window,
+            page === "machine" ? minuteBucket : 0,
             windowValue,
         ].join(":");
         return v.Memo("provider-stats-panel:" + sid, version, () =>

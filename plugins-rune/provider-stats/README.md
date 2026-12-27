@@ -71,7 +71,8 @@ Machine page. The panel icon is `provider-gauge`.
   `GET /api/session/{sid}/message?limit=100&order=desc` with
   `{ server: serverId }`, up to 3 pages or until the oldest message is older
   than the window start, with concurrency 4. Turn metrics are cached by
-  `serverId|id` and session `version`, keeping the 50 most recent entries.
+  `serverId|id` and session `messagesVersion`, keeping the 50 most recent
+  entries.
   The page refreshes on open (at most once a minute for the same window), on
   Refresh, and on window change; it does not poll or refresh on
   `Sessions.Changed`.

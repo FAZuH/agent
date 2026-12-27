@@ -1302,7 +1302,7 @@ test("model markers hide for one model and hide names in runs under 40 px", asyn
 
 function machineSession(id, updated, extra) {
     return Object.assign(
-        { id, directory: "/repo", serverId: "local", busy: false, version: 1, title: id, updated },
+        { id, directory: "/repo", serverId: "local", busy: false, messagesVersion: 1, title: id, updated },
         extra || {}
     );
 }
@@ -1600,9 +1600,9 @@ test("machine page reads at most 3 pages and stops past the window start", async
     assert.equal(oldHost.requests.filter((item) => item.path.includes("ses_a")).length, 1);
 });
 
-test("machine page caches turn metrics by session version and refreshes on Refresh", async () => {
+test("machine page caches turn metrics by session messagesVersion and refreshes on Refresh", async () => {
     const now = Date.now();
-    const session = machineSession("ses_a", now - 1000, { version: 1 });
+    const session = machineSession("ses_a", now - 1000, { messagesVersion: 1 });
     const host = setupHost({
         list: () => [session],
         request: async () => ({
@@ -1623,7 +1623,38 @@ test("machine page caches turn metrics by session version and refreshes on Refre
     props(findButton(tree, "Refresh")).onPress();
     await flush();
     assert.equal(count(), 1);
+    session.messagesVersion = 2;
+    tree = host.ctx.panel.render(view, panelProps());
+    props(findButton(tree, "Refresh")).onPress();
+    await flush();
+    assert.equal(count(), 2);
+});
+
+test("machine page prefers messagesVersion over version for cache invalidation", async () => {
+    const now = Date.now();
+    const session = machineSession("ses_a", now - 1000, { version: 1, messagesVersion: 1 });
+    const host = setupHost({
+        list: () => [session],
+        request: async () => ({
+            ok: true,
+            json: { data: machineMessages(now - 3600 * 1000), cursor: { next: null } },
+        }),
+    });
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps());
+    await flush();
+    let tree = host.ctx.panel.render(view, panelProps());
+    props(findButton(tree, "Machine")).onPress();
+    await flush();
+    const count = () => host.requests.filter((item) => item.path.includes("ses_a")).length;
+    assert.equal(count(), 1);
     session.version = 2;
+    tree = host.ctx.panel.render(view, panelProps());
+    props(findButton(tree, "Refresh")).onPress();
+    await flush();
+    assert.equal(count(), 1);
+    session.messagesVersion = 2;
     tree = host.ctx.panel.render(view, panelProps());
     props(findButton(tree, "Refresh")).onPress();
     await flush();
@@ -1881,7 +1912,7 @@ test("machine page skips sessions with no updated time", async () => {
     const host = setupHost({
         list: () => [
             machineSession("ses_a", now - 1000),
-            { id: "ses_b", directory: "/repo", serverId: "local", busy: false, version: 1 },
+            { id: "ses_b", directory: "/repo", serverId: "local", busy: false, messagesVersion: 1 },
         ],
         request: async () => ({
             ok: true,
@@ -1959,6 +1990,35 @@ test("machine page stops paging when the oldest message is at the window start",
     props(findButton(tree, "Machine")).onPress();
     await flush();
     assert.equal(host.requests.filter((item) => item.path.includes("ses_a")).length, 1);
+});
+
+test("machine page memo refreshes on the minute bucket", async () => {
+    const now = Date.now();
+    const host = setupHost({
+        list: () => [machineSession("ses_a", now - 1000)],
+        request: async () => ({
+            ok: true,
+            json: { data: machineMessages(now - 3600 * 1000), cursor: { next: null } },
+        }),
+    });
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps());
+    await flush();
+    let tree = host.ctx.panel.render(view, panelProps());
+    props(findButton(tree, "Machine")).onPress();
+    await flush();
+    const realNow = Date.now;
+    try {
+        let fake = now;
+        Date.now = () => fake;
+        const first = host.ctx.panel.render(view, panelProps());
+        fake += 60000;
+        const second = host.ctx.panel.render(view, panelProps());
+        assert.notEqual(first, second);
+    } finally {
+        Date.now = realNow;
+    }
 });
 
 test("external range store change clears hover", async () => {

@@ -93,6 +93,16 @@ function updatedOf(session) {
     return session && typeof session.updated === "number" && Number.isFinite(session.updated) ? session.updated : null;
 }
 
+function sessionVersion(session) {
+    if (session && typeof session.messagesVersion === "number" && Number.isFinite(session.messagesVersion)) {
+        return session.messagesVersion;
+    }
+    if (session && typeof session.version === "number" && Number.isFinite(session.version)) {
+        return session.version;
+    }
+    return null;
+}
+
 async function runPool(items, limit, worker, isStale) {
     let next = 0;
     const workers = [];
@@ -204,8 +214,9 @@ function createMachineLoader(deps) {
 
     async function loadSession(gen, session, windowStart) {
         const key = session.key;
+        const version = sessionVersion(session);
         const cached = cacheGet(key);
-        if (cached && cached.version === session.version && cached.from <= windowStart) {
+        if (cached && version !== null && cached.version === version && cached.from <= windowStart) {
             applySuccess(gen, session, cached.turns);
             return { ok: true };
         }
@@ -215,8 +226,8 @@ function createMachineLoader(deps) {
         } catch (error) {
             result = { ok: false, error: errorText(error) };
         }
-        if (result.ok) {
-            cacheSet(key, { version: session.version, from: windowStart, turns: result.turns });
+        if (result.ok && version !== null) {
+            cacheSet(key, { version, from: windowStart, turns: result.turns });
         }
         if (gen !== generation) return result;
         if (!result.ok) {
@@ -322,6 +333,7 @@ module.exports = {
     createMachineLoader,
     listSessions,
     dedupeSessions,
+    sessionVersion,
     PAGE_LIMIT,
     MAX_PAGES,
     MAX_SESSIONS,
