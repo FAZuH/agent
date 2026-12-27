@@ -21,21 +21,6 @@ permissions:
     resource: "*"
     effect: allow
   - action: shell
-    resource: "git *"
-    effect: allow
-  - action: shell
-    resource: "gh *"
-    effect: allow
-  - action: shell
-    resource: "sleep *"
-    effect: allow
-  - action: shell
-    resource: "*review-worktree.sh*"
-    effect: allow
-  - action: shell
-    resource: "github-bot-review *"
-    effect: allow
-  - action: shell
     resource: "*"
     effect: allow
   - action: edit
@@ -216,8 +201,10 @@ verification runs before the must-fix decision.
   lines goes in as a suggestion. Write the body with @short-simple and
   @antislop-copywriting. Load @report-hygiene first; verify the author is
   `zubot-jr[bot]`.
-- Never push, label or merge. Never edit the PR under review or push its branch.
-  The review on GitHub replaces the handoff document.
+- Never push the PR branch, label the PR, or merge it; never edit or commit to
+  the PR under review. The verify-tool gap lane below is the only exception for
+  its own `.opencode/skills/verify-*` branch and PR. The review on GitHub
+  replaces the handoff document.
 
 ## Verify-tool gaps
 
