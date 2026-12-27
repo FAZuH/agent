@@ -10,7 +10,7 @@ orchestrator routes work to.
 - ⭐ **[router](../agents/primary/router.md)**: routes a prompt with no named project to the project and session that should own it, then dispatches an orchestrator.
 - ⭐ **[orchestrator](../agents/primary/orchestrator.md)**: routes work to the subagents below.
 - ⭐ **[zubot-jr](../agents/primary/zubot-jr.md)**: PR reviewer on Agent Board. Claims review tasks, runs `review` and `verify` on the PR head, posts the single combined verdict as ZuBot Jr, and never writes repo code.
-- ⭐ **[chief](../agents/primary/chief.md)**: coordinates several projects from its own workspace: hands tasks to the sessions that own them, and keeps backlog, roster and memory.
+- ⭐ **[chief](../agents/primary/chief.md)**: coordinates several projects from its own workspace: hands tasks to the sessions that own them, or to a subagent for a one-off, and keeps backlog, roster and memory.
 - **[chat](../agents/primary/chat.md)**: exploration and general discussion.
 
 ## Build
