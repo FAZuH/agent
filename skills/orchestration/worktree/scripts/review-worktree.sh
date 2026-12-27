@@ -80,20 +80,41 @@ expand_path() {
   realpath -m -- "$raw"
 }
 
-normalize_remote() {
-  local url="$1"
+normalize_github_remote() { # <url> -> "<owner>/<repo>" only for github.com
+  local url="$1" host path
   url="${url%/}"
   url="${url%.git}"
-  url="$(printf '%s' "$url" | sed -E 's#^[A-Za-z][A-Za-z0-9+.-]*://##; s#^[^@/]+@##; s#^([^/:]+):#\1/#')"
-  printf '%s' "$url" | tr '[:upper:]' '[:lower:]'
+  case "$url" in
+    *://*)
+      url="${url#*://}"
+      case "$url" in
+        *@*) url="${url#*@}" ;;
+      esac
+      host="${url%%/*}"
+      path="${url#*/}"
+      ;;
+    *:*)
+      url="${url#*@}"
+      host="${url%%:*}"
+      path="${url#*:}"
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+  [ "${host,,}" = github.com ] || return 1
+  [ -n "$path" ] || return 1
+  printf '%s\n' "${path,,}"
 }
 
 remote_matches() { # <repo-root> <owner/repo>
   local root="$1" expected="${2,,}" url normalized
   url="$(git -C "$root" remote get-url origin 2>/dev/null || true)"
   [ -n "$url" ] || return 1
-  normalized="$(normalize_remote "$url")"
-  [ "$normalized" = "$expected" ] || [ "${normalized%/"$expected"}" != "$normalized" ]
+  if ! normalized="$(normalize_github_remote "$url")"; then
+    return 1
+  fi
+  [ "$normalized" = "$expected" ]
 }
 
 main_root() { # <path-inside-checkout>
@@ -212,6 +233,29 @@ worktree_record() { # <repo-root> <path> -> "<kind>|<head>|<branch>" or status 1
   '
 }
 
+guard_base_dir() { # <base-dir> <clone-root>
+  local base="$1" root="$2" home worktrees path
+  [ -n "$base" ] || die "worktree base is empty"
+  [ -n "${HOME:-}" ] || die "HOME is not set"
+  [ "$base" != / ] || die "worktree base cannot be /"
+  home="$(realpath -m -- "$HOME")" || die "cannot resolve HOME: $HOME"
+  [ "$base" != "$home" ] || die "worktree base cannot be \$HOME: $base"
+  root="$(realpath -m -- "$root")" || die "cannot resolve clone root: $root"
+  if ! worktrees="$(git -C "$root" worktree list --porcelain | awk '/^worktree / { print substr($0, 10) }')"; then
+    die "cannot list worktrees in $root"
+  fi
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    path="$(realpath -m -- "$path")" || die "cannot resolve worktree path: $path"
+    if [ "$base" = "$path" ]; then
+      die "worktree base cannot be a checkout root: $base (checkout: $path)"
+    fi
+    case "$base" in
+      "$path"/*) die "worktree base cannot be inside a checkout root: $base (checkout: $path)" ;;
+    esac
+  done <<<"$worktrees"
+}
+
 worktree_path_for() { # <base-dir> <owner> <repo> <pr>
   local owner_lower repo_lower
   owner_lower="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
@@ -231,6 +275,7 @@ create_mode() {
   [ "$BASE_DIR" != "/" ] || die "worktree base cannot be /"
 
   root="$(resolve_repo "$owner_repo")"
+  guard_base_dir "$BASE_DIR" "$root"
   path="$(worktree_path_for "$BASE_DIR" "$OWNER" "$REPO_NAME" "$pr")"
 
   if [ -e "$BASE_DIR" ] && [ ! -d "$BASE_DIR" ]; then
@@ -259,11 +304,15 @@ create_mode() {
     die "path exists and is not a registered worktree of $root: $path; inspect or remove it, or pass --worktree-dir"
   fi
 
-  mkdir -p "$BASE_DIR"
+  if ! mkdir -p "$BASE_DIR"; then
+    die "cannot create worktree base: $BASE_DIR"
+  fi
   if ! git -C "$root" worktree add --quiet --detach "$path" "$target"; then
     die "git worktree add failed for $path"
   fi
-  actual="$(git -C "$path" rev-parse --verify HEAD)"
+  if ! actual="$(git -C "$path" rev-parse --verify HEAD)"; then
+    die "cannot read HEAD of worktree: $path"
+  fi
   [ "$actual" = "$target" ] || die "worktree $path is at $actual, expected $target"
   if git -C "$path" symbolic-ref -q HEAD >/dev/null; then
     die "worktree $path unexpectedly has a branch checked out"
@@ -279,6 +328,7 @@ remove_mode() {
   [ "$BASE_DIR" != "/" ] || die "worktree base cannot be /"
 
   root="$(resolve_repo "$owner_repo")"
+  guard_base_dir "$BASE_DIR" "$root"
   path="$(worktree_path_for "$BASE_DIR" "$OWNER" "$REPO_NAME" "$pr")"
   [ "$path" != "$root" ] || die "worktree path is the main checkout: $path"
 
@@ -369,7 +419,7 @@ fi
 if [ -z "$BASE_DIR" ]; then
   BASE_DIR="${REVIEW_WORKTREE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/fazuh-agent}"
 fi
-BASE_DIR="$(expand_path "$BASE_DIR")"
+BASE_DIR="$(expand_path "$BASE_DIR")" || die "cannot resolve worktree base: $BASE_DIR"
 
 if [ "$MODE" = create ]; then
   [ "${#ARGS[@]}" -eq 3 ] || { usage >&2; die "expected <owner/repo> <pr> <sha>"; }

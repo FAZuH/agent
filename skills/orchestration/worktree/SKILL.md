@@ -1,9 +1,10 @@
 ---
 name: worktree
 description: >-
-  Work a feature or branch in a separate git worktree so the main tree stays
-  clean: create, finish, remove. Keeps untracked files like `.scratch/` on the
-  main project. Triggers: start or work on a worktree, close the worktree.
+  Work a feature, branch, or PR review in a separate git worktree so the main
+  tree stays clean: create, finish, remove. Keeps untracked files like
+  `.scratch/` on the main project. Triggers: start or work on a worktree,
+  close the worktree, review worktree.
 ---
 
 # Worktree branch work
