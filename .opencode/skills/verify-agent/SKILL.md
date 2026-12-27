@@ -47,6 +47,11 @@ For a second concurrent run, set `VERIFY_AGENT_RUN` to another directory.
   a slug.
 - No spend: `new --no-model` gives that one session `none/none`, so a wake
   fails instead of calling a model. `launch --model none/none` does it for all.
+- Credentials: `scripts/isolated-service` copies the live provider definitions
+  and active credentials into the sandbox: the credential store from
+  `$XDG_DATA_HOME/opencode/opencode.db`, falling back to
+  `$XDG_DATA_HOME/opencode/auth.json`. No extra connect step is needed for key
+  or OAuth providers; `claude-agent` (external login) is connected on launch.
 
 A real model spends the user's quota. Use `--no-model` whenever the proof does
 not need a reply.

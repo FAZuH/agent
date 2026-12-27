@@ -4,8 +4,8 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-LIVE_CONFIG="${OPENCODE_LIVE_CONFIG_DIR:-$HOME/.config/opencode}"
-LIVE_DATA="${OPENCODE_LIVE_DATA_DIR:-$HOME/.local/share/opencode}"
+LIVE_CONFIG="${OPENCODE_LIVE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}"
+LIVE_DATA="${OPENCODE_LIVE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/opencode}"
 DEFAULT_ROOT="${XDG_RUNTIME_DIR:-/tmp}/opencode-verify"
 DEFAULT_PORT=4097
 PLUGINS="${ISOLATED_SERVICE_PLUGINS:-watchdog}"
@@ -29,8 +29,8 @@ Environment:
   ISOLATED_SERVICE_PLUGINS   plugin names to load (space or comma separated)
   ISOLATED_SERVICE_LIBS      shared lib names to link (space or comma separated)
   OPENCODE_BIN               opencode executable
-  OPENCODE_LIVE_CONFIG_DIR   live config dir (default: ~/.config/opencode)
-  OPENCODE_LIVE_DATA_DIR     live data dir (default: ~/.local/share/opencode)
+  OPENCODE_LIVE_CONFIG_DIR   live config dir (default: $XDG_CONFIG_HOME/opencode or ~/.config/opencode)
+  OPENCODE_LIVE_DATA_DIR     live data dir (default: $XDG_DATA_HOME/opencode or ~/.local/share/opencode)
 EOF
 }
 
@@ -66,8 +66,8 @@ read_pid() {
 ours() {
   local pid="$1"
   [[ -r "/proc/$pid/cmdline" && -r "/proc/$pid/environ" ]] || return 1
-  tr '\0' '\n' < "/proc/$pid/cmdline" | grep -qx 'serve' || return 1
-  tr '\0' '\n' < "/proc/$pid/environ" | grep -Fqx "OPENCODE_CONFIG_DIR=$ROOT/config" || return 1
+  grep -qx 'serve' < <(tr '\0' '\n' < "/proc/$pid/cmdline") || return 1
+  grep -Fqx "OPENCODE_CONFIG_DIR=$ROOT/config" < <(tr '\0' '\n' < "/proc/$pid/environ") || return 1
 }
 
 port_in_use() {
@@ -149,6 +149,60 @@ fail_setup() {
   die "$1"
 }
 
+seed_credentials() {
+  local dest="$ROOT/data/opencode"
+  mkdir -p "$dest" || fail_setup "cannot create $dest"
+  chmod 700 "$ROOT/data" "$dest" 2>/dev/null || true
+  local seeded=0
+  if [[ -f "$LIVE_DATA/opencode.db" ]]; then
+    if python3 - "$LIVE_DATA/opencode.db" "$dest/auth.json" <<'PY'
+import json, os, sqlite3, sys
+db_path, out_path = sys.argv[1], sys.argv[2]
+try:
+    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2)
+    rows = db.execute("select integration_id, value from credential where active=1").fetchall()
+except sqlite3.Error:
+    raise SystemExit(1)
+auth = {}
+for integration, value in rows:
+    if not integration or integration.startswith("mcp_"):
+        continue
+    try:
+        entry = json.loads(value)
+    except (TypeError, ValueError):
+        continue
+    if not isinstance(entry, dict):
+        continue
+    kind = entry.get("type")
+    if kind == "key" and entry.get("key"):
+        auth[integration] = {"type": "api", "key": entry["key"]}
+    elif kind == "oauth" and entry.get("refresh") and entry.get("access") and entry.get("expires") is not None:
+        auth[integration] = {
+            "type": "oauth",
+            "refresh": entry["refresh"],
+            "access": entry["access"],
+            "expires": entry["expires"],
+        }
+if not auth:
+    raise SystemExit(1)
+tmp = f"{out_path}.tmp"
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w") as handle:
+    json.dump(auth, handle, indent=2)
+os.replace(tmp, out_path)
+PY
+    then
+      seeded=1
+    fi
+  fi
+  if (( ! seeded )) && [[ -f "$LIVE_DATA/auth.json" ]]; then
+    install -m 600 "$LIVE_DATA/auth.json" "$dest/auth.json" || fail_setup "cannot install auth.json"
+  fi
+  if [[ -f "$LIVE_DATA/account.json" ]]; then
+    install -m 600 "$LIVE_DATA/account.json" "$dest/account.json" || fail_setup "cannot install account.json"
+  fi
+}
+
 service_port() {
   if [[ -f "$SERVICE_FILE" ]]; then
     jq -r '.port // empty' "$SERVICE_FILE" 2>/dev/null
@@ -207,9 +261,9 @@ cmd_start() {
   [[ -n "$oc" && -x "$oc" ]] || die "opencode executable not found"
   [[ -f "$LIVE_CONFIG/opencode.json" ]] || die "no opencode.json in $LIVE_CONFIG"
 
-  mkdir -p "$ROOT/config/plugins" "$ROOT/config/lib" "$ROOT/data" "$ROOT/state" "$ROOT/cache" \
+  mkdir -p "$ROOT/config/plugins" "$ROOT/config/lib" "$ROOT/data/opencode" "$ROOT/state" "$ROOT/cache" \
     || die "cannot create $ROOT"
-  chmod 700 "$ROOT" "$ROOT/data"
+  chmod 700 "$ROOT" "$ROOT/data" "$ROOT/data/opencode"
   printf 'created %s\n' "$(date -u +%FT%TZ)" > "$MARKER"
 
   local name source
@@ -226,13 +280,18 @@ cmd_start() {
     ln -s "$source" "$ROOT/config/lib/$name" || fail_setup "cannot link lib $name"
   done
 
-  jsonc "$LIVE_CONFIG/opencode.json" | jq '{"$schema": "https://opencode.ai/config.json",
-       "plugins": [],
-       "default_agent": (.default_agent // "build"),
-       "providers": (.providers // {})}' \
-    > "$ROOT/config/opencode.json" || fail_setup "cannot write isolated config"
-  [[ ! -f "$LIVE_DATA/auth.json" ]] || install -m 600 "$LIVE_DATA/auth.json" "$ROOT/data/auth.json"
-  [[ ! -f "$LIVE_DATA/account.json" ]] || install -m 600 "$LIVE_DATA/account.json" "$ROOT/data/account.json"
+  jsonc "$LIVE_CONFIG/opencode.json" | jq '
+    {
+      "$schema": "https://opencode.ai/config.json",
+      "plugins": [],
+      "default_agent": (.default_agent // "build")
+    }
+    + (if (.provider | type) == "object" and ((.provider | length) > 0)
+       then {provider: .provider} else {} end)
+    + (if (.providers | type) == "object" and ((.providers | length) > 0)
+       then {providers: .providers} else {} end)
+  ' > "$ROOT/config/opencode.json" || fail_setup "cannot write isolated config"
+  seed_credentials
 
   local password
   password="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')" || fail_setup "cannot generate password"

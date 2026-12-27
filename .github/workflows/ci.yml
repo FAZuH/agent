@@ -182,6 +182,18 @@ jobs:
       - name: Run ShellCheck
         run: shellcheck --severity=error dev.sh install.sh sync.sh uninstall.sh
 
+  isolated-service:
+    name: Isolated Service
+    needs: changes
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.generated_only != 'true') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run isolated-service tests
+        run: bash tests/isolated-service-test.sh
+
   sync-smoke:
     name: Sync Smoke
     needs: changes
