@@ -1,18 +1,25 @@
 #!/usr/bin/env bash
-# Render a Rune settings page offscreen, in an isolated profile and server, to a full-frame PNG.
+# Render a Rune settings page or named scene offscreen, in an isolated profile and server, to a full-frame PNG.
 set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: isolated-settings-screenshot.sh --plugin-dir DIR --page PAGE_ID --out FILE [options]
+Usage: isolated-settings-screenshot.sh --plugin-dir DIR --out FILE [--page PAGE_ID | --scene NAME] [options]
 
-Render a Rune settings page from a plugin directory with Rune's built-in offscreen
-capture (--snap), never touching the live desktop or profile.
+Render a Rune settings page or a named Rune scene from a plugin directory with
+Rune's built-in offscreen capture (--snap), never touching the live desktop or
+profile.
 
 Required:
   --plugin-dir DIR        Rune plugin folder (with plugin.toml) or folder of plugins
-  --page ID               Settings page contribution key, e.g. <plugin>.<page>
   --out FILE              Output PNG path
+
+Route (give --page or --scene; a server implies --scene settings):
+  --page ID               Settings page contribution key, e.g. <plugin>.<page>
+                          Opens Settings (mod+,) and selects the page.
+  --scene NAME            Rune scene to open, e.g. session (default settings
+                          with a server). Without --page the script runs only
+                          --extra-script events.
 
 Layout:
   --width N               Viewport width in points (default 1920)
@@ -21,7 +28,6 @@ Layout:
   --at SECONDS            Virtual capture time (default 4.0)
   --scale N               Device scale factor (default 1)
   --theme dark|light      Optional appearance
-  --scene NAME            Rune scene that opens the route (default settings with a server)
   --extra-script FILE     Extra Rune --script events (JSON array or {"events": [...]})
   --app PATH              Rune binary (default RUNE_APP, then $HOME/Apps/opencode-dev/OpenCode-Dev.AppImage, then opencode-dev on PATH)
 
@@ -111,7 +117,9 @@ done
 
 [[ -n "$PLUGIN_DIR" ]] || die "--plugin-dir is required"
 [[ -d "$PLUGIN_DIR" ]] || die "plugin dir not found: $PLUGIN_DIR"
-[[ -n "$PAGE" ]] || die "--page is required"
+if [[ -z "$PAGE" && -z "$SCENE" && -z "$SERVER_URL" && -z "$SERVER_CONFIG" && ${#SERVER_PLUGINS[@]} -eq 0 ]]; then
+  die "--page or --scene is required"
+fi
 [[ -n "$OUT" ]] || die "--out is required"
 [[ "$WIDTH" =~ ^[1-9][0-9]*$ ]] || die "--width must be a positive integer"
 [[ "$HEIGHT" =~ ^[1-9][0-9]*$ ]] || die "--height must be a positive integer"
@@ -325,12 +333,14 @@ if [[ -z "$SCENE" && -n "$SERVER_URL" ]]; then SCENE=settings; fi
 python3 - "$ROOT/script.json" "$PAGE" "$LAYOUT" "$EXTRA_SCRIPT" <<'PY'
 import json, sys
 out, page, layout, extra = sys.argv[1:5]
-events = [{"t": 0.5, "type": "key", "name": ",", "cmd": True}]
-if layout == "menu":
-    events.append({"t": 1.2, "type": "tap", "key": "settings-mobile-menu"})
-    events.append({"t": 2.0, "type": "tap", "key": "popup-item-" + page})
-else:
-    events.append({"t": 1.2, "type": "tap", "key": "settings-nav-" + page})
+events = []
+if page:
+    events.append({"t": 0.5, "type": "key", "name": ",", "cmd": True})
+    if layout == "menu":
+        events.append({"t": 1.2, "type": "tap", "key": "settings-mobile-menu"})
+        events.append({"t": 2.0, "type": "tap", "key": "popup-item-" + page})
+    else:
+        events.append({"t": 1.2, "type": "tap", "key": "settings-nav-" + page})
 if extra:
     with open(extra) as f:
         data = json.load(f)

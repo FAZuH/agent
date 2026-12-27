@@ -3,10 +3,11 @@ name: rune-ui-verify
 description: >-
   Verify Rune plugin UI changes without taking over the running desktop. Covers
   the headless host harness that renders a panel or dialog into a testable tree,
-  isolated offscreen pixel capture of settings pages, simulating typing through
-  the host editor, read-only live checks, and evidence hand-off. Triggers:
-  verify Rune UI, Rune plugin panel, @opencode/ui, cannot drive desktop,
-  headless plugin test, stale render bug, Rune settings screenshot.
+  isolated offscreen pixel capture of settings pages and named scenes,
+  simulating typing through the host editor, read-only live checks, and evidence
+  hand-off. Triggers: verify Rune UI, Rune plugin panel, @opencode/ui, cannot
+  drive desktop, headless plugin test, stale render bug, Rune settings
+  screenshot, Rune session dialog screenshot.
 ---
 
 # Verify Rune plugin UI
@@ -57,11 +58,11 @@ bun test plugins/prompt   # the server-side half, when touched
 
 Run from the repo root; the example defines `REPO=$(git rev-parse
 --show-toplevel)`. `$REPO/skills/ocv2/rune-ui-verify/scripts/isolated-settings-screenshot.sh`
-renders a Settings page with the real Rune binary via its offscreen `--snap`
-path: no window, no live desktop.
+renders a Settings page or a named scene with the real Rune binary via its
+offscreen `--snap` path: no window, no live desktop.
 It wraps the same app flags (see `--help` on the binary): `--snap OUT.png`,
 `--tree OUT.json`, `--size WxH`, `--scale 1`, `--at SECONDS`, `--theme
-dark|light`, `--script FILE.json`, `--plugin-dir DIR`, `--scene settings`,
+dark|light`, `--script FILE.json`, `--plugin-dir DIR`, `--scene NAME`,
 and `--live --server URL` for pages that read server RPC. `--tree` is written
 under the temp root for diagnostics.
 
@@ -91,6 +92,26 @@ CONTEXT_WATCH_SERVER_PLUGIN=${CONTEXT_WATCH_SERVER_PLUGIN:?set to the opencode-c
   --out /tmp/opencode/rune-ui-verify-wide.png
 ```
 
+Session dialog example (non-settings scene, no `--page`):
+
+```sh
+REPO=$(git rev-parse --show-toplevel)
+cat > /tmp/opencode/session-dialog.json <<'JSON'
+{"events": [{"t": 1.5, "type": "tap", "key": "decisions-trigger"}]}
+JSON
+"$REPO/skills/ocv2/rune-ui-verify/scripts/isolated-settings-screenshot.sh" \
+  --plugin-dir "$REPO/plugins-rune/prompt" \
+  --scene session \
+  --extra-script /tmp/opencode/session-dialog.json \
+  --out /tmp/opencode/rune-ui-verify-session-dialog.png
+```
+
+- Give `--page` or `--scene`; a server implies `--scene settings`. Without
+  `--page`, the script opens `--scene` as-is and runs only `--extra-script`
+  events; it does not send `mod+,` or settings navigation. Use `--scene
+  session` for the fixture session and `--extra-script` to open a dialog (for
+  example tap `decisions-trigger` for the Prompts Decisions dialog). Any Rune
+  scene name works with `--scene`.
 - `--page` is the Settings page contribution key `<plugin>.<page>`. The script
   opens Settings (`mod+,`) and selects the page by key: rail item
   `settings-nav-<page>` in the wide layout, or mobile menu
