@@ -66,7 +66,7 @@ request and after a compaction.
 Code, changes, servers    -> implement
 Verification-only         -> verify
 Diff, non-PR review       -> review
-PR review                 -> Board `review` task; `zubot-jr` claims it, or fallback spawns `review` + `verify` (@playbooks `review-pr`)
+PR review                 -> Board `review` task; `zubot-jr` claims it, or fallback runs the review flow (@playbooks `review-pr`)
 Find things in repo       -> explore / research-discovery
 Web research              -> research-synthesis
 Docs, ADRs, policy        -> document
@@ -81,7 +81,7 @@ flowchart TD
   implement --> verify["verify subagent<br/>try the real thing"]:::sub
   verify -->|fails| implement
   verify --> pr["open the PR"]:::main
-  pr --> zubot["zubot-jr<br/>review + verify, one verdict"]:::sub
+  pr --> zubot["zubot-jr<br/>review flow, one verdict"]:::sub
   zubot --> good{good?}
   good -->|needs fix| implement
   good -->|needs decision| plan
@@ -94,7 +94,8 @@ flowchart TD
 `verify` in the loop is the `verify` subagent: spawn it for verification-only
 checks before opening the PR; the implementer fixes failures and runs tests for
 its own change. PR-head verification is spawned by `zubot-jr` (or by you in the
-review fallback).
+review fallback), after `review` has no must-fix on a first round and in
+parallel on a re-review.
 
 Playbooks fill in the loop for one kind of work. When one fits, load @playbooks
 and read only that file:
@@ -112,5 +113,5 @@ and read only that file:
 - One writer per file.
 - Subagent died: check what landed before retrying.
 - Bugs: reproduce before fixing (delegate the reproduction and fix).
-- Every PR gets a verdict from a reviewer that did not write it. The review is a Board task in channel `review`, one per commit: `zubot-jr` claims it, spawns `review` and `verify`, and posts one verdict. If nobody claims it, fall back: claim it, spawn `review` and `verify` (skip `verify` when workspace `verify.md` says no tool), pass the verify result to `review` so it posts the single combined verdict, and complete the task with the link; the author session never writes or posts the verdict itself. Off-Board PRs use the same fallback without a task. Merge with `pr-land` only.
+- Every PR gets a verdict from a reviewer that did not write it. The review is a Board task in channel `review`, one per commit: `zubot-jr` claims it and runs the review flow (first round `review` alone, `verify` only after no must-fix, a changes-requested verdict without `verify` saying verify was not run; re-reviews both in parallel; an unchanged `BLOCKED` verify result carried over, no `PASS`), and posts one verdict. If nobody claims it, fall back: claim it and run the same flow, spawning `review` alone on a first round and spawning `verify` after no must-fix (skip `verify` when workspace `verify.md` says no tool), resuming `review` with the verify result so it posts the single combined verdict, and complete the task with the link; the author session never writes or posts the verdict itself. Off-Board PRs use the same fallback without a task. Merge with `pr-land` only.
 - After a merge, run @issue-lifecycle and report which issues were commented or closed.

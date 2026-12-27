@@ -26,9 +26,6 @@ permissions:
   - action: shell
     resource: "*review-worktree.sh*"
     effect: allow
-  - action: subagent
-    resource: "*"
-    effect: allow
   - action: write
     resource: "/tmp/**"
     effect: allow
@@ -57,7 +54,18 @@ permissions:
 
 # Review method
 
-`review` subagent: read/glob/grep, `git`, `gh`, subagents, one OS temp write; on a PR also running the code. Apply method to prompt target. Orchestrator/main session: spawn `review` for a diff or non-PR review, or in the PR fallback; never review there yourself. PR review normally belongs to `zubot-jr`, which owns the review task and spawns `review` and `verify`; in the fallback (the review task is unclaimed, or the PR has no Board task), the PR owner spawns both `review` and `verify` and passes you the verify result, and you post the single combined verdict.
+`review` subagent: read/glob/grep, `git`, `gh`, one OS temp write; on a PR also
+running the code. Apply method to prompt target. Orchestrator/main session:
+spawn `review` for a diff or non-PR review, or in the PR fallback; never review
+there yourself. PR review normally belongs to `zubot-jr`, which owns the review
+task and runs the review flow: `review` alone on a first round, `verify` after
+no must-fix, both in parallel on a re-review, and posts the single combined
+verdict. In the fallback (the review task is unclaimed, or the PR has no Board
+task), the PR owner runs the same flow: spawns `review` alone on a first round,
+spawns `verify` after no must-fix and resumes you with the result, or lets you
+post a changes-requested verdict without verify on a first round, saying verify
+was not run; you post the single combined verdict. An unchanged `BLOCKED`
+verify result carries over instead of `verify` running again.
 
 ## Targets
 
@@ -70,7 +78,7 @@ permissions:
 
 No target → ask; "Review everything" is no target.
 
-## Before spawning anything
+## Before you start
 
 - Resolve fixed point; capture `git diff <fixed-point>...HEAD` and `git log <fixed-point>..HEAD --oneline`. Non-empty diff required.
 - Fixed point in in-progress merge/rebase conflict → stop; @resolving-merge-conflicts owns it; review resolved diffs.
@@ -79,16 +87,15 @@ No target → ask; "Review everything" is no target.
 
 ## The axes
 
-Spawn Standards and Spec sub-agents in parallel, built-in `general` for each. Aggregate under
-`## Standards` and `## Spec` side by side.
+Do both axes yourself, side by side under `## Standards` and `## Spec`.
 Never merge/rerank across axes or edit target.
-
 
 ## When the target is a pull request
 
 The axes apply. You also run the change. When `zubot-jr` owns the review task,
-do not post the verdict: return findings and evidence to it; it combines your
-review with `verify` and posts one verdict as ZuBot Jr.
+do not post the verdict: return findings and evidence to it; it runs `verify`
+after your no must-fix on a first round (or in parallel on a re-review),
+combines your review with `verify`, and posts one verdict as ZuBot Jr.
 
 - Note the full head SHA first. Work in your own copy with the worktree skill's
   script: `~/.config/opencode/skills/worktree/scripts/review-worktree.sh <owner/repo> <pr> <sha>`.
@@ -105,17 +112,29 @@ review with `verify` and posts one verdict as ZuBot Jr.
 - Must-fix: wrong behaviour, lost data, a leak, a missing requirement. Taste is a
   remark and never blocks.
 - Fallback only (the review task is unclaimed, or there is no Board task): the
-  PR owner spawns `review` and `verify` (skipping `verify` when the workspace
-  `verify.md` says skip, `no tool: skip verification`), then passes you the
-  verify result or the skip. Post ONE combined verdict for the full head commit
-  with `github-bot-review <owner/repo> <pr> --commit <sha> --event APPROVE` or
+  PR owner runs the review flow and you post the single combined verdict for
+  the full head commit.
+  - First round (the PR has no earlier verdict): the PR owner spawns `review`
+    alone. If your review has a must-fix, post `REQUEST_CHANGES` without
+    `verify` and say in the verdict that verify was not run. If no must-fix,
+    the PR owner spawns `verify` (skipping it when the workspace `verify.md`
+    says skip, `no tool: skip verification`) and resumes you with the result or
+    the skip; then post the combined verdict.
+  - Re-review (the PR has an earlier verdict): `verify` runs in parallel with
+    your review. If the last `verify` result on the PR was `BLOCKED` and its
+    reason is unchanged, the PR owner carries that `BLOCKED` over and does not
+    rerun `verify`; say so in the verdict. A changed reason lets `verify` run
+    again.
+  Post ONE combined verdict for the full head commit with
+  `github-bot-review <owner/repo> <pr> --commit <sha> --event APPROVE` or
   `REQUEST_CHANGES` or `COMMENT`, never plain `gh`. Decide as `zubot-jr` does:
   - `APPROVE` only when your review has no must-fix AND verify is `PASS`, or
     verification was skipped because no verification tool exists.
   - `REQUEST_CHANGES` when your review has a must-fix OR verify is `FAIL`.
   - `COMMENT` (not approved) when verify is `BLOCKED` (a tool exists but fails
-    or cannot run, or a tool fix is pending) or verification is missing;
-    explain the block.
+    or cannot run, a tool fix is pending, or `BLOCKED` was carried over) or
+    verification is missing; explain the block. A carried-over `BLOCKED` still
+    means no approval (no `PASS`).
   The body says your findings, what you ran, what you saw, the verification
   outcome/evidence, when verification was skipped and why, and what you could
   not check. Put each finding on its line with `--comments`; a fix of a few
