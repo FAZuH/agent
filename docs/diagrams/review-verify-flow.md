@@ -1,38 +1,32 @@
 # Review and verify flow
 
-When `zubot-jr` runs `verify` or skips it, and how the verdict follows.
+When `zubot-jr` or the fallback caller runs `review` and `verify`, and how the
+single verdict follows.
 
 ```mermaid
-stateDiagram-v2
-    [*] --> ReadWorkspace: zubot-jr claims review task
-
-    state "Read workspace review.md + verify.md" as ReadWorkspace
-    state "verify.md says: no tool: skip verification" as VerifyMdSkip
-    state "verify.md absent / ambiguous / has a tool" as SpawnBoth
-
-    ReadWorkspace --> VerifyMdSkip: marker present
-    ReadWorkspace --> SpawnBoth: no marker
-
-    VerifyMdSkip --> ReviewOnly: spawn review only
-    ReviewOnly --> Skipped: verification skipped (no tool)
-
-    SpawnBoth --> VerifyRun: spawn review + verify in parallel
-    VerifyRun --> Pass: PASS
-    VerifyRun --> Fail: FAIL
-    VerifyRun --> Blocked: BLOCKED (tool exists, fails or cannot run)
-    VerifyRun --> NoTool: NOT VERIFIED (no verify-#lt;app#gt; on main)
-    NoTool --> Skipped: verification skipped (no tool)
-
-    Pass --> Verdict
-    Fail --> Verdict
-    Blocked --> Verdict
-    Skipped --> Verdict
-
-    Verdict --> Approve: no must-fix AND (PASS or skipped-no-tool)
-    Verdict --> RequestChanges: must-fix OR FAIL
-    Verdict --> Comment: BLOCKED or tool fix pending
-
-    Approve --> [*]
-    RequestChanges --> [*]
-    Comment --> [*]
+flowchart TD
+  start([claimant takes review task]) --> read["read workspace review.md,<br/>verify.md, and earlier PR verdicts"]
+  read --> round{"earlier verdict on the PR?"}
+  round -->|no - first round| reviewOnly["spawn review alone"]
+  round -->|yes - re-review| skipRR{"verify.md says skip,<br/>no tool?"}
+  skipRR -->|yes| reviewOnly2["spawn review only"]
+  reviewOnly2 --> skipped["verification skipped<br/>NOT VERIFIED, no tool"]
+  skipped --> verdict
+  skipRR -->|no| blocked{"last verify BLOCKED,<br/>reason unchanged?"}
+  blocked -->|yes| carry["spawn review alone<br/>carry BLOCKED over, no PASS, say so"]
+  carry --> verdict
+  blocked -->|no| parallel["spawn review and verify<br/>in parallel"]
+  parallel --> outcome{"verify outcome"}
+  reviewOnly --> mustfix{"review has must-fix?"}
+  mustfix -->|yes| noVerify["post REQUEST_CHANGES<br/>no verify, say verify was not run"]
+  noVerify --> verdict
+  mustfix -->|no| firstSkip{"verify.md says skip,<br/>no tool?"}
+  firstSkip -->|yes| skipped
+  firstSkip -->|no| runVerify["spawn verify"]
+  runVerify --> outcome
+  outcome -->|PASS| verdict
+  outcome -->|FAIL| verdict
+  outcome -->|BLOCKED| verdict
+  outcome -->|no tool| skipped
+  verdict["single verdict<br/>APPROVE - no must-fix and PASS or skipped no tool<br/>REQUEST_CHANGES - must-fix or FAIL<br/>COMMENT - BLOCKED or tool fix pending"] --> done([post as ZuBot Jr])
 ```

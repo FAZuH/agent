@@ -9,7 +9,7 @@ orchestrator routes work to.
 
 - ⭐ **[router](../agents/primary/router.md)**: routes a prompt with no named project to the project and session that should own it, then dispatches an orchestrator.
 - ⭐ **[orchestrator](../agents/primary/orchestrator.md)**: routes work to the subagents below.
-- ⭐ **[zubot-jr](../agents/primary/zubot-jr.md)**: PR reviewer on Agent Board. Claims review tasks, runs `review` and `verify` on the PR head, posts the single combined verdict as ZuBot Jr, and never writes repo code.
+- ⭐ **[zubot-jr](../agents/primary/zubot-jr.md)**: PR reviewer on Agent Board. Claims review tasks, runs the review flow (`review` first, `verify` when the flow reaches it) on the PR head, posts the single combined verdict as ZuBot Jr, and never writes repo code.
 - ⭐ **[chief](../agents/primary/chief.md)**: coordinates several projects from its own workspace: hands tasks to the sessions that own them, or to a subagent for a one-off, and keeps backlog, roster and memory.
 
 ## Build
@@ -18,7 +18,7 @@ orchestrator routes work to.
 
 ## Review
 
-- ⭐ **[review](../agents/review/review.md)**: Standards/Spec review with the method inline. Reads everything, writes only the handoff. On a PR it runs the change and returns findings/evidence; `zubot-jr` posts the combined verdict. In the fallback (unclaimed review task or no Board task), the reviewer posts the single combined verdict.
+- ⭐ **[review](../agents/review/review.md)**: Standards/Spec review with the method inline, done on both axes by the reviewer itself. Reads everything, writes only the handoff. On a PR it runs the change and returns findings/evidence; `zubot-jr` runs `verify` after a clean first-round review or in parallel on a re-review and posts the combined verdict. In the fallback (unclaimed review task or no Board task), the reviewer posts the single combined verdict.
 - ⭐ **[verify](../agents/review/verify.md)**: verification subagent. Runs the repo's `.opencode/skills/verify-<app>` tool from the default branch against the PR head, touched features only; returns PASS/FAIL/BLOCKED with evidence, or `NOT VERIFIED` when no tool exists. Handles verification-only checks and fixes verify-tool gaps on its own branch/PR. Never edits the PR under review, posts a verdict, or merges.
 - **[malware-check](../agents/review/malware-check.md)**: scans repositories for malware and malicious code patterns.
 - **[pii-check](../agents/review/pii-check.md)**: scans repositories for PII, leaked secrets, and provenance leaks.
