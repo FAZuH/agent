@@ -194,6 +194,9 @@ jobs:
       - name: Run isolated-service tests
         run: bash tests/isolated-service-test.sh
 
+      - name: Run fake-provider tests
+        run: python3 scripts/fake-provider-test.py
+
   sync-smoke:
     name: Sync Smoke
     needs: changes
