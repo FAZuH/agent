@@ -67,7 +67,7 @@
     "provenance": true
   },
   "dependencies": {
-    "@opencode/plugin": "2.3.0"
+    "@opencode/plugin": "2.6.7"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

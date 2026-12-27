@@ -314,7 +314,9 @@ with `@everyone` pings no one. The boolean toggles on the page cannot edit
 the URL, and flipping any of them preserves the stored webhook.
 
 The same plugin carries the settle deck, vendored from `opencode-settle` under
-`plugins/prompt/settle/`: the `settle` tool hands the user several open
+`plugins/prompt/settle/`. Its `package.json` `@opencode/plugin` version must
+match the workspace pin in `plugins/package.json`; `plugins/prompt/settle/test/pin.test.ts`
+enforces it. The `settle` tool hands the user several open
 decisions as a deck, and the `settle` RPC (`list`, `get`, `save`, `finish`,
 `dismiss`) backs the Rune deck view and the `/settle` command. Each
 decision shows two options at a time; keeping one advances until one is left,
