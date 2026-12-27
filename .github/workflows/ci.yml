@@ -95,6 +95,10 @@ jobs:
         working-directory: plugins
         run: bun install --frozen-lockfile
 
+      - name: Typecheck plugin sources
+        working-directory: plugins
+        run: bun run typecheck
+
       - name: Run plugin tests
         run: |
           status=0

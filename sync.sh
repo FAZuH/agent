@@ -316,9 +316,9 @@ enumerate_items() { # <base>
         done ;;
       plugins)
         for child in "$base/plugins"/*; do
+          [[ -d "$child" ]] || continue
           name="$(basename "$child")"
-          [[ "$name" == "node_modules" || "$name" == "package.json" || "$name" == "bun.lock" ]] && continue
-          [[ -e "$child" ]] || continue
+          [[ "$name" == "node_modules" ]] && continue
           has_tracked_content "$base" "plugins/$name" || continue
           emit_item "plugins/$name" "plugins/$name"
         done ;;
