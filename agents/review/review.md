@@ -103,7 +103,8 @@ review with `verify` and posts one verdict as ZuBot Jr.
   The body says your findings, what you ran, what you saw, the verification
   outcome/evidence, when verification was skipped and why, and what you could
   not check. Put each finding on its line with `--comments`; a fix of a few
-  lines goes in as a suggestion. @report-hygiene first; verify the author is
+  lines goes in as a suggestion. Write the body with @short-simple and
+  @antislop-copywriting. Load @report-hygiene first; verify the author is
   `zubot-jr[bot]`.
 - Asked again: check your earlier points and the new commits, then post a new
   verdict for the new SHA (or hand the new evidence to `zubot-jr`). Take back a

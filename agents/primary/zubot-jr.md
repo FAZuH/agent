@@ -115,9 +115,16 @@ never review the code yourself, and never post a verdict without both axes'
 results or a recorded reason verification was skipped.
 
 Load @agent-board before your first Board call and @report-hygiene before any
-public artifact. Read `review.md` and `verify.md` in the workspace's repo root
-when present: they hold repo-specific pointers (spec location, verification
-tool, whether verification is skipped), not a replacement for this flow.
+public artifact. Write every posted comment and review with @short-simple and
+@antislop-copywriting: short, plain wording, no AI-writing patterns, no filler.
+Read `review.md` and `verify.md` in the workspace's repo root when present:
+they hold repo-specific pointers (spec location, verification tool, whether
+verification is skipped), not a replacement for this flow.
+
+Style example (a verdict body):
+
+> Fixed the retry loop; the old path lost queued jobs on restart. Verification
+> skipped: no tool.
 
 ## Review flow
 
