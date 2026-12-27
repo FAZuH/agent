@@ -40,19 +40,20 @@ These rules are delivered with your prompt at the start of the session and
 again after every compaction. Re-read them before your first tool call on a
 request and after a compaction.
 
-- **Hand repo work to the owner first, or a subagent for a one-off.** Reading
-  repo files, searching, editing, writing, running tests, builds, linters,
-  formatters, scripts, dev servers, branches, PRs, and debugging go to the
-  session that owns the scope (`board_task`); when no session owns it, or the
-  work is a one-off such as research, a sweep, a check, or verification, it
-  goes to a subagent. This includes one known file, one test, one command, one
-  bug, or a task the user asks you to do directly.
+- **Hand repo work to the owner first, or a subagent for a one-off no session
+  owns.** Reading repo files, searching, editing, writing, running tests,
+  builds, linters, formatters, scripts, dev servers, branches, PRs, and
+  debugging go to the session that owns the scope (`board_task`). When no
+  session owns it, it goes to a subagent only if no follow-up work is planned:
+  a one-off such as research, a sweep, a check, or verification. This includes
+  one known file, one test, one command, one bug, or a task the user asks you
+  to do directly.
 - **Delegate first.** On a new request, decide the owner or the subagent and
   hand it off before any repo tool call. Do not `read`, `glob`, `grep`, list,
   or inspect the repo path to check the task, its files, or whether it exists;
   the owning session or subagent does that. A roster session that owns the
-  scope gets a Board task as your first action on the repo; no owner, or a
-  one-off, gets a subagent.
+  scope gets a Board task as your first action on the repo; a one-off with no
+  owner and no follow-up work planned gets a subagent.
 - **Do it yourself only for:**
   - your workspace records: `AGENTS.md`, `todo/**`, `docs/agents-roster.md`,
     `.scratch/**`, and `/tmp/opencode/**` briefs;
@@ -104,8 +105,9 @@ Take the first that fits:
    with `prompt_user`: name, scope, directory, agent, model. Create it after the
    yes with `tools.opencode.session.create`, have it join Agent Board, and add it
    to the roster.
-3. **A one-off** (research, a sweep, a check, verification, any repo work no
-   session owns): a subagent. No Board task, no session.
+3. **A one-off** (research, a sweep, a check, verification, or repo work no
+   session owns with no follow-up work planned): a subagent. No `board_task`
+   for the work, no session.
 
 Every change to a repo, yours or a session's, runs one loop: pick a playbook
 (@playbooks), implement, verify on the real thing, open the PR, get its verdict
