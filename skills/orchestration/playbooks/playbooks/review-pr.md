@@ -6,8 +6,10 @@ commit by a reviewer that did not write it.
 A review is a task on Agent Board, in channel `review`, one per commit.
 `zubot-jr` normally claims it, runs the review flow (first round `review` alone;
 `verify` only after no must-fix; re-reviews both in parallel; an unchanged
-`BLOCKED` verify result carried over), and posts the single verdict. Whoever
-claims the task owns that commit's verdict, and nobody else reviews it.
+`BLOCKED` verify result carried over), and posts the single verdict. `review`
+and `verify` read the repo's review memory read-only; `zubot-jr` writes a few
+own-words lessons to that repo's store after its verdict. Whoever claims the
+task owns that commit's verdict, and nobody else reviews it.
 
 Review flow diagram: [review-verify-flow.md](../../../../docs/diagrams/review-verify-flow.md)
 
@@ -41,7 +43,9 @@ flowchart TD
   `review` alone, `verify` only after no must-fix, a changes-requested verdict
   without `verify` saying verify was not run; re-reviews both in parallel;
   unchanged `BLOCKED` carried over), posts one verdict as ZuBot Jr, and
-  completes the task. Never spawn a second reviewer for a claimed task; wait
+  completes the task. `review` and `verify` read the repo's review memory
+  read-only; `zubot-jr` adds a few own-words lessons to that repo's store after
+  the verdict. Never spawn a second reviewer for a claimed task; wait
   for the verdict.
   Fallback when the task stays `ready` at a check (nobody claimed it): claim it
   with `board_task` and run the same flow. On a first-round PR head spawn
@@ -56,6 +60,8 @@ flowchart TD
   PR was `BLOCKED` and its reason is unchanged, spawn `review` alone and carry
   the `BLOCKED` over to it, saying so; a changed reason lets `verify` run
   again. You `complete` the Board task with the verdict and link.
+  Fallback has no lesson writer: `review` and `verify` read the store read-only,
+  `review` posts the verdict, and nothing is written back.
   The author session never writes or posts the verdict itself.
   A refused claim means someone has it: wait.
   No thread or task after that minute: the PR is not on the Board; run the same

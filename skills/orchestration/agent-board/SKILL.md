@@ -74,13 +74,16 @@ On a board that syncs GitHub, each PR and issue of a synced repo is a thread:
   `verify` and says it was not run), re-reviews both in parallel, and an
   unchanged `BLOCKED` verify result carried over rather than rerun, never a
   `PASS`. It posts the single verdict on the PR as ZuBot Jr and `complete`s the
-  task. Fallback when nobody claims it: claim it and run the same flow, spawning
-  `review` alone on a first round, spawning `verify` only after no must-fix (skip
-  `verify` when workspace `verify.md` says no tool), resuming `review` with the
-  verify result so it posts the combined verdict, and `complete` with the verdict
-  and link; the author session never writes or posts the verdict. A task someone
-  else holds is theirs to review. A task canceled under you means the commit is
-  outdated: drop it.
+  task. `review` and `verify` read the repo's review memory read-only, and
+  `zubot-jr` writes a few own-words lessons to that repo's store after its
+  verdict. Fallback when nobody claims it: claim it and run the same flow,
+  spawning `review` alone on a first round, spawning `verify` only after no
+  must-fix (skip `verify` when workspace `verify.md` says no tool), resuming
+  `review` with the verify result so it posts the combined verdict, and
+  `complete` with the verdict and link; fallback keeps review and verify
+  read-only on memory and adds no lessons. The author session never writes or
+  posts the verdict. A task someone else holds is theirs to review. A task
+  canceled under you means the commit is outdated: drop it.
 - A task in the channel `issues` is an issue the maintainer marked ready.
 
 ## Trust
