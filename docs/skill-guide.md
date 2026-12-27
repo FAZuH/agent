@@ -133,14 +133,14 @@ Standards and spec, read side by side.
 ```mermaid
 flowchart LR
   D[Diff since a fixed point] --> S[review agent, interrogate]
-  P[PR head] --> Z["zubot-jr: review + verify"]
+  P[PR head] --> Z["zubot-jr: review flow, one verdict"]
   S --> A{Approved?}
   Z --> A
   A -->|no| B[Build]
   A -->|yes| S2[Ship]
 ```
 
-- **review** agent: the Standards axis and the Spec axis, side by side. On a PR it runs the change and returns findings/evidence; **zubot-jr** combines it with **verify** and posts the single verdict; **playbooks** `review-pr` goes from there to the merge.
+- **review** agent: the Standards axis and the Spec axis, side by side, done by the reviewer itself. On a PR it runs the change and returns findings/evidence; **zubot-jr** runs **verify** after a clean first-round review or in parallel on a re-review and posts the single verdict; **playbooks** `review-pr` goes from there to the merge.
 - **interrogate**, **blast-radius**: adversarial review, and what a change breaks outside the diff (pstack).
 - **report-hygiene**: check artifacts that leave the machine for provenance leaks.
 

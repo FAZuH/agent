@@ -33,8 +33,10 @@ flowchart TD
   Anything visible needs a before and an after picture. PR-head verification
   happens in **review**.
 - **review**: read `playbooks/review-pr.md` when the PR is open; `zubot-jr`
-  claims the review task and runs `review` + `verify`. Without a PR, a fresh
-  `review` subagent gets the diff and the spec, not your opinion of them.
+  claims the review task and runs the review flow (`review` alone on the first
+  round, `verify` only after no must-fix, both in parallel on re-reviews).
+  Without a PR, a fresh `review` subagent gets the diff and the spec, not your
+  opinion of them.
 - **needs fix**: resume the subagent that wrote the code. Verify again after
   every fix.
 - The same finding comes back a third time: the plan is wrong. Go to **plan**.

@@ -4,15 +4,16 @@ For the session that owns the PR. No PR merges without an approval of its latest
 commit by a reviewer that did not write it.
 
 A review is a task on Agent Board, in channel `review`, one per commit.
-`zubot-jr` normally claims it, runs `review` and `verify`, and posts the single
-verdict. Whoever claims the task owns that commit's verdict, and nobody else
-reviews it.
+`zubot-jr` normally claims it, runs the review flow (first round `review` alone;
+`verify` only after no must-fix; re-reviews both in parallel; an unchanged
+`BLOCKED` verify result carried over), and posts the single verdict. Whoever
+claims the task owns that commit's verdict, and nobody else reviews it.
 
-Verify-skip flow diagram: [review-verify-flow.md](../../../../docs/diagrams/review-verify-flow.md)
+Review flow diagram: [review-verify-flow.md](../../../../docs/diagrams/review-verify-flow.md)
 
 ```mermaid
 flowchart TD
-  opened([own PR is open]) --> review["review task<br/>claimant runs review and verify"]:::sub
+  opened([own PR is open]) --> review["review task<br/>claimant runs the review flow"]:::sub
   review -->|approved, CI green| land["pr-land<br/>then @issue-lifecycle"]:::main
   review -->|approved, CI red| fix["fix<br/>who wrote it, push once"]:::sub
   review -->|changes requested| judge["judge each point<br/>try it yourself"]:::main
@@ -36,23 +37,31 @@ flowchart TD
   At a check with no verdict: task claimed, schedule one more (a dead reviewer's
   claim runs out within the hour). Task still `ready`: nobody claimed it, so use
   the fallback.
-  Normal: `zubot-jr` claims the review task, runs `review` and `verify`, posts
-  one verdict as ZuBot Jr, and completes the task. Never spawn a second reviewer
-  for a claimed task; wait for the verdict.
+  Normal: `zubot-jr` claims the review task, runs the review flow (first round
+  `review` alone, `verify` only after no must-fix, a changes-requested verdict
+  without `verify` saying verify was not run; re-reviews both in parallel;
+  unchanged `BLOCKED` carried over), posts one verdict as ZuBot Jr, and
+  completes the task. Never spawn a second reviewer for a claimed task; wait
+  for the verdict.
   Fallback when the task stays `ready` at a check (nobody claimed it): claim it
-  with `board_task` and spawn `review` and `verify` in parallel for the PR head,
-  skipping `verify` when the workspace `verify.md` says skip (`no tool: skip
-  verification`). Give reviewers the repo, PR number, full head commit, and spec
-  location; give `verify` the workspace `verify.md` path. When `verify` returns,
-  pass its result (or the skip) to `review` (resume it). `review` posts the
-  single combined verdict as ZuBot Jr; you `complete` the Board task with the
-  verdict and link. The author session never writes or posts the verdict itself.
+  with `board_task` and run the same flow. On a first-round PR head spawn
+  `review` alone with the repo, PR number, full head commit, and spec location.
+  If `review` reports a must-fix, let it post the changes-requested verdict
+  without verify, saying verify was not run. If no must-fix, spawn `verify`
+  with the workspace `verify.md` path (skip it when `verify.md` says skip,
+  `no tool: skip verification`), then resume `review` with its result or the
+  skip so `review` posts the single combined verdict as ZuBot Jr. On a
+  re-review (the PR has an earlier verdict, new commits or asked again), spawn
+  `review` and `verify` in parallel instead. If the last verify result on the
+  PR was `BLOCKED` and its reason is unchanged, spawn `review` alone and carry
+  the `BLOCKED` over to it, saying so; a changed reason lets `verify` run
+  again. You `complete` the Board task with the verdict and link.
+  The author session never writes or posts the verdict itself.
   A refused claim means someone has it: wait.
   No thread or task after that minute: the PR is not on the Board; run the same
-  fallback without a task. Spawn `review` and `verify` (or skip `verify` for
-  `verify.md` no tool as above), pass the verify result to `review`, and let
-  `review` post the single verdict; the author session never writes or posts
-  it. There is no Board task to complete.
+  fallback without a task (same first-round, re-review and `BLOCKED` rules), and
+  let `review` post the single verdict; the author session never writes or
+  posts it. There is no Board task to complete.
   When `review` posts, never post the verdict yourself; verify the author is
   `zubot-jr[bot]`. If the repo has no verification tool (workspace `verify.md`
   skip or `verify` reports no tool), the verdict says verification was skipped.
@@ -60,9 +69,10 @@ flowchart TD
 - **answer**: `github-bot-review <owner/repo> <pr> --body-file <file>`.
 - **back to review**: every push makes the approval void, also a small one. A
   push to a PR on Agent Board makes a new task by itself, so go on as in
-  **review**. An answer without a push makes none: post it in the old task's
-  thread, which wakes its reviewer. Off the Board, resume the reviewer you
-  spawned.
+  **review**; a re-review keeps `review` and `verify` in parallel and carries an
+  unchanged `BLOCKED` over. An answer without a push makes none: post it in the
+  old task's thread, which wakes its reviewer. Off the Board, resume the
+  reviewer you spawned (and follow the same re-review rules).
 - **ask**: also when the same point comes back a third time. Remove the label once
   the user has decided, unless they want to merge it themselves.
 - **pr-land**: `pr-land <owner/repo> <pr>` is the only way to merge. It checks the

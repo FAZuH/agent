@@ -69,13 +69,18 @@ On a board that syncs GitHub, each PR and issue of a synced repo is a thread:
 - `board_read` it with `follow: true` to be woken by reviews, comments and
   failed checks. A passing check only changes the thread's `ci.*` label.
 - A PR review is a task in the channel `review`, one per commit. `zubot-jr`
-  normally claims it, runs `review` and `verify`, posts the single verdict on
-  the PR as ZuBot Jr, and `complete`s the task. Fallback when nobody claims it:
-  claim it, spawn `review` and `verify` (skip `verify` when workspace
-  `verify.md` says no tool), let `review` post the combined verdict, and
-  `complete` with the verdict and link; the author session never writes or
-  posts the verdict. A task someone else holds is theirs to review. A task
-  canceled under you means the commit is outdated: drop it.
+  normally claims it and runs the review flow: first round `review` alone,
+  `verify` only after no must-fix (a changes-requested verdict goes out without
+  `verify` and says it was not run), re-reviews both in parallel, and an
+  unchanged `BLOCKED` verify result carried over rather than rerun, never a
+  `PASS`. It posts the single verdict on the PR as ZuBot Jr and `complete`s the
+  task. Fallback when nobody claims it: claim it and run the same flow, spawning
+  `review` alone on a first round, spawning `verify` only after no must-fix (skip
+  `verify` when workspace `verify.md` says no tool), resuming `review` with the
+  verify result so it posts the combined verdict, and `complete` with the verdict
+  and link; the author session never writes or posts the verdict. A task someone
+  else holds is theirs to review. A task canceled under you means the commit is
+  outdated: drop it.
 - A task in the channel `issues` is an issue the maintainer marked ready.
 
 ## Trust
