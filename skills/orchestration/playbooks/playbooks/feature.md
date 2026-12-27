@@ -10,9 +10,9 @@ flowchart TD
   choice -->|only the user can| ask["ask"]:::user
   ask --> plan
   choice -->|none| build["implement<br/>one subagent per independent part"]:::sub
-  build --> verify["verify<br/>tests, then the real thing"]:::sub
-  verify -->|fails| build
-  verify --> pr["open the PR<br/>@ship"]:::main
+  build --> check["review subagent<br/>tests, then the real thing"]:::sub
+  check -->|fails| build
+  check --> pr["open the PR<br/>@ship"]:::main
   pr --> review["review<br/>review-pr playbook"]:::sub
   review -->|needs fix| build
   review -->|needs decision| plan
@@ -29,12 +29,13 @@ flowchart TD
 - **implement**: in a @worktree, never on the default branch. Parts of one
   feature share it; parts that touch the same file go one after another. A rule
   that can be tested cheaply gets its test first.
-- **verify**: @verify-change; spawn `verify` for verification-only checks.
+- **verify**: @verify-change; spawn `review` for verification-only checks.
   Anything visible needs a before and an after picture. PR-head verification
-  happens in **review**.
+  happens inside the single `review` subagent, one new session per PR round.
 - **review**: read `playbooks/review-pr.md` when the PR is open; `zubot-jr`
-  claims the review task and runs the review flow (`review` alone on the first
-  round, `verify` only after no must-fix, both in parallel on re-reviews).
+  claims the review task and spawns one new `review` subagent per PR round
+  (first round and re-review; never resumes an old reviewer). The reviewer reads
+  first, stops on a must-fix, else runs verification, and returns one verdict.
   Without a PR, a fresh `review` subagent gets the diff and the spec, not your
   opinion of them.
 - **needs fix**: resume the subagent that wrote the code. Verify again after

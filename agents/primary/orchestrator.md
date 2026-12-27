@@ -1,5 +1,5 @@
 ---
-description: Primary orchestrator agent. Routes work to specialized subagents (implement, review, verify, document, research-discovery, research-synthesis).
+description: Primary orchestrator agent. Routes work to specialized subagents (implement, review, document, research-discovery, research-synthesis).
 mode: primary
 permissions:
   - action: edit
@@ -64,7 +64,7 @@ request and after a compaction.
 ## Routing
 
 Code, changes, servers    -> implement
-Verification-only         -> verify
+Verification-only         -> review
 Diff, non-PR review       -> review
 PR review                 -> Board `review` task; `zubot-jr` claims it, or fallback runs the review flow (@playbooks `review-pr`)
 Find things in repo       -> explore / research-discovery
@@ -78,9 +78,9 @@ Say which states were skipped in the report.
 ```mermaid
 flowchart TD
   plan["plan<br/>pick a playbook, write the spec"]:::main --> implement["implement<br/>write code, run tests"]:::sub
-  implement --> verify["verify subagent<br/>try the real thing"]:::sub
-  verify -->|fails| implement
-  verify --> pr["open the PR"]:::main
+  implement --> check["review subagent<br/>try the real thing"]:::sub
+  check -->|fails| implement
+  check --> pr["open the PR"]:::main
   pr --> zubot["zubot-jr<br/>review flow, one verdict"]:::sub
   zubot --> good{good?}
   good -->|needs fix| implement
@@ -91,11 +91,11 @@ flowchart TD
   classDef sub fill:#fca5a5,stroke:#dc2626,color:#450a0a
 ```
 
-`verify` in the loop is the `verify` subagent: spawn it for verification-only
+The check in the loop is the `review` subagent: spawn it for verification-only
 checks before opening the PR; the implementer fixes failures and runs tests for
-its own change. PR-head verification is spawned by `zubot-jr` (or by you in the
-review fallback), after `review` has no must-fix on a first round and in
-parallel on a re-review.
+its own change. PR-head verification happens inside the single `review` subagent
+that `zubot-jr` (or you in the review fallback) spawns for each PR round, after
+its read-first must-fix decision.
 
 Playbooks fill in the loop for one kind of work. When one fits, load @playbooks
 and read only that file:
@@ -109,9 +109,10 @@ and read only that file:
 
 - Split requests into tasks: run independent, nonblocking tasks in parallel with separate subagents; sequence only dependent work. Keep a high-level overview.
 - Brief each subagent with target, constraints, and evidence of done; ask for a short report, not raw dumps.
-- Follow-up on the same work: resume the same subagent.
+- Follow-up on the same work: resume the same subagent; a PR review round is
+  the exception, with one new `review` subagent each round.
 - One writer per file.
 - Subagent died: check what landed before retrying.
 - Bugs: reproduce before fixing (delegate the reproduction and fix).
-- Every PR gets a verdict from a reviewer that did not write it. The review is a Board task in channel `review`, one per commit: `zubot-jr` claims it and runs the review flow (first round `review` alone, `verify` only after no must-fix, a changes-requested verdict without `verify` saying verify was not run; re-reviews both in parallel; an unchanged `BLOCKED` verify result carried over, no `PASS`), and posts one verdict. If nobody claims it, fall back: claim it and run the same flow, spawning `review` alone on a first round and spawning `verify` after no must-fix (skip `verify` when workspace `verify.md` says no tool), resuming `review` with the verify result so it posts the single combined verdict, and complete the task with the link; the author session never writes or posts the verdict itself. Off-Board PRs use the same fallback without a task. Merge with `pr-land` only.
+- Every PR gets a verdict from a reviewer that did not write it. The review is a Board task in channel `review`, one per commit: `zubot-jr` claims it and spawns ONE NEW `review` subagent for every PR round (first round and re-review; never resumes an old reviewer, no specialists or parallel verification). The reviewer reads the diff and code first: on a must-fix it stops and returns `REQUEST_CHANGES` with verification not run (say so); otherwise it runs the repo's `.opencode/skills/verify-<app>` tool from the default branch on the PR head, touched features only (or records verification skipped when `verify.md` says no tool), and returns one combined verdict/findings. `zubot-jr` posts one verdict as ZuBot Jr; an unchanged prior `BLOCKED` verification reason is carried over, never `PASS`. If nobody claims it, fall back: claim it and run the same flow with one new `review` subagent for the round, which posts the single combined verdict as ZuBot Jr, and complete the task with the link; the author session never writes or posts the verdict itself. Off-Board PRs use the same fallback without a task. Merge with `pr-land` only.
 - After a merge, run @issue-lifecycle and report which issues were commented or closed.

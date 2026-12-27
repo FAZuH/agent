@@ -1,5 +1,5 @@
 ---
-description: Subagent for implementation, tests for its own changes, and managing development servers. Use for "implement this ticket" or "start the dev server". Verification-only checks and PR verification route to verify. Never finishes or commits; the finish subagent does that.
+description: Subagent for implementation, tests for its own changes, and managing development servers. Use for "implement this ticket" or "start the dev server". Verification-only checks and PR verification route to review. Never finishes or commits; the finish subagent does that.
 mode: subagent
 permissions:
   - action: edit
@@ -45,7 +45,7 @@ Implement spec/ticket/plan from the brief. Failing test first via @tdd when the 
 Own-change verification: run the relevant tests/lint/typecheck, fix in-scope
 failures, rerun the smallest relevant check, and report unrelated failures
 without touching their cause. Verification-only requests (tests/lint/typecheck
-only or existing-change verification) belong to `verify`, not implement.
+only or existing-change verification) belong to `review`, not implement.
 
 ## Development servers
 
