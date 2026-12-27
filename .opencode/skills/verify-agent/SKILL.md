@@ -47,6 +47,9 @@ For a second concurrent run, set `VERIFY_AGENT_RUN` to another directory.
   a slug.
 - No spend: `new --no-model` gives that one session `none/none`, so a wake
   fails instead of calling a model. `launch --model none/none` does it for all.
+- Offline: [Offline provider](features/offline-provider.md) starts
+  `scripts/fake-provider` and points the sandbox at its `baseURL` and dummy
+  key. No network, credentials, or spend; proves the plumbing only.
 - Credentials: `scripts/isolated-service` copies the live provider definitions
   and active credentials into the sandbox: the credential store from
   `$XDG_DATA_HOME/opencode/opencode.db`, falling back to
@@ -114,6 +117,9 @@ settings, and keeps the evidence.
   [Rune settings GUI](features/rune-settings-gui.md) and
   `skills/ocv2/rune-ui-verify/SKILL.md`.
 - [`scripts/isolated-service`](../../../scripts/isolated-service): the private server underneath.
+- [`scripts/fake-provider`](../../../scripts/fake-provider): offline
+  OpenAI-compatible provider with record and replay; see
+  [Offline provider](features/offline-provider.md).
 
 ## Limits
 
@@ -126,3 +132,6 @@ settings, and keeps the evidence.
 - Rune plugin settings pages are covered by the isolated offscreen capture
   ([Rune settings GUI](features/rune-settings-gui.md)); other panels and GUI
   are not covered.
+- The offline provider returns a canned fixture; it proves the provider map,
+  auth path, and prompt flow, not the real provider's auth, quota, or model
+  name.
