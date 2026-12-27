@@ -24,7 +24,7 @@ path-derived, so the category directory never reaches the installed name.
 - **[chief-blueprint](../skills/orchestration/chief-blueprint/SKILL.md)**: Set up the workspace of a `chief` agent: a script creates the skeleton, then one round of questions fills it in.
 - **[pstack-opencode](../skills/orchestration/pstack-opencode/SKILL.md)**: Map pstack's Cursor tools, subagents, models, and paths to OpenCode; harness rules win.
 - **[offload](../skills/orchestration/offload/SKILL.md)**: Move builds, checks, and agent batches to remote machines.
-- **[worktree](../skills/orchestration/worktree/SKILL.md)**: Isolate work on a branch, then finish or close its worktree.
+- **[worktree](../skills/orchestration/worktree/SKILL.md)**: Isolate work on a branch or a PR review worktree with `scripts/review-worktree.sh`, then finish or close it.
 - **[council](../skills/orchestration/council/SKILL.md)**: Several models propose blind, blind judges vote, one synthesizer merges; unspecified seats use the current model.
 - **[review-team](../skills/orchestration/review-team/SKILL.md)**: Parallel read-only reviewers, one aspect each; the main thread collects findings.
 - **[best-of-n](../skills/orchestration/best-of-n/SKILL.md)**: N isolated parallel tries; a deterministic test or eval keeps the winner.
