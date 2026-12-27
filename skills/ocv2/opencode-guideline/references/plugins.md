@@ -179,6 +179,9 @@ opencode2 api get /api/plugin     # state.status, features, state.error
 opencode2 api get /api/command    # which commands actually registered
 ```
 
+Plain serve lists nothing and these endpoints are global-location-only: see
+`references/pluginhealth.md` gotchas 1 and 2.
+
 Then **drive a real call** through the HTTP API against a free model and read
 the output. Schema-valid is not correct; only a real call shows the decision.
 Pick a free model per the host `AGENTS.md` `## ocv2-models` section.

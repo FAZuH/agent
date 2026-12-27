@@ -4,8 +4,8 @@ Load this when a plugin is not loading, when a PluginSupervisor / ResolveMessage
 
 # OpenCode v2 plugin inspection
 
-Live-verified against `opencode2` beta builds. Serve-mode differences cause
-wrong conclusions.
+Live-verified against `opencode2` v2 releases (v2.6.7 on 2026-12-27; older
+measurements are dated inline). Serve-mode differences cause wrong conclusions.
 
 ## The one command that answers most questions
 
@@ -41,9 +41,40 @@ curl -s -u "opencode:$PASSWORD" http://127.0.0.1:PORT/api/plugin
 
 ## Gotchas that cause wrong conclusions
 
-Gotchas 1 to 4 (plain serve lists nothing, global-location-only endpoints, project discovery needs git, the plugins config key) live in the umbrella SKILL.md, Shared facts.
-
-1. **Hot-reload scope is the whole plugin dir, nested files included.** On
+1. **Plain serve lists nothing.** `GET /api/plugin` and `/api/command` are
+   empty on a plain `serve` even when plugins load fine (`data: []`). Only the
+   background service supervisor (`--service`) populates the list. Verify
+   through the service (`opencode2 api …` without `--standalone`) and through
+   side effects (see `/api/command` below). Empty list proves nothing.
+2. **The endpoints are global-location-only.** `GET /api/plugin`,
+   `/api/command` and `/api/agent` always report the *service's* default
+   location (`location.directory` was `/home/<user>` on every call, whatever
+   the cwd). `?location.directory=` and `--param location.directory=` are
+   accepted and IGNORED (v2.0.3, live-verified on all three: byte-identical
+   results, 2026-09-13). A project's `.opencode/plugins/` entries never appear
+   in `/api/plugin` (0 of 91), and its `.opencode/` commands and agents never
+   appear in `/api/command` or `/api/agent`: clean "0 failed" says nothing
+   about project plugins. Check the *plugin's behaviour* or `opencode2 debug
+   config` from inside the project, not the response's
+   `location.project.directory`. Grep the server log
+   (`~/.local/share/opencode/log/opencode.log`): success is
+   `msg="loading plugin" id=<path>`, note the field is **`msg=`** while every
+   other line uses `message=`: `message="failed to load plugin"
+   target=<path>` (with the cause), `message="watcher subscribe"
+   path=<…>/src/index.ts` proves nested files were read,
+   `message="plugin reconciliation started|completed"` brackets each reload.
+   `grep 'message="loading plugin"'` finds nothing, which reads as never
+   loaded. For project agents, `opencode2 debug agents` IS cwd-scoped and lists
+   them.
+3. **Project discovery needs git.** Without a `.git` at/above the working
+   directory, opencode2 resolves to `project: global` and skips project-local
+   config and `.opencode/` dirs silently.
+4. **Config key: `plugins`.** New entries use `"plugins": [{ "package": "..." }]` (strings also work).
+5. **Instructions loading.** A symlinked instruction file loads like a regular
+   one. A fresh server picks up a new glob match; a running server picks it up
+   only after the config next changes. Probe on a live server instead of
+   trusting a model-based check, which can return a false negative.
+6. **Hot-reload scope is the whole plugin dir, nested files included.** On
    v2.0.3 an edit to `plugins/<name>/src/<file>.ts`, not the entry, was live
    with no restart (marker string in the tool's own output). Each changed file
    fires its own `msg="loading plugin"`.
@@ -78,8 +109,8 @@ opencode2 api get /api/command
 
 Commands registered via `ctx.command.transform(commands.update(...))` appear
 by name (draft `update()` is upsert. It creates unknown names).
-Empty `/api/command` on plain serve means nothing (shared fact 1), and it never
-lists a PROJECT plugin's commands (shared fact 2). Reliable proof a
+Empty `/api/command` on plain serve means nothing (gotcha 1), and it never
+lists a PROJECT plugin's commands (gotcha 2). Reliable proof a
 project plugin's `setup()` ran is its own side effect: the tool in
 the session catalog, a file it writes, or a log line it emits. A tool
 missing from the *top-level* tool list proves nothing: with Code Mode
