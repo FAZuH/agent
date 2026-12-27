@@ -1,9 +1,10 @@
 ---
 name: worktree
 description: >-
-  Work a feature or branch in a separate git worktree so the main tree stays
-  clean: create, finish, remove. Keeps untracked files like `.scratch/` on the
-  main project. Triggers: start or work on a worktree, close the worktree.
+  Work a feature, branch, or PR review in a separate git worktree so the main
+  tree stays clean: create, finish, remove. Keeps untracked files like
+  `.scratch/` on the main project. Triggers: start or work on a worktree,
+  close the worktree, review worktree.
 ---
 
 # Worktree branch work
@@ -44,6 +45,33 @@ Use these branch-name, sibling-location and `git worktree add` conventions.
    git worktree add -b feat/my-feature <parent>/<project>-wt/feat-my-feature
    ```
 6. **Work inside the worktree path** (`workdir` for bash/pty). Tracked work (code, commits) happens there.
+
+## PR review worktrees
+
+Review a PR at its head without touching the checkout with the skill's script
+(installed at `~/.config/opencode/skills/worktree/scripts/review-worktree.sh`;
+repo path `skills/orchestration/worktree/scripts/review-worktree.sh`):
+
+```
+review-worktree.sh <owner/repo> <pr> <sha>
+review-worktree.sh remove <owner/repo> <pr>
+```
+
+Create mode finds the local clone for `<owner/repo>` (current git checkout,
+`./repos/<repo>`, or a clone with matching origin under `~/Projects`, `~/Work`,
+`~/Apps`, `~/Sandbox`), fetches `refs/pull/<pr>/head` from origin when `<sha>`
+is missing, and adds a detached worktree at `<sha>` under
+`${XDG_CACHE_HOME:-$HOME/.cache}/fazuh-agent/review-<owner>-<repo>-<pr>` (cache
+dir, disk-backed). It prints the path on stdout; rerunning at the same `<sha>`
+reuses it, and an existing worktree at another commit or on a branch is
+reported and left untouched. `--repo DIR` / `REVIEW_WORKTREE_REPO` overrides the
+clone; `--worktree-dir DIR` / `REVIEW_WORKTREE_DIR` overrides the base dir.
+
+Remove mode deletes that worktree and prints its path. It refuses modified or
+untracked files unless `--force` is given, and never creates or deletes a
+branch. Never put a review worktree under `/tmp/opencode`: it is a small
+RAM-backed filesystem, so cargo builds run out of space there and `git worktree
+move` across devices fails.
 
 ## While working
 
@@ -108,7 +136,7 @@ Only when branch work is done (merged, or the user wants the worktree gone).
       ```
       git worktree remove <path>
       ```
-      Refuses over untracked/modified files: `--force` only after confirming nothing there is worth keeping.
+      Refuses over untracked/modified files: `--force` only after confirming nothing there is worth keeping. A PR review worktree from `scripts/review-worktree.sh` uses its `remove <owner/repo> <pr>` mode, with the same rules.
    3. **Delete the branch** once the worktree is gone and work is merged or discarded:
       ```
       git branch -D <branch>

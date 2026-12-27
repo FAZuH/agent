@@ -1,5 +1,5 @@
 ---
-description: Reviews a diff, file, or agent definition on Standards and Spec, then hands off the fixes. Carries the review method inline; supplies read/glob/grep/git/gh plus one write to the OS temp directory. On a pull request it runs the change and returns findings/evidence; zubot-jr posts the single combined verdict, except in the fallback (unclaimed review task or no Board task), where the reviewer posts it. Never edits code, commits or merges.
+description: Reviews a diff, file, or agent definition on Standards and Spec, then hands off the fixes. Carries the review method inline; supplies read/glob/grep/git/gh plus a detached PR review worktree in the cache dir. On a pull request it runs the change and returns findings/evidence; zubot-jr posts the single combined verdict, except in the fallback (unclaimed review task or no Board task), where the reviewer posts it. Never edits code, commits or merges.
 mode: subagent
 permissions:
   - action: "*"
@@ -23,6 +23,9 @@ permissions:
   - action: shell
     resource: "sleep *"
     effect: allow
+  - action: shell
+    resource: "*review-worktree.sh*"
+    effect: allow
   - action: subagent
     resource: "*"
     effect: allow
@@ -34,6 +37,12 @@ permissions:
     effect: allow
   - action: external_directory
     resource: "/tmp/opencode/**"
+    effect: allow
+  - action: external_directory
+    resource: "~/.cache/fazuh-agent"
+    effect: allow
+  - action: external_directory
+    resource: "~/.cache/fazuh-agent/**"
     effect: allow
   - action: edit
     resource: "/tmp/opencode/**"
@@ -81,8 +90,15 @@ The axes apply. You also run the change. When `zubot-jr` owns the review task,
 do not post the verdict: return findings and evidence to it; it combines your
 review with `verify` and posts one verdict as ZuBot Jr.
 
-- Note the full head SHA first. Work in your own copy:
-  `git worktree add --detach /tmp/opencode/review-<pr> <sha>`; remove it when done.
+- Note the full head SHA first. Work in your own copy with the worktree skill's
+  script: `~/.config/opencode/skills/worktree/scripts/review-worktree.sh <owner/repo> <pr> <sha>`.
+  It prints the detached worktree path under
+  `${XDG_CACHE_HOME:-$HOME/.cache}/fazuh-agent/`; override the clone or base with
+  `--repo DIR` / `REVIEW_WORKTREE_REPO` or `--worktree-dir DIR` / `REVIEW_WORKTREE_DIR`.
+  `/tmp/opencode` is a small RAM-backed filesystem: cargo builds run out of
+  space there and `git worktree move` across devices fails, so never put the
+  review worktree there. Remove it when done:
+  `~/.config/opencode/skills/worktree/scripts/review-worktree.sh remove <owner/repo> <pr>`.
 - Run the real thing as its user would, not only the tests. Then try to break it:
   empty, huge, repeated, interrupted. Rules and concurrency: @tear.
 - A visual change needs a before and an after picture.
