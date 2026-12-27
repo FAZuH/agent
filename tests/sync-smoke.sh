@@ -94,6 +94,7 @@ cp "$SYNC_SH" "$FIX/sync.sh"
 chmod +x "$FIX/sync.sh"
 printf 'x\n' > "$FIX/plugins/opencode-agent-board/plugin.ts"
 printf 'x\n' > "$FIX/plugins/keeper/plugin.ts"
+printf '{}\n' > "$FIX/plugins/tsconfig.json"
 printf 'id = "good"\n' > "$FIX/plugins-rune/good/plugin.toml"
 printf 'id = "extra"\n' > "$FIX/plugins-rune/extra/plugin.toml"
 printf 'x\n' > "$FIX/skills/cat/alpha/SKILL.md"
@@ -108,6 +109,7 @@ mkdir -p "$H1"
 out="$(run_sync "$H1" "$FIX" "$H1/missing-tmp" deploy -n main)" && rc=0 || rc=$?
 if [[ $rc -eq 0 ]]; then pass "fresh-home dry run exits 0"; else bad "fresh-home dry run exits $rc"; printf '%s\n' "$out"; fi
 if grep -q 'plugins/opencode-agent-board' <<<"$out"; then pass "fresh-home dry run plans the board plugin"; else bad "fresh-home dry run missing planned items"; printf '%s\n' "$out"; fi
+if grep -q 'plugins/tsconfig.json' <<<"$out"; then bad "fresh-home dry run plans plugins/tsconfig.json"; printf '%s\n' "$out"; else pass "fresh-home dry run skips plugins/tsconfig.json"; fi
 
 # ── case 2: deleted plugin keeps ignored files -> must prune ────────────────
 H2="$WORK/h2"
@@ -117,6 +119,9 @@ out="$(run_sync "$H2" "$FIX" "$WORK/tmp" deploy main)" && rc=0 || rc=$?
 CFG="$H2/.config/opencode"
 CLONE="$H2/.local/share/fazuh-agent/config"
 if [[ -L "$CFG/plugins/opencode-agent-board" ]]; then pass "board plugin linked"; else bad "board plugin not linked"; fi
+if [[ ! -e "$CFG/plugins/tsconfig.json" && ! -L "$CFG/plugins/tsconfig.json" ]]; then pass "plugins/tsconfig.json not linked"; else bad "plugins/tsconfig.json linked"; fi
+out="$(run_sync "$H2" "$FIX" "$WORK/tmp" remove -n)" && rc=0 || rc=$?
+if [[ $rc -eq 0 ]] && ! grep -q 'plugins/tsconfig.json' <<<"$out"; then pass "remove dry run skips plugins/tsconfig.json"; else bad "remove dry run lists plugins/tsconfig.json"; printf '%s\n' "$out"; fi
 # Leftover ignored files in the clone, then delete the plugin upstream.
 mkdir -p "$CLONE/plugins/opencode-agent-board/node_modules/dep"
 printf 'x\n' > "$CLONE/plugins/opencode-agent-board/node_modules/dep/index.js"
