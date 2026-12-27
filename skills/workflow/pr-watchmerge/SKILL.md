@@ -25,7 +25,7 @@ If you need a review on the head commit or a merge/close, wait with `pr-watch` i
 pr-watch <pr>
 ```
 
-It reads PR state first, then listens for review and state events. A review at the current head or a MERGED/CLOSED state settles at once without listening; the printed state block ends with a `watch=` reason (`settled-before-listen`, `settled-after-attach`, `review-submitted`, `state-changed`, `event`, or `timeout`). Exit 0 means settled or an event arrived, 8 means timeout (default 30m, shorten with `--timeout 10m`), 2 is an error, 130 is interrupted. No argument watches the current branch's PR. It never writes; `gh run watch` still waits on CI runs.
+It reads PR state first, then listens for review and state events. A review at the current head or a MERGED/CLOSED state settles at once without listening; the printed state block ends with a `watch=` reason (`settled-before-listen`, `settled-after-attach`, `review-submitted`, `state-changed`, `event`, or `timeout`). Exit 0 means settled, an event arrived, or state/snapshot changed; 8 means timeout (default 30m, shorten with `--timeout 10m`), 2 is an error, 130 is interrupted, and 143/129 follow SIGTERM/SIGHUP after stopping the listener. No argument watches the current branch's PR. It never writes to the PR (`gh event listen` creates or reuses an event subscription); `gh run watch` still waits on CI runs.
 
 Check CI checks and runs:
 
