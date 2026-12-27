@@ -121,7 +121,7 @@ flowchart LR
 ```
 
 - **gui-test-guidelines**: selectors, synchronization, visual and accessibility checks.
-- **verify** agent: verification-only checks and PR-head runs of the repo's `verify-<app>` tool from the default branch; returns PASS/FAIL/BLOCKED with evidence.
+- **review** agent: verification-only checks and PR-head runs of the repo's `verify-<app>` tool from the default branch; returns PASS/FAIL/BLOCKED/NOT VERIFIED with evidence.
 - **playbooks** `bug-fix` and **poteto-mode** `perf-issue`: reproduce, binary-search the cause, verify on the same surface.
 - **principle-prove-it-works**: verify against the real artifact, not a proxy.
 - **create-verification-skill**: generate a project skill that drives the app the way a user does.
@@ -140,7 +140,7 @@ flowchart LR
   A -->|yes| S2[Ship]
 ```
 
-- **review** agent: the Standards axis and the Spec axis, side by side, done by the reviewer itself. On a PR it reads the repo's review memory read-only where mapped and runs the change, returning findings/evidence; **zubot-jr** reads the review memory where mapped, runs **verify** after a clean first-round review or in parallel on a re-review, posts the single verdict, and adds a few own-words lessons to that repo's store; **playbooks** `review-pr` goes from there to the merge.
+- **review** agent: the Standards axis and the Spec axis side by side, plus PR-head verification, in one new session per PR round. It reads the diff first, stops on a must-fix, otherwise runs the repo's `verify-<app>` tool from the default branch on the PR head, touched features only. **zubot-jr** reads the review memory where mapped, spawns one new `review` subagent each round, posts the single combined verdict, and adds a few own-words lessons to that repo's store; **playbooks** `review-pr` goes from there to the merge.
 - **interrogate**, **blast-radius**: adversarial review, and what a change breaks outside the diff (pstack).
 - **report-hygiene**: check artifacts that leave the machine for provenance leaks.
 

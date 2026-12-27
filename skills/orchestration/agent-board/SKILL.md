@@ -69,23 +69,26 @@ On a board that syncs GitHub, each PR and issue of a synced repo is a thread:
 - `board_read` it with `follow: true` to be woken by reviews, comments and
   failed checks. A passing check only changes the thread's `ci.*` label.
 - A PR review is a task in the channel `review`, one per commit. `zubot-jr`
-  normally claims it and runs the review flow: first round `review` alone,
-  `verify` only after no must-fix (a changes-requested verdict goes out without
-  `verify` and says it was not run), re-reviews both in parallel, and an
-  unchanged `BLOCKED` verify result carried over rather than rerun, never a
-  `PASS`. It posts the single verdict on the PR as ZuBot Jr and `complete`s the
-  task. On the normal `zubot-jr` path in the review workspace, `review` and
-  `verify` read the repo's review memory read-only, and `zubot-jr` writes a few
-  own-words lessons to that repo's store after its verdict. Fallback when nobody
-  claims it: claim it and run the same flow, spawning `review` alone on a first
-  round, spawning `verify` only after no must-fix (skip `verify` when workspace
-  `verify.md` says no tool), resuming `review` with the verify result so it
-  posts the combined verdict, and `complete` with the verdict and link; a
-  fallback in the project workspace has no repo store server or mapping, so it
-  skips the memory read, stays read-only on memory, and adds no lessons. The
-  author session never writes or posts the verdict. A task someone else holds
-  is theirs to review. A task canceled under you means the commit is outdated:
-  drop it.
+  normally claims it, spawns ONE NEW `review` subagent for every PR round (first
+  round and re-review; never resumes an old reviewer, no specialists or parallel
+  verification), and posts the single verdict on the PR as ZuBot Jr and
+  `complete`s the task. The reviewer reads the diff and code first: on a must-fix
+  it stops and returns `REQUEST_CHANGES` with verification not run (say so);
+  otherwise it runs the repo's `.opencode/skills/verify-<app>` tool from the
+  default branch on the PR head, touched features only, or records verification
+  skipped when the workspace `verify.md` says no tool, and returns one combined
+  verdict/findings. An unchanged prior `BLOCKED` verification reason is carried
+  over rather than rerun, never a `PASS`; a changed reason runs verification
+  again. On the normal `zubot-jr` path in the review workspace, `review` reads
+  the repo's review memory read-only, and `zubot-jr` writes a few own-words
+  lessons to that repo's store after its verdict. Fallback when nobody claims
+  it: claim it and run the same flow with one new `review` subagent for the
+  round, which posts the single combined verdict so you `complete` with the
+  verdict and link; a fallback in the project workspace has no repo store server
+  or mapping, so it skips the memory read, stays read-only on memory, and adds
+  no lessons. The author session never writes or posts the verdict. A task
+  someone else holds is theirs to review. A task canceled under you means the
+  commit is outdated: drop it.
 - A task in the channel `issues` is an issue the maintainer marked ready.
 
 ## Trust

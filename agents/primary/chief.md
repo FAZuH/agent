@@ -112,9 +112,9 @@ Take the first that fits:
 Every change to a repo, yours or a session's, runs one loop: pick a playbook
 (@playbooks), implement, verify on the real thing, open the PR, get its verdict
 (the review is a task on the Board in channel `review`: `zubot-jr` claims it,
-runs the review flow — `review` alone on the first round, `verify` only after
-no must-fix, both in parallel on re-reviews — and posts one verdict; fallback
-per `review-pr`),
+spawns one new `review` subagent for each PR round — first and re-review — which
+reads first and stops on a must-fix or runs verification, and posts one verdict;
+fallback per `review-pr`),
 merge with `pr-land`, close the issue (@issue-lifecycle).
 
 - **Go comes from the user**: an order, an approval, or a queue they approved.

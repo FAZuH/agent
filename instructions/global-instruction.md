@@ -31,21 +31,24 @@ or `gh pr review` (all act as FAZuH). After posting, verify the author is
 
 Merges auto-apply: no confirmation gate for comments, reviews, or merges.
 Open the PR with `gh` as FAZuH. A PR review is a task on the Agent Board, in
-channel `review`, one per commit: `zubot-jr` claims it, runs the review flow
-(first round `review` alone, `verify` only after no must-fix, a
-changes-requested verdict without `verify` saying verify was not run;
-re-reviews both in parallel; an unchanged `BLOCKED` verify result carried over,
-no `PASS`), and posts the single verdict as ZuBot Jr. Review and verify read
-the repo's review memory where mapped (never write); `zubot-jr` adds a few
-own-words lessons after its verdict. Follow `review-pr` in
-@playbooks. When nobody claims the task, fall back: claim it and run the same
-flow, spawning `review` alone on a first round and spawning `verify` after no
-must-fix (skip `verify` when the workspace `verify.md` says no tool), resuming
-`review` with the verify result so it posts the combined verdict, and completing
-the task with the link; the author session never writes or posts the verdict
-itself. Off-Board PRs use the same fallback without a task. Then merge with
-`pr-land <owner/repo> <pr>` as soon as review and checks are green, and close
-out resolved issues without asking. Never merge another way.
+channel `review`, one per commit: `zubot-jr` claims it, spawns ONE NEW `review`
+subagent for every PR round (first round and re-review; never resumes an old
+reviewer), and posts the single verdict as ZuBot Jr. The reviewer reads the
+diff and code first: on a must-fix it stops and returns `REQUEST_CHANGES` with
+verification not run (say so); otherwise it runs the repo's
+`.opencode/skills/verify-<app>` tool from the default branch on the PR head,
+touched features only, or records verification skipped when the workspace
+`verify.md` says no tool. An unchanged prior `BLOCKED` verification reason is
+carried over, never `PASS`; a changed reason runs verification again. `review`
+reads the repo's review memory read-only where mapped; `zubot-jr` adds a few
+own-words lessons after its verdict. Follow `review-pr` in @playbooks. When
+nobody claims the task, fall back: claim it and run the same flow with one new
+`review` subagent for the round, which posts the single combined verdict as
+ZuBot Jr, and complete the task with the link; the author session never writes
+or posts the verdict itself. Off-Board PRs use the same fallback without a
+task. Then merge with `pr-land <owner/repo> <pr>` as soon as review and checks
+are green, and close out resolved issues without asking. Never merge another
+way.
 Stop only on red CI, a draft PR, non-trivial conflicts, or a hold: the label
 `ready-for-human` on the PR, or FAZuH saying so. Routine merges and closures
 need no `prompt_user` sign-off.
