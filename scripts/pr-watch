@@ -6,8 +6,9 @@ Usage: pr-watch [<pr-number>|<pr-url>] [--timeout DURATION]
 No target watches the pull request of the current branch's upstream. A number
 resolves in the current repository; a URL names its repository.
 
-Reads PR state with gh pr view, waits for review.submitted and state.changed
-events with gh event listen, and prints the pull request state on every normal exit:
+Reads PR state with gh pr view and paginated gh api reviews, waits for
+review.submitted and state.changed events with gh event listen, and prints the
+pull request state on every normal exit:
 
   number: <number>
   url: <url>
@@ -35,8 +36,12 @@ so events between the first read and attach are not missed.
 --timeout accepts a duration such as 30s, 10m, or 2h, or a number of seconds.
 It defaults to 30m and is passed to gh event listen.
 
-Exit: 0 settled, event arrived, or state changed; 8 timeout (state printed);
-2 bad usage or a failed gh command; 130 interrupted.
+It never writes to the PR; gh event listen creates or reuses an event
+subscription for the PR.
+
+Exit: 0 settled, event arrived, or state/snapshot changed; 8 timeout (state
+printed); 2 bad usage or a failed gh command; 130 interrupted; 143 or 129 after
+SIGTERM or SIGHUP stops the listener. A closed stdout pipe ends it with SIGPIPE.
 """
 
 import json
@@ -48,7 +53,7 @@ import sys
 import threading
 import time
 
-FIELDS = "number,url,state,isDraft,headRefOid,headRefName,reviewDecision,reviews"
+FIELDS = "number,url,state,isDraft,headRefOid,headRefName,reviewDecision"
 EVENT_TYPES = (
     "com.github.pull_request.review.submitted.v1",
     "com.github.pull_request.state.changed.v1",
@@ -70,6 +75,12 @@ class CommandError(Exception):
 
 class UsageError(Exception):
     pass
+
+
+class SignalExit(Exception):
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
 
 
 def parse_duration(text):
@@ -139,6 +150,50 @@ def gh_pr_view(target):
     return state
 
 
+def normalize_review(review):
+    user = review.get("user")
+    login = user.get("login") if isinstance(user, dict) else ""
+    return {
+        "id": str(review.get("id") or ""),
+        "author": {"login": login or ""},
+        "state": review.get("state") or "",
+        "commit": {"oid": review.get("commit_id") or ""},
+        "submittedAt": review.get("submitted_at") or "",
+    }
+
+
+def gh_reviews(pr):
+    match = re.match(r"^https?://[^/]+/([^/]+)/([^/]+)/pull/(\d+)", pr.get("url") or "")
+    if not match:
+        raise CommandError(f"cannot resolve owner/repo from PR url: {pr.get('url') or 'none'}")
+    owner, repo, number = match.groups()
+    endpoint = f"repos/{owner}/{repo}/pulls/{number}/reviews?per_page=100"
+    args = ["gh", "api", "--paginate", "--slurp", endpoint]
+    done = subprocess.run(args, capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        raise CommandError(f"gh api reviews failed: {done.stderr.strip() or 'no message'}")
+    try:
+        pages = json.loads(done.stdout)
+    except json.JSONDecodeError as error:
+        raise CommandError(f"gh api reviews returned invalid JSON: {error}")
+    if not isinstance(pages, list):
+        raise CommandError("gh api reviews returned no pages")
+    reviews = []
+    for page in pages:
+        if not isinstance(page, list):
+            raise CommandError("gh api reviews returned a malformed page")
+        for item in page:
+            if isinstance(item, dict):
+                reviews.append(normalize_review(item))
+    return reviews
+
+
+def read_state(target):
+    pr = gh_pr_view(target)
+    pr["reviews"] = gh_reviews(pr)
+    return pr
+
+
 def review_line(review):
     author = (review.get("author") or {}).get("login") or "unknown"
     state = review.get("state") or "UNKNOWN"
@@ -203,14 +258,16 @@ def event_reason(lines):
         if not isinstance(event, dict):
             continue
         event_type = event.get("type")
-        if event_type in EVENT_REASONS:
+        if isinstance(event_type, str) and event_type in EVENT_REASONS:
             return EVENT_REASONS[event_type]
-        if event_type:
+        if isinstance(event_type, str) and event_type:
             return "event"
     return "event"
 
 
 class Listener:
+    active = None
+
     def __init__(self, args):
         self.proc = subprocess.Popen(
             args,
@@ -221,16 +278,24 @@ class Listener:
             bufsize=1,
             start_new_session=True,
         )
+        Listener.active = self
         self.attached = threading.Event()
         self.stdout_lines = []
         self.stderr_lines = []
         self._lock = threading.Lock()
-        self._threads = [
-            threading.Thread(target=self._read, args=(self.proc.stdout, self.stdout_lines, False), daemon=True),
-            threading.Thread(target=self._read, args=(self.proc.stderr, self.stderr_lines, True), daemon=True),
-        ]
-        for thread in self._threads:
-            thread.start()
+        self._threads = []
+        try:
+            reads = [
+                (self.proc.stdout, self.stdout_lines, False),
+                (self.proc.stderr, self.stderr_lines, True),
+            ]
+            for stream, dest, watch_attach in reads:
+                thread = threading.Thread(target=self._read, args=(stream, dest, watch_attach), daemon=True)
+                thread.start()
+                self._threads.append(thread)
+        except BaseException:
+            self.terminate()
+            raise
 
     def _read(self, stream, dest, watch_attach):
         for raw in stream:
@@ -286,6 +351,8 @@ class Listener:
                 except subprocess.TimeoutExpired:
                     pass
         self._join()
+        if Listener.active is self:
+            Listener.active = None
 
     def event_lines(self):
         with self._lock:
@@ -297,7 +364,7 @@ class Listener:
 
 
 def watch(target, timeout_raw, timeout_seconds):
-    s0 = gh_pr_view(target)
+    s0 = read_state(target)
     if settled(s0):
         print_state(s0, "settled-before-listen")
         return 0
@@ -314,7 +381,7 @@ def watch(target, timeout_raw, timeout_seconds):
             "--timeout", timeout_raw,
         ])
         attached = listener.wait_attached(deadline)
-        s1 = gh_pr_view(target)
+        s1 = read_state(target)
         if settled(s1) or snapshot(s1) != snapshot(s0):
             listener.terminate()
             reason = "settled-after-attach" if attached and settled(s1) else "state-changed"
@@ -322,27 +389,44 @@ def watch(target, timeout_raw, timeout_seconds):
             return 0
         if listener.proc.poll() is None and not attached:
             listener.terminate()
-            s2 = gh_pr_view(target)
+            s2 = read_state(target)
             print_state(s2, "timeout")
             return 8
         code = listener.wait(deadline)
         if code is None:
             listener.terminate()
-            s2 = gh_pr_view(target)
+            s2 = read_state(target)
             print_state(s2, "timeout")
             return 8
         if code == 0:
-            s2 = gh_pr_view(target)
+            s2 = read_state(target)
             print_state(s2, event_reason(listener.event_lines()))
             return 0
         if code == 8:
-            s2 = gh_pr_view(target)
+            s2 = read_state(target)
             print_state(s2, "timeout")
             return 8
         raise CommandError(f"gh event listen failed: {listener.stderr_message() or f'exit {code}'}")
     finally:
         if listener is not None:
             listener.terminate()
+
+
+def on_signal(signum, frame):
+    raise SignalExit(signum)
+
+
+def install_signal_handlers():
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), on_signal)
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+
+
+def stop_active_listener():
+    if Listener.active is not None:
+        Listener.active.terminate()
 
 
 def main(argv):
@@ -360,10 +444,22 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    install_signal_handlers()
     try:
         sys.exit(main(sys.argv[1:]))
+    except SignalExit as error:
+        stop_active_listener()
+        sys.exit(128 + error.signum)
     except KeyboardInterrupt:
+        stop_active_listener()
         sys.exit(130)
+    except BrokenPipeError:
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+        except OSError:
+            pass
+        sys.exit(141)
     except (CommandError, OSError) as error:
         print(f"pr-watch: {error}", file=sys.stderr)
         sys.exit(2)
