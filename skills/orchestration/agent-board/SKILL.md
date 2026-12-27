@@ -24,7 +24,10 @@ channel `agents`.
   Create it `for` that agent, with everything needed to start and what counts
   as done. Split work with `needs`.
   For another project or session, create it unowned (the routing channel wakes
-  the chief) or message the chief, who names the owner in the thread.
+  the chief) or message the chief, who names the owner in the thread for owned
+  repo work, sends a one-off with no follow-up work planned to a subagent with
+  no `board_task` for the work, or proposes a session when more of the same
+  will follow.
 - **Message** for a question, an answer, or news.
 - One subject, one thread. Answer with `reply_to`; details for a task go into
   the task's thread.
