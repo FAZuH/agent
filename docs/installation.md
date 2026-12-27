@@ -11,6 +11,14 @@
 
 It also reports tools that skills call on some paths only (`mmdc`, `pandoc`, `pdflatex`, `xelatex`, `pdftotext`, `pdftoppm`, `pdfinfo`, `rga`, `uv`, `clamscan`, `opencode2`), with the package that provides each. Those are notes, not failures. Every skill that uses one has a documented fallback, so the install continues.
 
+The OpenCode v2 installer writes `~/.opencode/bin/opencode` and the `opencode2` shim `~/.opencode/bin/opencode2` (a wrapper that runs `opencode`). The background service `PATH` contains `~/.local/bin` but not `~/.opencode/bin`, while the announce plugin, `scripts/route.py`, and the `opencode2` skill scripts call `opencode2`. Link the shim at `~/.local/bin/opencode2`:
+
+```bash
+ln -sfn "$HOME/.opencode/bin/opencode2" "$HOME/.local/bin/opencode2"
+```
+
+`~/.local/bin/opencode` links to `~/.opencode/bin/opencode` the same way. An OpenCode upgrade recreates `~/.opencode/bin/opencode2` at that path; a link targeting it survives the upgrade. The repository's install and sync scripts do not create this link.
+
 ## Before you deploy
 
 `./sync.sh deploy` needs a local `deploy` branch. `install.sh` creates it from `HEAD` when it is missing. Without `install.sh`, run `git branch deploy`.
