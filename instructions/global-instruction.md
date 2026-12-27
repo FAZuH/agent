@@ -35,7 +35,9 @@ channel `review`, one per commit: `zubot-jr` claims it, runs the review flow
 (first round `review` alone, `verify` only after no must-fix, a
 changes-requested verdict without `verify` saying verify was not run;
 re-reviews both in parallel; an unchanged `BLOCKED` verify result carried over,
-no `PASS`), and posts the single verdict as ZuBot Jr. Follow `review-pr` in
+no `PASS`), and posts the single verdict as ZuBot Jr. Review and verify read
+the repo's review memory (never write); `zubot-jr` adds a few own-words
+lessons after its verdict. Follow `review-pr` in
 @playbooks. When nobody claims the task, fall back: claim it and run the same
 flow, spawning `review` alone on a first round and spawning `verify` after no
 must-fix (skip `verify` when the workspace `verify.md` says no tool), resuming
