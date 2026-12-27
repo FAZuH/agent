@@ -11,7 +11,7 @@ Load for the v2 HTTP API: "call the API", "opencode2 api", "where are the API do
 ```
 opencode2 api [flags] <operation | method path...>
 
-operation | method path  string  OpenAPI operationId (v2.session.fork) OR HTTP method + path (get /api/session)
+operation | method path  string  OpenAPI operationId (session.fork) OR HTTP method + path (get /api/session)
 flags:
   -d, --data   string  Request body (JSON string)
   -H, --header string  Request header  name:value
@@ -25,22 +25,17 @@ Operation and method-path forms are interchangeable:
 ```sh
 opencode2 api get /api/session
 opencode2 api post /api/session/ses_XXX/fork --data '{"boundary":{"type":"through"}}'
-opencode2 api v2.session.list                          # operationId form
+opencode2 api session.list                              # operationId form
 ```
 
 Exit code `0` is success. `204` endpoints return empty body; `200` returns `{"data":…}`. Only `-d`/`-H` are accepted; never pass curl flags like `-s` or `-X`.
 
 ## Docs
 
-- **Human docs:** `https://opencode.ai/v2/docs/api`: resource tables (session ~40 ops, plugin, agent, etc.) and auth notes.
+- **Human docs:** `https://opencode.ai/docs/build/api`: 214 operations and 628 schemas, with operation IDs like `server.info` and `session.fork`. The page is HTML; fetch it with webfetch for markdown, or parse the OpenAPI JSON below.
+- **Machine spec:** `https://opencode.ai/docs/openapi.json`: OpenAPI 3.1.0, 214 operations / 628 schemas, operationIds `<tag>.<op>` such as `session.fork` (no `v2.` prefix).
   ```sh
-  # Markdown (preferred for agents)
-  curl -s -H "Accept: text/markdown" https://opencode.ai/v2/docs/api
-  # Or via webfetch with format markdown
-  ```
-- **Machine spec:** `https://opencode.ai/v2/openapi.json`: OpenAPI 3.1, 138 operations / 229 schemas, operationIds `v2.*`.
-  ```sh
-  curl -s https://opencode.ai/v2/openapi.json | python3 -c "import json,sys; d=json.load(sys.stdin); print(json.dumps(d['paths']['/api/session/{sessionID}/fork'], indent=2))"
+  curl -s https://opencode.ai/docs/openapi.json | python3 -c "import json,sys; d=json.load(sys.stdin); print(json.dumps(d['paths']['/api/session/{sessionID}/fork'], indent=2))"
   ```
 - **Local discovery:** `opencode2 api get /api/session` etc. are live-probed; `GET /api/plugin` on a plain `opencode2 serve` returns `data: []` even when plugins load (only the service supervisor populates it, see `references/pluginhealth.md`).
 
@@ -85,15 +80,16 @@ list into python. Instead:
 
 ## Gotchas
 
-Gotchas 1 to 3 (service vs plain serve, project discovery and location, the plugins config key) live in the umbrella SKILL.md, Shared facts.
+Service and config gotchas (plain serve lists nothing, global-location-only endpoints, project discovery needs git, the `plugins` config key, instructions loading) are `references/pluginhealth.md` gotchas 1–5.
 
 1. **Boundary forms:** `POST /api/session/{id}/fork` requires `{"boundary":{"type":"through"}}` or `{"type":"before","messageID":"msg_…"}`. `through` without `messageID` is valid (the server fills the last message, live-verified). `before` without `messageID` is `InvalidRequestError`.
 2. **Model ref:** `{"model":{"providerID":"opencode","id":"…"}}`: `variant` optional, `id`+`providerID` required.
 3. **No curl-style flags:** `opencode2 api` rejects `-w`/`-o` (`Unrecognized flag`) and has no timeout flag. Redirect the body to a file and parse it (`> out.json`); wrap poll loops in `timeout N opencode2 api …` (a hung child once blocked a poll loop for 15.5 minutes).
 4. **Interactive commands need a subcommand:** bare `opencode` (or its `opencode2` compatibility wrapper) launches the TUI and blocks until timeout. Call the v2 binary with an explicit subcommand such as `api`, `models`, `auth list`, or `run`.
-5. **Permission reply uses `decision: once`.** `POST /api/session/{id}/permission/{permissionID}/reply` needs body `{"decision":"once"}`. `approve`/`allow` and a `reply` key return HTTP 400. On v2.3.0, rejecting one pending permission rejects every other pending permission in that session; deny one only when that side effect is acceptable.
+5. **Permission reply uses `decision: once`.** `POST /api/session/{id}/permission/{requestID}/reply` needs body `{"decision":"once"}`. `approve`/`allow` and a `reply` key return HTTP 400. On v2.3.0, rejecting one pending permission rejects every other pending permission in that session; deny one only when that side effect is acceptable.
 6. **`/api/provider` echoes the live API key.** Never persist that response to disk. A model-free readiness check uses plugin state plus session model instead.
 7. **List query params are ignored.** `GET /api/session` ignores `limit` and `cursor` (`--param …` on `opencode2 api` does nothing); it returns the default page. Fork bodies use `boundary` (gotcha 1), not a top-level `before`.
+8. **`GET /api/experimental/session/stats` can interrupt a running session.** Over a full session history it scans all messages and parts (default `from` is the earliest message, `to` is now; both Unix ms) and can block the server long enough to interrupt the session. Bound it with a narrow `from`/`to` range, and avoid calling it while a session you care about is running. For a non-interrupting check, poll `GET /api/session/{id}` for `.data.outcome` and `.data.time.idle`, and read `.data.tokens` and `.data.cost` for that session's usage (or `POST /api/experimental/session/{id}/wait` to block until idle).
 
 ## Related
 
