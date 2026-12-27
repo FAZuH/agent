@@ -7,3 +7,7 @@ capabilities = ["server-write"]
 [[stores]]
 name = "range"
 scope = "global"
+
+[[stores]]
+name = "window"
+scope = "global"

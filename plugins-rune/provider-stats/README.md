@@ -1,16 +1,20 @@
 # Provider Stats
 
 Side panel for the routed session's provider stats: TTFT, tokens per second,
-tokens, cost, cache hit, per-turn history charts, and a per-model rollup. The
-command `Provider Stats` (View group) opens it.
+tokens, cost, cache hit, per-turn history charts with model-change markers, a
+per-model rollup, and a bounded machine-wide Machine page. The command
+`Provider Stats` (View group) opens it; `Provider Stats: Machine` opens the
+Machine page. The panel icon is `provider-gauge`.
 
 ## Panel
 
-- **Header**: title, latest model (`provider · model (variant)`) 2 px under
-  it, and range buttons `10`, `30`, `100` with a `turns` label. The range is
-  kept in the plugin's `range` store and applies to the charts, medians, and
-  By model table; the Session sums use every loaded turn. The range buttons
-  are hidden when there is no session or no assistant steps.
+- **Header**: title, `[Session] [Machine]` page toggle, and a second line
+  with the latest model (`provider · model (variant)`) and range buttons `10`,
+  `30`, `100` with a `turns` label. The range is kept in the plugin's `range`
+  store and applies to the charts, medians, and By model table; the Session
+  sums use every loaded turn. The range buttons are hidden when there is no
+  session or no assistant steps. The Machine page second line shows
+  `N sessions` and `24h 7d 30d` (kept in the `window` store, default `7d`).
 - **Hero cards**: latest turn's TTFT and TPS, with a caption: `last turn ·
   median X` normally, `running · median X` while the latest turn is running,
   `last turn · no first-token time` / `last turn · no streamed time` when the
@@ -25,6 +29,20 @@ command `Provider Stats` (View group) opens it.
   `text-weaker` stub; TTFT bars above 2× the range median turn
   `status-warning` when there are at least 5 points. Fewer than 2 valid points
   shows `Chart needs 2 turns`.
+- **Hover readout**: hovering a bar replaces the chart header's `max X` with
+  the turn's stat (`Turn 31 · 2.60 s · over 2× median` or
+  `Turn 31 · 122 tok/s`) and the model on the right; missing values read
+  `no first-token time`, `no streamed time`, or `no TPS`. One hovered turn
+  updates both charts and fills its column with `surface-2`. Press pins a
+  turn; a leave event clears only its own turn; range, session, and page
+  changes clear it. Bars have no `help` tooltip. `stats.analyze` is cached so
+  hovering does not recompute.
+- **Model markers**: a 1 px `text-weak` divider 72 px tall sits in the new
+  bar's left slot; a 14 px name strip under each baseline shows short model
+  names (`claude-` and date suffixes dropped) in cells sized run length ×
+  column width. Names in runs under 40 px are hidden, and all markers are
+  hidden when only one model appears. A turn without a model continues the
+  run. Both charts show markers.
 - **Last turn** and **Session** (or **Loaded** when history is truncated):
   two columns with a 24 px gap on wide panels, one column when narrow. Last
   turn: duration, steps, input, output, reasoning, cache read. Session: turns,
@@ -34,6 +52,30 @@ command `Provider Stats` (View group) opens it.
   first step; variants merge.
 - **Footer**: `Updated HH:MM`, `Latest N messages` when truncated,
   `Could not refresh` when a refresh failed over cached data, and Refresh.
+
+## Machine page
+
+- **Cards**: 2×2 Cost, Output, median TTFT, median TPS over the selected
+  window.
+- **Output chart**: output tokens per day (per hour for `24h`) with the same
+  hover readout.
+- **By model**: TTFT, TPS, turns, cost; narrow panels drop the turns column.
+- **Top sessions**: top 8 sessions by cost; press opens the session with
+  `Tabs.Open({ server, sessionId, focus: true })`.
+- **Loading and states**: progressive `Loading 12 of 38 sessions…`,
+  `No activity in the last 7 days.`, error with Retry,
+  `2 sessions could not be loaded`, and `50 most recent of 83 sessions`.
+- **Data**: `Sessions.List({ server: "*" })` (fallbacks `{}`, `undefined`),
+  deduped by `serverId|id`, sorted by `updated` desc, newest 50 sessions,
+  skipping sessions updated before the window start. Messages are read from
+  `GET /api/session/{sid}/message?limit=100&order=desc` with
+  `{ server: serverId }`, up to 3 pages or until the oldest message is older
+  than the window start, with concurrency 4. Turn metrics are cached by
+  `serverId|id` and session `messagesVersion`, keeping the 50 most recent
+  entries.
+  The page refreshes on open (at most once a minute for the same window), on
+  Refresh, and on window change; it does not poll or refresh on
+  `Sessions.Changed`.
 
 ## Formulas
 
@@ -89,7 +131,8 @@ node --check plugins-rune/provider-stats/*.js
 node --test plugins-rune/provider-stats/
 ```
 
-`stats.test.js` covers the formulas, formatting, and chart sizing.
-`panel.test.js` loads `init.js` against a fake `@opencode/plugin` and
-`@opencode/ui` host and checks the panel states, range store, cache, session
-switch, truncation, and event debounce.
+`stats.test.js` covers the formulas, formatting, chart sizing, model runs,
+machine windows, and machine totals. `panel.test.js` loads `init.js` against a
+fake `@opencode/plugin` and `@opencode/ui` host and checks the panel states,
+range and window stores, cache, session switch, truncation, event debounce,
+hover/pin behavior, model markers, and the Machine page loader.
