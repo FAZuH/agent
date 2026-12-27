@@ -5,7 +5,7 @@ single verdict follows.
 
 ```mermaid
 flowchart TD
-  start([claimant takes review task]) --> read["read workspace review.md,<br/>verify.md, and earlier PR verdicts"]
+  start([claimant takes review task]) --> read["read workspace review.md,<br/>verify.md, earlier PR verdicts,<br/>and the repo's review memory where mapped (read-only)"]
   read --> round{"earlier verdict on the PR?"}
   round -->|no - first round| reviewOnly["spawn review alone"]
   round -->|yes - re-review| skipRR{"verify.md says skip,<br/>no tool?"}
@@ -29,4 +29,5 @@ flowchart TD
   outcome -->|BLOCKED| verdict
   outcome -->|no tool| skipped
   verdict["single verdict<br/>APPROVE - no must-fix and PASS or skipped no tool<br/>REQUEST_CHANGES - must-fix or FAIL<br/>COMMENT - BLOCKED or tool fix pending"] --> done([post as ZuBot Jr])
+  done --> write["zubot-jr: 0-3 own-words lessons<br/>to the reviewed repo's store where mapped<br/>(fallback: review posts, no writer)"]
 ```
