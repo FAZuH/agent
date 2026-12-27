@@ -354,14 +354,14 @@ function niceTop(max) {
     return 10 * base;
 }
 
-function layoutChart(points, innerWidth, total) {
+function layoutChart(points, innerWidth, total, capBars) {
     const available = Math.max(0, typeof innerWidth === "number" && innerWidth > 0 ? innerWidth : 320);
     const maxBars = Math.max(1, Math.floor(available / (MIN_BAR_W + COL_PAD)));
     const count = Math.max(1, Math.min(points.length, maxBars));
     const visible = points.slice(-count);
     const valid = visible.filter((point) => point.value !== null).map((point) => point.value);
     const top = valid.length > 0 ? niceTop(Math.max(...valid)) : 1;
-    const capped = count < CAP_BARS_BELOW;
+    const capped = capBars !== false && count < CAP_BARS_BELOW;
     const totalCount = typeof total === "number" ? total : points.length;
     return {
         points: visible,
@@ -393,7 +393,7 @@ function bucketChart(buckets, innerWidth) {
         turn: bucket,
         value: typeof bucket.output === "number" && Number.isFinite(bucket.output) ? bucket.output : null,
     }));
-    return layoutChart(points, innerWidth, list.length);
+    return layoutChart(points, innerWidth, list.length, false);
 }
 
 function windowName(window) {
