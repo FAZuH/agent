@@ -1,11 +1,13 @@
 // Provider Stats: a side panel for the routed session's TTFT, tokens per second, tokens,
-// cost and cache, with per-turn history charts and a per-model rollup. Reads the session's
-// messages through the server API, caches per server and session, and refreshes on session
-// events. The range (10/30/100 turns) is kept in the plugin's `range` store.
+// cost and cache, with per-turn history charts, model-change markers, a per-model rollup,
+// and a bounded machine-wide page across sessions. Reads messages through the server API,
+// caches per server and session, and refreshes on session events. The range (10/30/100
+// turns) and machine window (24h/7d/30d) are kept in the plugin's stores.
 
 const plugin = require("@opencode/plugin");
 const stats = require("./stats");
 const view = require("./view");
+const machineLoad = require("./machine-load");
 
 const PANEL_ID = "stats";
 const DEFAULT_RANGE = 30;
@@ -31,24 +33,92 @@ module.exports = plugin.defineWindow((ctx) => {
     const Store = ctx.GetService("Store");
     const Layout = ctx.GetService("Layout");
     const I18n = ctx.GetService("I18n");
+    const Tabs = ctx.GetService("Tabs");
     const changed = ctx.CreateSignal();
     const rangeStore = Store && typeof Store.Value === "function" ? Store.Value("range", DEFAULT_RANGE) : null;
+    const windowStore =
+        Store && typeof Store.Value === "function" ? Store.Value("window", stats.DEFAULT_WINDOW) : null;
     const cache = new Map();
+    const machineLoader = machineLoad.createMachineLoader({
+        Sessions,
+        Server,
+        onUpdate: () => changed.Fire(),
+        now: () => Date.now(),
+    });
     let currentView = null;
     let lastViewKey = "";
     let eventScheduled = false;
     let pollToken = 0;
     let pollKey = null;
+    let page = "session";
+    let lastRenderedPage = null;
+    let panelWasActive = false;
+    let hovered = null;
+    let pinned = null;
+    let machineAnalysisKey = "";
+    let machineAnalysisValue = null;
 
     function currentRange() {
         const raw = rangeStore ? rangeStore.Get() : DEFAULT_RANGE;
         return stats.RANGES.includes(raw) ? raw : DEFAULT_RANGE;
     }
 
+    function currentWindow() {
+        const raw = windowStore ? windowStore.Get() : stats.DEFAULT_WINDOW;
+        return stats.windowName(raw);
+    }
+
+    function resetHover() {
+        hovered = null;
+        pinned = null;
+    }
+
     function setRange(value) {
         if (!stats.RANGES.includes(value)) return;
         if (rangeStore && rangeStore.Get() !== value) rangeStore.Set(value);
+        resetHover();
         changed.Fire();
+    }
+
+    function setWindow(value) {
+        if (!stats.WINDOWS.includes(value)) return;
+        resetHover();
+        if (page === "machine") machineLoader.load(value);
+        if (windowStore && windowStore.Get() !== value) windowStore.Set(value);
+        changed.Fire();
+    }
+
+    function setPage(value) {
+        const next = value === "machine" ? "machine" : "session";
+        if (next === page) return;
+        page = next;
+        resetHover();
+        if (page === "machine") machineLoader.open(currentWindow());
+        changed.Fire();
+    }
+
+    function onHover(key, entered) {
+        if (entered) {
+            if (hovered === key) return;
+            hovered = key;
+            changed.Fire();
+            return;
+        }
+        if (hovered === key) {
+            hovered = null;
+            changed.Fire();
+        }
+    }
+
+    function onPin(key) {
+        pinned = pinned === key ? null : key;
+        hovered = null;
+        changed.Fire();
+    }
+
+    function openSession(server, id) {
+        if (!Tabs || typeof Tabs.Open !== "function") return;
+        Tabs.Open({ server: server || "local", sessionId: id, focus: true });
     }
 
     function cacheKey(serverId, sid) {
@@ -80,6 +150,9 @@ module.exports = plugin.defineWindow((ctx) => {
             lastRequestAt: 0,
             retryTimer: false,
             retryToken: 0,
+            analysis: null,
+            analysisVersion: -1,
+            analysisRange: 0,
         };
         cache.set(key, entry);
         while (cache.size > CACHE_LIMIT) {
@@ -360,10 +433,31 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
     if (rangeStore && rangeStore.Changed && typeof rangeStore.Changed.Connect === "function") {
-        rangeStore.Changed.Connect(() => changed.Fire());
+        rangeStore.Changed.Connect(() => {
+            resetHover();
+            changed.Fire();
+        });
+    }
+    if (windowStore && windowStore.Changed && typeof windowStore.Changed.Connect === "function") {
+        windowStore.Changed.Connect(() => {
+            resetHover();
+            if (page === "machine") machineLoader.open(currentWindow());
+            changed.Fire();
+        });
     }
     if (Sessions && Sessions.Changed && typeof Sessions.Changed.Connect === "function") {
         Sessions.Changed.Connect(() => changed.Fire());
+    }
+
+    function machineAnalysisFor(machineState) {
+        const now = Date.now();
+        const bucketKey = Math.floor(now / 60000);
+        const key = machineState.version + ":" + machineState.window + ":" + bucketKey;
+        if (machineAnalysisKey !== key) {
+            machineAnalysisValue = stats.machineStats(machineState.results, machineState.window, now);
+            machineAnalysisKey = key;
+        }
+        return machineAnalysisValue;
     }
 
     function renderPanel(v, props) {
@@ -373,51 +467,95 @@ module.exports = plugin.defineWindow((ctx) => {
         const serverId = session && typeof session.serverId === "string" && session.serverId.length > 0 ? session.serverId : "local";
         const active = options.active !== false;
         currentView = { sessionId: sid, serverId, active };
-        const viewKey = sid ? cacheKey(serverId, sid) : "";
-        const switched = viewKey !== lastViewKey;
-        lastViewKey = viewKey;
+        const pageChanged = page !== lastRenderedPage;
+        const becameActive = active && !panelWasActive;
+        lastRenderedPage = page;
+        panelWasActive = active;
+        if (pageChanged) resetHover();
+        if (page === "machine" && active && (pageChanged || becameActive)) {
+            machineLoader.open(currentWindow());
+        }
         let entry = null;
-        if (sid) {
-            entry = entryFor(sid, serverId);
-            if (!entry.loading && !entry.loadedAt && !entry.error) {
-                requestLoad(entry, { full: true });
-            } else if (switched && active && entry.loadedAt && !entry.loading) {
-                requestLoad(entry, { force: true });
+        if (page === "session") {
+            const viewKey = sid ? cacheKey(serverId, sid) : "";
+            const switched = viewKey !== lastViewKey;
+            lastViewKey = viewKey;
+            if (switched) resetHover();
+            if (sid) {
+                entry = entryFor(sid, serverId);
+                if (!entry.loading && !entry.loadedAt && !entry.error) {
+                    requestLoad(entry, { full: true });
+                } else if (switched && active && entry.loadedAt && !entry.loading) {
+                    requestLoad(entry, { force: true });
+                }
+                if (active && session && session.busy) schedulePoll(entry);
+                else stopPoll();
+            } else {
+                stopPoll();
             }
-            if (active && session && session.busy) schedulePoll(entry);
-            else stopPoll();
         } else {
             stopPoll();
         }
         const range = currentRange();
+        const windowValue = currentWindow();
+        const machineState = machineLoader.state;
+        let analysis = null;
+        if (page === "session" && entry && entry.loadedAt > 0) {
+            if (!entry.analysis || entry.analysisVersion !== entry.version || entry.analysisRange !== range) {
+                entry.analysis = stats.analyze(entry.messages, range);
+                entry.analysisVersion = entry.version;
+                entry.analysisRange = range;
+            }
+            analysis = entry.analysis;
+        }
+        const machineAnalysis = page === "machine" ? machineAnalysisFor(machineState) : null;
         const version = [
             changed.Version(),
             rangeStore ? rangeStore.Version() : 0,
+            windowStore ? windowStore.Version() : 0,
             sid,
             serverId,
             active ? "1" : "0",
             options.width !== undefined ? options.width : "",
             options.placement || "",
+            page,
+            hovered || pinned || "",
             entry ? entry.version : 0,
             entry && entry.loading ? "1" : "0",
             entry && entry.error ? entry.error : "",
             entry ? entry.loadedAt : 0,
             entry ? entry.truncated : "",
             session && session.busy ? "1" : "0",
+            machineState.version,
+            machineState.window,
+            windowValue,
         ].join(":");
         return v.Memo("provider-stats-panel:" + sid, version, () =>
             view.render(
                 {
                     range,
+                    window: page === "machine" ? machineState.window : windowValue,
+                    page,
+                    hover: hovered || pinned || "",
                     entry,
                     session,
+                    analysis,
+                    machine: machineState,
+                    machineAnalysis,
                     clock: (ms) => (I18n && typeof I18n.Date === "function" ? I18n.Date(ms, "time") : ""),
                     onRange: (value) => setRange(value),
+                    onWindow: (value) => setWindow(value),
+                    onPage: (value) => setPage(value),
+                    onHover: (key, entered) => onHover(key, entered),
+                    onPin: (key) => onPin(key),
+                    onOpenSession: (server, id) => openSession(server, id),
                     onRefresh: () => {
-                        if (entry) requestLoad(entry, { force: true });
+                        if (page === "machine") machineLoader.refresh(currentWindow());
+                        else if (entry) requestLoad(entry, { force: true });
                     },
                     onRetry: () => {
-                        if (entry) requestLoad(entry, { force: true, full: true });
+                        if (page === "machine") machineLoader.refresh(currentWindow());
+                        else if (entry) requestLoad(entry, { force: true, full: true });
                     },
                 },
                 v,
@@ -430,10 +568,15 @@ module.exports = plugin.defineWindow((ctx) => {
         id: PANEL_ID,
         title: "Provider Stats",
         description: "TTFT, tokens per second, tokens, cost and cache by turn",
-        icon: "window-analytics",
+        icon: "provider-gauge",
         pane: "side",
-        mobile: { title: "Provider Stats", order: 58, kind: "menu", icon: "window-analytics" },
+        mobile: { title: "Provider Stats", order: 58, kind: "menu", icon: "provider-gauge" },
         onFocus: (props) => {
+            if (page === "machine") {
+                machineLoader.open(currentWindow());
+                changed.Fire();
+                return;
+            }
             if (!props || !props.sessionId) return;
             const session = Sessions.Get(props.sessionId);
             const serverId =
@@ -455,6 +598,19 @@ module.exports = plugin.defineWindow((ctx) => {
         group: "View",
         run: () => {
             Layout.OpenPanel(PANEL_ID);
+        },
+    });
+
+    ctx.AddCommand({
+        id: "machine",
+        title: "Provider Stats: Machine",
+        description: "Show machine-wide provider stats across sessions",
+        keywords: "machine stats provider cost tokens ttft tps",
+        group: "View",
+        run: () => {
+            setPage("machine");
+            Layout.OpenPanel(PANEL_ID);
+            machineLoader.open(currentWindow());
         },
     });
 });

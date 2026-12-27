@@ -459,3 +459,200 @@ test("latest turn running state keeps TTFT once firstToken is stored", () => {
     assert.equal(analysis.latest.ttft, 300);
     assert.equal(analysis.latest.tps, null);
 });
+
+test("shortModelName drops claude- and date suffixes", () => {
+    assert.equal(stats.shortModelName({ id: "claude-sonnet-4-20250514", providerID: "anthropic" }), "sonnet-4");
+    assert.equal(stats.shortModelName({ id: "claude-opus-4-2025-05-14", providerID: "anthropic" }), "opus-4");
+    assert.equal(stats.shortModelName({ id: "gpt-5", providerID: "openai" }), "gpt-5");
+    assert.equal(stats.shortModelName(null), "");
+});
+
+test("modelRuns groups consecutive turns and a missing model continues the run", () => {
+    const a = { id: "claude-sonnet-4-20250514", providerID: "anthropic" };
+    const b = { id: "gpt-5", providerID: "openai" };
+    const runs = stats.modelRuns([
+        { model: a },
+        { model: a },
+        { model: null },
+        { model: b },
+        { model: b },
+        { model: a },
+    ]);
+    assert.equal(runs.show, true);
+    assert.equal(runs.runs.length, 3);
+    assert.deepEqual(
+        runs.runs.map((run) => ({ start: run.start, length: run.length, label: run.label })),
+        [
+            { start: 0, length: 3, label: "sonnet-4" },
+            { start: 3, length: 2, label: "gpt-5" },
+            { start: 5, length: 1, label: "sonnet-4" },
+        ]
+    );
+
+    const single = stats.modelRuns([{ model: a }, { model: a }, { model: null }]);
+    assert.equal(single.show, false);
+    assert.equal(single.runs.length, 1);
+    assert.equal(single.runs[0].length, 3);
+});
+
+test("machineWindow builds 24 hourly or 7/30 daily buckets ending now", () => {
+    const now = new Date(2026, 0, 15, 12, 30, 0).getTime();
+    const day = stats.machineWindow("24h", now);
+    assert.equal(day.window, "24h");
+    assert.equal(day.unit, "hour");
+    assert.equal(day.buckets.length, 24);
+    assert.equal(day.buckets[23].start, new Date(2026, 0, 15, 12, 0, 0).getTime());
+    assert.equal(day.buckets[23].end, new Date(2026, 0, 15, 13, 0, 0).getTime());
+    assert.equal(day.buckets[0].start, new Date(2026, 0, 14, 13, 0, 0).getTime());
+    assert.equal(day.buckets[23].label, "12:00");
+
+    const week = stats.machineWindow("7d", now);
+    assert.equal(week.buckets.length, 7);
+    assert.equal(week.start, new Date(2026, 0, 9, 0, 0, 0).getTime());
+    assert.equal(week.end, new Date(2026, 0, 16, 0, 0, 0).getTime());
+    assert.equal(week.buckets[6].label, "Thu");
+
+    const month = stats.machineWindow("30d", now);
+    assert.equal(month.buckets.length, 30);
+    assert.equal(month.buckets[29].label, "Jan 15");
+    assert.equal(stats.machineWindow("bogus", now).window, "7d");
+});
+
+test("machineStats totals, buckets, by model and top sessions inside the window", () => {
+    const now = new Date(2026, 0, 15, 12, 0, 0).getTime();
+    const hour = 3600 * 1000;
+    const a = { id: "claude-sonnet-4-20250514", providerID: "anthropic" };
+    const b = { id: "gpt-5", providerID: "openai" };
+    const loaded = [
+        {
+            session: { key: "local|s1", serverId: "local", id: "s1", title: "Alpha" },
+            turns: [
+                {
+                    created: now - hour,
+                    cost: 1,
+                    tokens: { input: 10, output: 1000, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+                    ttft: 100,
+                    tps: 50,
+                    model: a,
+                },
+                {
+                    created: now - 2 * hour,
+                    cost: 2,
+                    tokens: { input: 10, output: 2000, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+                    ttft: 300,
+                    tps: 150,
+                    model: b,
+                },
+                {
+                    created: now - 8 * 24 * hour,
+                    cost: 99,
+                    tokens: { input: 10, output: 9000, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+                    ttft: 900,
+                    tps: 900,
+                    model: a,
+                },
+            ],
+        },
+        {
+            session: { key: "local|s2", serverId: "local", id: "s2", title: "Beta" },
+            turns: [
+                {
+                    created: now - 3 * hour,
+                    cost: 0.5,
+                    tokens: { input: 10, output: 500, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+                    ttft: 200,
+                    tps: 100,
+                    model: a,
+                },
+            ],
+        },
+    ];
+    const result = stats.machineStats(loaded, "7d", now);
+    assert.equal(result.hasActivity, true);
+    assert.equal(result.totals.turns, 3);
+    assert.equal(result.totals.cost, 3.5);
+    assert.equal(result.totals.output, 3500);
+    assert.equal(result.totals.ttft, 200);
+    assert.equal(result.totals.tps, 100);
+    assert.equal(result.buckets.length, 7);
+    assert.equal(result.buckets[6].output, 3500);
+    assert.equal(result.byModel.length, 2);
+    assert.equal(result.byModel[0].label, "gpt-5");
+    assert.equal(result.byModel[0].turns, 1);
+    assert.equal(result.byModel[0].cost, 2);
+    assert.equal(result.byModel[1].label, "claude-sonnet-4-20250514");
+    assert.equal(result.byModel[1].turns, 2);
+    assert.equal(result.byModel[1].cost, 1.5);
+    assert.equal(result.byModel[1].ttft, 150);
+    assert.equal(result.topSessions.length, 2);
+    assert.equal(result.topSessions[0].title, "Alpha");
+    assert.equal(result.topSessions[0].cost, 3);
+    assert.equal(result.topSessions[1].title, "Beta");
+    assert.equal(result.topSessions[1].cost, 0.5);
+
+    const day = stats.machineStats(loaded, "24h", now);
+    assert.equal(day.buckets.length, 24);
+    assert.equal(day.buckets[22].output, 1000);
+    assert.equal(day.buckets[21].output, 2000);
+    assert.equal(day.buckets[20].output, 500);
+});
+
+test("machineStats keeps the top 8 sessions by cost", () => {
+    const now = new Date(2026, 0, 15, 12, 0, 0).getTime();
+    const loaded = [];
+    for (let i = 0; i < 10; i += 1) {
+        loaded.push({
+            session: { key: "local|s" + i, serverId: "local", id: "s" + i, title: "S" + i },
+            turns: [
+                {
+                    created: now - 1000,
+                    cost: i + 1,
+                    tokens: { input: 0, output: 10, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+                    ttft: 100,
+                    tps: 10,
+                    model: { id: "gpt-5", providerID: "openai" },
+                },
+            ],
+        });
+    }
+    const result = stats.machineStats(loaded, "7d", now);
+    assert.equal(result.topSessions.length, 8);
+    assert.equal(result.topSessions[0].title, "S9");
+    assert.equal(result.topSessions[7].title, "S2");
+});
+
+test("bucketChart maps bucket output to chart points", () => {
+    const buckets = [
+        { index: 0, label: "Mon", output: 100 },
+        { index: 1, label: "Tue", output: null },
+        { index: 2, label: "Wed", output: 300 },
+    ];
+    const chart = stats.bucketChart(buckets, 576);
+    assert.equal(chart.count, 3);
+    assert.equal(chart.points[0].turn.label, "Mon");
+    assert.equal(chart.points[0].value, 100);
+    assert.equal(chart.points[1].value, null);
+    assert.equal(chart.top, 300);
+    assert.equal(chart.capped, true);
+    assert.equal(chart.barMaxW, 48);
+    assert.equal(chart.maxColW, 50);
+});
+
+test("turnMetrics exposes created, noStreamed and per-turn values", () => {
+    const messages = [
+        user(1000),
+        assistant(1100, { firstToken: 1400, streamed: 2400, completed: 2500 }),
+        user(3000),
+        assistant(3100, { firstToken: 3200, streamed: undefined, completed: undefined }),
+    ];
+    const metrics = stats.turnMetrics(messages);
+    assert.equal(metrics.length, 2);
+    assert.equal(metrics[0].created, 1000);
+    assert.equal(metrics[0].ttft, 300);
+    assert.equal(metrics[0].tps, 250);
+    assert.equal(metrics[0].noStreamed, false);
+    assert.equal(metrics[1].created, 3000);
+    assert.equal(metrics[1].ttft, 100);
+    assert.equal(metrics[1].tps, null);
+    assert.equal(metrics[1].noStreamed, true);
+});

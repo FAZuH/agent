@@ -3,12 +3,22 @@
 
 const DASH = "\u2013";
 const RANGES = [10, 30, 100];
+const WINDOWS = ["24h", "7d", "30d"];
+const DEFAULT_WINDOW = "7d";
 const CHART_HEIGHT = 64;
+const CHART_ROW_H = 72;
+const NAME_STRIP_H = 14;
+const NAME_MIN_W = 40;
 const MAX_BAR_W = 48;
+const SLOT_W = 1;
+const COL_PAD = SLOT_W * 2;
+const MAX_COL_W = MAX_BAR_W + COL_PAD;
 const MIN_BAR_W = 4;
-const BAR_GAP = 2;
 const CAP_BARS_BELOW = 10;
+const TOP_SESSIONS = 8;
 const NICE_STEPS = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 function finiteOrNull(value) {
     return typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -187,6 +197,40 @@ function modelLabel(model) {
     return model.id || model.providerID;
 }
 
+function shortModelName(model) {
+    const label = modelLabel(model);
+    if (!label) return "";
+    let name = label;
+    if (name.startsWith("claude-")) name = name.slice("claude-".length);
+    name = name.replace(/-\d{8}$/, "").replace(/-\d{4}-\d{2}-\d{2}$/, "");
+    return name || label;
+}
+
+function modelRuns(turns) {
+    const list = Array.isArray(turns) ? turns : [];
+    const runs = [];
+    const keys = new Set();
+    let current = null;
+    for (let i = 0; i < list.length; i += 1) {
+        const turn = list[i];
+        const model = turn && turn.model ? turn.model : null;
+        const key = model ? modelKey(model) : null;
+        if (key !== null) keys.add(key);
+        if (!current) {
+            current = { key: key || "", label: model ? shortModelName(model) : "", start: i, length: 1 };
+            runs.push(current);
+            continue;
+        }
+        if (key === null || key === current.key) {
+            current.length += 1;
+            continue;
+        }
+        current = { key, label: shortModelName(model), start: i, length: 1 };
+        runs.push(current);
+    }
+    return { runs, show: keys.size > 1 };
+}
+
 function median(values) {
     const list = values.filter((v) => typeof v === "number" && Number.isFinite(v)).sort((a, b) => a - b);
     if (list.length === 0) return null;
@@ -201,17 +245,18 @@ function cacheHit(totals) {
     return totals.cacheRead / denom;
 }
 
-function analyze(rawMessages, range) {
-    const messages = normalizeMessages(rawMessages);
-    const turns = buildTurns(messages);
-    const metrics = turns.map((turn, index) => {
+function metricsFor(turns) {
+    return turns.map((turn, index) => {
         const lastStep = turn.steps[turn.steps.length - 1];
+        const created = turn.userCreated !== null ? turn.userCreated : firstCreated(turn);
         return {
             index,
             userCreated: turn.userCreated,
+            created,
             steps: turn.steps.length,
             ttft: turnTtft(turn),
             tps: turnTps(turn),
+            noStreamed: turn.steps.some((step) => step.streamed === null),
             duration: turnDuration(turn),
             tokens: turnTokens(turn),
             cost: turnCost(turn),
@@ -219,6 +264,16 @@ function analyze(rawMessages, range) {
             running: lastStep ? lastStep.completed === null : false,
         };
     });
+}
+
+function turnMetrics(rawMessages) {
+    return metricsFor(buildTurns(normalizeMessages(rawMessages)));
+}
+
+function analyze(rawMessages, range) {
+    const messages = normalizeMessages(rawMessages);
+    const turns = buildTurns(messages);
+    const metrics = metricsFor(turns);
     const limit = typeof range === "number" && range > 0 ? Math.floor(range) : 30;
     const rangeTurns = metrics.slice(-limit);
     const latest = metrics.length > 0 ? metrics[metrics.length - 1] : null;
@@ -299,27 +354,196 @@ function niceTop(max) {
     return 10 * base;
 }
 
-function chart(rangeTurns, range, innerWidth, pick) {
+function layoutChart(points, innerWidth, total) {
     const available = Math.max(0, typeof innerWidth === "number" && innerWidth > 0 ? innerWidth : 320);
-    const maxBars = Math.max(1, Math.floor((available + BAR_GAP) / (MIN_BAR_W + BAR_GAP)));
-    const count = Math.max(1, Math.min(range, rangeTurns.length, maxBars));
-    const visible = rangeTurns.slice(-count);
-    const points = visible.map((turn) => {
-        const value = pick(turn);
-        return { turn, value: typeof value === "number" && Number.isFinite(value) ? value : null };
-    });
-    const valid = points.filter((point) => point.value !== null).map((point) => point.value);
+    const maxBars = Math.max(1, Math.floor(available / (MIN_BAR_W + COL_PAD)));
+    const count = Math.max(1, Math.min(points.length, maxBars));
+    const visible = points.slice(-count);
+    const valid = visible.filter((point) => point.value !== null).map((point) => point.value);
     const top = valid.length > 0 ? niceTop(Math.max(...valid)) : 1;
     const capped = count < CAP_BARS_BELOW;
+    const totalCount = typeof total === "number" ? total : points.length;
     return {
-        points,
+        points: visible,
         top,
         count,
-        total: rangeTurns.length,
-        truncated: rangeTurns.length > count,
+        total: totalCount,
+        truncated: totalCount > count,
         validCount: valid.length,
         capped,
         barMaxW: capped ? MAX_BAR_W : null,
+        maxColW: capped ? MAX_COL_W : null,
+        colW: capped ? Math.min(MAX_COL_W, available / count) : available / count,
+    };
+}
+
+function chart(rangeTurns, range, innerWidth, pick) {
+    const limit = Math.max(1, Math.min(range, rangeTurns.length));
+    const selected = rangeTurns.slice(-limit);
+    const points = selected.map((turn) => {
+        const value = pick(turn);
+        return { turn, value: typeof value === "number" && Number.isFinite(value) ? value : null };
+    });
+    return layoutChart(points, innerWidth, rangeTurns.length);
+}
+
+function bucketChart(buckets, innerWidth) {
+    const list = Array.isArray(buckets) ? buckets : [];
+    const points = list.map((bucket) => ({
+        turn: bucket,
+        value: typeof bucket.output === "number" && Number.isFinite(bucket.output) ? bucket.output : null,
+    }));
+    return layoutChart(points, innerWidth, list.length);
+}
+
+function windowName(window) {
+    return WINDOWS.includes(window) ? window : DEFAULT_WINDOW;
+}
+
+function windowLabel(window) {
+    const w = windowName(window);
+    if (w === "24h") return "24 hours";
+    if (w === "30d") return "30 days";
+    return "7 days";
+}
+
+function bucketLabel(start, kind) {
+    const d = new Date(start);
+    if (kind === "hour") return String(d.getHours()).padStart(2, "0") + ":00";
+    if (kind === "day7") return WEEKDAYS[d.getDay()];
+    return MONTHS[d.getMonth()] + " " + d.getDate();
+}
+
+function machineWindow(window, now) {
+    const w = windowName(window);
+    const current = typeof now === "number" && Number.isFinite(now) ? now : Date.now();
+    const base = new Date(current);
+    const y = base.getFullYear();
+    const m = base.getMonth();
+    const d = base.getDate();
+    const buckets = [];
+    if (w === "24h") {
+        const h = base.getHours();
+        for (let i = 0; i < 24; i += 1) {
+            const start = new Date(y, m, d, h - (23 - i), 0, 0, 0).getTime();
+            const end = new Date(y, m, d, h - (23 - i) + 1, 0, 0, 0).getTime();
+            buckets.push({ index: i, start, end, label: bucketLabel(start, "hour") });
+        }
+    } else {
+        const count = w === "30d" ? 30 : 7;
+        for (let i = 0; i < count; i += 1) {
+            const start = new Date(y, m, d - (count - 1 - i), 0, 0, 0, 0).getTime();
+            const end = new Date(y, m, d - (count - 1 - i) + 1, 0, 0, 0, 0).getTime();
+            buckets.push({ index: i, start, end, label: bucketLabel(start, w === "7d" ? "day7" : "day30") });
+        }
+    }
+    return {
+        window: w,
+        start: buckets[0].start,
+        end: buckets[buckets.length - 1].end,
+        unit: w === "24h" ? "hour" : "day",
+        buckets,
+    };
+}
+
+function machineStats(loaded, window, now) {
+    const current = typeof now === "number" && Number.isFinite(now) ? now : Date.now();
+    const win = machineWindow(window, current);
+    const list = Array.isArray(loaded) ? loaded : [];
+    const totals = { cost: 0, output: 0, ttft: null, tps: null, turns: 0 };
+    const ttftValues = [];
+    const tpsValues = [];
+    const byModelMap = new Map();
+    const sessionMap = new Map();
+    const buckets = win.buckets.map((bucket) => ({
+        index: bucket.index,
+        start: bucket.start,
+        end: bucket.end,
+        label: bucket.label,
+        output: 0,
+    }));
+    for (const item of list) {
+        if (!item || !item.session) continue;
+        const session = item.session;
+        const turns = Array.isArray(item.turns) ? item.turns : [];
+        let sessionCost = 0;
+        let sessionTurns = 0;
+        for (const turn of turns) {
+            if (!turn || typeof turn.created !== "number" || !Number.isFinite(turn.created)) continue;
+            if (turn.created < win.start || turn.created > current) continue;
+            sessionTurns += 1;
+            totals.turns += 1;
+            totals.cost += turn.cost;
+            totals.output += turn.tokens.output;
+            sessionCost += turn.cost;
+            if (turn.ttft !== null) ttftValues.push(turn.ttft);
+            if (turn.tps !== null) tpsValues.push(turn.tps);
+            if (turn.model) {
+                const key = modelKey(turn.model);
+                let group = byModelMap.get(key);
+                if (!group) {
+                    group = {
+                        key,
+                        providerID: turn.model.providerID,
+                        id: turn.model.id,
+                        label: modelLabel(turn.model),
+                        turns: 0,
+                        ttftValues: [],
+                        tpsValues: [],
+                        cost: 0,
+                    };
+                    byModelMap.set(key, group);
+                }
+                group.turns += 1;
+                group.cost += turn.cost;
+                if (turn.ttft !== null) group.ttftValues.push(turn.ttft);
+                if (turn.tps !== null) group.tpsValues.push(turn.tps);
+            }
+            for (const bucket of buckets) {
+                if (turn.created >= bucket.start && turn.created < bucket.end) {
+                    bucket.output += turn.tokens.output;
+                    break;
+                }
+            }
+        }
+        if (sessionTurns > 0) {
+            const key = session.key || (session.serverId || "local") + "|" + session.id;
+            sessionMap.set(key, {
+                key,
+                serverId: session.serverId || "local",
+                id: session.id,
+                title: session.title || session.id,
+                turns: sessionTurns,
+                cost: sessionCost,
+            });
+        }
+    }
+    totals.ttft = median(ttftValues);
+    totals.tps = median(tpsValues);
+    const byModel = Array.from(byModelMap.values())
+        .map((group) => ({
+            key: group.key,
+            providerID: group.providerID,
+            id: group.id,
+            label: group.label,
+            turns: group.turns,
+            ttft: median(group.ttftValues),
+            tps: median(group.tpsValues),
+            cost: group.cost,
+        }))
+        .sort((a, b) => b.cost - a.cost || b.turns - a.turns || a.label.localeCompare(b.label));
+    const topSessions = Array.from(sessionMap.values())
+        .sort((a, b) => b.cost - a.cost || b.turns - a.turns || a.title.localeCompare(b.title))
+        .slice(0, TOP_SESSIONS);
+    return {
+        window: win.window,
+        windowStart: win.start,
+        windowEnd: win.end,
+        totals,
+        byModel,
+        topSessions,
+        buckets,
+        hasActivity: totals.turns > 0,
     };
 }
 
@@ -391,8 +615,17 @@ function formatCacheHit(ratio) {
 module.exports = {
     DASH,
     RANGES,
+    WINDOWS,
+    DEFAULT_WINDOW,
     CHART_HEIGHT,
+    CHART_ROW_H,
+    NAME_STRIP_H,
+    NAME_MIN_W,
     MAX_BAR_W,
+    SLOT_W,
+    COL_PAD,
+    MAX_COL_W,
+    TOP_SESSIONS,
     normalizeModel,
     normalizeTokens,
     normalizeMessage,
@@ -407,11 +640,19 @@ module.exports = {
     turnModel,
     modelKey,
     modelLabel,
+    shortModelName,
+    modelRuns,
     median,
     cacheHit,
     analyze,
+    turnMetrics,
     niceTop,
     chart,
+    bucketChart,
+    windowName,
+    windowLabel,
+    machineWindow,
+    machineStats,
     barHeight,
     formatDuration,
     formatTps,
