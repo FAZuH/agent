@@ -6,6 +6,7 @@ Personal OpenCode setup. This repo is the source of truth. Install, deploy, and 
 
 - `./install.sh --check` (read-only; exits 1 when a required item is missing). Do not run plain `./install.sh` unless asked.
 - Router tests: `python3 scripts/route_test.py`.
+- PR watch tests: `python3 scripts/pr-watch-test.py`.
 - Skill reference graph: `cd skills/meta/skill-doctor && python3 scripts/build_graph.py`.
 - `./dev.sh docs` compiles Mermaid diagrams and may `npm install -g @mermaid-js/mermaid-cli` when `mmdc` is missing.
 
