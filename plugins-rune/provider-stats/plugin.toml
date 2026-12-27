@@ -1,0 +1,9 @@
+id = "fazuh-provider-stats"
+name = "Provider Stats"
+version = "0.1.0"
+contract = "1.15"
+capabilities = ["server-write"]
+
+[[stores]]
+name = "range"
+scope = "global"
