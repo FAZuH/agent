@@ -118,19 +118,42 @@ A paragraph repeating the heading in longer words: delete it.
 - Shebangs and license headers
 - TODO only if it names a concrete blocking condition ("TODO: remove once upstream fixes #1234"), never a vague deferral ("TODO: clean this up later")
 
+## Preservation check
+
+A rewrite must preserve failure conditions, quantifiers, and scope from the original. Compare each changed hunk against the original context; a keyword scan of the result misses what was dropped.
+
+Check every changed hunk for:
+- **Condition**: if, when, unless, on failure, fallback
+- **Quantifier**: every, all, each, any, only, at most, at least
+- **Scope**: in `<place>`, for `<case>`, except, other `<things>`
+
+Worked examples (each rewrite passes the fact test but drops detail):
+- `If the wait fails, fall back to the cached list and log a warning.` → `Read the cached list and log a warning.`: failure condition dropped.
+- `Every later call reuses the token until it expires.` → `Later calls reuse the token until it expires.`: quantifier dropped.
+- `In the review worktree, cargo builds need the larger disk.` → `Cargo builds need the larger disk.`: scope dropped.
+
+A dropped condition, quantifier, or scope is a lost fact: restore it before finishing.
+
 ## Workflow
 
-**When writing new code/config:** test every comment before writing it. In doubt, leave it out.
+**When writing new code/config:**
+1. [ ] Test every comment before writing it.
+2. [ ] In doubt, leave it out.
 
-**When asked to add comments:** still test per line. "Add comments" never means narrate. Write only what survives.
+**When asked to add comments:**
+1. [ ] Still test per line; "Add comments" never means narrate.
+2. [ ] Write only what survives.
 
-**When editing a file with comments (even for an unrelated change):** add no new violations; leave unrelated comments for a separate pass.
+**When editing a file with comments (even for an unrelated change):**
+1. [ ] Add no new violations; leave unrelated comments for a separate pass.
+2. [ ] Run the preservation check on every changed hunk against the original context.
 
 **When asked to clean up / de-slop / audit comments or docs prose:** go sentence by sentence in file order:
-1. Apply the matching test above.
-2. Fail: delete outright. Never soften a banned category into a shorter version of itself.
-3. Pass but wordy: cut to the shortest form carrying the fact.
-4. Deleting would leave genuinely unclear code or text (the words were compensating for bad naming or structure): flag back as a structure issue. Fix the structure, not the words.
-5. Report kept / cut / flagged counts in one line. No per-decision narration unless asked.
+1. [ ] Apply the matching test above.
+2. [ ] Fail: delete outright. Never soften a banned category into a shorter version of itself.
+3. [ ] Pass but wordy: cut to the shortest form carrying the fact.
+4. [ ] Run the preservation check on every changed hunk against the original context; restore any dropped condition, quantifier, or scope.
+5. [ ] Deleting would leave genuinely unclear code or text (the words were compensating for bad naming or structure): flag back as a structure issue. Fix the structure, not the words.
+6. [ ] Report kept / cut / flagged counts in one line. No per-decision narration unless asked.
 
-Never touch code in a cleanup pass unless step 4 applies and the user agrees.
+Never touch code in a cleanup pass unless step 5 applies and the user agrees.
