@@ -20,7 +20,7 @@ stateDiagram-v2
     VerifyRun --> Pass: PASS
     VerifyRun --> Fail: FAIL
     VerifyRun --> Blocked: BLOCKED (tool exists, fails or cannot run)
-    VerifyRun --> NoTool: NOT VERIFIED (no verify-<app> on main)
+    VerifyRun --> NoTool: NOT VERIFIED (no verify-#lt;app#gt; on main)
     NoTool --> Skipped: verification skipped (no tool)
 
     Pass --> Verdict
