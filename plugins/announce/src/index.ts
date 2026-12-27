@@ -8,6 +8,7 @@ import {
   recentRootIDs,
   requireMessage,
   requireSession,
+  resolveCli,
   runningIDs,
   targets,
   workingIDs,
@@ -21,7 +22,8 @@ export default {
   id: "fazuh.announce",
   setup: async (ctx: any) => {
     const fetchActive: ActiveFetch = async (path: string) => {
-      const proc = Bun.spawn(["opencode2", "api", "get", path], { stdout: "pipe", stderr: "pipe" })
+      const cli = resolveCli((command) => Bun.which(command))
+      const proc = Bun.spawn([cli, "api", "get", path], { stdout: "pipe", stderr: "pipe" })
       const [stdout, stderr, exit] = await Promise.all([
         new Response(proc.stdout).text(),
         new Response(proc.stderr).text(),
