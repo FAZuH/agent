@@ -5,56 +5,92 @@ plugin. The settings page appears in Settings as **Context Watch** and the
 command `Context Watch settings` opens it; both the settings page and panel
 use the eye icon.
 
-## Idle Compact panel
+## Context Watch panel
 
-The side panel is **Idle Compact** with two pages, switched by the Session and
-Global buttons in its header. Both pages read the server's `snapshot` RPC and
-reload when the server emits `activityChanged`, `idleChanged`, `changed`, or
-`settingsChanged`. Timers live in the server's memory, so a reload drops them.
-Refresh reloads the current page; Settings opens the Context Watch settings
-page.
+The side panel is **Context Watch** with two pages, switched by the **Session**
+and **All sessions** buttons in its header. Both pages read the server's
+`snapshot` RPC and reload when the server emits `activityChanged`,
+`idleChanged`, `changed`, or `settingsChanged`. Session settings also listen to
+`overridesChanged`. Timers live in the server's memory, so a reload drops them.
+Refresh reloads the current page; **Global settings** opens the Context Watch
+settings page.
 
 - **Session**: the routed session from the snapshot: title or short session
-  id; state, agent, and model; the Idle Compact countdown, or one line when
-  there is no timer (`Below 200k floor` when the context is under the floor);
-  compaction while it runs or is starting; and running subagents. Context fill
-  (`63% · 250k / 400k`, a progress ring, `Over warn band`) shows whenever the
-  snapshot has a context sample.
-- **Global**: one 28 px row per session and per running subagent on this
-  OpenCode server. Listed: active sessions and subagents, and idle ones with an
-  armed Idle Compact timer. A running subagent's parent stays as its header
-  row. A row is context fill or state (active rows only; a loader while
-  compacting, an icon after a failure), title, folder (top-level rows;
-  `parent/name` when two folders share a name), and time: a plain time counts
-  down to Idle Compact, `+` counts up (running or compacting), then `due`,
-  `starting`, `now`, `failed`, or `–`. Subagents are indented, longest
-  running first. A parent and its subagents rank by their most urgent row:
-  failed, over the warn band, compacting, soonest countdown, then the server's
-  session order. The tooltip holds the title, full path, and, for active rows,
-  token counts. Pressing a row shows the Session page's content for it, with
-  `← Global` and **Open session**.
+  id; state, agent, and model; one status block with context fill
+  (`63% · 250k / 400k`, a progress ring, `Over warn band`) and the Idle Compact
+  line under it (`Idle Compact in 41:20`, `Idle Compact due`, or the server's
+  `idle.reason`: `Idle Compact is off`, `Off for subagents`,
+  `Below the 200k minimum`, `Session is busy`, `No timer. The next turn can
+  start one.`); compaction while it runs or is starting; running subagents; and
+  **Settings for this session**. With no routed session the page shows **No
+  session open** and one line of help; a snapshot without the session shows
+  **No context reading yet** and still edits its settings.
+- **Settings for this session**: eight per-session overrides, grouped **When
+  idle** (`Compact after` → `idleCompactMinutes`, `Minimum context` →
+  `idleCompactMinTokens`, `Compact idle subagents` →
+  `idleCompactSubagents`), **At the threshold** (`Warn and compact` →
+  `thresholdCompact`, `Include subagents` → `compactSubagents`, `Warn at
+  tokens` → `warnTokens`, `Warn at percent` → `warnPercent`), and **Both**
+  (`Compact model` → `compactModel`). An override belongs to one session ID and
+  applies to that session and its subagents. Inherited rows read
+  `Global: <value>` in weak text; overridden rows show the value,
+  `This session · Global: <value>`, and **Reset**. The global Compact after
+  value is the session model's by-model minutes when set, otherwise the general
+  minutes. Picks save at once through `setSessionOverride`; **Custom…** opens a
+  field with **Set** and **Cancel** (Enter also sets). **Use global** or
+  **Reset** removes an override with `resetSessionOverride`; **Reset all** calls
+  `resetSessionAllOverrides` at once without confirmation. Choosing the value
+  global already has still creates an override. Controls are disabled while a
+  save is in flight, and a failed save keeps the old value with the error under
+  the row. Overrides for keys outside the eight appear under **Other** with
+  their value and **Reset**. With no override the section shows **Uses global
+  settings.** and **Change**; with some overrides it shows the count line
+  (`1 override. It applies to this session and its subagents.` / `2 overrides.
+  They apply to this session and its subagents.`), the overridden rows, **Reset
+  all**, and **Show all settings**; all rows stay in fixed group order with
+  **Show less**. The section reads `getSessionSettings` (loading text lives in
+  the section only; a failed request shows the error and **Retry** while status
+  stays visible). A subagent shows **Settings from the parent session**, the
+  parent's title and override count, and **Show parent**, with no editing.
+- **All sessions**: one 28 px row per session and per running subagent on this
+  OpenCode server. Listed: active sessions and subagents, idle ones with an
+  armed Idle Compact timer, and idle sessions with overrides (loaded folders
+  only). A running subagent's parent stays as its header row. A row is context
+  fill or state (active rows only; a loader while compacting, an icon after a
+  failure), title, override count (`2 set` before the folder, with tooltip and
+  accessible label `2 overrides`), folder (top-level rows; `parent/name` when
+  two folders share a name), and time: a plain time counts down to Idle Compact,
+  `+` counts up (running or compacting), then `due`, `starting`, `now`,
+  `failed`, or `–`. Subagents are indented, longest running first. A parent and
+  its subagents rank by their most urgent row: failed, over the warn band,
+  compacting, soonest countdown, then the server's session order. The tooltip
+  holds the title, override count, full path, and, for active rows, token
+  counts. Pressing a row shows the Session page's content and settings for it,
+  with `← All sessions` and **Open session**.
 - **Loading**: the panel lists sessions with `Sessions.List` and reads the
   loaded locations from `GET /api/debug/location`. It calls `snapshot` once
   per loaded directory that has listed sessions, plus the routed directory,
   and merges sessions by `sessionID`; historical directories are never queried,
   so their locations are not booted. If the location request fails, only the
   routed directory is queried. Snapshot fans out at most 6 directories at a
-  time. Event refreshes are debounced, single-flight, and throttled (Global 5 s,
-  Session 1 s), with at most one coalesced follow-up. **1 folder could not be
-  loaded** marks a partial failure; when every directory fails the page shows
-  the error and **Retry**.
+  time. Event refreshes are debounced, single-flight, and throttled (All
+  sessions 5 s, Session 1 s), with at most one coalesced follow-up. **1 folder
+  could not be loaded** marks a partial failure; when every directory fails the
+  page shows the error and **Retry**.
 - **Ticking**: one redraw per second while the panel is active and the visible
   page has a positive idle countdown, compaction elapsed time, or running
   subagent elapsed time. A hidden panel schedules none.
-- **States**: **No active sessions** is the Global empty state. On the Session
-  page, **No data** means the snapshot RPC failed and **No snapshot for this
-  session yet** that it answered without an entry for the routed session.
+- **States**: **No active sessions** is the All sessions empty state. On the
+  Session page, **No data** means the snapshot RPC failed, **No context reading
+  yet** that it answered without an entry for the routed session, and **No
+  session open** that no session is routed.
 - **Cannot be read** (not shown): true per-step compaction progress
   percentage, queued inbox items, background shell/goal timers, and host
   warming timers.
 
 Commands in the View group: `Context Watch countdown` opens the panel on the
-Session page, and `Context Watch global timers` opens it on the Global page.
+Session page, and `Context Watch global timers` opens it on the All sessions
+page.
 
 ## Settings page
 
