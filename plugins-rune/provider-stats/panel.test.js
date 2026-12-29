@@ -542,6 +542,13 @@ test("the command opens the stats panel", () => {
     assert.deepEqual(host.opened, ["stats"]);
 });
 
+test("the panel registration has no description", () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    assert.equal(host.ctx.panel.title, "Provider Stats");
+    assert.equal(host.ctx.panel.description, undefined);
+});
+
 test("session events are debounced into one refresh", async () => {
     const messages = [user(1000), assistant(1100, { firstToken: 1300, streamed: 2300, completed: 2400 })];
     const host = setupHost({

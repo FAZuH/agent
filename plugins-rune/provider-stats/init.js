@@ -568,7 +568,6 @@ module.exports = plugin.defineWindow((ctx) => {
     ctx.AddPanel({
         id: PANEL_ID,
         title: "Provider Stats",
-        description: "TTFT, tokens per second, tokens, cost and cache by turn",
         icon: "provider-gauge",
         pane: "side",
         mobile: { title: "Provider Stats", order: 58, kind: "menu", icon: "provider-gauge" },
