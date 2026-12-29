@@ -1,6 +1,6 @@
 ---
 name: verify-context-watch
-description: "Prove Context Watch end to end: a private OpenCode server, a mock model that reports any context size, and recorded events. Use before calling a change to plugins/opencode-context-watch (warnings, compact_context, idle auto-compaction, idle RPC) done, or to reproduce a bug in it, without spending model quota."
+description: "Prove Context Watch end to end: a private OpenCode server, a mock model that reports any context size, recorded events, and the Rune settings page and side panel rendered offscreen in an isolated profile. Use before calling a change to plugins/opencode-context-watch or plugins-rune/context-watch (warnings, compact_context, idle auto-compaction, idle RPC, settings page, side panel) done, or to reproduce a bug in it, without spending model quota."
 ---
 
 # Verify Context Watch
@@ -48,7 +48,7 @@ behavior; see [features/README.md](features/README.md).
 | `rpc METHOD [JSON] [--location N]` | Call a `context-watch` RPC method. |
 | `messages S` | Session messages as JSON lines. |
 | `model-log` | One line per request the mock received. |
-| `panel [--out F] [--app RUNE]` | Screenshot the Rune Idle Compact panel (Session page) offscreen against this run. |
+| `panel [--out F] [--app RUNE] [--view session\|global]` | Screenshot the Rune Context Watch panel (Session or All sessions page) offscreen against this run. |
 | `stop` | Stop everything, keep the evidence. |
 
 The mock reads directives in the latest user message:
@@ -62,6 +62,38 @@ The mock reads directives in the latest user message:
 
 Title and compaction requests are recognised and answered on their own.
 
+## Rune UI
+
+Rune pixels are checked with the isolated offscreen capture, never the live
+desktop and never cua-driver. Read [features/rune-ui.md](features/rune-ui.md)
+for the settings page and side panel commands, what to check, and the states.
+
+The path is the `rune-ui-verify` harness:
+`skills/ocv2/rune-ui-verify/scripts/isolated-settings-screenshot.sh` renders
+the real Rune binary offscreen in a fresh temp root and isolated profile and
+server, with no window. `node --test plugins-rune/context-watch/` covers the
+panel logic, but its fake `ui` accepts any prop: always look at the capture
+after touching the panel.
+
+Settings page, wide capture (`--width 640 --height 1600` for the narrow layout):
+
+```sh
+REPO=$(git rev-parse --show-toplevel)
+S=$REPO/skills/ocv2/rune-ui-verify/scripts/isolated-settings-screenshot.sh
+"$S" --plugin-dir "$REPO/plugins-rune/context-watch" \
+  --page fazuh-context-watch.fazuh-context-watch \
+  --server-plugin "$REPO/plugins/opencode-context-watch" \
+  --warm-rpc context-watch/getSettings \
+  --width 1920 --height 1400 --out /tmp/opencode/context-watch-settings.png
+```
+
+Side panel, Session and All sessions pages, against a `$C` run:
+
+```sh
+$C panel                 # Session page -> <evidence>/panel.png
+$C panel --view global   # All sessions page -> <evidence>/panel-global.png
+```
+
 ## Idle Compact panel
 
 ```sh
@@ -70,13 +102,14 @@ S=$($C new)
 $C rpc setSetting '{"key":"idleCompactMinutes","value":5}'
 $C prompt $S "panel tokens=250000"
 $C panel            # open the PNG and look at it
+$C panel --view global
 $C stop
 ```
 
 The capture routes to the server's first session and opens the panel through
-`Context Watch countdown`, so make only one. `Context Watch global timers`
-opens the Global page in the app. Rune is not found by default when installed
-elsewhere: pass `--app` or set `RUNE_APP`.
+`Context Watch countdown`, so make only one. `--view global` runs `Context
+Watch global timers` for the All sessions page. Rune is not found by default
+when installed elsewhere: pass `--app` or set `RUNE_APP`.
 
 ## Evidence
 
@@ -100,9 +133,9 @@ A second concurrent run needs `VERIFY_CW_RUN` set to another directory.
 
 ## Limits
 
-- `check` does not cover Rune. The panel's logic has `node --test` tests in
-  `plugins-rune/context-watch/`, but their fake `ui` accepts any prop: always
-  look at a `panel` screenshot after touching the panel.
+- `check` does not cover Rune pixels. Use [features/rune-ui.md](features/rune-ui.md)
+  and look at the isolated offscreen captures after touching the panel; never
+  drive the live desktop or use cua-driver.
 - The mock speaks OpenAI chat completions only, so provider-specific token
   mapping is not covered.
 - Real idle periods are minutes; the harness sets 6 s, so long-timer behavior
