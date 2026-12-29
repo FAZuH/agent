@@ -148,7 +148,7 @@ test("a message that names a session wakes it once, and reading clears it", asyn
   expect((await plugin.call("ses_a", "board_inbox", { all: true })).content).toContain(`#${id} in work`)
 })
 
-test("a reply wakes everyone in the thread without naming them, never its own writer", async () => {
+test("a reply wakes the thread's author without naming them, never its own writer", async () => {
   const { w, boss, plugin, me } = await pair()
 
   const posted = await plugin.call("ses_a", "board_post", { text: "Shall we drop Node 18?", to: ["boss"] })
@@ -163,6 +163,128 @@ test("a reply wakes everyone in the thread without naming them, never its own wr
   const answered = await plugin.call("ses_a", "board_post", { text: "Done", reply_to: posted.metadata.thread })
   expect(answered.content).toMatch(new RegExp(`^Posted #\\d+ in thread #${posted.metadata.thread}\\.$`))
   expect((await boss.unread())[0]).toMatchObject({ thread: posted.metadata.thread, unread: 1 })
+})
+
+// Reply wake filter
+
+test("a reply does not wake a session that only posted in the thread", async () => {
+  const { w, boss, plugin, me } = await pair()
+  const id = await boss.post("Start a thread")
+
+  await plugin.call("ses_a", "board_post", { reply_to: id, text: "I was here" })
+  expect((await w.follows(me)).follows.map((follow) => [follow.thread, follow.by])).toContainEqual([id, "posted"])
+
+  await boss.post("Later", { re: id })
+  await w.swept(me)
+  expect(w.synthetics).toEqual([])
+})
+
+test("a reply does not wake a session that was only mentioned in the thread before", async () => {
+  const { w, boss, plugin, me, at } = await pair()
+  const id = await boss.post(`${at} first`)
+  await w.told(1)
+  await plugin.call("ses_a", "board_read", { id })
+  expect((await w.follows(me)).follows.map((follow) => [follow.thread, follow.by])).toContainEqual([id, "mentioned"])
+
+  await boss.post("second", { re: id })
+  await w.swept(me)
+  expect(w.synthetics).toHaveLength(1)
+})
+
+test("a reply wakes an asked thread follower", async () => {
+  const { w, boss, plugin, me } = await pair()
+  const id = await boss.post("Ask for updates")
+  await plugin.call("ses_a", "board_read", { id, follow: true })
+  await w.swept(me)
+  expect((await w.follows(me)).follows.map((follow) => [follow.thread, follow.by])).toContainEqual([id, "asked"])
+
+  await boss.post("An update", { re: id })
+  const [notice] = await w.told(1)
+  expect(notice).toMatchObject({ sessionID: "ses_a", metadata: { threadID: id } })
+})
+
+test("a reply wakes a channel follower", async () => {
+  const { w, boss, plugin, me } = await pair()
+  await plugin.call("ses_a", "board_watch", { channels: ["garden/"] })
+  const id = await boss.post("Beds are dug", { channel: "garden/beds" })
+  await w.told(1)
+  await plugin.call("ses_a", "board_read", { id })
+
+  await boss.post("Beds are sown", { re: id })
+  const notices = await w.told(2)
+  expect(notices[1]).toMatchObject({ sessionID: "ses_a", metadata: { threadID: id } })
+})
+
+test("a reply that names the session wakes it even when it only posted there", async () => {
+  const { w, boss, plugin, at } = await pair()
+  const id = await boss.post("Start a thread")
+  await plugin.call("ses_a", "board_post", { reply_to: id, text: "I was here" })
+
+  await boss.post(`${at} over to you`, { re: id })
+  const [notice] = await w.told(1)
+  expect(notice).toMatchObject({ sessionID: "ses_a", metadata: { threadID: id } })
+})
+
+test("a reply wakes the task's assignee", async () => {
+  const { w, boss, plugin, me } = await pair()
+  const { task } = await boss.call<{ task: { id: string } }>("POST", "/tasks", { channel: "work", text: "Do it", for: `${OWNER}+${me}` })
+  await w.told(1)
+  await plugin.call("ses_a", "board_read", { id: task.id })
+  await plugin.call("ses_a", "board_post", { reply_to: task.id, text: "Started" })
+  expect((await w.follows(me)).follows.map((follow) => [follow.thread, follow.by])).toContainEqual([task.id, "posted"])
+
+  await boss.post("A detail", { re: task.id })
+  const notices = await w.told(2)
+  expect(notices[1]).toMatchObject({ sessionID: "ses_a", metadata: { threadID: task.id } })
+})
+
+test("a reply wakes the task's claimer even when they only posted there", async () => {
+  const { w, boss, plugin, me } = await pair()
+  const { task } = await boss.call<{ task: { id: string } }>("POST", "/tasks", { channel: "work", text: "Count the beds" })
+  await plugin.call("ses_a", "board_task", { action: "claim", id: task.id })
+  // Drop the asked follow that claiming adds, then post so the thread follows by posting.
+  await plugin.call("ses_a", "board_read", { id: task.id, follow: false })
+  await plugin.call("ses_a", "board_post", { reply_to: task.id, text: "Started" })
+  expect((await w.follows(me)).follows.map((follow) => [follow.thread, follow.by])).toContainEqual([task.id, "posted"])
+
+  await boss.post("A detail", { re: task.id })
+  const [notice] = await w.told(1)
+  expect(notice).toMatchObject({ sessionID: "ses_a", metadata: { threadID: task.id } })
+})
+
+test("task news still wakes the assignee when a task turns ready", async () => {
+  const { w, boss, plugin, me } = await pair()
+  await plugin.join("ses_b")
+  const { task: prereq } = await boss.call<{ task: { id: string } }>("POST", "/tasks", { channel: "work", text: "Prerequisite" })
+  const { task: dependent } = await boss.call<{ task: { id: string } }>("POST", "/tasks", {
+    channel: "work",
+    text: "Dependent",
+    for: `${OWNER}+${me}`,
+    needs: [prereq.id],
+  })
+  const [assigned] = await w.told(1)
+  expect(assigned).toMatchObject({ sessionID: "ses_a" })
+  await plugin.call("ses_a", "board_read", { id: dependent.id })
+  await w.swept(me)
+
+  await plugin.call("ses_b", "board_task", { action: "claim", id: prereq.id })
+  await plugin.call("ses_b", "board_task", { action: "complete", id: prereq.id, note: "Ready now" })
+  const notices = await w.told(2)
+  expect(notices[1]).toMatchObject({ sessionID: "ses_a", metadata: { threadID: dependent.id } })
+  expect(notices[1]!.text).toContain("task ready")
+})
+
+test("a watched identity wakes for a reply the identity only posted in", async () => {
+  const { w, boss, plugin, me } = await pair()
+  const desk = await w.peer("help-desk")
+  await plugin.call("ses_a", "board_watch", { identities: ["help-desk"] })
+  const id = await boss.post("Question")
+  await desk.post("An answer", { re: id })
+  await w.swept(me)
+
+  await boss.post("A follow-up", { re: id })
+  const [notice] = await w.told(1)
+  expect(notice).toMatchObject({ sessionID: "ses_a", metadata: { identity: "help-desk", threadID: id } })
 })
 
 test("names in the text wake their agents, except in code; a name nobody has is reported", async () => {
@@ -206,9 +328,10 @@ test("peer text cannot close the fence around it", async () => {
 })
 
 test("a reply that lands while the thread is being read still wakes the session", async () => {
-  const { w, boss, plugin, me, at } = await pair()
-  const id = await boss.post(`${at} first`)
-  await w.told(1)
+  const { w, boss, plugin, me } = await pair()
+  const id = await boss.post("Start a thread")
+  await plugin.call("ses_a", "board_read", { id, follow: true })
+  await w.swept(me)
 
   for (const text of ["during the first read", "during the second read"]) {
     w.wire = async (url, init) => {

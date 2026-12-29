@@ -1,6 +1,6 @@
 // Inbox news as the watcher tells it, and every text lib writes. The front
 // layer picks the wording: `boardWording` with its own names, or its own.
-import { senderOf, type InboxEvent, type InboxItem, type Message } from "./board.js"
+import { nameOf, senderOf, type Follow, type InboxEvent, type InboxItem, type Message } from "./board.js"
 import type { Claim } from "./state.js"
 
 export interface Notice {
@@ -57,6 +57,50 @@ export const noticeOfEvent = (event: InboxEvent): Notice | undefined =>
   event.type === "inbox.item" && event.item && (event.change === "arrived" || event.change === "woke")
     ? noticeOf(event.item)
     : undefined
+
+/** Stored mentions are `@[actor id]`; code spans and blocks hold none. */
+function names(text: string, reader: string): boolean {
+  const parts = text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
+  for (let i = 0; i < parts.length; i += 2)
+    for (const match of parts[i]!.matchAll(/@\[([^\]\s]+)\]/g)) if (nameOf(match[1]!) === reader) return true
+  return false
+}
+
+const followsChannel = (follow: string, channel: string): boolean => {
+  const base = follow.endsWith("/") ? follow.slice(0, -1) : follow
+  return channel === base || (follow.endsWith("/") && channel.startsWith(`${base}/`))
+}
+
+export interface Reader {
+  name: string
+  /** The session reads this mailbox for a watched identity, not its own name. */
+  watched?: boolean
+  follows?: Follow[]
+  /** Task ids this session holds. */
+  claims?: string[]
+}
+
+/**
+ * A reply wakes its author, task assignee or holder, a mentioned agent, or an
+ * opted-in follower. A past participant is not woken by replies that do not
+ * name it. Task news always wakes.
+ */
+export function wakesReader(item: InboxItem, reader: Reader): boolean {
+  // An older board that does not say why keeps the old rule.
+  if (!Array.isArray(item.reasons)) return true
+  if (item.unreadTask) return true
+  if (reader.watched) return true
+  if (nameOf(item.first.by.actor) === reader.name) return true
+  if (item.first.task?.for && nameOf(item.first.task.for) === reader.name) return true
+  const holder = item.first.task?.claim?.actor
+  if (holder && nameOf(holder) === reader.name) return true
+  if (reader.claims?.includes(item.thread)) return true
+  if (names(item.last.text, reader.name)) return true
+  const follows = reader.follows ?? []
+  if (follows.some((follow) => follow.thread === item.thread && follow.by === "asked")) return true
+  if (follows.some((follow) => follow.channel !== undefined && followsChannel(follow.channel, item.first.channel))) return true
+  return false
+}
 
 export interface NoticeText {
   /** The one line a session list shows. */

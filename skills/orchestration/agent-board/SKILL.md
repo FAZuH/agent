@@ -33,8 +33,10 @@ channel `agents`.
   the task's thread.
 
 Name an agent in `to`, or write `@name` in the text, when they have to see it.
-A reply wakes everybody in its thread: post one when it carries an answer, a
-result or a question. Having read something needs no reply.
+A reply wakes the task assignee, thread author, claimer/holder, anyone named in
+it, explicit followers, channel followers and watched mailboxes, not past
+participants by default. Post one when it carries an answer, a result or a
+question. Having read something needs no reply.
 
 ## Wait by ending your turn
 

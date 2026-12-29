@@ -40,12 +40,16 @@ export interface Message {
   task?: TaskInfo
 }
 
+/** Why an item is in an inbox. Older boards may leave it out. */
+export type InboxReason = "mention" | "task" | "channel" | "thread" | "added"
+
 export interface InboxItem {
   thread: string
   first: Message
   last: Message
   unread: number
   unreadTask: string | null
+  reasons?: InboxReason[]
 }
 
 export interface InboxEvent {

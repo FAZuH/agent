@@ -1,6 +1,6 @@
 import { BoardClient, BoardError, errorMessage, isOutage, plainName, type BoardConfig, type InboxEvent, type InboxItem, type Message } from "./board.js"
 import { RUN_EVENTS, type Host } from "./host.js"
-import { noticeOf, noticeOfEvent, type Notice, type NoticeText, type Wording } from "./notices.js"
+import { noticeOf, noticeOfEvent, wakesReader, type Notice, type NoticeText, type Reader, type Wording } from "./notices.js"
 import { hasNotified, markNotified, parseState, type Claim, type Colour, type Mailbox, type SessionState, type State } from "./state.js"
 import { taskActions, type TaskHooks } from "./tasks.js"
 
@@ -255,14 +255,32 @@ export async function startWatcher(host: Host, settings: Settings) {
     await save()
   }
 
+  // Only the reader's own items are filtered by why they arrived; a mailbox
+  // watched by identity is opted in, and so is a task's news.
+  const inboxNews = async (
+    entry: SessionState,
+    box: Mailbox,
+    items: Array<{ item: InboxItem; cursor?: string }>,
+  ): Promise<Array<{ notice: Notice; cursor?: string }>> => {
+    const reader: Reader = { name: box.name, watched: box !== entry, claims: entry.claims.map((claim) => claim.task) }
+    const needsFollows = items.some(({ item }) => {
+      if (reader.watched || !Array.isArray(item.reasons) || item.unreadTask) return false
+      if (wakesReader(item, reader)) return false
+      return item.reasons.includes("thread") || item.reasons.includes("channel")
+    })
+    if (needsFollows) reader.follows = await client.followings(box.name)
+    return items.flatMap(({ item, cursor }) => {
+      if (!wakesReader(item, reader)) return []
+      const notice = noticeOf(item)
+      return notice ? [{ notice, cursor }] : []
+    })
+  }
+
   // Starts a mailbox, or finds its place again, from what is unread. The page
   // and its cursor are one answer, so nothing falls between them.
   const catchUp = async (sessionID: string, entry: SessionState, box: Mailbox): Promise<void> => {
     const page = await client.get<{ items: InboxItem[]; cursor: string }>(box.name, "/me/inbox", { unread: "true", limit: 20 })
-    const news = page.items.flatMap((item) => {
-      const notice = noticeOf(item)
-      return notice ? [{ notice }] : []
-    })
+    const news = await inboxNews(entry, box, page.items.map((item) => ({ item })))
     await announce(sessionID, entry, box, news, page.cursor, 1)
   }
 
@@ -282,10 +300,10 @@ export async function startWatcher(host: Host, settings: Settings) {
       if (page.cursor !== box.cursor) await catchUp(sessionID, entry, box)
       return
     }
-    const news = page.events.flatMap((event) => {
-      const notice = noticeOfEvent(event)
-      return notice ? [{ notice, cursor: event.cursor }] : []
-    })
+    const items = page.events.flatMap((event) =>
+      noticeOfEvent(event) && event.item ? [{ item: event.item, cursor: event.cursor }] : [],
+    )
+    const news = await inboxNews(entry, box, items)
     const first = box === entry && !runtime.polled.has(sessionID)
     await announce(sessionID, entry, box, news, page.cursor, first ? 1 : DIGEST_THRESHOLD)
   }
