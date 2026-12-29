@@ -80,10 +80,9 @@ gh api --method POST repos/<owner>/<repo>/actions/runs/<run-id>/approve
 PR is the UI equivalent. Wait for the required checks, then approve the PR
 and merge it with a merge commit.
 
-The release PR gets no automatic Board review task (the sync only covers
-owner-authored commits). Create a `review` task by hand in channel `review`
-(`Review <owner/repo#n> at <sha>`), or add the `ready-for-agent` label where
-the repo has it, before merging through the normal review flow (`pr-land`).
+Agent Board creates one review task per PR commit; if the release PR (opened
+by `github-actions[bot]`) has no `review` task, create one by hand in channel
+`review` before merging with a merge commit.
 
 `release-preview.cjs` without `--bump` uses `.github/.config.cjs` `whatBump`
 instead: a `chore!(minor)` commit makes a minor release, `chore!(major)` a
