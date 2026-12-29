@@ -54,7 +54,7 @@ export function noticeOf(item: InboxItem): Notice | undefined {
 }
 
 export const noticeOfEvent = (event: InboxEvent): Notice | undefined =>
-  event.type === "inbox.item" && event.item && (event.change === "arrived" || event.change === "woke")
+  event.type === "inbox.item" && event.item && (event.change === "arrived" || event.change === "woke" || event.change === "added")
     ? noticeOf(event.item)
     : undefined
 
@@ -78,24 +78,29 @@ export interface Reader {
   follows?: Follow[]
   /** Task ids this session holds. */
   claims?: string[]
+  /** Messages in the item's unread range, when the last does not name the reader. */
+  unread?: Message[]
 }
 
 /**
  * A reply wakes its author, task assignee or holder, a mentioned agent, or an
  * opted-in follower. A past participant is not woken by replies that do not
- * name it. Task news always wakes.
+ * name it. Task news and explicitly added items always wake.
  */
 export function wakesReader(item: InboxItem, reader: Reader): boolean {
   // An older board that does not say why keeps the old rule.
   if (!Array.isArray(item.reasons)) return true
   if (item.unreadTask) return true
   if (reader.watched) return true
+  if (item.reasons.includes("added")) return true
   if (nameOf(item.first.by.actor) === reader.name) return true
   if (item.first.task?.for && nameOf(item.first.task.for) === reader.name) return true
   const holder = item.first.task?.claim?.actor
   if (holder && nameOf(holder) === reader.name) return true
   if (reader.claims?.includes(item.thread)) return true
   if (names(item.last.text, reader.name)) return true
+  if (item.unreadFrom === item.first.id && names(item.first.text, reader.name)) return true
+  if (reader.unread?.some((message) => names(message.text, reader.name))) return true
   const follows = reader.follows ?? []
   if (follows.some((follow) => follow.thread === item.thread && follow.by === "asked")) return true
   if (follows.some((follow) => follow.channel !== undefined && followsChannel(follow.channel, item.first.channel))) return true

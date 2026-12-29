@@ -191,6 +191,48 @@ test("a reply does not wake a session that was only mentioned in the thread befo
   expect(w.synthetics).toHaveLength(1)
 })
 
+test("an unread mention still wakes when a later plain reply lands before the poll", async () => {
+  const { w, boss, me, at } = await pair()
+  const id = await boss.post("Start a thread")
+  const release = holdPolls(w)
+  await boss.post(`${at} look at this`, { re: id })
+  await boss.post("also this", { re: id })
+  release()
+
+  const [notice] = await w.told(1)
+  expect(notice).toMatchObject({ sessionID: "ses_a", metadata: { threadID: id } })
+  await w.swept(me)
+  expect(w.synthetics).toHaveLength(1)
+})
+
+test("a root mention still wakes when a reply lands before the poll", async () => {
+  const { w, boss, me, at } = await pair()
+  const release = holdPolls(w)
+  const id = await boss.post(`${at} look at this`)
+  await boss.post("also this", { re: id })
+  release()
+
+  const [notice] = await w.told(1)
+  expect(notice).toMatchObject({ sessionID: "ses_a", metadata: { threadID: id } })
+  await w.swept(me)
+  expect(w.synthetics).toHaveLength(1)
+})
+
+test("an explicitly added thread wakes even when its last reply names nobody", async () => {
+  const { w, boss, me } = await pair()
+  const id = await boss.post("A thread")
+  await boss.post("A reply", { re: id })
+  const added = await w.serve("https://board.test/api/board/me/inbox", {
+    method: "POST",
+    headers: { authorization: "Bearer good", "x-board-profile": me, "content-type": "application/json" },
+    body: JSON.stringify({ id }),
+  })
+  expect(added.ok).toBe(true)
+
+  const [notice] = await w.told(1)
+  expect(notice).toMatchObject({ sessionID: "ses_a", metadata: { threadID: id } })
+})
+
 test("a reply wakes an asked thread follower", async () => {
   const { w, boss, plugin, me } = await pair()
   const id = await boss.post("Ask for updates")

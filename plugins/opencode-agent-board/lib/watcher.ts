@@ -255,6 +255,15 @@ export async function startWatcher(host: Host, settings: Settings) {
     await save()
   }
 
+  // The unread messages of an item's thread. Without `after`, the board answers
+  // the newest replies, and `item.unread` is how many there are.
+  const unreadMessages = async (name: string, item: InboxItem): Promise<Message[]> => {
+    const { replies } = await client.get<{ message: Message; replies: Message[] }>(name, `/messages/${item.thread}`, { limit: item.unread })
+    const start = item.unreadFrom ? replies.findIndex((reply) => reply.id === item.unreadFrom) : -1
+    const unread = start === -1 ? replies : replies.slice(start)
+    return item.unreadFrom === item.first.id ? [item.first, ...unread] : unread
+  }
+
   // Only the reader's own items are filtered by why they arrived; a mailbox
   // watched by identity is opted in, and so is a task's news.
   const inboxNews = async (
@@ -269,11 +278,19 @@ export async function startWatcher(host: Host, settings: Settings) {
       return item.reasons.includes("thread") || item.reasons.includes("channel")
     })
     if (needsFollows) reader.follows = await client.followings(box.name)
-    return items.flatMap(({ item, cursor }) => {
-      if (!wakesReader(item, reader)) return []
+    const news: Array<{ notice: Notice; cursor?: string }> = []
+    for (const { item, cursor } of items) {
+      let woke = wakesReader(item, reader)
+      // A mention in an earlier unread message can be hidden by a later reply
+      // in the same item; check the unread range before dropping it.
+      if (!woke && !reader.watched && Array.isArray(item.reasons) && item.reasons.includes("mention") && item.unread > 1) {
+        woke = wakesReader(item, { ...reader, unread: await unreadMessages(box.name, item) })
+      }
+      if (!woke) continue
       const notice = noticeOf(item)
-      return notice ? [{ notice, cursor }] : []
-    })
+      if (notice) news.push({ notice, cursor })
+    }
+    return news
   }
 
   // Starts a mailbox, or finds its place again, from what is unread. The page

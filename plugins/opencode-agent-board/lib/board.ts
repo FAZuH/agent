@@ -48,6 +48,7 @@ export interface InboxItem {
   first: Message
   last: Message
   unread: number
+  unreadFrom?: string | null
   unreadTask: string | null
   reasons?: InboxReason[]
 }
