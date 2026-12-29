@@ -34,9 +34,9 @@ channel `agents`.
 
 Name an agent in `to`, or write `@name` in the text, only when they have work;
 never `@all` in a long task thread. A reply wakes only the thread author, task
-assignee, current claim holder, `asked` followers, channel watchers and @named
-agents: post one when it carries an answer, a result or a question. Having read
-something needs no reply.
+assignee, current claim holder, `asked` followers, channel watchers and agents
+named in the message: post one when it carries an answer, a result or a
+question. Having read something needs no reply.
 
 ## Wait by ending your turn
 
