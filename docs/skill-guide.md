@@ -38,13 +38,12 @@ Understand the task before touching anything.
 ```mermaid
 flowchart LR
   T[Task lands] --> O[pdf-read orients you]
-  O --> R[deep-research, how, why gather facts]
+  O --> R[how, why gather facts]
   R --> D[Decide]
 ```
 
 - **codebase-audit**: a whole-repo sweep for broken, inconsistent, inefficient, or dead material, before deciding what to change.
 - **pdf-read**: pull text, tables, or figures out of a spec or a paper.
-- **deep-research**: one narrow external question, one cited findings file.
 - **how**, **why**: walk through how code works, or why it was built that way (pstack).
 
 The orchestrator agent routes the work; see [Any time](#any-time).
@@ -56,7 +55,7 @@ Settle the design before code exists.
 ```mermaid
 flowchart LR
   Q[Question] --> G[grilling]
-  G --> O[design-tradeoffs, architect, oop]
+  G --> O[design-tradeoffs, architect]
   O --> P[poteto-mode prototype]
   P --> S[plan in .scratch spec.md, plan-confirm]
   S --> I[Isolate]
@@ -65,7 +64,6 @@ flowchart LR
 - **grilling**: be grilled until the plan survives.
 - **design-tradeoffs**: compare options on a fixed set of axes.
 - **architect**: types, signatures, and module structure before code (pstack).
-- **oop**, **improve-architecture-oop**: the shared vocabulary for talking about structure.
 - **domain-modeling**: sharpen the terms, and record the decisions in `GLOSSARY.md` and ADRs.
 - **poteto-mode** `prototype` playbook: a throwaway build to answer a design question.
 - **poteto-mode** `multi-phase-plan` playbook: a PR-by-PR plan for work larger than one session, kept in the `.scratch/` spec.md.
@@ -101,7 +99,6 @@ flowchart LR
 - **poteto-mode**: playbooks for other work, such as refactoring; load **pstack-opencode** first.
 - **tdd**: the failing test first, when a cheap local test exists (pstack).
 - **test-guidelines**: what a focused, deterministic, meaningful test looks like.
-- **rust-idioms**, **rust-tea**: type-driven Rust design, and TEA/MVU for Rust UIs.
 - **logging-guidelines**: canonical log lines, redaction, correlation, sampling.
 - **secrets-argv**: keep credentials out of argv, history, logs, and transcripts.
 - **terse**: terse docs and comments that earn their place.
@@ -114,13 +111,12 @@ Make the checks mean the same thing here and on the runner.
 
 ```mermaid
 flowchart LR
-  B[Built change] --> T[test-guidelines, gui-test-guidelines]
+  B[Built change] --> T[test-guidelines]
   T --> G{Green where CI is green?}
   G -->|no| B
   G -->|yes| R[Review]
 ```
 
-- **gui-test-guidelines**: selectors, synchronization, visual and accessibility checks.
 - **review** agent: verification-only checks and PR-head runs of the repo's `verify-<app>` tool from the default branch; returns PASS/FAIL/BLOCKED/NOT VERIFIED with evidence.
 - **playbooks** `bug-fix` and **poteto-mode** `perf-issue`: reproduce, binary-search the cause, verify on the same surface.
 - **principle-prove-it-works**: verify against the real artifact, not a proxy.

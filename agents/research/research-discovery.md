@@ -1,5 +1,5 @@
 ---
-description: "Codebase discovery and primary-source research: map repository code to return file:line pointers, or investigate a narrow external question and write one cited findings file when invoked by @deep-research. Starts immediately, no approval gate; no code edits, installs, or servers. Use to find where behavior lives or verify one library/API fact."
+description: "Codebase discovery and primary-source research: map repository code to return file:line pointers, or investigate a narrow external question and write one cited findings file. Starts immediately, no approval gate; no code edits, installs, or servers. Use to find where behavior lives or verify one library/API fact."
 mode: subagent
 permissions:
   - action: edit
@@ -56,9 +56,9 @@ Report format (under ~300 words unless asked for more):
 - Key commands and entry points.
 - Suggested next reads.
 
-## Mode 2: Deep research, skill-invoked (writes ONE cited findings file)
+## Mode 2: Deep research (writes ONE cited findings file)
 
-@deep-research: do NOT report in chat. Investigate **primary sources** (official docs, source code, specs, first-party APIs), never secondary write-ups. Follow each claim to its owning source.
+In this mode: do NOT report in chat. Investigate **primary sources** (official docs, source code, specs, first-party APIs), never secondary write-ups. Follow each claim to its owning source.
 
 Write **exactly one** Markdown file. Before writing, load @report-hygiene and run its gate:
 - Cite every claim (link or `file:line`).

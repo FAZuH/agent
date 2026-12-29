@@ -9,7 +9,7 @@
 <hr>
 
 <div align="center">
-● <a href="#installation">Installation</a> ﻿ ● <a href="#preview">Preview</a> ﻿ ● <a href="#usage">Usage</a> ﻿ ● <a href="#docs">Docs</a> ﻿ ● <a href="#license">License</a>
+● <a href="#installation">Installation</a> ﻿ ● <a href="#usage">Usage</a> ﻿ ● <a href="#docs">Docs</a> ﻿ ● <a href="#license">License</a>
 </div>
 
 ## Installation
@@ -22,15 +22,6 @@ git clone https://github.com/FAZuH/agent.git
 cd agent
 ./install.sh
 ```
-
-## Preview
-
-### Context Watch plugin
-
-<table>
-<tr><td>Idle auto-compaction countdown in the Rune side panel</td><td><img src="docs/images/context-watch-idle-panel.png" width="100%"></td></tr>
-<tr><td>Idle minutes set to "auto" in the settings page</td><td><img src="docs/images/context-watch-idle-auto.png" width="100%"></td></tr>
-</table>
 
 ## Usage
 
