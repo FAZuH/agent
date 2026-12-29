@@ -139,6 +139,12 @@ function parseCustomSetting(setting, raw) {
     return { ok: false, error: "Unsupported setting." };
 }
 
+function percentLabel(fraction) {
+    const percent = Number(fraction) * 100;
+    if (!Number.isFinite(percent)) return String(fraction);
+    return String(Math.round(percent * 100) / 100) + "%";
+}
+
 function customInitialText(setting, value) {
     if (value === null || value === undefined) return "";
     if (setting.kind === "percentNullable") {
@@ -1711,10 +1717,6 @@ module.exports = plugin.defineWindow((ctx) => {
             result.global && typeof result.global === "object" && !Array.isArray(result.global)
                 ? Object.assign({}, result.global)
                 : {};
-        const effective =
-            result.effective && typeof result.effective === "object" && !Array.isArray(result.effective)
-                ? Object.assign({}, result.effective)
-                : Object.assign({}, global, overrides);
         return {
             sessionID: typeof result.sessionID === "string" && result.sessionID.length > 0 ? result.sessionID : sid,
             ownerSessionID:
@@ -1729,16 +1731,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     ? result.overrideCount
                     : Object.keys(overrides).length,
             global: global,
-            effective: effective,
         };
-    }
-
-    function applyEffective(data) {
-        const effective = Object.assign({}, data.global, data.overrides);
-        if (Object.prototype.hasOwnProperty.call(data.overrides, "idleCompactMinutes")) {
-            effective.idleCompactByModel = {};
-        }
-        data.effective = effective;
     }
 
     function requestSessionSettings(sid, directory, options) {
@@ -1785,6 +1778,16 @@ module.exports = plugin.defineWindow((ctx) => {
         }
     }
 
+    function pruneSessionSettings(sessionID) {
+        if (!sessionID) return;
+        for (const key of Object.keys(sessionSettingsStates)) {
+            const s = sessionSettingsStates[key];
+            if (key === sessionID || (s.data && s.data.ownerSessionID === sessionID)) {
+                delete sessionSettingsStates[key];
+            }
+        }
+    }
+
     function applyOverridesChangedEvent(sessionID, overrides, count) {
         let touched = false;
         for (const key of Object.keys(sessionSettingsStates)) {
@@ -1801,7 +1804,6 @@ module.exports = plugin.defineWindow((ctx) => {
                 typeof count === "number" && Number.isFinite(count)
                     ? count
                     : Object.keys(s.data.overrides).length;
-            applyEffective(s.data);
             s.rowErrors = {};
             touched = true;
         }
@@ -1829,7 +1831,6 @@ module.exports = plugin.defineWindow((ctx) => {
             overrides[key] = value;
             s.data.overrides = overrides;
             s.data.overrideCount = Object.keys(overrides).length;
-            applyEffective(s.data);
             delete s.custom[key];
         } catch (error) {
             s.rowErrors = Object.assign({}, s.rowErrors, { [key]: errorText(error) });
@@ -1861,7 +1862,6 @@ module.exports = plugin.defineWindow((ctx) => {
             s.data.overrides = overrides;
             s.data.overrideCount = Object.keys(overrides).length;
             if (s.data.overrideCount === 0) s.showAll = false;
-            applyEffective(s.data);
             delete s.custom[key];
         } catch (error) {
             s.rowErrors = Object.assign({}, s.rowErrors, { [key]: errorText(error) });
@@ -1886,7 +1886,6 @@ module.exports = plugin.defineWindow((ctx) => {
             s.data.overrides = {};
             s.data.overrideCount = 0;
             s.showAll = false;
-            applyEffective(s.data);
             s.rowErrors = {};
             s.custom = {};
         } catch (error) {
@@ -1929,7 +1928,7 @@ module.exports = plugin.defineWindow((ctx) => {
         }
         if (setting.kind === "percentNullable") {
             if (value === null || value === undefined) return "Off";
-            return Math.round(Number(value) * 100) + "%";
+            return percentLabel(value);
         }
         if (setting.kind === "model") {
             if (value === null || value === undefined) return "Same as session model";
@@ -2673,6 +2672,14 @@ module.exports = plugin.defineWindow((ctx) => {
                 }
                 if (name === "overridesChanged" && event && event.data) {
                     applyOverridesChangedEvent(event.data.sessionID, event.data.overrides, event.data.count);
+                }
+                if (
+                    name === "activityChanged" &&
+                    event &&
+                    event.data &&
+                    event.data.kind === "session.deleted"
+                ) {
+                    pruneSessionSettings(event.data.sessionID);
                 }
                 scheduleEventRefresh();
             });

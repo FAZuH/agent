@@ -4295,3 +4295,42 @@ test("session settings wrap and keep pickers and Reset reachable at the narrowes
     assert.equal(props(overrideLine).wrap, true);
     resetButton(panel, "idleCompactSubagents");
 });
+
+test("fractional percent overrides show enough precision and round-trip through Custom…", async () => {
+    const { host, render } = await openPanel({
+        snapshots: [snapshotFixture()],
+        settings: { warnPercent: 0.005 },
+        overrides: { ses_1: { warnPercent: 0.025 } },
+    });
+    let panel = await renderSettled(render);
+    assert.equal(pickLabel(panel, "ses_1", "warnPercent"), "2.5%");
+    assert.ok(texts(panel).join("\n").includes("This session \u00b7 Global: 0.5%"));
+    await openMenu(host, pickNode(panel, "ses_1", "warnPercent"), "__custom__");
+    panel = render();
+    assert.equal(fieldNode(panel, "Percent").editor.Text(), "2.5", "the custom field round-trips the fraction");
+    fieldNode(panel, "Percent").editor.SetText("0.5");
+    fieldNode(panel, "Percent").onSubmit();
+    await settle();
+    panel = render();
+    assert.deepEqual(rpcCalls(host.calls, "setSessionOverride")[0].input, {
+        sessionID: "ses_1",
+        key: "warnPercent",
+        value: 0.005,
+    });
+    assert.equal(pickLabel(panel, "ses_1", "warnPercent"), "0.5%");
+});
+
+test("a deleted session's cached settings are dropped so the next render reloads them", async () => {
+    const { host, render } = await openPanel({ snapshots: [snapshotFixture()] });
+    await renderSettled(render);
+    assert.equal(rpcCalls(host.calls, "getSessionSettings").length, 1);
+    host.remote.events["rpc.context-watch.activityChanged"]({
+        data: { sessionID: "ses_1", kind: "session.deleted" },
+    });
+    await settle();
+    render();
+    await settle();
+    render();
+    assert.equal(rpcCalls(host.calls, "getSessionSettings").length, 2);
+    delayed.length = 0;
+});
