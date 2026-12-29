@@ -1613,7 +1613,7 @@ test("machine page loads sessions with concurrency 4", async () => {
     assert.equal(maxInFlight, 4);
 });
 
-test("machine page reads at most 3 pages and stops past the window start", async () => {
+test("machine page reads at most 300 messages in small pages and stops past the window start", async () => {
     const now = Date.now();
     const host = setupHost({
         list: () => [machineSession("ses_a", now - 1000)],
@@ -1635,11 +1635,11 @@ test("machine page reads at most 3 pages and stops past the window start", async
     props(findButton(tree, "Machine")).onPress();
     await flush();
     const machineRequests = host.requests.filter((item) => item.path.includes("ses_a"));
-    assert.equal(machineRequests.length, 3);
-    assert.ok(machineRequests[0].path.includes("limit=100&order=desc"));
+    assert.equal(machineRequests.length, 75);
+    assert.ok(machineRequests[0].path.includes("limit=4&order=desc"));
     assert.deepEqual(machineRequests[0].options, { server: "local" });
-    assert.ok(machineRequests[1].path.includes("cursor=c1"));
-    assert.ok(machineRequests[2].path.includes("cursor=c2"));
+    assert.ok(machineRequests[1].path.includes("limit=4&cursor=c1"));
+    assert.ok(machineRequests[2].path.includes("limit=4&cursor=c2"));
 
     const old = now - 8 * 24 * 3600 * 1000;
     const oldHost = setupHost({
@@ -1654,6 +1654,82 @@ test("machine page reads at most 3 pages and stops past the window start", async
     props(findButton(tree, "Machine")).onPress();
     await flush();
     assert.equal(oldHost.requests.filter((item) => item.path.includes("ses_a")).length, 1);
+});
+
+function vmValueBytes(value) {
+    if (typeof value === "string") return 16 + 2 * value.length;
+    if (Array.isArray(value)) {
+        let total = 64 + 16 * value.length;
+        for (const item of value) total += vmValueBytes(item);
+        return total;
+    }
+    if (value && typeof value === "object") {
+        let total = 64 + 32 * Object.keys(value).length;
+        for (const [key, item] of Object.entries(value)) total += vmValueBytes(key) + vmValueBytes(item);
+        return total;
+    }
+    return 8;
+}
+
+test("machine page keeps each message page under the Rune VM memory limit", async () => {
+    const now = Date.now();
+    const base = now - 3600 * 1000;
+    const messages = [];
+    for (let i = 0; i < 25; i += 1) {
+        const created = base + i * 10000;
+        messages.push(user(created, "u" + i));
+        const step = assistant(created + 100, {
+            id: "a" + i,
+            firstToken: created + 200,
+            streamed: created + 1200,
+            completed: created + 1300,
+            tokens: { input: 100, output: 1000, reasoning: 0, cache: { read: 0, write: 0 } },
+            cost: 0.5,
+        });
+        step.content = [{ type: "tool", state: { content: [{ type: "text", text: "x".repeat(1000000) }] } }];
+        messages.push(step);
+    }
+    const newestFirst = messages.slice().reverse();
+    const VM_LIMIT = 67108864;
+    let peakBytes = 0;
+    const host = setupHost({
+        list: () => [machineSession("ses_huge", now - 1000, { title: "Huge session" })],
+        request: async (method, path) => {
+            if (!path.includes("ses_huge")) {
+                return { ok: true, json: { data: [], cursor: { next: null } } };
+            }
+            const limitMatch = path.match(/limit=(\d+)/);
+            const limit = limitMatch ? Number(limitMatch[1]) : 100;
+            const cursorMatch = path.match(/cursor=([^&]+)/);
+            const start = cursorMatch ? Number(decodeURIComponent(cursorMatch[1])) : 0;
+            const data = newestFirst.slice(start, start + limit);
+            const next = start + data.length < newestFirst.length ? String(start + data.length) : null;
+            const payload = { data, cursor: { next } };
+            const text = JSON.stringify(payload);
+            const bytes = vmValueBytes(payload) + vmValueBytes(text);
+            peakBytes = Math.max(peakBytes, bytes);
+            if (bytes > VM_LIMIT) {
+                return { ok: false, error: "Execution exceeded its memory limit of 67108864 bytes." };
+            }
+            return { ok: true, json: payload, text };
+        },
+    });
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps());
+    await flush();
+    let tree = host.ctx.panel.render(view, panelProps());
+    props(findButton(tree, "Machine")).onPress();
+    await flush();
+    tree = host.ctx.panel.render(view, panelProps());
+    assert.ok(peakBytes > 0);
+    assert.ok(peakBytes < VM_LIMIT);
+    assert.ok(findText(tree, "$12.50"));
+    assert.ok(findText(tree, "Huge session"));
+    assert.equal(findText(tree, "could not be loaded"), null);
+    const machineRequests = host.requests.filter((item) => item.path.includes("ses_huge"));
+    assert.equal(machineRequests.length, 13);
+    assert.ok(machineRequests.every((item) => item.path.includes("limit=4")));
 });
 
 test("machine page caches turn metrics by session messagesVersion and refreshes on Refresh", async () => {

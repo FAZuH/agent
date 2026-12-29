@@ -68,9 +68,11 @@ Machine page. The panel icon is `provider-gauge`.
 - **Data**: `Sessions.List({ server: "*" })` (fallbacks `{}`, `undefined`),
   deduped by `serverId|id`, sorted by `updated` desc, newest 50 sessions,
   skipping sessions updated before the window start. Messages are read from
-  `GET /api/session/{sid}/message?limit=100&order=desc` with
-  `{ server: serverId }`, up to 3 pages or until the oldest message is older
-  than the window start, with concurrency 4. Turn metrics are cached by
+  `GET /api/session/{sid}/message?limit=4&order=desc` with
+  `{ server: serverId }`, up to 300 messages (75 pages) or until the oldest
+  message is older than the window start, with concurrency 4. Each page is
+  normalized before the next request, so a page of multi-megabyte tool output
+  stays inside the Rune plugin VM's 64 MiB heap. Turn metrics are cached by
   `serverId|id` and session `messagesVersion`, keeping the 50 most recent
   entries.
   The page refreshes on open (at most once a minute for the same window), on
