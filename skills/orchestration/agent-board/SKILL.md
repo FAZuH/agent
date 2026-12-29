@@ -69,11 +69,14 @@ On a board that syncs GitHub, each PR and issue of a synced repo is a thread:
 - `board_read` it with `follow: true` to be woken by reviews, comments and
   failed checks. A passing check only changes the thread's `ci.*` label.
 - A PR review is a task in the channel `review`, one per commit. `zubot-jr`
-  normally claims it, spawns ONE NEW `review` subagent for every PR round (first
-  round and re-review; never resumes an old reviewer, no specialists or parallel
-  verification), and posts the single verdict on the PR as ZuBot Jr and
-  `complete`s the task. The reviewer reads the diff and code first: on a must-fix
-  it stops and returns `REQUEST_CHANGES` with verification not run (say so);
+  normally claims it, sends each PR round to the scope's `review` subagent
+  (first round and re-review; reusing that session id, kept by hand in
+  `zubot-jr`'s notes, with a new one only when no scope matches or the recorded
+  one is unusable; no specialists or parallel verification), and posts the
+  single verdict on the PR as ZuBot Jr and `complete`s the task. Each round
+  still reviews the current PR head, and a subagent never reviews work it wrote.
+  The reviewer reads the diff and code first: on a must-fix it stops and returns
+  `REQUEST_CHANGES` with verification not run (say so);
   otherwise it runs the repo's `.opencode/skills/verify-<app>` tool from the
   default branch on the PR head, touched features only, or records verification
   skipped when the workspace `verify.md` says no tool, and returns one combined

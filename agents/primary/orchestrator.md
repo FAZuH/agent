@@ -93,9 +93,9 @@ flowchart TD
 
 The check in the loop is the `review` subagent: spawn it for verification-only
 checks before opening the PR; the implementer fixes failures and runs tests for
-its own change. PR-head verification happens inside the single `review` subagent
-that `zubot-jr` (or you in the review fallback) spawns for each PR round, after
-its read-first must-fix decision.
+its own change. PR-head verification happens inside the scope's `review`
+subagent that `zubot-jr` sends each PR round to (or the one you spawn in the
+review fallback), after its read-first must-fix decision.
 
 Playbooks fill in the loop for one kind of work. When one fits, load @playbooks
 and read only that file:
@@ -109,10 +109,12 @@ and read only that file:
 
 - Split requests into tasks: run independent, nonblocking tasks in parallel with separate subagents; sequence only dependent work. Keep a high-level overview.
 - Brief each subagent with target, constraints, and evidence of done; ask for a short report, not raw dumps.
-- Follow-up on the same work: resume the same subagent; a PR review round is
-  the exception, with one new `review` subagent each round.
+- Follow-up on the same work: resume the same subagent. On the normal path PR
+  review rounds in the same scope go to the same `review` subagent, reused by
+  `zubot-jr` (a new one only when no scope matches or it is unusable); the
+  fallback spawns one for the round.
 - One writer per file.
 - Subagent died: check what landed before retrying.
 - Bugs: reproduce before fixing (delegate the reproduction and fix).
-- Every PR gets a verdict from a reviewer that did not write it. The review is a Board task in channel `review`, one per commit: `zubot-jr` claims it and spawns ONE NEW `review` subagent for every PR round (first round and re-review; never resumes an old reviewer, no specialists or parallel verification). The reviewer reads the diff and code first: on a must-fix it stops and returns `REQUEST_CHANGES` with verification not run (say so); otherwise it runs the repo's `.opencode/skills/verify-<app>` tool from the default branch on the PR head, touched features only (or records verification skipped when `verify.md` says no tool), and returns one combined verdict/findings. `zubot-jr` posts one verdict as ZuBot Jr; an unchanged prior `BLOCKED` verification reason is carried over, never `PASS`. If nobody claims it, fall back: claim it and run the same flow with one new `review` subagent for the round, which posts the single combined verdict as ZuBot Jr, and complete the task with the link; the author session never writes or posts the verdict itself. Off-Board PRs use the same fallback without a task. Merge with `pr-land` only.
+- Every PR gets a verdict from a reviewer that did not write it. The review is a Board task in channel `review`, one per commit: `zubot-jr` claims it and sends each PR round to the scope's `review` subagent (first round and re-review; reusing that session id, kept by hand in `zubot-jr`'s notes; a new one only when no scope matches or the recorded one is unusable; no specialists or parallel verification). Each round still reviews the current PR head and gets one verdict, and a subagent never reviews work it wrote. The reviewer reads the diff and code first: on a must-fix it stops and returns `REQUEST_CHANGES` with verification not run (say so); otherwise it runs the repo's `.opencode/skills/verify-<app>` tool from the default branch on the PR head, touched features only (or records verification skipped when `verify.md` says no tool), and returns one combined verdict/findings. `zubot-jr` posts one verdict as ZuBot Jr; an unchanged prior `BLOCKED` verification reason is carried over, never `PASS`. If nobody claims it, fall back: claim it and run the same flow with one new `review` subagent for the round, which posts the single combined verdict as ZuBot Jr, and complete the task with the link; the author session never writes or posts the verdict itself. Off-Board PRs use the same fallback without a task. Merge with `pr-land` only.
 - After a merge, run @issue-lifecycle and report which issues were commented or closed.

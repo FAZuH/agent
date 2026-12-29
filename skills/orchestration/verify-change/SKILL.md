@@ -9,16 +9,18 @@ description: >-
 
 Tests and lint are the floor, not proof. Try the change itself. Other agents
 spawn `review` for these lanes; `review` applies them itself and never spawns
-itself (every PR round gets one new `review` subagent).
+itself (each PR round goes to the scope's `review` subagent, reused across
+rounds; a new one only when no scope matches or the recorded one is unusable).
 
 Verify-skip flow diagram: [review-verify-flow.md](../../../docs/diagrams/review-verify-flow.md)
 
 1. Pick the closest way to exercise it:
-   - PR-head verification: `zubot-jr` (or the fallback caller) spawns one new
-     `review` subagent for the round; it reads the diff first, stops on a
-     must-fix, otherwise runs the repo's `.opencode/skills/verify-<app>` tool
-     from the default branch on the PR head, touched features only, and returns
-     `PASS | FAIL | BLOCKED` with evidence. When the workspace `verify.md` says
+   - PR-head verification: `zubot-jr` sends the round to the scope's `review`
+     subagent (the fallback caller spawns one for the round); it reads the diff
+     first, stops on a must-fix, otherwise runs the repo's
+     `.opencode/skills/verify-<app>` tool from the default branch on the PR head,
+     touched features only, and returns `PASS | FAIL | BLOCKED` with evidence.
+     When the workspace `verify.md` says
      skip (`no tool: skip verification`) or the default branch has no
      `verify-<app>` tool, record PR-head verification as skipped (`NOT
      VERIFIED`) and never claim a pass.

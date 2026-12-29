@@ -4,11 +4,14 @@ For the session that owns the PR. No PR merges without an approval of its latest
 commit by a reviewer that did not write it.
 
 A review is a task on Agent Board, in channel `review`, one per commit.
-`zubot-jr` normally claims it, spawns ONE NEW `review` subagent for every PR
-round (first round and re-review; never resumes an old reviewer, no specialists
-or parallel verification), and posts the single combined verdict. The reviewer
-reads the diff and code first: on a must-fix it stops and returns
-`REQUEST_CHANGES` with verification not run; otherwise it runs the repo's
+`zubot-jr` normally claims it, sends each PR round to its scope's `review`
+subagent (first round and re-review; reusing that session id, kept by hand in
+`zubot-jr`'s notes, with a new one only when no scope matches or the recorded
+one is unusable; no specialists or parallel verification), and posts the single
+combined verdict. Each round still reviews the current PR head, and a subagent
+never reviews work it wrote. The reviewer reads the diff and code first: on a
+must-fix it stops and returns `REQUEST_CHANGES` with verification not run;
+otherwise it runs the repo's
 `.opencode/skills/verify-<app>` tool from the default branch on the PR head,
 touched features only (or records verification skipped when `verify.md` says no
 tool), and returns one combined verdict/findings. An unchanged prior `BLOCKED`
@@ -50,14 +53,17 @@ flowchart TD
   claim runs out within the hour). Task still `ready`: nobody claimed it, so use
   the fallback.
   Normal: `zubot-jr` claims the review task, reads the workspace pointers,
-  earlier verdicts, and the repo's review memory where mapped, then spawns one
-  new `review` subagent for the round with the repo, PR number, full head
-  commit, spec location, workspace `review.md`/`verify.md` paths, and on a
-  re-review the earlier verdict and findings plus the prior verification result
-  and reason. The reviewer reads first: on a must-fix it stops and returns
-  `REQUEST_CHANGES` with verification not run; otherwise it runs verification
-  from the default branch on the PR head, touched features only, or records
-  skipped when `verify.md` says no tool, and returns one combined verdict.
+  earlier verdicts, and the repo's review memory where mapped, then sends the
+  round to the PR scope's `review` subagent (a new one only when no scope
+  matches or the recorded one is unusable, its session id kept by hand in
+  `zubot-jr`'s notes) with the repo, PR number, full head commit, spec location,
+  workspace `review.md`/`verify.md` paths, and on a re-review the earlier verdict
+  and findings plus the prior verification result and reason. Each round still
+  reviews the current PR head, and a subagent never reviews work it wrote. The
+  reviewer reads first: on a must-fix it stops and returns `REQUEST_CHANGES` with
+  verification not run; otherwise it runs verification from the default branch
+  on the PR head, touched features only, or records skipped when `verify.md`
+  says no tool, and returns one combined verdict.
   `zubot-jr` posts that one verdict as ZuBot Jr and completes the task. On the
   normal `zubot-jr` path, `review` reads the repo's review memory read-only where
   the review workspace maps it, and `zubot-jr` adds a few own-words lessons to
@@ -90,11 +96,11 @@ flowchart TD
 - **answer**: `github-bot-review <owner/repo> <pr> --body-file <file>`.
 - **back to review**: every push makes the approval void, also a small one. A
   push to a PR on Agent Board makes a new task by itself, so go on as in
-  **review**; a re-review spawns a new `review` subagent with the earlier verdict
-  and findings and carries an unchanged `BLOCKED` over. An answer without a push
-  makes none: post it in the old task's thread, which wakes its reviewer. Off the
-  Board, spawn a new `review` subagent for the round with the earlier verdict and
-  the answer.
+  **review**; on the normal path `zubot-jr` sends the re-review to the scope's
+  `review` subagent with the earlier verdict and findings and carries an
+  unchanged `BLOCKED` over. An answer without a push makes none: post it in the
+  old task's thread, which wakes its reviewer. Off the Board, spawn a new
+  `review` subagent for the round with the earlier verdict and the answer.
 - **ask**: also when the same point comes back a third time. Remove the label once
   the user has decided, unless they want to merge it themselves.
 - **pr-land**: `pr-land <owner/repo> <pr>` is the only way to merge. It checks the

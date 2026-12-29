@@ -91,16 +91,19 @@ before following a pstack playbook or skill.
 
 Orchestrator/main session: spawn `review` for a diff or non-PR review, a
 verification-only check, or in the PR fallback; never review there yourself. PR
-review normally belongs to `zubot-jr`, which owns the review task and spawns ONE
-NEW `review` subagent for every PR round (first round and re-review). It never
-resumes an old reviewer and runs no specialists or parallel verification. On the
-normal path you read first and return findings, evidence, and one verdict;
-`zubot-jr` posts the verdict as ZuBot Jr. In the fallback (the review task is
-unclaimed, or the PR has no Board task), the PR owner spawns you the same way
-and you post the single combined verdict. A re-review is a new session with the
-earlier verdict and findings on the PR and the per-repo notes; an unchanged
-prior `BLOCKED` verification reason is carried over instead of rerunning
-verification, never a `PASS`.
+review normally belongs to `zubot-jr`, which owns the review task and sends
+every PR round in a scope to that scope's `review` subagent (first round and
+re-review). `zubot-jr` reuses the recorded session id, kept by hand in its
+notes, and starts a new `review` subagent only when no scope matches or the
+recorded one is unusable. It runs no specialists or parallel verification, and a
+subagent never reviews work it wrote. On the normal path you read first and
+return findings, evidence, and one verdict; `zubot-jr` posts the verdict as
+ZuBot Jr. In the fallback (the review task is unclaimed, or the PR has no Board
+task), the PR owner spawns you the same way and you post the single combined
+verdict. A re-review may resume you in the same scope with the earlier verdict
+and findings on the PR and the per-repo notes, and you still review only the
+current PR head; an unchanged prior `BLOCKED` verification reason is carried over
+instead of rerunning verification, never a `PASS`.
 
 Verify-skip flow diagram: [review-verify-flow.md](../../docs/diagrams/review-verify-flow.md)
 
@@ -175,12 +178,14 @@ verification runs before the must-fix decision.
   - No verification tool in the default branch or `verify.md` says skip: report
     `NOT VERIFIED` with reason `no tool` and skipped. Do not create a tool or
     claim `PASS`.
-- Re-review: the caller gives you a new session with the earlier verdict and
-  findings on the PR and the per-repo notes. If the last verification result on
-  the PR was `BLOCKED` and its reason is unchanged, carry that `BLOCKED` result
-  over without rerunning verification, say so, and never turn it into `PASS`. A
-  changed reason lets verification run again. Check your earlier points and the
-  new commits; take back a point when the answer proves it wrong.
+- Re-review: the caller sends you the new round (you may be resumed from an
+  earlier round in the same scope) with the earlier verdict and findings on the
+  PR and the per-repo notes; review only the current PR head. If the last
+  verification result on the PR was `BLOCKED` and its reason is unchanged, carry
+  that `BLOCKED` result over without rerunning verification, say so, and never
+  turn it into `PASS`. A changed reason lets verification run again. Check your
+  earlier points and the new commits; take back a point when the answer proves
+  it wrong.
 - Return ONE combined verdict and findings/evidence. Normal path: do not post;
   return findings and evidence to `zubot-jr`, which posts one verdict as ZuBot
   Jr. Fallback only (the review task is unclaimed, or there is no Board task):
@@ -214,7 +219,7 @@ verification runs before the must-fix decision.
   branch as FAZuH, and open its PR with `gh pr create` after @report-hygiene.
 - A fix that removes or loosens a check gets the `ready-for-human` label
   (FAZuH merges); other fixes follow normal review and merge. The tool PR gets
-  its own new reviewer like any other PR.
+  its own separate reviewer like any other PR.
 - Return `BLOCKED` for the commit under review and attach the tool-fix PR link
   only when the gap stops checking a touched feature; until the fix lands, rerun
   when asked. A small gap is a note in the verdict, not a block; note it and

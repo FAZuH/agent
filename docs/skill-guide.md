@@ -136,7 +136,7 @@ flowchart LR
   A -->|yes| S2[Ship]
 ```
 
-- **review** agent: the Standards axis and the Spec axis side by side, plus PR-head verification, in one new session per PR round. It reads the diff first, stops on a must-fix, otherwise runs the repo's `verify-<app>` tool from the default branch on the PR head, touched features only. **zubot-jr** reads the review memory where mapped, spawns one new `review` subagent each round, posts the single combined verdict, and adds a few own-words lessons to that repo's store; **playbooks** `review-pr` goes from there to the merge.
+- **review** agent: the Standards axis and the Spec axis side by side, plus PR-head verification, in a session reused across PR rounds in a scope (new only when no scope matches or it is unusable; a subagent never reviews work it wrote). It reads the diff first, stops on a must-fix, otherwise runs the repo's `verify-<app>` tool from the default branch on the PR head, touched features only. **zubot-jr** reads the review memory where mapped, reuses the scope's `review` subagent across rounds (session ids kept by hand in its notes), posts the single combined verdict, and adds a few own-words lessons to that repo's store; **playbooks** `review-pr` goes from there to the merge.
 - **interrogate**, **blast-radius**: adversarial review, and what a change breaks outside the diff (pstack).
 - **report-hygiene**: check artifacts that leave the machine for provenance leaks.
 
