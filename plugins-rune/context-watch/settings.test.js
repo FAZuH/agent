@@ -507,8 +507,8 @@ test("registers the settings page, search entries, and command", () => {
         [
             "context-watch-setting-sidebar",
             "context-watch-setting-verbose",
-            "context-watch-setting-compactModel",
             "context-watch-setting-idleCompact",
+            "context-watch-setting-compactModel",
             "context-watch-setting-idleCompactMinutes",
             "context-watch-setting-idleCompactMinTokens",
             "context-watch-setting-idleCompactSubagents",
@@ -1754,8 +1754,8 @@ test("idle compact min tokens defaults to 200000 and saves through setSetting", 
     assert.deepEqual(
         rowIds(compactionList).slice(0, 4),
         [
-            "context-watch-setting-compactModel",
             "context-watch-setting-idleCompact",
+            "context-watch-setting-compactModel",
             "context-watch-setting-idleCompactMinutes",
             "context-watch-setting-idleCompactMinTokens",
         ],
@@ -1947,8 +1947,8 @@ test("Idle Compact search entry matches its rendered row id and sits before the 
     assert.deepEqual(entry, { id: props(row).id, title: "Idle Compact" }, "the search entry matches the row id");
     assert.equal(
         host.ctx.settingsPage.entries.indexOf(entry) + 1,
-        host.ctx.settingsPage.entries.findIndex((item) => item.id === "context-watch-setting-idleCompactMinutes"),
-        "the entry sits next to the minutes entry"
+        host.ctx.settingsPage.entries.findIndex((item) => item.id === "context-watch-setting-compactModel"),
+        "the entry sits before the Compact model entry"
     );
     const compactionList = findNode(
         panel,
@@ -1958,11 +1958,11 @@ test("Idle Compact search entry matches its rendered row id and sits before the 
     assert.deepEqual(
         rowIds(compactionList).slice(0, 3),
         [
-            "context-watch-setting-compactModel",
             "context-watch-setting-idleCompact",
+            "context-watch-setting-compactModel",
             "context-watch-setting-idleCompactMinutes",
         ],
-        "the switch row sits immediately before the minutes field"
+        "the switch row sits first, then the compact model, then the minutes field"
     );
 });
 

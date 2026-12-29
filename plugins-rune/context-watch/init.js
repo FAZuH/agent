@@ -1468,8 +1468,8 @@ module.exports = plugin.defineWindow((ctx) => {
             );
             children.push(
                 ui.settingsList({ title: "Compaction", w: "full" }, [
-                    compactRow(),
                     idleCompactSwitchRow(),
+                    compactRow(),
                     fieldRow(idleCompactMinutesField),
                     fieldRow(idleCompactMinTokensField),
                     switchRow(idleCompactSubagentsSetting),
@@ -2439,8 +2439,8 @@ module.exports = plugin.defineWindow((ctx) => {
         entries: [
             { id: "context-watch-setting-sidebar", title: "Sidebar" },
             { id: "context-watch-setting-verbose", title: "Verbose logging" },
-            { id: "context-watch-setting-compactModel", title: "Compact model" },
             { id: "context-watch-setting-idleCompact", title: "Idle Compact" },
+            { id: "context-watch-setting-compactModel", title: "Compact model" },
             { id: "context-watch-setting-idleCompactMinutes", title: "Idle Compact minutes" },
             { id: "context-watch-setting-idleCompactMinTokens", title: "Idle Compact min tokens" },
             { id: "context-watch-setting-idleCompactSubagents", title: "Compact idle subagents" },
