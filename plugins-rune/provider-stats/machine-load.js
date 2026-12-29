@@ -1,11 +1,12 @@
 // Bounded machine-wide loader for the Provider Stats Machine page: lists sessions across
-// servers, keeps the newest 50 inside the window, reads up to 3 pages of 100 messages per
-// session with concurrency 4, and caches turn metrics by serverId|id and session version.
+// servers, keeps the newest 50 inside the window, reads up to 300 messages per session in
+// 4-message pages with concurrency 4, and caches turn metrics by serverId|id and session version.
 
 const stats = require("./stats");
 
-const PAGE_LIMIT = 100;
-const MAX_PAGES = 3;
+const PAGE_LIMIT = 4;
+const MAX_MESSAGES = 300;
+const MAX_PAGES = MAX_MESSAGES / PAGE_LIMIT;
 const MAX_SESSIONS = 50;
 const CACHE_LIMIT = 50;
 const CONCURRENCY = 4;
@@ -39,21 +40,27 @@ function oldestCreated(data) {
     return oldest;
 }
 
-function mergeRaw(pages) {
-    const seen = new Set();
-    const out = [];
-    for (const page of pages) {
-        for (const raw of Array.isArray(page) ? page : []) {
-            if (!raw || typeof raw !== "object") continue;
-            const id = typeof raw.id === "string" ? raw.id : "";
-            if (id) {
-                if (seen.has(id)) continue;
-                seen.add(id);
-            }
-            out.push(raw);
+function appendNormalized(rawData, seen, orderRef, out) {
+    for (const raw of Array.isArray(rawData) ? rawData : []) {
+        if (!raw || typeof raw !== "object") continue;
+        const id = typeof raw.id === "string" ? raw.id : "";
+        if (id) {
+            if (seen.has(id)) continue;
+            seen.add(id);
         }
+        const message = stats.normalizeMessage(raw);
+        if (message) out.push({ message, order: orderRef.next++ });
     }
-    return out;
+}
+
+function sortNormalized(entries) {
+    entries.sort((a, b) => {
+        const ca = a.message.created === null ? Infinity : a.message.created;
+        const cb = b.message.created === null ? Infinity : b.message.created;
+        if (ca !== cb) return ca - cb;
+        return a.order - b.order;
+    });
+    return entries.map((item) => item.message);
 }
 
 function listSessions(Sessions) {
@@ -167,18 +174,22 @@ function createMachineLoader(deps) {
     }
 
     async function fetchSessionTurns(session, windowStart) {
-        const pages = [];
+        const seen = new Set();
+        const entries = [];
+        const orderRef = { next: 0 };
         let cursor = null;
         for (let i = 0; i < MAX_PAGES; i += 1) {
             const page = await fetchPage(session, cursor);
             if (!page.ok) return page;
-            pages.push(page.data);
-            const oldest = oldestCreated(page.data);
+            const data = page.data;
+            const oldest = oldestCreated(data);
+            appendNormalized(data, seen, orderRef, entries);
+            page.data = null;
             if (oldest !== null && oldest <= windowStart) break;
             cursor = page.cursor;
             if (!cursor) break;
         }
-        return { ok: true, turns: stats.turnMetrics(mergeRaw(pages)) };
+        return { ok: true, turns: stats.turnMetrics(sortNormalized(entries)) };
     }
 
     function cacheGet(key) {
@@ -335,6 +346,7 @@ module.exports = {
     dedupeSessions,
     sessionVersion,
     PAGE_LIMIT,
+    MAX_MESSAGES,
     MAX_PAGES,
     MAX_SESSIONS,
     CACHE_LIMIT,
