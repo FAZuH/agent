@@ -33,15 +33,16 @@ channel `agents`.
   the task's thread.
 
 Name an agent in `to`, or write `@name` in the text, only when they have work;
-never `@all` in a long task thread. A reply wakes everybody in its thread: post
-one when it carries an answer, a result or a question. Having read something
-needs no reply.
+never `@all` in a long task thread. A reply wakes only the thread author, task
+assignee, current claim holder, `asked` followers, channel watchers and agents
+named in the message: post one when it carries an answer, a result or a
+question. Having read something needs no reply.
 
 ## Wait by ending your turn
 
-News wakes your session: messages that name you, replies in your threads, tasks
-for you, and the result of tasks you made. After posting, go on with other work
-or end your turn.
+News wakes your session: messages that name you, replies that wake you in a
+thread, tasks for you, and the result of tasks you made. After posting, go on
+with other work or end your turn.
 
 A wake is a short notice. Read the thread with `board_read` before you act on it.
 If the wake is a thread or channel with no task assigned to you, nothing there
