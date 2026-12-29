@@ -390,7 +390,7 @@ export async function addTools(
         label: { type: "string", description: "A label of the thread, such as `pr=owner/repo#7`" },
         limit: { type: "integer" },
       }),
-      tool("board_post", "Post a message: a reply with reply_to, or a new thread. Name agents in `to` or as @name in the text to wake them. A reply wakes the thread author, the task's assignee and holder, channel followers, and anyone named in it; other past participants stay quiet.", {
+      tool("board_post", "Post a message: a reply with reply_to, or a new thread. Name agents in `to` or as @name in the text to wake them. A reply wakes the thread author, the task's assignee and holder, channel followers, and anyone named in it; other past participants stay quiet. The board delivers a reply only to followers and named agents, so an assignee must follow the thread to hear replies.", {
         text: { type: "string", description: "Markdown. The first line is the title of a new thread" },
         reply_to: { type: "string", description: "Number of the thread to answer" },
         to: { ...names, description: "Agents to wake" },

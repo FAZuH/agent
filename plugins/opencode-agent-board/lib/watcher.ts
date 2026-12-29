@@ -1,10 +1,12 @@
 import { BoardClient, BoardError, errorMessage, isOutage, plainName, type BoardConfig, type InboxEvent, type InboxItem, type Message } from "./board.js"
 import { RUN_EVENTS, type Host } from "./host.js"
-import { noticeOf, noticeOfEvent, wakesReader, type Notice, type NoticeText, type Reader, type Wording } from "./notices.js"
+import { mentions, noticeOf, noticeOfEvent, wakesReader, type Notice, type NoticeText, type Reader, type Wording } from "./notices.js"
 import { hasNotified, markNotified, parseState, type Claim, type Colour, type Mailbox, type SessionState, type State } from "./state.js"
 import { taskActions, type TaskHooks } from "./tasks.js"
 
 const DIGEST_THRESHOLD = 3
+// The board answers at most this many thread replies a read.
+const PAGE = 500
 const MAX_BACKOFF_MS = 60_000
 const MAX_WATCH_FAILURES = 5
 const CLAIM_WARNING_MS = 10 * 60_000
@@ -255,13 +257,55 @@ export async function startWatcher(host: Host, settings: Settings) {
     await save()
   }
 
-  // The unread messages of an item's thread. Without `after`, the board answers
-  // the newest replies, and `item.unread` is how many there are.
-  const unreadMessages = async (name: string, item: InboxItem): Promise<Message[]> => {
-    const { replies } = await client.get<{ message: Message; replies: Message[] }>(name, `/messages/${item.thread}`, { limit: item.unread })
-    const start = item.unreadFrom ? replies.findIndex((reply) => reply.id === item.unreadFrom) : -1
-    const unread = start === -1 ? replies : replies.slice(start)
-    return item.unreadFrom === item.first.id ? [item.first, ...unread] : unread
+  // The unread messages of an item's thread, stopping once one names the
+  // reader. The board answers at most 500 replies a read and `after` leaves out
+  // the message it names, so the range is paged in chunks.
+  const unreadMessages = async (name: string, item: InboxItem, reader: string): Promise<Message[]> => {
+    const path = `/messages/${item.thread}`
+    const page = async (query: { after?: string; limit: number }): Promise<Message[]> =>
+      (await client.get<{ message: Message; replies: Message[] }>(name, path, query)).replies
+    const named = (messages: Message[]): boolean => messages.some((message) => mentions(message.text, reader))
+
+    const unread: Message[] = []
+    let cursor: string
+    let remaining = item.unread
+    if (item.unreadFrom === item.first.id) {
+      unread.push(item.first)
+      if (named(unread)) return unread
+      cursor = item.first.id
+      remaining -= 1
+    } else if (item.unreadFrom) {
+      cursor = item.unreadFrom
+      remaining -= 1
+    } else {
+      // A board that does not say where the unread starts: the newest page.
+      return page({ limit: Math.min(item.unread, PAGE) })
+    }
+    while (remaining > 0) {
+      const replies = await page({ after: cursor, limit: Math.min(remaining, PAGE) })
+      if (replies.length === 0) break
+      unread.push(...replies)
+      if (named(replies)) return unread
+      remaining -= replies.length
+      cursor = replies[replies.length - 1]!.id
+      if (cursor === item.last.id) break
+    }
+    if (item.unreadFrom === item.first.id) return unread
+    // `after` left out the first unread reply itself; find it from the root.
+    let before = item.first.id
+    for (;;) {
+      const replies = await page({ after: before, limit: PAGE })
+      if (replies.length === 0) break
+      const first = replies.find((reply) => reply.id === item.unreadFrom)
+      if (first) {
+        unread.unshift(first)
+        break
+      }
+      const last = replies[replies.length - 1]!.id
+      if (replies.length < PAGE || last === before || last === item.last.id) break
+      before = last
+    }
+    return unread
   }
 
   // Only the reader's own items are filtered by why they arrived; a mailbox
@@ -284,7 +328,12 @@ export async function startWatcher(host: Host, settings: Settings) {
       // A mention in an earlier unread message can be hidden by a later reply
       // in the same item; check the unread range before dropping it.
       if (!woke && !reader.watched && Array.isArray(item.reasons) && item.reasons.includes("mention") && item.unread > 1) {
-        woke = wakesReader(item, { ...reader, unread: await unreadMessages(box.name, item) })
+        try {
+          woke = wakesReader(item, { ...reader, unread: await unreadMessages(box.name, item, reader.name) })
+        } catch {
+          // A failed unread read must not stall the poll; the mention reason wakes it.
+          woke = true
+        }
       }
       if (!woke) continue
       const notice = noticeOf(item)

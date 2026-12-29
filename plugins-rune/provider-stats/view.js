@@ -1,6 +1,6 @@
-// UI tree builders for the Provider Stats side panel: header and range buttons, hero
-// TTFT/TPS cards, two column charts with hover readout and model markers, last turn and
-// session grids, by-model table, and states. The Machine page lives in machine-view.js.
+// UI tree builders for the Provider Stats side panel: header, session chart groups,
+// median by model, last turn and whole session grids, and states. The Machine page lives
+// in machine-view.js.
 
 const ui = require("@opencode/ui");
 const stats = require("./stats");
@@ -8,43 +8,37 @@ const stats = require("./stats");
 const DASH = stats.DASH;
 
 const ROOT = Object.freeze({ w: "full", h: "full", gap: 16, scrollY: true });
-const TOP = Object.freeze({ w: "full", gap: 2 });
-const HEADER = Object.freeze({ w: "full", gap: 8, align: "center", wrap: true });
-const HEADER_TITLE = Object.freeze({ gap: 6, align: "center", grow: 1, minW: 0 });
-const TITLE = Object.freeze({ size: 15, weight: "semibold", wrap: true });
-const SUBTITLE = Object.freeze({ size: 11, color: "text-weak", truncate: true });
-const ICON = Object.freeze({ size: 16, color: "icon-base" });
-const PAGE_ROW = Object.freeze({ gap: 4, align: "center" });
-const RANGE_ROW = Object.freeze({ gap: 4, align: "center", wrap: true });
-const WINDOW_ROW = Object.freeze({ gap: 4, align: "center", wrap: true });
-const RANGE_LABEL = Object.freeze({ size: 11, color: "text-weak" });
-const SECOND_LINE = Object.freeze({ w: "full", gap: 8, align: "center", wrap: true });
-const HERO_ROW = Object.freeze({ w: "full", gap: 8, align: "stretch" });
-const CARD = Object.freeze({
-    grow: 1,
-    minW: 0,
-    gap: 4,
-    pad: 10,
-    radius: 8,
-    fill: "surface-1",
-    border: "border-weak",
-});
-const CARD_LABEL = Object.freeze({ size: 11, weight: "medium", color: "text-weak" });
-const CARD_CAPTION = Object.freeze({ size: 11, color: "text-weak", truncate: true });
-const HERO_VALUE = Object.freeze({ size: 20, weight: "semibold", color: "text-strong" });
-const HERO_MISSING = Object.freeze({ size: 20, weight: "semibold", color: "text-weaker", tabular: true });
-const SECTION = Object.freeze({ w: "full", gap: 6 });
-const SECTION_TITLE = Object.freeze({ size: 12, weight: "medium", color: "text-weak" });
+const RULE = Object.freeze({ w: "full", h: 1, fill: "surface-4" });
+const HEADER = Object.freeze({ w: "full", gap: 8 });
+const HEADER_ROW = Object.freeze({ w: "full", gap: 8, align: "center" });
+const PAGE_ROW = Object.freeze({ gap: 4, align: "center", grow: 1, minW: 0 });
+const WINDOW_ROW = Object.freeze({ gap: 4, align: "center", grow: 1, minW: 0 });
+const HEADING = Object.freeze({ size: 13, weight: "semibold", color: "text-strong" });
+const BODY = Object.freeze({ size: 12, color: "text-base" });
+const BODY_WEAK = Object.freeze({ size: 12, color: "text-weak" });
+const BODY_TABULAR = Object.freeze({ size: 12, color: "text-base", tabular: true });
+const BODY_WEAK_TABULAR = Object.freeze({ size: 12, color: "text-weak", tabular: true });
+const BODY_WARNING = Object.freeze({ size: 12, color: "status-warning" });
+const DETAIL = Object.freeze({ size: 11, color: "text-weak" });
+const DETAIL_TABULAR = Object.freeze({ size: 11, color: "text-weak", tabular: true });
+const DETAIL_WARNING = Object.freeze({ size: 11, color: "status-warning" });
+const LEAD = Object.freeze({ size: 20, weight: "semibold", color: "text-strong", tabular: true });
+const LEAD_MISSING = Object.freeze({ size: 20, weight: "semibold", color: "text-weaker", tabular: true });
+const MEDIUM = Object.freeze({ size: 15, weight: "semibold", color: "text-strong", tabular: true });
+const MEDIUM_MISSING = Object.freeze({ size: 15, weight: "semibold", color: "text-weaker", tabular: true });
+const MODEL_COL = Object.freeze({ w: "full", gap: 2 });
+const MODEL_DETAIL_ROW = Object.freeze({ w: "full", gap: 8, align: "center" });
+const RECENT = Object.freeze({ w: "full", gap: 12 });
+const RECENT_HEAD = Object.freeze({ w: "full", gap: 8, align: "center" });
+const RANGE_ROW = Object.freeze({ gap: 4, align: "center" });
+const SECTION = Object.freeze({ w: "full", gap: 8 });
+const WIDE_SECTION = Object.freeze({ w: "full", gap: 12 });
 const CHART_HEAD = Object.freeze({ w: "full", h: 16, gap: 8, align: "center" });
-const CHART_TITLE = Object.freeze({ size: 12, weight: "medium", color: "text-weak", grow: 1, minW: 0, truncate: true });
-const CHART_READOUT = Object.freeze({ size: 12, color: "text-base", grow: 1, minW: 0, truncate: true });
-const CHART_MODEL = Object.freeze({ size: 12, color: "text-base", truncate: true, maxW: 120 });
-const CHART_MAX = Object.freeze({ size: 11, color: "text-weak", tabular: true });
+const ROW1 = Object.freeze({ w: "full", h: 16, gap: 8, align: "center" });
+const ROW2 = Object.freeze({ w: "full", h: 26, gap: 8, align: "end" });
 const CHART_ROW = Object.freeze({ w: "full", h: stats.CHART_ROW_H, gap: 0, align: "end" });
 const CHART_BASE = Object.freeze({ w: "full", h: 1, fill: "surface-4" });
 const CHART_AXIS = Object.freeze({ w: "full", gap: 8, align: "center", justify: "between" });
-const CHART_AXIS_LABEL = Object.freeze({ size: 11, color: "text-weak" });
-const CHART_NOTE = Object.freeze({ size: 11, color: "text-weaker" });
 const BAR_COL = Object.freeze({ h: stats.CHART_ROW_H, gap: 0, align: "end", grow: 1, minW: 0 });
 const BAR = Object.freeze({ grow: 1, minW: 0, radius: 1 });
 const SLOT = Object.freeze({ w: stats.SLOT_W, h: stats.CHART_ROW_H });
@@ -52,44 +46,54 @@ const DIVIDER = Object.freeze({ w: stats.SLOT_W, h: stats.CHART_ROW_H, fill: "te
 const NAME_ROW = Object.freeze({ w: "full", h: stats.NAME_STRIP_H, gap: 0, align: "center" });
 const NAME_CELL = Object.freeze({ h: stats.NAME_STRIP_H, align: "center" });
 const NAME_TEXT = Object.freeze({ size: 11, color: "text-weak", truncate: true });
-const STAT_COLUMNS = Object.freeze({ w: "full", gap: 24, align: "start" });
+const MODEL_LIST = Object.freeze({ w: "full", gap: 12 });
+const MODEL_LINE = Object.freeze({ w: "full", gap: 8, align: "center" });
+const MODEL_NAME = Object.freeze({ size: 12, color: "text-base", grow: 1, minW: 0, truncate: true });
+const MODEL_HEADING = Object.freeze({ size: 12, color: "text-weak" });
+const STAT_COLUMNS = Object.freeze({ w: "full", gap: 16, align: "start" });
 const STAT_COLUMN = Object.freeze({ gap: 6, grow: 1, minW: 0 });
-const STAT_GRID_1 = Object.freeze({ w: "full", cols: 1, gap: 6 });
 const PAIR = Object.freeze({ w: "full", gap: 8, align: "center", justify: "between" });
 const PAIR_LABEL = Object.freeze({ size: 12, color: "text-weak" });
 const PAIR_VALUE = Object.freeze({ size: 12, color: "text-base", tabular: true });
 const PAIR_MISSING = Object.freeze({ size: 12, color: "text-weaker", tabular: true });
-const TABLE_ROW = Object.freeze({ w: "full", gap: 8, align: "center" });
-const SESSION_ROW = Object.freeze({ w: "full", gap: 8, align: "center", role: "button" });
-const TABLE_HEAD = Object.freeze({ size: 11, color: "text-weak" });
-const TABLE_CELL = Object.freeze({ size: 12, color: "text-base", tabular: true });
-const TABLE_CELL_MISSING = Object.freeze({ size: 12, color: "text-weak", tabular: true });
-const TABLE_MODEL = Object.freeze({ size: 12, color: "text-base", grow: 1, minW: 0, truncate: true });
-const FOOTER = Object.freeze({ w: "full", gap: 8, align: "center", wrap: true });
-const FOOTER_TEXT = Object.freeze({ size: 11, color: "text-weak", grow: 1, minW: 0 });
 const EMPTY = Object.freeze({ w: "full", gap: 8, align: "center", pad: 20 });
 const EMPTY_TEXT = Object.freeze({ size: 13, color: "text-weak", wrap: true });
 const ERROR_TEXT = Object.freeze({ size: 12, color: "status-danger", wrap: true });
-const ERROR_ROW = Object.freeze({ w: "full", gap: 8, pad: 8 });
-const ERROR_ACTIONS = Object.freeze({ w: "full", gap: 8, align: "center", justify: "start" });
-const NOTE = Object.freeze({ size: 11, color: "text-weak", wrap: true });
 
-const TTFT_W = 64;
-const TPS_W = 56;
-const TURNS_W = 40;
-const COST_W = 64;
-
-function heroValue(key, raw, formatted) {
-    if (raw === null) return ui.text(DASH, HERO_MISSING, { key: key + "-value" });
-    return ui.metric({ key: key + "-value", value: raw, text: formatted, ...HERO_VALUE });
+function peakOf(points) {
+    let peak = null;
+    for (const point of points) {
+        if (point.value !== null && (peak === null || point.value > peak)) peak = point.value;
+    }
+    return peak;
 }
 
-function heroCard(key, label, raw, formatted, caption) {
-    return ui.col(CARD, { key }, [
-        ui.text(label, CARD_LABEL, { key: "label" }),
-        heroValue(key, raw, formatted),
-        ui.text(caption, CARD_CAPTION, { key: "caption" }),
-    ]);
+function modelDetail(parts) {
+    return parts.filter((part) => typeof part === "string" && part.length > 0).join(" \u00b7 ");
+}
+
+function modelLabels(groups) {
+    const counts = new Map();
+    for (const group of groups) {
+        const label = group && typeof group.label === "string" ? group.label : "";
+        counts.set(label, (counts.get(label) || 0) + 1);
+    }
+    return groups.map((group) => {
+        const label = group && typeof group.label === "string" ? group.label : "";
+        if ((counts.get(label) || 0) < 2) return label;
+        const providerID = (group && group.providerID) || "";
+        const id = (group && group.id) || "";
+        if (providerID && id) return providerID + "/" + id;
+        return id || providerID || label;
+    });
+}
+
+function formatFirstToken(value) {
+    return value === null || value === undefined ? DASH : stats.formatDuration(value);
+}
+
+function formatSpeed(value) {
+    return value === null || value === undefined ? DASH : stats.formatTps(value) + " tok/s";
 }
 
 function rangeButton(v, env, value, current) {
@@ -129,107 +133,78 @@ function windowButton(v, env, value, current) {
     });
 }
 
-function renderHeader(v, env, page) {
-    return ui.row(HEADER, { key: "ps-header" }, [
-        ui.row(HEADER_TITLE, { key: "ps-title" }, [
-            ui.icon("provider-gauge", ICON),
-            ui.text("Provider Stats", TITLE),
-        ]),
+function refreshButton(v, env, loading) {
+    return ui.button({
+        key: "ps-refresh",
+        text: "Refresh",
+        variant: "ghost-muted",
+        size: "small",
+        loading: !!loading,
+        disabled: !!loading,
+        onPress: v.Handler(() => env.onRefresh()),
+    });
+}
+
+function renderHeaderRow(v, env, page, showRefresh, loading) {
+    const children = [
         ui.row(PAGE_ROW, { key: "ps-page" }, [
             pageButton(v, env, "session", "Session", page),
             pageButton(v, env, "machine", "Machine", page),
         ]),
-    ]);
+    ];
+    if (showRefresh) children.push(refreshButton(v, env, loading));
+    return ui.row(HEADER_ROW, { key: "ps-header" }, children);
 }
 
-function topBlock(v, env, page, range, showRange, subtitle, machine) {
-    const second = [];
-    if (page === "machine") {
-        const count = machine && typeof machine.totalInWindow === "number" ? machine.totalInWindow : 0;
-        second.push(
-            ui.text(count + (count === 1 ? " session" : " sessions"), SUBTITLE, {
-                key: "ps-session-count",
-                grow: 1,
-                minW: 0,
-            })
-        );
-        second.push(
-            ui.row(
-                WINDOW_ROW,
-                { key: "ps-window" },
-                stats.WINDOWS.map((value) => windowButton(v, env, value, env.window))
-            )
-        );
-    } else {
-        if (subtitle) second.push(ui.text(subtitle, SUBTITLE, { key: "ps-subtitle", grow: 1, minW: 0 }));
-        else second.push(ui.box({ key: "ps-subtitle-spacer", grow: 1 }));
-        if (showRange) {
-            const buttons = stats.RANGES.map((value) => rangeButton(v, env, value, range));
-            buttons.push(ui.text("turns", RANGE_LABEL, { key: "ps-range-label" }));
-            second.push(ui.row(RANGE_ROW, { key: "ps-range" }, buttons));
-        }
-    }
-    return ui.col(TOP, { key: "ps-top" }, [
-        renderHeader(v, env, page),
-        ui.row(SECOND_LINE, { key: "ps-second" }, second),
-    ]);
+function headerCol(v, env, page, opts, extra) {
+    const options = opts || {};
+    const children = [];
+    if (options.mobile) children.push(ui.text("Provider Stats", HEADING, { key: "ps-title" }));
+    children.push(renderHeaderRow(v, env, page, options.showRefresh, options.loading));
+    if (extra) for (const child of extra) children.push(child);
+    return ui.col(HEADER, { key: options.key || "ps-top" }, children);
 }
 
-function modelSubtitle(latest, session) {
+function modelInfo(latest, session) {
     const model = latest && latest.model ? latest.model : null;
     if (model) {
-        const parts = [];
-        if (model.providerID) parts.push(model.providerID);
-        if (model.id) parts.push(model.id);
-        let label = parts.join(" \u00b7 ");
-        if (model.variant) label += " (" + model.variant + ")";
-        return label;
+        return { providerID: model.providerID || "", id: model.id || "", variant: model.variant || "" };
     }
     if (session) {
-        const parts = [];
-        if (session.providerId) parts.push(session.providerId);
-        if (session.modelId) parts.push(session.modelId);
-        let label = parts.join(" \u00b7 ");
-        if (session.variant) label += " (" + session.variant + ")";
-        return label;
+        return { providerID: session.providerId || "", id: session.modelId || "", variant: session.variant || "" };
     }
-    return "";
+    return { providerID: "", id: "", variant: "" };
 }
 
-function renderChart(title, chart, opts, env, v) {
-    let hoveredPoint = null;
-    if (env.hover) {
-        for (const point of chart.points) {
-            if (opts.hoverKey(point) === env.hover) {
-                hoveredPoint = point;
-                break;
-            }
-        }
-    }
-    const headChildren = [];
-    if (hoveredPoint) {
-        const readout = opts.readout(hoveredPoint);
-        headChildren.push(ui.text(readout.text, CHART_READOUT, { key: "readout" }));
-        if (readout.model) headChildren.push(ui.text(readout.model, CHART_MODEL, { key: "model" }));
+function sessionModelCol(latest, session, entry, env) {
+    const info = modelInfo(latest, session);
+    const children = [];
+    const heading = info.id || info.providerID;
+    if (heading) children.push(ui.text(heading, HEADING, { key: "ps-model-id", truncate: true }));
+    const detail = [];
+    const parts = info.id ? [info.providerID, info.variant] : [info.variant];
+    const providerVariant = parts.filter((part) => part.length > 0).join(" \u00b7 ");
+    if (providerVariant) {
+        detail.push(ui.text(providerVariant, DETAIL, { key: "ps-model-provider", grow: 1, minW: 0, truncate: true }));
     } else {
-        headChildren.push(ui.text(title, CHART_TITLE, { key: "title" }));
-        if (chart.validCount >= 2) headChildren.push(ui.text(opts.maxLabel(chart.top), CHART_MAX, { key: "max" }));
+        detail.push(ui.box({ key: "ps-model-spacer", grow: 1 }));
     }
-    const head = ui.row(CHART_HEAD, { key: "head" }, headChildren);
-    if (chart.validCount < 2) {
-        return ui.col(SECTION, { key: opts.key }, [head, ui.text("Chart needs 2 turns", CHART_NOTE, { key: "note" })]);
+    if (entry && entry.loadedAt) {
+        const clock = typeof env.clock === "function" ? env.clock(entry.loadedAt) : "";
+        detail.push(ui.text(clock ? "Updated " + clock : "Updated", DETAIL, { key: "ps-updated" }));
     }
-    const runs =
-        opts.markers === false
-            ? { runs: [], show: false }
-            : stats.modelRuns(chart.points.map((point) => point.turn));
+    children.push(ui.row(MODEL_DETAIL_ROW, { key: "ps-model-detail" }, detail));
+    return ui.col(MODEL_COL, { key: "ps-model" }, children);
+}
+
+function buildBars(chart, opts, env, v, runs) {
     const dividerStarts = new Set();
-    if (runs.show) {
+    if (runs && runs.show) {
         for (const run of runs.runs) {
             if (run.start > 0) dividerStarts.add(run.start);
         }
     }
-    const bars = chart.points.map((point, index) => {
+    return chart.points.map((point, index) => {
         const hoverKey = opts.hoverKey(point);
         const hovered = env.hover === hoverKey;
         const columnProps = {
@@ -253,18 +228,20 @@ function renderChart(title, chart, opts, env, v) {
         } else {
             const height = stats.barHeight(point.value, chart.top);
             const warn =
-                opts.warnAbove !== null && chart.validCount >= opts.warnMin && point.value > opts.warnAbove;
+                opts.warnAbove !== null &&
+                opts.warnAbove !== undefined &&
+                chart.validCount >= opts.warnMin &&
+                point.value > opts.warnAbove;
             const color = warn ? "status-warning" : opts.color;
             bar = ui.box(BAR, { ...barProps, h: height, fill: color });
         }
         return ui.row(columnProps, [leftSlot, bar, rightSlot]);
     });
-    const children = [
-        head,
-        ui.row(CHART_ROW, { key: "bars", justify: chart.capped ? "start" : "end" }, bars),
-        ui.box(CHART_BASE, { key: "base" }),
-    ];
-    if (runs.show) {
+}
+
+function chartFooter(chart, runs) {
+    const children = [];
+    if (runs && runs.show) {
         const cells = runs.runs.map((run, index) => {
             const width = run.length * chart.colW;
             const props = { ...NAME_CELL, key: "run-" + index, w: width };
@@ -273,31 +250,115 @@ function renderChart(title, chart, opts, env, v) {
         });
         children.push(ui.row(NAME_ROW, { key: "names", justify: "start" }, cells));
     }
-    const axisLeft =
-        opts.axisLeft !== undefined
-            ? opts.axisLeft
-            : chart.count + (chart.count === 1 ? " turn ago" : " turns ago");
-    const axisRight = opts.axisRight !== undefined ? opts.axisRight : "latest";
     children.push(
         ui.row(CHART_AXIS, { key: "axis" }, [
-            ui.text(axisLeft, CHART_AXIS_LABEL, { key: "start" }),
-            ui.text(axisRight, CHART_AXIS_LABEL, { key: "latest" }),
+            ui.text(chart.count + (chart.count === 1 ? " turn ago" : " turns ago"), DETAIL, { key: "start" }),
+            ui.text("latest", DETAIL, { key: "latest" }),
         ])
     );
     if (chart.truncated) {
-        children.push(ui.text("latest " + chart.count + " of " + chart.total, CHART_NOTE, { key: "note" }));
+        children.push(ui.text("latest " + chart.count + " of " + chart.total, DETAIL, { key: "note" }));
     }
-    return ui.col(SECTION, { key: opts.key }, children);
+    return children;
 }
 
-function statGrid(pairs, tight) {
+function renderSessionChart(baseLabel, chart, opts, env, v) {
+    const drawn = chart.validCount >= 2;
+    let hoveredPoint = null;
+    if (env.hover) {
+        for (const point of chart.points) {
+            if (opts.hoverKey(point) === env.hover) {
+                hoveredPoint = point;
+                break;
+            }
+        }
+    }
+    const row1Children = [];
+    let row1Right = null;
+    if (hoveredPoint) {
+        const turn = hoveredPoint.turn;
+        const model = stats.modelLabel(turn.model);
+        const label = "Turn " + (turn.index + 1) + (model ? " \u00b7 " + model : "");
+        row1Children.push(ui.text(label, BODY_WEAK, { key: "label", grow: 1, minW: 0, truncate: true }));
+        const status = opts.hoverStatus(hoveredPoint, chart);
+        if (status) {
+            row1Right = ui.text(status.text, status.warn ? BODY_WARNING : BODY_WEAK, { key: "status" });
+        }
+    } else {
+        const label = baseLabel + ", " + (opts.running ? "running turn" : "last turn");
+        row1Children.push(ui.text(label, BODY_WEAK, { key: "label", grow: 1, minW: 0, truncate: true }));
+        if (drawn) {
+            row1Right = ui.text("median " + opts.formatValue(opts.median), BODY_WEAK_TABULAR, { key: "median" });
+        }
+    }
+    if (row1Right) row1Children.push(row1Right);
+    const row1 = ui.row(ROW1, { key: "head" }, row1Children);
+
+    const raw = hoveredPoint ? hoveredPoint.value : opts.latestRaw;
+    const text = raw === null || raw === undefined ? DASH : opts.formatValue(raw);
+    let valueNode;
+    if (hoveredPoint) {
+        valueNode = ui.text(text, raw === null ? LEAD_MISSING : LEAD, { key: "value", grow: 1, minW: 0 });
+    } else if (raw === null || raw === undefined) {
+        valueNode = ui.text(DASH, LEAD_MISSING, { key: "value", grow: 1, minW: 0 });
+    } else {
+        valueNode = ui.metric({ key: "value", value: raw, text, ...LEAD, grow: 1, minW: 0 });
+    }
+    const row2Children = [valueNode];
+    if (drawn) {
+        const peak = peakOf(chart.points);
+        row2Children.push(ui.text("peak " + opts.formatValue(peak), DETAIL_TABULAR, { key: "peak" }));
+    }
+    const row2 = ui.row(ROW2, { key: "value-row" }, row2Children);
+
+    const children = [row1, row2];
+    if (drawn) {
+        children.push(
+            ui.row(
+                CHART_ROW,
+                { key: "bars", justify: chart.capped ? "start" : "end" },
+                buildBars(chart, opts, env, v, opts.runs || { runs: [], show: false })
+            )
+        );
+        children.push(ui.box(CHART_BASE, { key: "base" }));
+        if (opts.footer) for (const node of opts.footer) children.push(node);
+    } else if (opts.showNote) {
+        children.push(ui.text("Chart starts after 2 turns.", DETAIL, { key: "note" }));
+    }
+    return ui.col({ key: opts.key, w: "full", gap: 2 }, children);
+}
+
+function renderMedianByModel(byModel) {
+    if (byModel.length < 2) return null;
+    const labels = modelLabels(byModel);
+    const rows = byModel.map((group, index) => {
+        const children = [
+            ui.row(MODEL_LINE, { key: "line" }, [
+                ui.text(labels[index], MODEL_NAME, { key: "name" }),
+                ui.text(group.turns + (group.turns === 1 ? " turn" : " turns"), BODY_TABULAR, {
+                    key: "turns",
+                }),
+            ]),
+        ];
+        const detail = modelDetail([
+            group.ttft !== null ? stats.formatDuration(group.ttft) + " first token" : null,
+            group.tps !== null ? stats.formatTps(group.tps) + " tok/s" : null,
+        ]);
+        if (detail) children.push(ui.text(detail, DETAIL_TABULAR, { key: "detail" }));
+        return ui.col({ key: "model-" + group.key, w: "full", gap: 0 }, children);
+    });
+    return ui.col({ key: "ps-median-models", w: "full", gap: 8 }, [
+        ui.text("Median by model", MODEL_HEADING, { key: "title" }),
+    ].concat(rows));
+}
+
+function statGrid(pairs) {
     const cells = pairs.map(([label, value], index) =>
         ui.row(PAIR, { key: "stat-" + index }, [
             ui.text(label, PAIR_LABEL),
             value === null ? ui.text(DASH, PAIR_MISSING) : ui.text(value, PAIR_VALUE),
         ])
     );
-    if (tight) return ui.col(STAT_GRID_1, { key: "stats" }, cells);
     const left = [];
     const right = [];
     for (let i = 0; i < cells.length; i += 1) {
@@ -310,52 +371,53 @@ function statGrid(pairs, tight) {
     ]);
 }
 
-function renderByModel(byModel, range) {
-    if (byModel.length < 2) return null;
-    const head = ui.row(TABLE_ROW, { key: "table-head" }, [
-        ui.text("Model", TABLE_HEAD, { key: "model", grow: 1, minW: 0 }),
-        ui.text("TTFT", TABLE_HEAD, { key: "ttft", w: TTFT_W, textAlign: "end" }),
-        ui.text("TPS", TABLE_HEAD, { key: "tps", w: TPS_W, textAlign: "end" }),
-        ui.text("Turns", TABLE_HEAD, { key: "turns", w: TURNS_W, textAlign: "end" }),
-    ]);
-    const rows = byModel.map((group) =>
-        ui.row(TABLE_ROW, { key: "model-" + group.key }, [
-            ui.text(group.label, TABLE_MODEL),
-            group.ttft === null
-                ? ui.text(DASH, TABLE_CELL_MISSING, { w: TTFT_W, textAlign: "end" })
-                : ui.text(stats.formatDuration(group.ttft), TABLE_CELL, { w: TTFT_W, textAlign: "end" }),
-            group.tps === null
-                ? ui.text(DASH, TABLE_CELL_MISSING, { w: TPS_W, textAlign: "end" })
-                : ui.text(stats.formatTps(group.tps), TABLE_CELL, { w: TPS_W, textAlign: "end" }),
-            ui.text(String(group.turns), TABLE_CELL, { w: TURNS_W, textAlign: "end" }),
-        ])
-    );
-    return ui.col(SECTION, { key: "ps-models" }, [
-        ui.text("By model \u00b7 median, last " + range, SECTION_TITLE, { key: "title" }),
-        head,
-    ].concat(rows));
-}
-
-function renderFooter(v, env, entry, hasData) {
-    const parts = [];
-    if (entry && entry.loadedAt) {
-        const clock = typeof env.clock === "function" ? env.clock(entry.loadedAt) : "";
-        parts.push(clock ? "Updated " + clock : "Updated");
+function renderMachineChart(chart, window, env, v) {
+    const title = window === "24h" ? "Output per hour" : "Output per day";
+    const hoverKey = (point) => "bucket:" + point.turn.index;
+    let hoveredPoint = null;
+    if (env.hover) {
+        for (const point of chart.points) {
+            if (hoverKey(point) === env.hover) {
+                hoveredPoint = point;
+                break;
+            }
+        }
     }
-    if (entry && entry.truncated) parts.push("Latest " + entry.loadedCount + " messages");
-    if (entry && entry.error && hasData) parts.push("Could not refresh");
-    return ui.row(FOOTER, { key: "ps-footer" }, [
-        ui.text(parts.join(" \u00b7 "), FOOTER_TEXT, { key: "text" }),
-        ui.button({
-            key: "ps-refresh",
-            text: "Refresh",
-            variant: "ghost-muted",
-            size: "small",
-            loading: !!(entry && entry.loading),
-            disabled: !!(entry && entry.loading),
-            onPress: v.Handler(() => env.onRefresh()),
-        }),
-    ]);
+    const readout = (point) =>
+        point.turn.label + " \u00b7 " + stats.formatTokens(point.value === null ? 0 : point.value) + " tokens";
+    const heading = hoveredPoint ? readout(hoveredPoint) : title;
+    const peak = peakOf(chart.points);
+    const headChildren = [
+        ui.text(heading, HEADING, { key: "title", grow: 1, minW: 0, truncate: true }),
+    ];
+    if (peak !== null) {
+        headChildren.push(ui.text("peak " + stats.formatTokens(peak), DETAIL_TABULAR, { key: "peak" }));
+    }
+    const head = ui.row(CHART_HEAD, { key: "head" }, headChildren);
+    const opts = {
+        hoverKey,
+        color: "accent",
+        warnAbove: null,
+        warnMin: 5,
+        columnLabel: (point) => readout(point),
+    };
+    const children = [
+        head,
+        ui.row(
+            CHART_ROW,
+            { key: "bars", justify: chart.capped ? "start" : "end" },
+            buildBars(chart, opts, env, v, { runs: [], show: false })
+        ),
+        ui.box(CHART_BASE, { key: "base" }),
+        ui.row(CHART_AXIS, { key: "axis" }, [
+            ui.text(chart.points.length > 0 ? chart.points[0].turn.label : "", DETAIL, { key: "start" }),
+            ui.text("now", DETAIL, { key: "latest" }),
+        ]),
+    ];
+    if (chart.truncated) {
+        children.push(ui.text("latest " + chart.count + " of " + chart.total, DETAIL, { key: "note" }));
+    }
+    return ui.col({ key: "ps-m-chart", w: "full", gap: 2 }, children);
 }
 
 function render(env, v, props) {
@@ -365,6 +427,7 @@ function render(env, v, props) {
     const sid = typeof options.sessionId === "string" ? options.sessionId : "";
     const width = typeof options.width === "number" ? options.width : 320;
     const tight = width < 420;
+    const mobile = options.placement === "mobile";
     const range = env.range;
     const entry = env.entry;
     const session = env.session;
@@ -372,9 +435,9 @@ function render(env, v, props) {
 
     if (!sid) {
         return ui.col(ROOT, rootProps, [
-            topBlock(v, env, "session", range, false, "", null),
+            headerCol(v, env, "session", { mobile, showRefresh: false, key: "ps-top" }),
             ui.col(EMPTY, { key: "ps-empty" }, [
-                ui.text("Open a session to see provider stats.", EMPTY_TEXT, { key: "text" }),
+                ui.text("Open a session to see its stats.", EMPTY_TEXT, { key: "text" }),
             ]),
         ]);
     }
@@ -383,23 +446,21 @@ function render(env, v, props) {
     if (!hasData) {
         if (entry && entry.error) {
             return ui.col(ROOT, rootProps, [
-                topBlock(v, env, "session", range, false, "", null),
-                ui.col(ERROR_ROW, { key: "ps-error" }, [
+                headerCol(v, env, "session", { mobile, showRefresh: false, key: "ps-top" }),
+                ui.col(EMPTY, { key: "ps-error" }, [
                     ui.text(entry.error, ERROR_TEXT, { key: "text" }),
-                    ui.row(ERROR_ACTIONS, { key: "ps-error-actions" }, [
-                        ui.button({
-                            key: "ps-retry",
-                            text: "Retry",
-                            variant: "neutral",
-                            size: "small",
-                            onPress: v.Handler(() => env.onRetry()),
-                        }),
-                    ]),
+                    ui.button({
+                        key: "ps-retry",
+                        text: "Retry",
+                        variant: "neutral",
+                        size: "small",
+                        onPress: v.Handler(() => env.onRetry()),
+                    }),
                 ]),
             ]);
         }
         return ui.col(ROOT, rootProps, [
-            topBlock(v, env, "session", range, true, "", null),
+            headerCol(v, env, "session", { mobile, showRefresh: false, key: "ps-top" }),
             ui.col(EMPTY, { key: "ps-loading" }, [
                 ui.loader({ key: "loader", size: 20 }),
                 ui.text("Loading stats\u2026", EMPTY_TEXT, { key: "text" }),
@@ -410,11 +471,15 @@ function render(env, v, props) {
     const analysis = env.analysis || stats.analyze(entry.messages, range);
     if (!analysis.hasSteps) {
         return ui.col(ROOT, rootProps, [
-            topBlock(v, env, "session", range, false, "", null),
+            headerCol(v, env, "session", {
+                mobile,
+                showRefresh: true,
+                loading: !!(entry && entry.loading),
+                key: "ps-top",
+            }),
             ui.col(EMPTY, { key: "ps-empty" }, [
-                ui.text("No responses yet.", EMPTY_TEXT, { key: "text" }),
+                ui.text("No responses yet. Stats appear after the first one.", EMPTY_TEXT, { key: "text" }),
             ]),
-            renderFooter(v, env, entry, true),
         ]);
     }
 
@@ -424,182 +489,183 @@ function render(env, v, props) {
     const tpsRaw = latest ? latest.tps : null;
     const ttftMedian = analysis.medians.ttft;
     const tpsMedian = analysis.medians.tps;
-    const ttftCaption = running
-        ? ttftMedian !== null
-            ? "running \u00b7 median " + stats.formatDuration(ttftMedian)
-            : "running"
-        : ttftRaw === null
-          ? "last turn \u00b7 no first-token time"
-          : "last turn \u00b7 median " + (ttftMedian !== null ? stats.formatDuration(ttftMedian) : DASH);
-    const tpsCaption = running
-        ? tpsMedian !== null
-            ? "running \u00b7 median " + stats.formatTps(tpsMedian)
-            : "running"
-        : tpsRaw === null
-          ? "last turn \u00b7 no streamed time"
-          : "last turn \u00b7 median " + (tpsMedian !== null ? stats.formatTps(tpsMedian) : DASH);
-
-    const subtitle = modelSubtitle(latest, session);
-    const hero = ui.row(HERO_ROW, { key: "ps-hero" }, [
-        heroCard(
-            "ps-ttft",
-            "TTFT",
-            ttftRaw,
-            ttftRaw === null ? DASH : stats.formatDuration(ttftRaw),
-            ttftCaption
-        ),
-        heroCard(
-            "ps-tps",
-            "TPS",
-            tpsRaw,
-            tpsRaw === null ? DASH : stats.formatTps(tpsRaw) + " tok/s",
-            tpsCaption
-        ),
-    ]);
-
     const innerWidth = Math.max(0, width - (tight ? 16 : 24));
     const ttftChart = stats.chart(analysis.rangeTurns, range, innerWidth, (turn) => turn.ttft);
     const tpsChart = stats.chart(analysis.rangeTurns, range, innerWidth, (turn) => turn.tps);
-    const ttftSection = renderChart(
-        "TTFT per turn",
+    const ttftDrawn = ttftChart.validCount >= 2;
+    const tpsDrawn = tpsChart.validCount >= 2;
+    const runs = stats.modelRuns(ttftChart.points.map((point) => point.turn));
+    const footer = chartFooter(ttftChart, runs);
+    const lastDrawn = tpsDrawn ? "ps-tps-chart" : ttftDrawn ? "ps-ttft-chart" : null;
+
+    const ttftSection = renderSessionChart(
+        "First token",
         ttftChart,
         {
             key: "ps-ttft-chart",
             color: "accent",
-            warnAbove: analysis.medians.ttft !== null ? analysis.medians.ttft * 2 : null,
+            running,
+            latestRaw: ttftRaw,
+            median: ttftMedian,
+            formatValue: formatFirstToken,
+            warnAbove: ttftMedian !== null ? ttftMedian * 2 : null,
             warnMin: 5,
             hoverKey: (point) => "turn:" + point.turn.index,
-            readout: (point) => {
-                const turn = point.turn;
-                const turnNumber = turn.index + 1;
-                const model = stats.modelLabel(turn.model);
-                if (point.value === null) {
-                    return { text: "Turn " + turnNumber + " \u00b7 no first-token time", model };
-                }
+            hoverStatus: (point, chart) => {
+                if (point.value === null) return { text: "no first-token time", warn: false };
                 const warn =
-                    analysis.medians.ttft !== null &&
-                    ttftChart.validCount >= 5 &&
-                    point.value > analysis.medians.ttft * 2;
-                return {
-                    text:
-                        "Turn " +
-                        turnNumber +
-                        " \u00b7 " +
-                        stats.formatDuration(point.value) +
-                        (warn ? " \u00b7 over 2\u00d7 median" : ""),
-                    model,
-                };
+                    ttftMedian !== null && chart.validCount >= 5 && point.value > ttftMedian * 2;
+                if (warn) return { text: "over 2\u00d7 median", warn: true };
+                return null;
             },
-            maxLabel: (top) => "max " + stats.formatDuration(top),
+            runs,
+            showNote: !ttftDrawn && tpsDrawn,
+            footer: lastDrawn === "ps-ttft-chart" ? footer : null,
         },
         env,
         v
     );
-    const tpsSection = renderChart(
-        "TPS per turn",
+    const tpsSection = renderSessionChart(
+        "Speed",
         tpsChart,
         {
             key: "ps-tps-chart",
             color: "accent",
+            running,
+            latestRaw: tpsRaw,
+            median: tpsMedian,
+            formatValue: formatSpeed,
             warnAbove: null,
             warnMin: 5,
             hoverKey: (point) => "turn:" + point.turn.index,
-            readout: (point) => {
-                const turn = point.turn;
-                const turnNumber = turn.index + 1;
-                const model = stats.modelLabel(turn.model);
+            hoverStatus: (point) => {
                 if (point.value === null) {
-                    return {
-                        text:
-                            "Turn " +
-                            turnNumber +
-                            " \u00b7 " +
-                            (turn.noStreamed ? "no streamed time" : "no TPS"),
-                        model,
-                    };
+                    return { text: point.turn.noStreamed ? "no streamed time" : "no speed", warn: false };
                 }
-                return {
-                    text: "Turn " + turnNumber + " \u00b7 " + stats.formatTps(point.value) + " tok/s",
-                    model,
-                };
+                return null;
             },
-            maxLabel: (top) => "max " + stats.formatTps(top) + " tok/s",
+            runs,
+            showNote: !tpsDrawn && ttftDrawn,
+            footer: lastDrawn === "ps-tps-chart" ? footer : null,
         },
         env,
         v
     );
 
-    const lastTurn = ui.col(SECTION, { key: "ps-last-turn" }, [
-        ui.text("Last turn", SECTION_TITLE, { key: "title" }),
-        statGrid(
-            [
-                ["Duration", latest.duration === null ? null : stats.formatDuration(latest.duration)],
-                ["Steps", String(latest.steps)],
-                ["Input", stats.formatTokens(latest.tokens.input)],
-                ["Output", stats.formatTokens(latest.tokens.output)],
-                ["Reasoning", stats.formatTokens(latest.tokens.reasoning)],
-                ["Cache read", stats.formatTokens(latest.tokens.cacheRead)],
-            ],
-            tight
-        ),
-    ]);
-
-    const sessionSection = ui.col(SECTION, { key: "ps-session" }, [
-        ui.text(entry.truncated ? "Loaded" : "Session", SECTION_TITLE, { key: "title" }),
-        statGrid(
-            [
-                ["Turns", String(analysis.session.turns)],
-                ["Cost", stats.formatCost(analysis.session.cost)],
-                [
-                    "Cache hit",
-                    analysis.session.cacheHit === null ? null : stats.formatCacheHit(analysis.session.cacheHit),
-                ],
-                ["Output", stats.formatTokens(analysis.session.output)],
-            ],
-            tight
-        ),
-    ]);
-
-    const byModel = renderByModel(analysis.byModel, range);
-    const children = [
-        topBlock(v, env, "session", range, true, subtitle, null),
-        hero,
+    const recentChildren = [
+        ui.row(RECENT_HEAD, { key: "ps-recent-head" }, [
+            ui.text("Recent turns", HEADING, { key: "title", grow: 1, minW: 0, truncate: true }),
+            ui.row(
+                RANGE_ROW,
+                { key: "ps-range" },
+                stats.RANGES.map((value) => rangeButton(v, env, value, range))
+            ),
+        ]),
         ttftSection,
         tpsSection,
-        lastTurn,
-        sessionSection,
     ];
-    if (byModel) children.push(byModel);
-    children.push(renderFooter(v, env, entry, true));
-    return ui.col(ROOT, rootProps, children);
+    if (!ttftDrawn && !tpsDrawn) {
+        recentChildren.push(ui.text("Charts start after 2 turns.", DETAIL, { key: "ps-charts-note" }));
+    }
+    const medianByModel = renderMedianByModel(analysis.byModel);
+    if (medianByModel) recentChildren.push(medianByModel);
+    const recent = ui.col(RECENT, { key: "ps-recent" }, recentChildren);
+
+    const lastTurn = ui.col(SECTION, { key: "ps-last-turn" }, [
+        ui.text("Last turn", HEADING, { key: "title" }),
+        statGrid([
+            ["Duration", latest.duration === null ? null : stats.formatDuration(latest.duration)],
+            ["Steps", String(latest.steps)],
+            ["Input", stats.formatTokens(latest.tokens.input)],
+            ["Output", stats.formatTokens(latest.tokens.output)],
+            ["Reasoning", stats.formatTokens(latest.tokens.reasoning)],
+            ["Cache read", stats.formatTokens(latest.tokens.cacheRead)],
+        ]),
+    ]);
+
+    const sessionChildren = [
+        ui.text(entry.truncated ? "Loaded turns" : "Whole session", HEADING, { key: "title" }),
+    ];
+    if (entry.truncated) {
+        sessionChildren.push(ui.text("Latest " + entry.loadedCount + " messages", DETAIL, { key: "note" }));
+    }
+    sessionChildren.push(
+        statGrid([
+            ["Turns", String(analysis.session.turns)],
+            ["Cost", stats.formatCost(analysis.session.cost)],
+            [
+                "Cache hit",
+                analysis.session.cacheHit === null ? null : stats.formatCacheHit(analysis.session.cacheHit),
+            ],
+            ["Output", stats.formatTokens(analysis.session.output)],
+        ])
+    );
+    const sessionSection = ui.col(SECTION, { key: "ps-session" }, sessionChildren);
+
+    const topExtra = [sessionModelCol(latest, session, entry, env)];
+    if (entry.error) {
+        topExtra.push(
+            ui.text("Couldn't refresh. Showing the last loaded numbers.", DETAIL_WARNING, {
+                key: "ps-refresh-error",
+                wrap: true,
+            })
+        );
+    }
+    const top = headerCol(
+        v,
+        env,
+        "session",
+        { mobile, showRefresh: true, loading: !!(entry && entry.loading), key: "ps-top" },
+        topExtra
+    );
+
+    return ui.col(ROOT, rootProps, [
+        top,
+        ui.box(RULE, { key: "ps-rule-1" }),
+        recent,
+        ui.box(RULE, { key: "ps-rule-2" }),
+        lastTurn,
+        ui.box(RULE, { key: "ps-rule-3" }),
+        sessionSection,
+    ]);
 }
 
 module.exports = {
     render,
-    renderChart,
-    topBlock,
-    heroCard,
+    renderHeaderRow,
+    headerCol,
+    refreshButton,
+    windowButton,
+    renderMachineChart,
+    modelLabels,
+    modelDetail,
+    peakOf,
+    formatFirstToken,
+    formatSpeed,
     DASH,
     ROOT,
-    HERO_ROW,
-    SECTION,
-    SECTION_TITLE,
-    TABLE_ROW,
-    SESSION_ROW,
-    TABLE_HEAD,
-    TABLE_CELL,
-    TABLE_CELL_MISSING,
-    TABLE_MODEL,
-    FOOTER,
-    FOOTER_TEXT,
+    RULE,
+    HEADER,
+    HEADER_ROW,
+    WIDE_SECTION,
+    WINDOW_ROW,
+    HEADING,
+    BODY,
+    BODY_WEAK,
+    BODY_TABULAR,
+    BODY_WEAK_TABULAR,
+    BODY_WARNING,
+    DETAIL,
+    DETAIL_TABULAR,
+    DETAIL_WARNING,
+    LEAD,
+    LEAD_MISSING,
+    MEDIUM,
+    MEDIUM_MISSING,
+    MODEL_LIST,
+    MODEL_LINE,
+    MODEL_NAME,
     EMPTY,
     EMPTY_TEXT,
     ERROR_TEXT,
-    ERROR_ROW,
-    ERROR_ACTIONS,
-    NOTE,
-    TTFT_W,
-    TPS_W,
-    TURNS_W,
-    COST_W,
 };

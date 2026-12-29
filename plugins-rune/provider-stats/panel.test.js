@@ -333,15 +333,18 @@ test("no session shows the empty prompt", () => {
     loadPlugin().setup(host.ctx);
     const view = createView();
     const tree = host.ctx.panel.render(view, panelProps(""));
-    assert.ok(findText(tree, "Open a session to see provider stats."));
+    assert.ok(findText(tree, "Open a session to see its stats."));
+    assert.equal(findButton(tree, "Refresh"), null);
     assert.equal(findButton(tree, "30"), null);
     assert.equal(host.requests.length, 0);
 });
 
-test("first load shows a loader then the hero stats and charts", async () => {
+test("first load shows a loader then the stats, chart groups and hairlines", async () => {
     const messages = [
         user(1000),
         assistant(1100, { firstToken: 1300, streamed: 2300, completed: 2400 }),
+        user(3000),
+        assistant(3100, { firstToken: 3300, streamed: 4300, completed: 4400 }),
     ];
     const host = setupHost({
         request: async () => ({ ok: true, json: { data: messages, cursor: { next: null } } }),
@@ -350,21 +353,51 @@ test("first load shows a loader then the hero stats and charts", async () => {
     const view = createView();
     const first = host.ctx.panel.render(view, panelProps());
     assert.ok(findText(first, "Loading stats\u2026"));
+    assert.equal(findButton(first, "Refresh"), null);
     await flush();
     const second = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(second, "TTFT"));
-    assert.ok(findText(second, "TPS"));
+    assert.equal(findText(second, "TTFT"), null);
+    assert.equal(findText(second, "TPS"), null);
+    assert.ok(findButton(second, "Session"));
+    assert.ok(findButton(second, "Machine"));
+    assert.ok(findButton(second, "Refresh"));
+    assert.ok(findText(second, "claude-x"));
+    assert.ok(findText(second, "anthropic \u00b7 high"));
+    assert.ok(findText(second, "Updated 14:02"));
+    assert.ok(findText(second, "Recent turns"));
+    assert.ok(findText(second, "First token, last turn"));
+    assert.ok(findText(second, "median 200 ms"));
+    assert.ok(findText(second, "peak 200 ms"));
+    assert.ok(findText(second, "Speed, last turn"));
+    assert.ok(findText(second, "median 250 tok/s"));
+    assert.ok(findText(second, "peak 250 tok/s"));
     assert.ok(findText(second, "200 ms"));
     assert.ok(findText(second, "250 tok/s"));
-    assert.ok(findText(second, "last turn \u00b7 median 200 ms"));
-    assert.ok(findText(second, "last turn \u00b7 median 250"));
-    assert.ok(findText(second, "TTFT per turn"));
-    assert.ok(findText(second, "TPS per turn"));
     assert.ok(findText(second, "Last turn"));
-    assert.ok(findText(second, "Session"));
-    assert.ok(findNode(second, (node) => node.kind === "text" && node.args[0] === "turns"));
-    assert.ok(findNode(second, (node) => node.kind === "col" && props(node).gap === 2));
-    assert.ok(findNode(second, (node) => node.kind === "row" && props(node).gap === 24));
+    assert.ok(findText(second, "Whole session"));
+    const ttft = section(second, "ps-ttft-chart");
+    const tps = section(second, "ps-tps-chart");
+    assert.ok(ttft);
+    assert.ok(tps);
+    const ttftValue = findNode(ttft, (node) => node.kind === "metric" && props(node).key === "value");
+    assert.ok(ttftValue);
+    assert.equal(ttftValue.args[0].value, 200);
+    assert.equal(ttftValue.args[0].text, "200 ms");
+    assert.equal(ttftValue.args[0].size, 20);
+    assert.equal(ttftValue.args[0].weight, "semibold");
+    assert.equal(ttftValue.args[0].color, "text-strong");
+    assert.equal(props(section(second, "ps-root")).gap, 16);
+    for (const key of ["ps-rule-1", "ps-rule-2", "ps-rule-3"]) {
+        const rule = findNode(second, (node) => node.kind === "box" && props(node).key === key);
+        assert.ok(rule);
+        assert.equal(props(rule).w, "full");
+        assert.equal(props(rule).h, 1);
+        assert.equal(props(rule).fill, "surface-4");
+    }
+    const stats = findNode(second, (node) => node.kind === "row" && props(node).key === "stats");
+    assert.ok(stats);
+    assert.equal(props(stats).gap, 16);
+    assert.equal(stats.args[2].length, 2);
     assert.equal(host.requests.length, 1);
     assert.ok(host.requests[0].path.includes("/api/session/ses_1/message?limit=100&order=desc"));
 });
@@ -376,7 +409,8 @@ test("an empty session shows No responses yet and hides the range buttons", asyn
     host.ctx.panel.render(view, panelProps());
     await flush();
     const tree = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(tree, "No responses yet."));
+    assert.ok(findText(tree, "No responses yet. Stats appear after the first one."));
+    assert.ok(findButton(tree, "Refresh"));
     assert.equal(findButton(tree, "10"), null);
     assert.equal(findButton(tree, "30"), null);
     assert.equal(findButton(tree, "100"), null);
@@ -402,9 +436,12 @@ test("a fetch failure without cache shows a short error, small Retry and no rang
     const retry = findButton(failed, "Retry");
     assert.ok(retry);
     assert.equal(props(retry).size, "small");
-    const actions = findNode(failed, (node) => node.kind === "row" && props(node).key === "ps-error-actions");
-    assert.ok(actions);
-    assert.equal(props(actions).align, "center");
+    assert.equal(findButton(failed, "Refresh"), null);
+    const block = findNode(failed, (node) => node.kind === "col" && props(node).key === "ps-error");
+    assert.ok(block);
+    assert.equal(props(block).align, "center");
+    assert.ok(findNode(block, (node) => node.kind === "button" && props(node).text === "Retry"));
+    assert.equal(findNode(failed, (node) => node.kind === "row" && props(node).key === "ps-error-actions"), null);
     assert.equal(findButton(failed, "10"), null);
     assert.equal(findButton(failed, "30"), null);
     assert.equal(findButton(failed, "100"), null);
@@ -412,7 +449,7 @@ test("a fetch failure without cache shows a short error, small Retry and no rang
     props(retry).onPress();
     await flush();
     const recovered = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(recovered, "TTFT"));
+    assert.ok(findText(recovered, "First token"));
     assert.equal(host.requests.length, 2);
 });
 
@@ -443,8 +480,12 @@ test("a fetch failure with cache keeps the data and says Could not refresh", asy
     runDelays(0.5);
     await flush();
     const tree = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(tree, "TTFT"));
-    assert.ok(findText(tree, "Could not refresh"));
+    assert.ok(findText(tree, "First token"));
+    const warning = findText(tree, "Couldn't refresh. Showing the last loaded numbers.");
+    assert.ok(warning);
+    assert.equal(props(warning).color, "status-warning");
+    assert.ok(findNode(section(tree, "ps-top"), (node) => node === warning));
+    assert.equal(findText(tree, "Could not refresh"), null);
     const updated = findText(tree, "Updated 14:02");
     assert.ok(updated);
     assert.equal(props(updated).color, "text-weak");
@@ -529,8 +570,13 @@ test("history truncation labels sums Loaded and the footer Latest N messages", a
     await flush();
     const tree = host.ctx.panel.render(view, panelProps());
     assert.equal(host.requests.length, 5);
-    assert.ok(findText(tree, "Loaded"));
+    assert.ok(findText(tree, "Loaded turns"));
     assert.ok(findText(tree, "Latest 10 messages"));
+    const sessionSection = section(tree, "ps-session");
+    assert.equal(findText(sessionSection, "Whole session"), null);
+    const stats = findNode(sessionSection, (node) => node.kind === "row" && props(node).key === "stats");
+    assert.equal(props(stats).gap, 16);
+    assert.equal(stats.args[2].length, 2);
 });
 
 test("the command opens the stats panel", () => {
@@ -581,17 +627,28 @@ test("a running turn shows the running caption and a TPS dash", async () => {
     host.ctx.panel.render(view, panelProps());
     await flush();
     const tree = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(tree, "running"));
-    assert.ok(findText(tree, "running \u00b7 median 200 ms"));
+    assert.ok(findText(tree, "First token, running turn"));
+    assert.ok(findText(tree, "Speed, running turn"));
     assert.ok(findText(tree, "200 ms"));
-    assert.ok(findText(tree, "no streamed time") === null);
+    assert.equal(findText(tree, "median"), null);
+    assert.equal(findText(tree, "no streamed time"), null);
+    const tps = section(tree, "ps-tps-chart");
+    const valueRow = findNode(tps, (node) => node.kind === "row" && props(node).key === "value-row");
+    const value = valueRow.args[2][0];
+    assert.equal(value.kind, "text");
+    assert.equal(value.args[0], "\u2013");
+    assert.equal(props(value).color, "text-weaker");
     assert.ok(takeDelays(3).length >= 1);
 });
 
-test("a latest turn without firstToken shows the no first-token time caption", async () => {
+test("a turn without firstToken shows a dash and its hover says no first-token time", async () => {
     const messages = [
         user(1000),
-        assistant(1100, { firstToken: undefined, streamed: 2300, completed: 2400 }),
+        assistant(1100, { firstToken: undefined, streamed: 2100, completed: 2200 }),
+        user(3000),
+        assistant(3100, { firstToken: 3400, streamed: 4400, completed: 4500 }),
+        user(5000),
+        assistant(5100, { firstToken: 5400, streamed: 6400, completed: 6500 }),
     ];
     const host = setupHost({
         request: async () => ({ ok: true, json: { data: messages, cursor: { next: null } } }),
@@ -600,11 +657,24 @@ test("a latest turn without firstToken shows the no first-token time caption", a
     const view = createView();
     host.ctx.panel.render(view, panelProps());
     await flush();
-    const tree = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(tree, "last turn \u00b7 no first-token time"));
+    let tree = host.ctx.panel.render(view, panelProps());
+    assert.ok(findText(tree, "First token, last turn"));
+    assert.equal(findText(tree, "no first-token time"), null);
+    const ttft = section(tree, "ps-ttft-chart");
+    const first = barColumns(ttft)[0];
+    assert.equal(props(barBox(first)).fill, "text-weaker");
+    hoverBar(first, true);
+    tree = host.ctx.panel.render(view, panelProps());
+    assert.ok(findText(tree, "Turn 1 \u00b7 claude-x"));
+    assert.ok(findText(tree, "no first-token time"));
+    const valueRow = findNode(section(tree, "ps-ttft-chart"), (node) => node.kind === "row" && props(node).key === "value-row");
+    const value = valueRow.args[2][0];
+    assert.equal(value.kind, "text");
+    assert.equal(value.args[0], "\u2013");
+    assert.equal(props(value).color, "text-weaker");
 });
 
-test("the by-model table is hidden for one model and shown for two", async () => {
+test("median by model is hidden for one model and shown for two", async () => {
     const one = [user(1000), assistant(1100, { firstToken: 1300, streamed: 2300, completed: 2400 })];
     const two = [
         user(1000),
@@ -626,15 +696,21 @@ test("the by-model table is hidden for one model and shown for two", async () =>
     host.ctx.panel.render(view, panelProps());
     await flush();
     const single = host.ctx.panel.render(view, panelProps());
-    assert.equal(findText(single, "By model"), null);
+    assert.equal(findText(single, "Median by model"), null);
 
     data = two;
     fireEvent(host, "session.execution.succeeded", { sessionID: "ses_1" });
     runDelays(0.5);
     await flush();
     const multi = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(multi, "By model \u00b7 median, last 30"));
-    assert.ok(findText(multi, "gpt-y"));
+    const models = section(multi, "ps-median-models");
+    assert.ok(models);
+    assert.ok(findText(models, "Median by model"));
+    assert.ok(findText(models, "gpt-y"));
+    assert.ok(findText(models, "1 turn"));
+    assert.ok(findText(models, "200 ms first token \u00b7 250 tok/s"));
+    assert.ok(findText(models, "100 ms first token \u00b7 250 tok/s"));
+    assert.equal(props(findNode(models, (node) => node.kind === "text" && node.args[0] === "Median by model")).size, 12);
 });
 
 test("chart bars grow to fill the width and cap at 48 px for fewer than 10 turns", async () => {
@@ -711,7 +787,7 @@ test("chart bars have no 48 px cap at 10 or more turns", async () => {
     }
 });
 
-test("mobile placement uses two columns at 420 px or wider and one column below", async () => {
+test("one column at every width and mobile placement shows the Provider Stats heading", async () => {
     const messages = [user(1000), assistant(1100, { firstToken: 1300, streamed: 2300, completed: 2400 })];
     const host = setupHost({
         request: async () => ({ ok: true, json: { data: messages, cursor: { next: null } } }),
@@ -721,10 +797,22 @@ test("mobile placement uses two columns at 420 px or wider and one column below"
     host.ctx.panel.render(view, panelProps());
     await flush();
     const wide = host.ctx.panel.render(view, panelProps(undefined, { placement: "mobile", width: 420 }));
-    assert.ok(findNode(wide, (node) => node.kind === "row" && props(node).gap === 24));
+    assert.equal(props(section(wide, "ps-root")).pad, 12);
+    const wideTop = section(wide, "ps-top");
+    assert.equal(wideTop.args[2][0].kind, "text");
+    assert.equal(wideTop.args[2][0].args[0], "Provider Stats");
+    assert.equal(props(wideTop.args[2][1]).key, "ps-header");
+    const wideStats = findNode(wide, (node) => node.kind === "row" && props(node).key === "stats");
+    assert.equal(props(wideStats).gap, 16);
+    assert.equal(wideStats.args[2].length, 2);
     const narrow = host.ctx.panel.render(view, panelProps(undefined, { placement: "mobile", width: 419 }));
-    assert.equal(findNode(narrow, (node) => node.kind === "row" && props(node).gap === 24), null);
-    assert.ok(findNode(narrow, (node) => node.kind === "col" && props(node).cols === 1));
+    assert.equal(props(section(narrow, "ps-root")).pad, 8);
+    const narrowStats = findNode(narrow, (node) => node.kind === "row" && props(node).key === "stats");
+    assert.equal(props(narrowStats).gap, 16);
+    assert.equal(narrowStats.args[2].length, 2);
+    assert.equal(findNode(narrow, (node) => node.kind === "col" && props(node).cols === 1), null);
+    const side = host.ctx.panel.render(view, panelProps(undefined, { placement: "side", width: 420 }));
+    assert.equal(findText(side, "Provider Stats"), null);
 });
 
 test("a slow TTFT bar turns status-warning and its hover readout says over 2x median", async () => {
@@ -757,8 +845,15 @@ test("a slow TTFT bar turns status-warning and its hover readout says over 2x me
     assert.equal(props(barBox(slow)).fill, "status-warning");
     hoverBar(slow, true);
     const hovered = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(hovered, "Turn 6 \u00b7 1.00 s \u00b7 over 2\u00d7 median"));
-    assert.ok(findText(hovered, "claude-x"));
+    const ttftHover = section(hovered, "ps-ttft-chart");
+    assert.ok(findText(ttftHover, "Turn 6 \u00b7 claude-x"));
+    const status = findText(ttftHover, "over 2\u00d7 median");
+    assert.ok(status);
+    assert.equal(props(status).color, "status-warning");
+    const valueRow = findNode(ttftHover, (node) => node.kind === "row" && props(node).key === "value-row");
+    assert.equal(valueRow.args[2][0].kind, "text");
+    assert.equal(valueRow.args[2][0].args[0], "1.00 s");
+    assert.ok(findText(ttftHover, "peak 1.00 s"));
     assert.equal(findText(hovered, "max 1.00 s"), null);
     assert.equal(props(barColumns(section(hovered, "ps-ttft-chart"))[5]).fill, "surface-2");
     assert.equal(props(barColumns(section(hovered, "ps-tps-chart"))[5]).fill, "surface-2");
@@ -806,15 +901,15 @@ test("a refresh clears the cache when the session is cleared", async () => {
     host.ctx.panel.render(view, panelProps());
     await flush();
     const before = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(before, "TTFT"));
+    assert.ok(findText(before, "First token"));
 
     data = [];
     fireEvent(host, "session.execution.succeeded", { sessionID: "ses_1" });
     runDelays(0.5);
     await flush();
     const after = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(after, "No responses yet."));
-    assert.equal(findText(after, "TTFT"), null);
+    assert.ok(findText(after, "No responses yet. Stats appear after the first one."));
+    assert.equal(findText(after, "First token"), null);
 });
 
 test("a refresh with a cursor drops deleted messages newer than the page-1 boundary", async () => {
@@ -953,7 +1048,8 @@ test("Sessions.Changed re-renders the panel", async () => {
     host.session.modelId = "gpt-z";
     for (const cb of host.sessionsChanged) cb(host.session);
     const after = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(after, "openai \u00b7 gpt-z"));
+    assert.ok(findText(after, "gpt-z"));
+    assert.ok(findText(after, "openai"));
 });
 
 test("running poll stops when the panel is not visible", async () => {
@@ -1014,8 +1110,9 @@ test("a busy session with a new user message keeps the last turn caption", async
     host.ctx.panel.render(view, panelProps());
     await flush();
     const tree = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(tree, "last turn \u00b7 median 200 ms"));
-    assert.equal(findText(tree, "running \u00b7 median"), null);
+    assert.ok(findText(tree, "First token, last turn"));
+    assert.ok(findText(tree, "200 ms"));
+    assert.equal(findText(tree, "running turn"), null);
 });
 
 test("a scheduled retry does not load an evicted entry", async () => {
@@ -1072,21 +1169,37 @@ test("hover shows the shared turn readout on both charts and fills both columns"
     assert.equal(props(ttftCols[1]).label, "Turn 2");
     hoverBar(ttftCols[1], true);
     tree = host.ctx.panel.render(view, panelProps());
-    const ttftReadout = findText(tree, "Turn 2 \u00b7 300 ms");
-    assert.ok(ttftReadout);
-    assert.equal(props(ttftReadout).color, "text-base");
-    assert.ok(findText(tree, "Turn 2 \u00b7 250 tok/s"));
-    assert.ok(findText(tree, "gpt-5"));
+    const ttft = section(tree, "ps-ttft-chart");
+    const tps = section(tree, "ps-tps-chart");
+    assert.ok(findText(ttft, "Turn 2 \u00b7 gpt-5"));
+    assert.ok(findText(tps, "Turn 2 \u00b7 gpt-5"));
+    const ttftRow = findNode(ttft, (node) => node.kind === "row" && props(node).key === "value-row");
+    const ttftValue = ttftRow.args[2][0];
+    assert.equal(ttftValue.kind, "text");
+    assert.equal(ttftValue.args[0], "300 ms");
+    assert.equal(props(ttftValue).size, 20);
+    assert.equal(props(ttftValue).weight, "semibold");
+    assert.equal(props(ttftValue).color, "text-strong");
+    const tpsRow = findNode(tps, (node) => node.kind === "row" && props(node).key === "value-row");
+    assert.equal(tpsRow.args[2][0].kind, "text");
+    assert.equal(tpsRow.args[2][0].args[0], "250 tok/s");
+    assert.equal(findNode(ttft, (node) => node.kind === "metric" && props(node).key === "value"), null);
+    assert.equal(findText(tree, "Turn 2 \u00b7 300 ms"), null);
     assert.equal(findText(tree, "max 300 ms"), null);
     assert.equal(findText(tree, "max 250 tok/s"), null);
+    assert.ok(findText(ttft, "peak 300 ms"));
     const heads = [];
     walk(tree, (node) => {
         if (node.kind === "row" && props(node).key === "head") heads.push(node);
     });
     assert.equal(heads.length, 2);
     for (const head of heads) assert.equal(props(head).h, 16);
-    assert.equal(props(barColumns(section(tree, "ps-ttft-chart"))[1]).fill, "surface-2");
-    assert.equal(props(barColumns(section(tree, "ps-tps-chart"))[1]).fill, "surface-2");
+    for (const chart of [ttft, tps]) {
+        const valueRow = findNode(chart, (node) => node.kind === "row" && props(node).key === "value-row");
+        assert.equal(props(valueRow).h, 26);
+    }
+    assert.equal(props(barColumns(ttft)[1]).fill, "surface-2");
+    assert.equal(props(barColumns(tps)[1]).fill, "surface-2");
 });
 
 test("hover readout shows missing TTFT, no streamed time, and no TPS", async () => {
@@ -1117,13 +1230,17 @@ test("hover readout shows missing TTFT, no streamed time, and no TPS", async () 
     let tree = host.ctx.panel.render(view, panelProps());
     hoverBar(barColumns(section(tree, "ps-ttft-chart"))[0], true);
     tree = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(tree, "Turn 1 \u00b7 no first-token time"));
+    assert.ok(findText(section(tree, "ps-ttft-chart"), "Turn 1 \u00b7 claude-x"));
+    assert.ok(findText(section(tree, "ps-ttft-chart"), "no first-token time"));
     hoverBar(barColumns(section(tree, "ps-tps-chart"))[1], true);
     tree = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(tree, "Turn 2 \u00b7 no streamed time"));
+    assert.ok(findText(section(tree, "ps-tps-chart"), "Turn 2 \u00b7 claude-x"));
+    assert.ok(findText(section(tree, "ps-tps-chart"), "no streamed time"));
     hoverBar(barColumns(section(tree, "ps-tps-chart"))[2], true);
     tree = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(tree, "Turn 3 \u00b7 no TPS"));
+    assert.ok(findText(section(tree, "ps-tps-chart"), "Turn 3 \u00b7 claude-x"));
+    assert.ok(findText(section(tree, "ps-tps-chart"), "no speed"));
+    assert.equal(findText(tree, "no TPS"), null);
 });
 
 test("press pins a turn and leave clears only its own turn", async () => {
@@ -1247,16 +1364,24 @@ test("model markers show dividers and short names on both charts", async () => {
         assert.equal(props(left4).h, 72);
         assert.equal(props(left4).w, 1);
         assert.equal(props(cols[0].args[1][0]).fill, undefined);
-        const names = findNode(sec, (node) => node.kind === "row" && props(node).key === "names");
-        assert.ok(names);
-        assert.equal(props(names).h, 14);
-        const cells = names.args[2];
-        assert.equal(cells.length, 2);
-        assert.equal(props(cells[0]).w, 4 * 50);
-        assert.equal(props(cells[1]).w, 2 * 50);
-        assert.ok(findText(cells[0], "sonnet-4"));
-        assert.ok(findText(cells[1], "gpt-5"));
     }
+    const ttft = section(tree, "ps-ttft-chart");
+    const tps = section(tree, "ps-tps-chart");
+    assert.equal(findNode(ttft, (node) => node.kind === "row" && props(node).key === "names"), null);
+    assert.equal(findNode(ttft, (node) => node.kind === "row" && props(node).key === "axis"), null);
+    const names = findNode(tps, (node) => node.kind === "row" && props(node).key === "names");
+    assert.ok(names);
+    assert.equal(props(names).h, 14);
+    const cells = names.args[2];
+    assert.equal(cells.length, 2);
+    assert.equal(props(cells[0]).w, 4 * 50);
+    assert.equal(props(cells[1]).w, 2 * 50);
+    assert.ok(findText(cells[0], "sonnet-4"));
+    assert.ok(findText(cells[1], "gpt-5"));
+    const axis = findNode(tps, (node) => node.kind === "row" && props(node).key === "axis");
+    assert.ok(axis);
+    assert.ok(findText(axis, "6 turns ago"));
+    assert.ok(findText(axis, "latest"));
 });
 
 test("model markers hide for one model and hide names in runs under 40 px", async () => {
@@ -1300,7 +1425,8 @@ test("model markers hide for one model and hide names in runs under 40 px", asyn
     narrowHost.ctx.panel.render(narrowView, panelProps(undefined, { width: 300 }));
     await flush();
     const narrow = narrowHost.ctx.panel.render(narrowView, panelProps(undefined, { width: 300 }));
-    const names = findNode(section(narrow, "ps-ttft-chart"), (node) => node.kind === "row" && props(node).key === "names");
+    assert.equal(findNode(section(narrow, "ps-ttft-chart"), (node) => node.kind === "row" && props(node).key === "names"), null);
+    const names = findNode(section(narrow, "ps-tps-chart"), (node) => node.kind === "row" && props(node).key === "names");
     assert.ok(names);
     const cells = names.args[2];
     assert.ok(findText(cells[0], "sonnet-4"));
@@ -1332,16 +1458,19 @@ function machineMessages(base, opts) {
 
 test("machine page shows totals, buckets, by model, top sessions, and opens a session", async () => {
     const now = Date.now();
+    const win = require("./stats").machineWindow("7d", now);
+    const dayA = win.buckets[4].start + 1000;
+    const dayB = win.buckets[5].start + 1000;
     const host = setupHost({
         request: async (method, path) => {
             if (path.includes("ses_a")) {
-                return { ok: true, json: { data: machineMessages(now - 3600 * 1000, { cost: 1.5 }), cursor: { next: null } } };
+                return { ok: true, json: { data: machineMessages(dayA, { cost: 1.5 }), cursor: { next: null } } };
             }
             if (path.includes("ses_b")) {
                 return {
                     ok: true,
                     json: {
-                        data: machineMessages(now - 2 * 3600 * 1000, {
+                        data: machineMessages(dayB, {
                             model: { id: "claude-x", providerID: "anthropic" },
                             cost: 0.5,
                         }),
@@ -1363,31 +1492,42 @@ test("machine page shows totals, buckets, by model, top sessions, and opens a se
     props(findButton(tree, "Machine")).onPress();
     await flush();
     tree = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(tree, "2 sessions"));
+    assert.equal(findNode(tree, (node) => node.kind === "text" && node.args[0] === "2 sessions"), null);
+    assert.ok(findText(tree, "2 turns \u00b7 2 sessions"));
     assert.equal(props(findButton(tree, "7d")).pressed, true);
     assert.equal(props(findButton(tree, "24h")).pressed, false);
-    assert.ok(findText(tree, "Cost"));
-    assert.ok(findText(tree, "Output"));
-    assert.ok(findText(tree, "Median TTFT"));
-    assert.ok(findText(tree, "Median TPS"));
+    assert.ok(findButton(tree, "30d"));
+    assert.ok(findText(tree, "Updated 14:02"));
+    assert.ok(findButton(tree, "Refresh"));
+    assert.ok(findText(tree, "Cost, last 7 days"));
     assert.ok(findText(tree, "$2.00"));
+    assert.ok(findText(tree, "Output"));
+    assert.ok(findText(tree, "First token"));
+    assert.ok(findText(tree, "Speed"));
+    assert.ok(findText(tree, "First token and speed are medians."));
+    assert.equal(findText(tree, "Median TTFT"), null);
+    assert.equal(findText(tree, "Median TPS"), null);
     assert.ok(findText(tree, "Output per day"));
+    assert.ok(findText(tree, "peak 1.0k"));
     const machineCols = barColumns(section(tree, "ps-m-chart"));
     assert.ok(machineCols.length > 0);
     assert.ok(props(machineCols[machineCols.length - 1]).label.includes("tokens"));
-    assert.ok(findText(tree, "By model"));
-    assert.ok(findText(tree, "Top sessions"));
+    assert.ok(findText(tree, "Cost by model"));
+    assert.ok(findText(tree, "200 ms first token \u00b7 1000 tok/s \u00b7 1 turn"));
+    assert.ok(findText(tree, "Top sessions by cost"));
     assert.ok(findText(tree, "Alpha"));
     assert.ok(findText(tree, "Beta"));
     const row = findNode(
         tree,
         (node) =>
-            node.kind === "row" &&
+            node.kind === "col" &&
             typeof props(node).key === "string" &&
-            props(node).key.startsWith("m-session-") &&
-            props(node).key !== "m-session-head"
+            props(node).key.startsWith("m-session-")
     );
     assert.ok(row);
+    assert.equal(props(row).role, "button");
+    assert.equal(props(row).pad, 6);
+    assert.equal(props(row).radius, 6);
     props(row).onPress();
     assert.equal(host.tabsOpened.length, 1);
     assert.deepEqual(host.tabsOpened[0], { server: "local", sessionId: "ses_a", focus: true });
@@ -1434,10 +1574,20 @@ test("machine 7d chart bars fill the width and the now label sits at the right",
         assert.equal(labels[labels.length - 1], "now");
         if (window === "7d") {
             const lastLabel = props(cols[cols.length - 1]).label;
+            assert.ok(lastLabel.includes("tokens"));
             hoverBar(cols[cols.length - 1], true);
             tree = host.ctx.panel.render(view, panelProps());
-            assert.ok(findText(tree, lastLabel));
-            assert.equal(findText(tree, "Output per day"), null);
+            const hoveredChart = section(tree, "ps-m-chart");
+            const heading = findNode(hoveredChart, (node) => node.kind === "text" && node.args[0] === lastLabel);
+            assert.ok(heading);
+            assert.equal(props(heading).size, 13);
+            assert.equal(props(heading).weight, "semibold");
+            assert.ok(findText(hoveredChart, "peak 1.0k"));
+            assert.equal(findText(hoveredChart, "Output per day"), null);
+            assert.equal(props(barColumns(hoveredChart)[count - 1]).fill, "surface-2");
+            hoverBar(barColumns(hoveredChart)[count - 1], false);
+            tree = host.ctx.panel.render(view, panelProps());
+            assert.ok(findText(section(tree, "ps-m-chart"), "Output per day"));
         }
     }
 });
@@ -1464,16 +1614,35 @@ test("machine page renders loading progress as sessions finish", async () => {
     props(findButton(tree, "Machine")).onPress();
     await flush();
     tree = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(tree, "Loading 0 of 2 sessions\u2026"));
+    assert.ok(findText(tree, "Reading sessions\u2026"));
+    assert.equal(findText(tree, "Read 0 of 2 sessions"), null);
+    assert.equal(props(findButton(tree, "Refresh")).loading, true);
     deferred.ses_a({ ok: true, json: { data: machineMessages(now - 3600 * 1000), cursor: { next: null } } });
     await flush();
     tree = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(tree, "Loading 1 of 2 sessions\u2026"));
+    assert.ok(findText(tree, "Read 1 of 2 sessions. Totals are still rising."));
+    assert.ok(findText(tree, "Cost so far, last 7 days"));
+    assert.equal(findText(tree, "Cost, last 7 days"), null);
+    const cost = findNode(tree, (node) => node.kind === "col" && props(node).key === "ps-m-cost");
+    const costDetail = findNode(cost, (node) => node.kind === "text" && props(node).key === "detail");
+    assert.equal(costDetail.args[0], "1 turn");
+    assert.equal(findText(tree, "Updated"), null);
+    const track = findNode(tree, (node) => node.kind === "box" && props(node).key === "track");
+    assert.ok(track);
+    assert.equal(props(track).w, "full");
+    assert.equal(props(track).h, 3);
+    assert.equal(props(track).fill, "surface-2");
+    const fill = track.args[1][0];
+    assert.equal(props(fill).h, 3);
+    assert.equal(props(fill).fill, "accent");
+    assert.equal(props(fill).w, 288);
     deferred.ses_b({ ok: true, json: { data: machineMessages(now - 7200 * 1000), cursor: { next: null } } });
     await flush();
     tree = host.ctx.panel.render(view, panelProps());
-    assert.equal(findText(tree, "Loading 1 of 2 sessions\u2026"), null);
-    assert.ok(findText(tree, "2 sessions"));
+    assert.equal(findText(tree, "Read 1 of 2 sessions. Totals are still rising."), null);
+    assert.ok(findText(tree, "Cost, last 7 days"));
+    assert.ok(findText(tree, "2 turns \u00b7 2 sessions"));
+    assert.ok(findText(tree, "Updated 14:02"));
 });
 
 test("machine page shows No activity in the last 7 days when empty", async () => {
@@ -1511,14 +1680,22 @@ test("machine page shows an error with Retry when listing fails", async () => {
     await flush();
     tree = host.ctx.panel.render(view, panelProps());
     assert.ok(findText(tree, "Couldn't load sessions"));
+    assert.equal(findButton(tree, "Refresh"), null);
+    assert.ok(findButton(tree, "24h"));
+    assert.ok(findButton(tree, "7d"));
+    assert.ok(findButton(tree, "30d"));
+    const errorBlock = findNode(tree, (node) => node.kind === "col" && props(node).key === "ps-m-error");
+    assert.ok(errorBlock);
+    assert.equal(props(errorBlock).align, "center");
     const retry = findButton(tree, "Retry");
     assert.ok(retry);
+    assert.ok(findNode(errorBlock, (node) => node === retry));
     fail = false;
     props(retry).onPress();
     await flush();
     tree = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(tree, "1 session"));
-    assert.ok(findText(tree, "Top sessions"));
+    assert.ok(findText(tree, "1 turn \u00b7 1 session"));
+    assert.ok(findText(tree, "Top sessions by cost"));
 });
 
 test("machine page reports sessions that could not be loaded", async () => {
@@ -1542,8 +1719,12 @@ test("machine page reports sessions that could not be loaded", async () => {
     props(findButton(tree, "Machine")).onPress();
     await flush();
     tree = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(tree, "1 session could not be loaded"));
-    assert.ok(findText(tree, "Top sessions"));
+    const failed = findText(tree, "1 session couldn't be loaded and is not counted.");
+    assert.ok(failed);
+    assert.equal(props(failed).color, "status-warning");
+    const cost = findNode(tree, (node) => node.kind === "col" && props(node).key === "ps-m-cost");
+    assert.ok(findNode(cost, (node) => node === failed));
+    assert.ok(findText(tree, "Top sessions by cost"));
 });
 
 test("machine page caps at the 50 newest sessions and says so", async () => {
@@ -1566,7 +1747,7 @@ test("machine page caps at the 50 newest sessions and says so", async () => {
     props(findButton(tree, "Machine")).onPress();
     await flush();
     tree = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(tree, "50 most recent of 60 sessions"));
+    assert.ok(findText(tree, "50 turns \u00b7 newest 50 of 60 sessions"));
     assert.equal(host.requests.length - before, 50);
 });
 
@@ -1846,7 +2027,7 @@ test("machine page window switch reloads and ignores stale results", async () =>
     assert.equal(findText(tree, "$6.00"), null);
 });
 
-test("machine page drops turns columns when narrow", async () => {
+test("machine page keeps one column at every width with turns in row details", async () => {
     const now = Date.now();
     const host = setupHost({
         list: () => [machineSession("ses_a", now - 1000)],
@@ -1863,9 +2044,20 @@ test("machine page drops turns columns when narrow", async () => {
     props(findButton(tree, "Machine")).onPress();
     await flush();
     const wide = host.ctx.panel.render(view, panelProps(undefined, { width: 600 }));
-    assert.ok(findNode(wide, (node) => node.kind === "text" && node.args[0] === "Turns"));
+    assert.equal(props(section(wide, "ps-root")).pad, 12);
+    assert.equal(findNode(wide, (node) => node.kind === "text" && node.args[0] === "Turns"), null);
+    assert.ok(findText(wide, "1 turn"));
     const narrow = host.ctx.panel.render(view, panelProps(undefined, { width: 400 }));
+    assert.equal(props(section(narrow, "ps-root")).pad, 8);
+    assert.ok(findText(narrow, "Top sessions by cost"));
+    assert.ok(findText(narrow, "Cost by model"));
     assert.equal(findNode(narrow, (node) => node.kind === "text" && node.args[0] === "Turns"), null);
+    const modelRow = findNode(
+        narrow,
+        (node) => node.kind === "col" && typeof props(node).key === "string" && props(node).key.startsWith("m-model-")
+    );
+    assert.ok(modelRow);
+    assert.ok(findText(modelRow, "1 turn"));
 });
 
 test("the machine command opens the panel on the Machine page", async () => {
@@ -1964,7 +2156,7 @@ test("machine page reloads when reopened on a different window within a minute",
     props(findButton(tree, "Machine")).onPress();
     tree = host.ctx.panel.render(view, panelProps());
     assert.equal(findText(tree, "$1.00"), null);
-    assert.ok(findText(tree, "Loading"));
+    assert.ok(findText(tree, "Reading sessions\u2026"));
     await flush();
     tree = host.ctx.panel.render(view, panelProps());
     assert.ok(findText(tree, "last 30 days"));
@@ -2081,7 +2273,7 @@ test("machine page keeps the HTTP status when every session fails", async () => 
     assert.ok(findButton(tree, "Retry"));
 });
 
-test("machine page shows Loading sessions before the session count is known", async () => {
+test("machine page shows Reading sessions before the session count is known", async () => {
     const now = Date.now();
     const host = setupHost({
         list: () => [machineSession("ses_a", now - 1000)],
@@ -2097,11 +2289,11 @@ test("machine page shows Loading sessions before the session count is known", as
     let tree = host.ctx.panel.render(view, panelProps());
     props(findButton(tree, "Machine")).onPress();
     tree = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(tree, "Loading sessions\u2026"));
-    assert.equal(findText(tree, "Loading 0 of 0 sessions\u2026"), null);
+    assert.ok(findText(tree, "Reading sessions\u2026"));
+    assert.equal(findText(tree, "Read 0 of 0 sessions"), null);
     await flush();
     tree = host.ctx.panel.render(view, panelProps());
-    assert.ok(findText(tree, "1 session"));
+    assert.ok(findText(tree, "1 turn \u00b7 1 session"));
 });
 
 test("machine page stops paging when the oldest message is at the window start", async () => {
@@ -2177,4 +2369,286 @@ test("external range store change clears hover", async () => {
     for (const cb of host.storeChanged.range || []) cb();
     tree = host.ctx.panel.render(view, panelProps());
     assert.equal(findText(tree, "Turn 1"), null);
+});
+
+test("chart rows show the median, the peak as the largest value, and the latest metric", async () => {
+    const messages = [
+        user(1000),
+        assistant(1100, { firstToken: 1300, streamed: 2300, completed: 2400 }),
+        user(3000),
+        assistant(3100, { firstToken: 3400, streamed: 4400, completed: 4500 }),
+        user(5000),
+        assistant(5100, { firstToken: 5200, streamed: 6200, completed: 6300 }),
+    ];
+    const host = setupHost({
+        request: async () => ({ ok: true, json: { data: messages, cursor: { next: null } } }),
+    });
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps());
+    await flush();
+    const tree = host.ctx.panel.render(view, panelProps());
+    const ttft = section(tree, "ps-ttft-chart");
+    const head = findNode(ttft, (node) => node.kind === "row" && props(node).key === "head");
+    assert.equal(props(head).h, 16);
+    assert.ok(findText(head, "First token, last turn"));
+    const median = findText(head, "median 200 ms");
+    assert.ok(median);
+    assert.equal(props(median).color, "text-weak");
+    assert.equal(props(median).tabular, true);
+    const valueRow = findNode(ttft, (node) => node.kind === "row" && props(node).key === "value-row");
+    assert.equal(props(valueRow).h, 26);
+    const value = valueRow.args[2][0];
+    assert.equal(value.kind, "metric");
+    assert.equal(value.args[0].value, 100);
+    assert.equal(value.args[0].text, "100 ms");
+    assert.equal(value.args[0].size, 20);
+    assert.equal(value.args[0].weight, "semibold");
+    assert.equal(value.args[0].color, "text-strong");
+    const peak = findText(valueRow, "peak 300 ms");
+    assert.ok(peak);
+    assert.equal(props(peak).size, 11);
+    assert.equal(props(peak).color, "text-weak");
+    assert.equal(props(peak).tabular, true);
+    assert.equal(barColumns(ttft).length, 3);
+    assert.equal(props(barBox(barColumns(ttft)[0])).fill, "accent");
+    assert.equal(findNode(ttft, (node) => node.kind === "row" && props(node).key === "axis"), null);
+
+    const tps = section(tree, "ps-tps-chart");
+    assert.ok(findText(tps, "Speed, last turn"));
+    assert.ok(findText(tps, "median 250 tok/s"));
+    assert.ok(findText(tps, "peak 250 tok/s"));
+    const axis = findNode(tps, (node) => node.kind === "row" && props(node).key === "axis");
+    assert.ok(axis);
+    assert.ok(findText(axis, "3 turns ago"));
+    assert.ok(findText(axis, "latest"));
+    const tpsValue = findNode(tps, (node) => node.kind === "metric" && props(node).key === "value");
+    assert.equal(tpsValue.args[0].value, 250);
+    assert.equal(tpsValue.args[0].text, "250 tok/s");
+});
+
+test("one chart under 2 valid points shows its note and the other keeps the shared footer", async () => {
+    const messages = [
+        user(1000),
+        assistant(1100, { firstToken: 1300, streamed: undefined, completed: 1400 }),
+        user(3000),
+        assistant(3100, { firstToken: 3400, streamed: undefined, completed: 3500 }),
+        user(5000),
+        assistant(5100, { firstToken: 5400, streamed: 6400, completed: 6500 }),
+    ];
+    const host = setupHost({
+        request: async () => ({ ok: true, json: { data: messages, cursor: { next: null } } }),
+    });
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps());
+    await flush();
+    const tree = host.ctx.panel.render(view, panelProps());
+    const ttft = section(tree, "ps-ttft-chart");
+    const tps = section(tree, "ps-tps-chart");
+    assert.equal(barColumns(ttft).length, 3);
+    assert.ok(findNode(ttft, (node) => node.kind === "row" && props(node).key === "axis"));
+    assert.equal(findText(ttft, "Chart starts after 2 turns."), null);
+    assert.equal(barColumns(tps).length, 0);
+    assert.ok(findText(tps, "Chart starts after 2 turns."));
+    assert.equal(findNode(tps, (node) => node.kind === "row" && props(node).key === "axis"), null);
+    assert.equal(findText(tps, "median"), null);
+    assert.equal(findText(tps, "peak"), null);
+    assert.ok(findText(tps, "Speed, last turn"));
+    const tpsValue = findNode(tps, (node) => node.kind === "metric" && props(node).key === "value");
+    assert.equal(tpsValue.args[0].text, "250 tok/s");
+    let notes = 0;
+    walk(tree, (node) => {
+        if (node.kind === "text" && node.args[0] === "Chart starts after 2 turns.") notes += 1;
+    });
+    assert.equal(notes, 1);
+});
+
+test("both charts under 2 valid points say Charts start after 2 turns. once", async () => {
+    const messages = [user(1000), assistant(1100, { firstToken: 1300, streamed: 2300, completed: 2400 })];
+    const host = setupHost({
+        request: async () => ({ ok: true, json: { data: messages, cursor: { next: null } } }),
+    });
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps());
+    await flush();
+    const tree = host.ctx.panel.render(view, panelProps());
+    let notes = 0;
+    walk(tree, (node) => {
+        if (node.kind === "text" && node.args[0] === "Charts start after 2 turns.") notes += 1;
+    });
+    assert.equal(notes, 1);
+    assert.equal(findNode(tree, (node) => node.kind === "text" && node.args[0] === "Chart starts after 2 turns."), null);
+    assert.equal(barColumns(tree).length, 0);
+    assert.equal(findNode(tree, (node) => node.kind === "row" && props(node).key === "axis"), null);
+    assert.equal(findText(tree, "median"), null);
+    assert.equal(findText(tree, "peak"), null);
+    const ttft = section(tree, "ps-ttft-chart");
+    const value = findNode(ttft, (node) => node.kind === "metric" && props(node).key === "value");
+    assert.equal(value.args[0].text, "200 ms");
+});
+
+test("median by model shows provider/id for shared labels and omits missing detail parts", async () => {
+    const messages = [
+        user(1000),
+        assistant(1100, {
+            firstToken: undefined,
+            streamed: undefined,
+            completed: 1200,
+            model: { id: "glm-5.2", providerID: "prov-a" },
+        }),
+        user(3000),
+        assistant(3100, {
+            firstToken: 3300,
+            streamed: 4300,
+            completed: 4400,
+            model: { id: "glm-5.2", providerID: "prov-b" },
+        }),
+    ];
+    const host = setupHost({
+        request: async () => ({ ok: true, json: { data: messages, cursor: { next: null } } }),
+    });
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps());
+    await flush();
+    const tree = host.ctx.panel.render(view, panelProps());
+    const models = section(tree, "ps-median-models");
+    assert.ok(models);
+    assert.ok(findText(models, "prov-a/glm-5.2"));
+    assert.ok(findText(models, "prov-b/glm-5.2"));
+    assert.equal(findNode(models, (node) => node.kind === "text" && node.args[0] === "glm-5.2"), null);
+    const rowA = findNode(models, (node) => node.kind === "col" && props(node).key === "model-prov-a/glm-5.2");
+    const rowB = findNode(models, (node) => node.kind === "col" && props(node).key === "model-prov-b/glm-5.2");
+    assert.ok(rowA);
+    assert.ok(rowB);
+    assert.ok(findText(rowA, "1 turn"));
+    assert.equal(findNode(rowA, (node) => node.kind === "text" && props(node).key === "detail"), null);
+    assert.ok(findText(rowB, "200 ms first token \u00b7 250 tok/s"));
+    assert.ok(findText(rowB, "1 turn"));
+});
+
+test("machine page titles By model and omits share bars when total cost is 0", async () => {
+    const now = Date.now();
+    const host = setupHost({
+        list: () => [machineSession("ses_a", now - 1000)],
+        request: async () => ({
+            ok: true,
+            json: { data: machineMessages(now - 3600 * 1000, { cost: 0 }), cursor: { next: null } },
+        }),
+    });
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps());
+    await flush();
+    let tree = host.ctx.panel.render(view, panelProps());
+    props(findButton(tree, "Machine")).onPress();
+    await flush();
+    tree = host.ctx.panel.render(view, panelProps());
+    assert.ok(findText(tree, "$0.00"));
+    assert.ok(findText(tree, "1 turn \u00b7 1 session"));
+    assert.ok(findText(tree, "By model"));
+    assert.equal(findText(tree, "Cost by model"), null);
+    const models = section(tree, "ps-m-models");
+    assert.ok(models);
+    assert.equal(findNode(models, (node) => node.kind === "box" && props(node).key === "track"), null);
+    assert.ok(findText(models, "200 ms first token \u00b7 1000 tok/s \u00b7 1 turn"));
+    assert.ok(findText(tree, "Top sessions by cost"));
+});
+
+test("machine share bars follow cost share and top sessions fill on hover", async () => {
+    const now = Date.now();
+    const host = setupHost({
+        request: async (method, path) => {
+            if (path.includes("ses_a")) {
+                return {
+                    ok: true,
+                    json: { data: machineMessages(now - 3600 * 1000, { cost: 1.5 }), cursor: { next: null } },
+                };
+            }
+            return {
+                ok: true,
+                json: {
+                    data: machineMessages(now - 2 * 3600 * 1000, {
+                        model: { id: "claude-x", providerID: "anthropic" },
+                        cost: 0.5,
+                    }),
+                    cursor: { next: null },
+                },
+            };
+        },
+    });
+    host.sessions.clear();
+    host.sessions.set("ses_a", machineSession("ses_a", now - 1000, { title: "Alpha" }));
+    host.sessions.set("ses_b", machineSession("ses_b", now - 2000, { title: "Beta" }));
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps());
+    await flush();
+    let tree = host.ctx.panel.render(view, panelProps());
+    props(findButton(tree, "Machine")).onPress();
+    await flush();
+    tree = host.ctx.panel.render(view, panelProps());
+    const models = section(tree, "ps-m-models");
+    const top = findNode(models, (node) => node.kind === "col" && props(node).key === "m-model-openai/gpt-5");
+    const second = findNode(models, (node) => node.kind === "col" && props(node).key === "m-model-anthropic/claude-x");
+    assert.ok(top);
+    assert.ok(second);
+    const topTrack = findNode(top, (node) => node.kind === "box" && props(node).key === "track");
+    const secondTrack = findNode(second, (node) => node.kind === "box" && props(node).key === "track");
+    assert.equal(props(topTrack).w, "full");
+    assert.equal(props(topTrack).h, 3);
+    assert.equal(props(topTrack).fill, "surface-2");
+    assert.equal(props(topTrack.args[1][0]).fill, "accent");
+    assert.equal(props(topTrack.args[1][0]).w, 432);
+    assert.equal(props(secondTrack.args[1][0]).w, 144);
+
+    const rowKey = "m-session-local|ses_a";
+    let row = findNode(tree, (node) => node.kind === "col" && props(node).key === rowKey);
+    assert.ok(row);
+    assert.equal(props(row).role, "button");
+    assert.equal(props(row).pad, 6);
+    assert.equal(props(row).radius, 6);
+    assert.equal(props(row).fill, undefined);
+    props(row).onHover({ kind: "hover", entered: true });
+    tree = host.ctx.panel.render(view, panelProps());
+    row = findNode(tree, (node) => node.kind === "col" && props(node).key === rowKey);
+    assert.equal(props(row).fill, "surface-2");
+    props(row).onHover({ kind: "hover", entered: false });
+    tree = host.ctx.panel.render(view, panelProps());
+    row = findNode(tree, (node) => node.kind === "col" && props(node).key === rowKey);
+    assert.equal(props(row).fill, undefined);
+});
+
+test("machine no activity with failed sessions shows the failed line and keeps Refresh", async () => {
+    const now = Date.now();
+    const host = setupHost({
+        request: async (method, path) => {
+            if (path.includes("ses_a")) {
+                return { ok: true, json: { data: [], cursor: { next: null } } };
+            }
+            return { ok: false, status: 500 };
+        },
+    });
+    host.sessions.clear();
+    host.sessions.set("ses_a", machineSession("ses_a", now - 1000));
+    host.sessions.set("ses_b", machineSession("ses_b", now - 2000));
+    host.sessions.set("ses_c", machineSession("ses_c", now - 3000));
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, panelProps());
+    await flush();
+    let tree = host.ctx.panel.render(view, panelProps());
+    props(findButton(tree, "Machine")).onPress();
+    await flush();
+    tree = host.ctx.panel.render(view, panelProps());
+    assert.ok(findText(tree, "No activity in the last 7 days."));
+    assert.equal(findText(tree, "Cost, last 7 days"), null);
+    assert.ok(findButton(tree, "Refresh"));
+    const failed = findText(tree, "2 sessions couldn't be loaded and are not counted.");
+    assert.ok(failed);
+    assert.equal(props(failed).color, "status-warning");
+    const empty = findNode(tree, (node) => node.kind === "col" && props(node).key === "ps-m-empty");
+    assert.ok(findNode(empty, (node) => node === failed));
 });

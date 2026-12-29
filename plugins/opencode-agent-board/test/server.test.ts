@@ -205,6 +205,56 @@ test("an unread mention still wakes when a later plain reply lands before the po
   expect(w.synthetics).toHaveLength(1)
 })
 
+test("an unread mention still wakes when more than 500 replies are unread", async () => {
+  const { w, boss, me, at } = await pair()
+  const id = await boss.post("Start a thread")
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  let held = false
+  w.wire = async (url, init) => {
+    if (url.includes("/me/inbox/events")) {
+      held = true
+      await gate
+    }
+    return w.serve(url, init)
+  }
+  await until(() => held, "a held poll")
+  await boss.post(`${at} look at this`, { re: id })
+  for (let i = 0; i < 500; i++) await boss.post(`plain ${i}`, { re: id })
+  release()
+
+  const [notice] = await w.told(1)
+  expect(notice).toMatchObject({ sessionID: "ses_a", metadata: { threadID: id } })
+  await w.swept(me)
+  expect(w.synthetics).toHaveLength(1)
+})
+
+test("a failed unread read still wakes on a mention reason instead of stalling the poll", async () => {
+  const { w, boss, me, at } = await pair()
+  const id = await boss.post("Start a thread")
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  let held = false
+  w.wire = async (url, init) => {
+    if (url.includes("/me/inbox/events")) {
+      held = true
+      await gate
+    }
+    if (url.includes(`/messages/${id}`))
+      return Response.json({ error: { code: "nope", message: "read-only" } }, { status: 403 })
+    return w.serve(url, init)
+  }
+  await until(() => held, "a held poll")
+  await boss.post(`${at} look at this`, { re: id })
+  await boss.post("also this", { re: id })
+  release()
+
+  const [notice] = await w.told(1)
+  expect(notice).toMatchObject({ sessionID: "ses_a", metadata: { threadID: id } })
+  await w.swept(me)
+  expect(w.synthetics).toHaveLength(1)
+})
+
 test("a root mention still wakes when a reply lands before the poll", async () => {
   const { w, boss, me, at } = await pair()
   const release = holdPolls(w)

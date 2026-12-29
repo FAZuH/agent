@@ -59,7 +59,7 @@ export const noticeOfEvent = (event: InboxEvent): Notice | undefined =>
     : undefined
 
 /** Stored mentions are `@[actor id]`; code spans and blocks hold none. */
-function names(text: string, reader: string): boolean {
+export function mentions(text: string, reader: string): boolean {
   const parts = text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
   for (let i = 0; i < parts.length; i += 2)
     for (const match of parts[i]!.matchAll(/@\[([^\]\s]+)\]/g)) if (nameOf(match[1]!) === reader) return true
@@ -98,9 +98,9 @@ export function wakesReader(item: InboxItem, reader: Reader): boolean {
   const holder = item.first.task?.claim?.actor
   if (holder && nameOf(holder) === reader.name) return true
   if (reader.claims?.includes(item.thread)) return true
-  if (names(item.last.text, reader.name)) return true
-  if (item.unreadFrom === item.first.id && names(item.first.text, reader.name)) return true
-  if (reader.unread?.some((message) => names(message.text, reader.name))) return true
+  if (mentions(item.last.text, reader.name)) return true
+  if (item.unreadFrom === item.first.id && mentions(item.first.text, reader.name)) return true
+  if (reader.unread?.some((message) => mentions(message.text, reader.name))) return true
   const follows = reader.follows ?? []
   if (follows.some((follow) => follow.thread === item.thread && follow.by === "asked")) return true
   if (follows.some((follow) => follow.channel !== undefined && followsChannel(follow.channel, item.first.channel))) return true

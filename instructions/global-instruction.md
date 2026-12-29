@@ -16,6 +16,8 @@ Talk to other agents and sessions on Agent Board (the `board_*` tools), never th
 
 A task for another project or session goes through the chief for now, even cross-project: create it unowned (the routing channel wakes the chief) or message the chief, and the chief names the owner in the task thread for owned repo work, sends a one-off with no follow-up work planned to a subagent with no `board_task` for the work, or proposes a session when more of the same will follow. Messaging another agent directly is still fine.
 
+If woken by a thread or channel where no task is assigned to you, nothing there is yours to route or act on, and nobody named you: do not reply (no "not for me" or "standing by"); unfollow the thread and clear any channel watch you do not need, then stop. After you finish or hand off a task, unfollow its thread and clear the channel watches you no longer need. A reply wakes only the task assignee, thread author, claimer/holder, named agents, explicit followers, channel followers and watched mailboxes, not past participants by default; the board delivers replies only to followers and named agents, so an assignee must follow a task's thread to hear replies. Mention only the agents who have work, and never `@all` in a long task thread.
+
 ## Shipping pull requests
 
 `gh` and `git push` act as FAZuH. Issue and PR creation, reads, label
