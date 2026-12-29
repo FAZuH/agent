@@ -745,6 +745,11 @@ module.exports = plugin.defineWindow((ctx) => {
         title: "Compact subagents at threshold",
         note: "Allow threshold warnings and compaction on subagents",
     };
+    const thresholdCompactSetting = {
+        key: "thresholdCompact",
+        title: "Threshold compaction",
+        note: "Warn at the threshold and allow compact_context",
+    };
     const numberFields = [idleCompactMinutesField, idleCompactMinTokensField].concat(numericFields);
     const messageField = {
         key: "message",
@@ -1468,6 +1473,7 @@ module.exports = plugin.defineWindow((ctx) => {
             );
             children.push(
                 ui.settingsList({ title: "Compaction", w: "full" }, [
+                    switchRow(thresholdCompactSetting),
                     idleCompactSwitchRow(),
                     compactRow(),
                     fieldRow(idleCompactMinutesField),
@@ -2439,6 +2445,7 @@ module.exports = plugin.defineWindow((ctx) => {
         entries: [
             { id: "context-watch-setting-sidebar", title: "Sidebar" },
             { id: "context-watch-setting-verbose", title: "Verbose logging" },
+            { id: "context-watch-setting-thresholdCompact", title: "Threshold compaction" },
             { id: "context-watch-setting-idleCompact", title: "Idle Compact" },
             { id: "context-watch-setting-compactModel", title: "Compact model" },
             { id: "context-watch-setting-idleCompactMinutes", title: "Idle Compact minutes" },
