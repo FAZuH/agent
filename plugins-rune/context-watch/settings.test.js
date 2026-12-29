@@ -299,6 +299,7 @@ const DEFAULT_SETTINGS = {
     verbose: false,
     message: "Context {usage} is above {percent} ({tokens}/{window}).",
     compactModel: null,
+    thresholdCompact: true,
     idleCompactMinutes: 5,
     idleCompactMinTokens: 200000,
     idleCompactSubagents: false,
@@ -507,6 +508,7 @@ test("registers the settings page, search entries, and command", () => {
         [
             "context-watch-setting-sidebar",
             "context-watch-setting-verbose",
+            "context-watch-setting-thresholdCompact",
             "context-watch-setting-idleCompact",
             "context-watch-setting-compactModel",
             "context-watch-setting-idleCompactMinutes",
@@ -560,6 +562,7 @@ test("loads getSettings values and shows them in switches and fields", async () 
     assert.ok(messageBlock, "the Message full-width block carries the setting-context-watch-setting-message search key");
     assert.equal(switchNode(panel, "Sidebar").checked, true);
     assert.equal(switchNode(panel, "Verbose logging").checked, false);
+    assert.equal(switchNode(panel, "Threshold compaction").checked, true);
     assert.equal(switchNode(panel, "Idle Compact").checked, true);
     assert.equal(switchNode(panel, "Compact idle subagents").checked, false);
     assert.equal(switchNode(panel, "Compact subagents at threshold").checked, false);
@@ -1185,6 +1188,7 @@ test("page and row descriptions are short and have no trailing period", async ()
     const expected = {
         "context-watch-setting-sidebar": "Show Context Watch in the sidebar",
         "context-watch-setting-verbose": "Log every context warning",
+        "context-watch-setting-thresholdCompact": "Warn at the threshold and allow compact_context",
         "context-watch-setting-compactModel": "Model for manual compaction",
         "context-watch-setting-idleCompact": "Compact idle sessions after the timeout",
         "context-watch-setting-idleCompactMinutes": "Minutes, or auto to follow the cache lifetime; 0 disables",
@@ -1248,10 +1252,12 @@ test("missing switch keys keep sidebar on, verbose off, and subagents off", asyn
     delete host.remote.settings.verbose;
     delete host.remote.settings.idleCompactSubagents;
     delete host.remote.settings.compactSubagents;
+    delete host.remote.settings.thresholdCompact;
     loadPlugin().setup(host.ctx);
     const { panel } = await openSettingsPage(host);
     assert.equal(switchNode(panel, "Sidebar").checked, true, "missing sidebar defaults on");
     assert.equal(switchNode(panel, "Verbose logging").checked, false, "missing verbose defaults off");
+    assert.equal(switchNode(panel, "Threshold compaction").checked, true, "missing thresholdCompact defaults on");
     assert.equal(switchNode(panel, "Compact idle subagents").checked, false, "missing idle subagents defaults off");
     assert.equal(switchNode(panel, "Compact subagents at threshold").checked, false, "missing compact subagents defaults off");
 });
@@ -1706,6 +1712,7 @@ test("no routed session disables the controls and explains why", async () => {
     assert.ok(shown.includes("Open a session to change Context Watch settings."), "the no-session hint shows");
     assert.equal(switchNode(panel, "Sidebar").disabled, true);
     assert.equal(switchNode(panel, "Verbose logging").disabled, true);
+    assert.equal(switchNode(panel, "Threshold compaction").disabled, true);
     assert.equal(switchNode(panel, "Compact idle subagents").disabled, true);
     assert.equal(switchNode(panel, "Compact subagents at threshold").disabled, true);
     assert.equal(compactTrigger(panel).disabled, true, "the compact model picker is disabled without a session");
@@ -1752,8 +1759,9 @@ test("idle compact min tokens defaults to 200000 and saves through setSetting", 
     );
     assert.ok(compactionList, "the Compaction settingsList exists");
     assert.deepEqual(
-        rowIds(compactionList).slice(0, 4),
+        rowIds(compactionList).slice(0, 5),
         [
+            "context-watch-setting-thresholdCompact",
             "context-watch-setting-idleCompact",
             "context-watch-setting-compactModel",
             "context-watch-setting-idleCompactMinutes",
@@ -1934,6 +1942,62 @@ test("Idle Compact switch writes auto from 0 or off, and preserves a tuned value
     assert.equal(tunedHost.remote.settings.idleCompactMinutes, 55, "the tuned value is preserved");
 });
 
+test("Threshold compaction switch sits first in Compaction and persists off through setSetting", async () => {
+    const host = setupHost();
+    loadPlugin().setup(host.ctx);
+    const { view, panel } = await openSettingsPage(host);
+    const entries = host.ctx.settingsPage.entries.filter(
+        (entry) => entry.id === "context-watch-setting-thresholdCompact"
+    );
+    assert.deepEqual(entries, [
+        { id: "context-watch-setting-thresholdCompact", title: "Threshold compaction" },
+    ]);
+    const row = findNode(
+        panel,
+        (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-thresholdCompact"
+    );
+    assert.ok(row, "the Threshold compaction settingsRow exists");
+    const compactionList = findNode(
+        panel,
+        (node) => node.kind === "settingsList" && props(node).title === "Compaction"
+    );
+    assert.ok(compactionList, "the Compaction settingsList exists");
+    assert.equal(
+        rowIds(compactionList)[0],
+        "context-watch-setting-thresholdCompact",
+        "the Threshold compaction row is first in the Compaction section"
+    );
+    const sidebarRow = findNode(
+        panel,
+        (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-sidebar"
+    );
+    assert.equal(row.args[1].kind, sidebarRow.args[1].kind, "the switch row matches the other switch rows");
+    assert.equal(props(row).title, "Threshold compaction");
+    assert.equal(props(row).description, "Warn at the threshold and allow compact_context");
+    assert.equal(props(row).description.endsWith("."), false, "the description has no trailing period");
+    assert.equal(switchNode(panel, "Threshold compaction").checked, true, "the switch defaults on");
+    assert.equal(switchNode(panel, "Threshold compaction").disabled, false);
+
+    switchNode(panel, "Threshold compaction").onChange({ checked: false });
+    await settle();
+    const writes = rpcCalls(host.calls, "setSetting");
+    assert.equal(writes.length, 1, "the switch posts setSetting once");
+    assert.equal(writes[0].method, "POST");
+    assert.deepEqual(writes[0].input, { key: "thresholdCompact", value: false });
+    const reloaded = host.ctx.settingsPage.render(view, {});
+    assert.equal(switchNode(reloaded, "Threshold compaction").checked, false, "the switch shows the saved value");
+    assert.equal(host.remote.settings.thresholdCompact, false);
+
+    const offHost = setupHost({ settings: { thresholdCompact: false } });
+    loadPlugin().setup(offHost.ctx);
+    const reopened = await openSettingsPage(offHost);
+    assert.equal(
+        switchNode(reopened.panel, "Threshold compaction").checked,
+        false,
+        "a reopened page with server false shows the switch off"
+    );
+});
+
 test("Idle Compact search entry matches its rendered row id and sits before the minutes entry", async () => {
     const host = setupHost();
     loadPlugin().setup(host.ctx);
@@ -1956,13 +2020,14 @@ test("Idle Compact search entry matches its rendered row id and sits before the 
     );
     assert.ok(compactionList, "the Compaction settingsList exists");
     assert.deepEqual(
-        rowIds(compactionList).slice(0, 3),
+        rowIds(compactionList).slice(0, 4),
         [
+            "context-watch-setting-thresholdCompact",
             "context-watch-setting-idleCompact",
             "context-watch-setting-compactModel",
             "context-watch-setting-idleCompactMinutes",
         ],
-        "the switch row sits first, then the compact model, then the minutes field"
+        "the threshold row sits first, then the switch, compact model, and minutes field"
     );
 });
 
