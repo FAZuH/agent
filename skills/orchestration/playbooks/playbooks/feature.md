@@ -31,13 +31,16 @@ flowchart TD
   that can be tested cheaply gets its test first.
 - **verify**: @verify-change; spawn `review` for verification-only checks.
   Anything visible needs a before and an after picture. PR-head verification
-  happens inside the single `review` subagent, one new session per PR round.
+  happens inside the scope's `review` subagent, reused across PR rounds (new
+  only when no scope matches or the recorded one is unusable).
 - **review**: read `playbooks/review-pr.md` when the PR is open; `zubot-jr`
-  claims the review task and spawns one new `review` subagent per PR round
-  (first round and re-review; never resumes an old reviewer). The reviewer reads
-  first, stops on a must-fix, else runs verification, and returns one verdict.
-  Without a PR, a fresh `review` subagent gets the diff and the spec, not your
-  opinion of them.
+  claims the review task and sends each PR round (first and re-review) to the
+  scope's `review` subagent, reusing its session id, kept by hand in
+  `zubot-jr`'s notes, and starting a new one only when no scope matches or the
+  recorded one is unusable. Each round reviews the current PR head, and a
+  subagent never reviews work it wrote. The reviewer reads first, stops on a
+  must-fix, else runs verification, and returns one verdict. Without a PR, a
+  fresh `review` subagent gets the diff and the spec, not your opinion of them.
 - **needs fix**: resume the subagent that wrote the code. Verify again after
   every fix.
 - The same finding comes back a third time: the plan is wrong. Go to **plan**.

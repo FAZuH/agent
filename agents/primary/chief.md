@@ -111,8 +111,9 @@ Take the first that fits:
 
 Every change to a repo, yours or a session's, runs one loop: pick a playbook
 (@playbooks), implement, verify on the real thing, open the PR, get its verdict
-(the review is a task on the Board in channel `review`: `zubot-jr` claims it,
-spawns one new `review` subagent for each PR round — first and re-review — which
+(the review is a task on the Board in channel `review`: `zubot-jr` claims it and
+sends each PR round — first and re-review — to the scope's `review` subagent,
+reused across rounds and new only when no scope matches or it is unusable, which
 reads first and stops on a must-fix or runs verification, and posts one verdict;
 fallback per `review-pr`),
 merge with `pr-land`, close the issue (@issue-lifecycle).

@@ -31,10 +31,13 @@ or `gh pr review` (all act as FAZuH). After posting, verify the author is
 
 Merges auto-apply: no confirmation gate for comments, reviews, or merges.
 Open the PR with `gh` as FAZuH. A PR review is a task on the Agent Board, in
-channel `review`, one per commit: `zubot-jr` claims it, spawns ONE NEW `review`
-subagent for every PR round (first round and re-review; never resumes an old
-reviewer), and posts the single verdict as ZuBot Jr. The reviewer reads the
-diff and code first: on a must-fix it stops and returns `REQUEST_CHANGES` with
+channel `review`, one per commit: `zubot-jr` claims it, sends each PR round to
+its scope's `review` subagent (first round and re-review; reusing that session
+id, kept by hand in `zubot-jr`'s own notes, and starting a new one only when no
+scope matches or the recorded one is unusable; no script or tool), and posts
+the single verdict as ZuBot Jr. Each round still reviews the current PR head,
+and a subagent never reviews work it wrote. The reviewer reads the diff and
+code first: on a must-fix it stops and returns `REQUEST_CHANGES` with
 verification not run (say so); otherwise it runs the repo's
 `.opencode/skills/verify-<app>` tool from the default branch on the PR head,
 touched features only, or records verification skipped when the workspace

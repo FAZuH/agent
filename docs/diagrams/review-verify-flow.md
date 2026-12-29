@@ -1,12 +1,13 @@
 # Review and verify flow
 
-When `zubot-jr` or the fallback caller spawns one new `review` subagent for a PR
-round, and how the single verdict follows.
+When `zubot-jr` sends a PR round to its scope's `review` subagent (reusing the
+recorded session id; a new one only when no scope matches or the recorded one is
+unusable; the fallback caller spawns one), and how the single verdict follows.
 
 ```mermaid
 flowchart TD
   start([claimant takes review task]) --> read["read workspace review.md,<br/>verify.md, earlier PR verdicts/findings,<br/>and the repo's review memory<br/>where mapped (read-only)"]
-  read --> spawn["spawn ONE NEW review subagent<br/>for this round (first round or re-review;<br/>never resume an old reviewer)"]
+  read --> spawn["send round to the scope's review subagent<br/>(reuse session id; new only if no scope matches<br/>or old one is unusable; fallback spawns one)"]
   spawn --> readFirst["review reads diff/code first<br/>(no verification before must-fix decision)"]
   readFirst --> mustfix{"must-fix?"}
   mustfix -->|yes| noVerify["return REQUEST_CHANGES<br/>verification not run (say so)"]
