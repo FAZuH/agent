@@ -3,7 +3,7 @@ name: test-guidelines
 description: >-
   Write, review, or critique unit and integration tests: falsifiability,
   isolation, determinism, AAA, doubles taxonomy, mocking, coverage. Triggers:
-  tests, TDD, flaky, mutation, property-based. GUI: @gui-test-guidelines.
+  tests, TDD, flaky, mutation, property-based.
 ---
 
 # Test Writing Guidelines

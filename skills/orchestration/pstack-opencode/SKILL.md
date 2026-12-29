@@ -52,7 +52,7 @@ A missing catalog entry does not mean pstack is absent.
 | Todolist tool | `todowrite` |
 | `Grep`, `Glob` | `grep`, `glob` |
 | Built-in PR tool | `gh` via @pr-create |
-| `control-ui`, `control-cli` (cursor-team-kit), "the control skill" | The repo's project-local verification skill `verify-<app>` in `.opencode/skills/verify-<app>/` (load by ID; its `scripts/control-<app>` helper is the control surface). `control-cli` = CLI/TUI/MCP/service surface, `control-ui` = web/Electron UI surface. If the repo has none, generate one with `create-verification-skill` (see Verification & control skills) before falling back to @gui-test-guidelines (web UI), @opencode-plugin-gui-verify (OpenCode plugin panels), @rune-ui-verify (Rune plugin UI), or the real CLI invoked ad hoc |
+| `control-ui`, `control-cli` (cursor-team-kit), "the control skill" | The repo's project-local verification skill `verify-<app>` in `.opencode/skills/verify-<app>/` (load by ID; its `scripts/control-<app>` helper is the control surface). `control-cli` = CLI/TUI/MCP/service surface, `control-ui` = web/Electron UI surface. If the repo has none, generate one with `create-verification-skill` (see Verification & control skills) before falling back to @opencode-plugin-gui-verify (OpenCode plugin panels), @rune-ui-verify (Rune plugin UI), or the real CLI invoked ad hoc |
 
 ### AskQuestion → `prompt_user`
 
