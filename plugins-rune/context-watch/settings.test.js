@@ -353,9 +353,68 @@ function setupHost(options) {
         sessionListOptions: [],
         tabCalls: [],
         tabResult: opts.tabResult !== undefined ? opts.tabResult : "tab_1",
+        overrides: opts.overrides ? JSON.parse(JSON.stringify(opts.overrides)) : {},
+        subagentOwners: Object.assign({}, opts.subagentOwners || {}),
+        failSessionSettings: Object.assign({}, opts.failSessionSettings || {}),
+        failSessionOverride: Object.assign({}, opts.failSessionOverride || {}),
+        holdSessionOverride: !!opts.holdSessionOverride,
+        releaseSessionOverride: null,
+        holdSessionSettings: !!opts.holdSessionSettings,
+        releaseSessionSettings: null,
     };
     remote.fireModelsChanged = () => {
         for (const callback of remote.modelChangedCallbacks) callback();
+    };
+    const snapshotSession = (sessionID) => {
+        for (const directory of Object.keys(remote.snapshots)) {
+            for (const entry of remote.snapshots[directory] || []) {
+                if (entry && entry.sessionID === sessionID) return entry;
+            }
+        }
+        return null;
+    };
+    const ownerFor = (sessionID) => {
+        const owner = remote.subagentOwners[sessionID];
+        if (owner) {
+            return {
+                ownerSessionID: owner.ownerSessionID || sessionID,
+                ownerTitle: owner.ownerTitle || "",
+                isSubagent: true,
+            };
+        }
+        return { ownerSessionID: sessionID, ownerTitle: "", isSubagent: false };
+    };
+    const globalFor = (sessionID) => {
+        const global = Object.assign({}, remote.settings);
+        const entry = snapshotSession(sessionID);
+        const model = entry && entry.model;
+        const byModel = remote.settings.idleCompactByModel || {};
+        if (model && typeof model.providerID === "string" && typeof model.id === "string") {
+            const key = model.providerID + "/" + model.id;
+            if (Object.prototype.hasOwnProperty.call(byModel, key)) global.idleCompactMinutes = byModel[key];
+        }
+        return global;
+    };
+    const sessionSettingsOutput = (sessionID) => {
+        const owner = ownerFor(sessionID);
+        const overrides = Object.assign({}, remote.overrides[owner.ownerSessionID] || {});
+        const global = globalFor(sessionID);
+        const effective = Object.assign({}, global, overrides);
+        if (Object.prototype.hasOwnProperty.call(overrides, "idleCompactMinutes")) {
+            effective.idleCompactByModel = {};
+        }
+        const output = {
+            ok: true,
+            sessionID,
+            ownerSessionID: owner.ownerSessionID,
+            isSubagent: owner.isSubagent,
+            overrides,
+            overrideCount: Object.keys(overrides).length,
+            global,
+            effective,
+        };
+        if (owner.ownerTitle) output.ownerTitle = owner.ownerTitle;
+        return output;
     };
     const services = {
         Server: {
@@ -399,6 +458,50 @@ function setupHost(options) {
                     if (remote.idleError) return { ok: false, error: remote.idleError };
                     return { ok: true, json: { output: { ok: true, idle: remote.idle } } };
                 }
+                if (path.includes("/context-watch/getSessionSettings")) {
+                    if (remote.holdSessionSettings) {
+                        await new Promise((resolve) => {
+                            remote.releaseSessionSettings = resolve;
+                        });
+                    }
+                    const input = body && body.input;
+                    const sessionID = input && input.sessionID;
+                    if (remote.failSessionSettings[sessionID]) {
+                        const message = remote.failSessionSettings[sessionID];
+                        delete remote.failSessionSettings[sessionID];
+                        return { ok: true, json: { output: { ok: false, error: message } } };
+                    }
+                    return { ok: true, json: { output: sessionSettingsOutput(sessionID) } };
+                }
+                if (path.includes("/context-watch/setSessionOverride")) {
+                    if (remote.holdSessionOverride) {
+                        await new Promise((resolve) => {
+                            remote.releaseSessionOverride = resolve;
+                        });
+                    }
+                    const input = body && body.input;
+                    if (remote.failSessionOverride[input.key]) {
+                        const message = remote.failSessionOverride[input.key];
+                        delete remote.failSessionOverride[input.key];
+                        return { ok: true, json: { output: { ok: false, error: message } } };
+                    }
+                    remote.overrides[input.sessionID] = Object.assign({}, remote.overrides[input.sessionID] || {}, {
+                        [input.key]: input.value,
+                    });
+                    return { ok: true, json: { output: { ok: true } } };
+                }
+                if (path.includes("/context-watch/resetSessionOverride")) {
+                    const input = body && body.input;
+                    const overrides = Object.assign({}, remote.overrides[input.sessionID] || {});
+                    delete overrides[input.key];
+                    remote.overrides[input.sessionID] = overrides;
+                    return { ok: true, json: { output: { ok: true } } };
+                }
+                if (path.includes("/context-watch/resetSessionAllOverrides")) {
+                    const input = body && body.input;
+                    remote.overrides[input.sessionID] = {};
+                    return { ok: true, json: { output: { ok: true } } };
+                }
                 if (path.includes("/context-watch/snapshot")) {
                     const directory = pathDirectory(path);
                     if (typeof remote.snapshotHook === "function") {
@@ -406,7 +509,11 @@ function setupHost(options) {
                     }
                     const error = remote.snapshotErrors[directory];
                     if (error) return { ok: false, error: error };
-                    const sessions = remote.snapshots[directory] || [];
+                    const sessions = (remote.snapshots[directory] || []).map((entry) => {
+                        if (!entry || typeof entry !== "object" || entry.overrideCount !== undefined) return entry;
+                        const count = Object.keys(remote.overrides[entry.sessionID] || {}).length;
+                        return Object.assign({}, entry, { overrideCount: count });
+                    });
                     return {
                         ok: true,
                         json: { output: { ok: true, generatedAt: Date.now(), sessions: sessions } },
@@ -2428,6 +2535,12 @@ async function openPanel(options, overrides) {
     return { host, render, view };
 }
 
+async function renderSettled(render, extra) {
+    render(extra);
+    await settle();
+    return render(extra);
+}
+
 async function openGlobalPanel(options, overrides) {
     const host = setupHost(options);
     loadPlugin().setup(host.ctx);
@@ -2445,7 +2558,7 @@ async function openGlobalPanel(options, overrides) {
     );
     const render = (extra) => host.ctx.panel.render(view, Object.assign({}, baseProps, extra || {}));
     const first = render();
-    button(first, "Global").onPress();
+    button(first, "All sessions").onPress();
     render();
     await settle();
     return { host, render, view };
@@ -2463,13 +2576,33 @@ function progressCircleNode(tree) {
     return findNode(tree, (node) => node.kind === "progressCircle");
 }
 
-test("registers the Idle Compact panel, eye icon, and commands", () => {
+function pickNode(tree, sid, key) {
+    const node = findNode(tree, (n) => n.kind === "row" && props(n).key === "cw-pick:" + sid + ":" + key);
+    assert.ok(node, "the " + key + " picker exists");
+    return node;
+}
+
+function pickLabel(tree, sid, key) {
+    return triggerLabel(pickNode(tree, sid, key));
+}
+
+function resetButton(tree, key) {
+    const node = findNode(tree, (n) => n.kind === "button" && props(n).key === "cw-reset:" + key);
+    assert.ok(node, "the Reset button for " + key + " exists");
+    return props(node);
+}
+
+function settingsSection(tree) {
+    return findNode(tree, (n) => n.kind === "col" && props(n).key === "cw-session-settings");
+}
+
+test("registers the Context Watch panel, eye icon, and commands", () => {
     const host = setupHost();
     loadPlugin().setup(host.ctx);
     const panel = host.ctx.panel;
     assert.equal(panel.id, "idle");
-    assert.equal(panel.title, "Idle Compact");
-    assert.equal(panel.mobile.title, "Idle Compact");
+    assert.equal(panel.title, "Context Watch");
+    assert.equal(panel.mobile.title, "Context Watch");
     assert.equal(panel.icon, "outline-eye");
     assert.equal(panel.mobile.icon, "outline-eye");
     assert.notEqual(panel.icon, "window-analytics");
@@ -2558,7 +2691,7 @@ test("the countdown and global commands open the panel on their page", async () 
     host.ctx.commands.find((command) => command.id === "global").run();
     assert.equal(opened, host.ctx.panel.id);
     panel = host.ctx.panel.render(view, makePanelProps());
-    assert.equal(button(panel, "Global").pressed, true);
+    assert.equal(button(panel, "All sessions").pressed, true);
     await settle();
     panel = host.ctx.panel.render(view, makePanelProps());
     assert.ok(texts(panel).join("\n").includes("No active sessions."));
@@ -2574,13 +2707,12 @@ test("session page shows an active session's fill, model, and over warn band onl
     const { host, render } = await openPanel({ snapshots: [fixture] });
     const panel = render();
     const shown = texts(panel).join("\n");
-    assert.ok(shown.includes("Idle Compact"), "the panel header names Idle Compact");
+    assert.ok(shown.includes("Context Watch"), "the panel header names Context Watch");
     assert.ok(shown.includes("Main session"));
     assert.ok(shown.includes("Busy \u00b7 openai/gpt-5-mini"), "the identity line carries state and model");
     assert.ok(shown.includes("90% \u00b7 180k / 200k"));
     assert.ok(shown.includes("Over warn band"));
     for (const cut of [
-        "Context",
         "Compaction",
         "Warn at",
         "Within warn band",
@@ -2593,9 +2725,9 @@ test("session page shows an active session's fill, model, and over warn band onl
     ]) {
         assert.ok(!shown.includes(cut), cut + " is cut");
     }
-    assert.ok(shown.includes("Below 200k floor"));
+    assert.ok(shown.includes("Below the 200k minimum"));
     assert.equal(button(panel, "Refresh").disabled, false);
-    assert.equal(button(panel, "Settings").disabled, undefined);
+    assert.equal(button(panel, "Global settings").disabled, undefined);
     const ring = progressCircleNode(panel);
     assert.ok(ring, "a context progress ring renders");
     assert.equal(props(ring).percentage, 90);
@@ -2617,15 +2749,26 @@ test("session page shows an idle session's fill and over warn band, and the floo
     assert.ok(ring, "an idle session keeps its context progress ring");
     assert.equal(props(ring).percentage, 90);
     assert.equal(props(ring).progress, "status-warning");
-    assert.ok(shown.includes("Below 200k floor"));
-    assert.ok(!shown.includes("No Idle Compact timer"), "the floor line replaces the longer wording");
+    assert.ok(shown.includes("Below the 200k minimum"));
+    assert.ok(!shown.includes("No Idle Compact timer"), "the reason line replaces the old wording");
 });
 
-test("session page says only that there is no timer when the context is above the floor", async () => {
+test("session page shows the server idle reason when there is no timer", async () => {
+    const fixture = snapshotFixture({
+        context: { tokens: 250000, window: 400000, percent: 63 },
+        idle: { armed: false, minTokens: 200000, reason: "Session is busy" },
+    });
+    const { render } = await openPanel({ snapshots: [fixture] });
+    const shown = texts(render()).join("\n");
+    assert.ok(shown.includes("Session is busy"));
+    assert.ok(!shown.includes("floor"));
+});
+
+test("session page falls back to the generic no-timer reason above the floor", async () => {
     const fixture = snapshotFixture({ context: { tokens: 250000, window: 400000, percent: 63 } });
     const { render } = await openPanel({ snapshots: [fixture] });
     const shown = texts(render()).join("\n");
-    assert.ok(shown.includes("No Idle Compact timer"));
+    assert.ok(shown.includes("No timer. The next turn can start one."));
     assert.ok(!shown.includes("floor"));
 });
 
@@ -2661,7 +2804,7 @@ test("session page counts down an armed idle timer and ticks while active", asyn
     const { host, render } = await openPanel({ snapshots: [fixture] });
     let shown = texts(render()).join("\n");
     assert.ok(shown.includes("4:05"));
-    assert.ok(shown.includes("Until Idle Compact"));
+    assert.ok(shown.includes("Idle Compact in 4:05"));
     assert.ok(!shown.includes("min timeout"));
     assert.ok(!shown.includes("floor"), "the floor shows only without a timer");
     assert.ok(!shown.includes("Deadline "));
@@ -2678,7 +2821,7 @@ test("session page counts down an armed idle timer and ticks while active", asyn
     now += 600000;
     delayed.shift()();
     shown = texts(render()).join("\n");
-    assert.ok(shown.includes("Compaction due"));
+    assert.ok(shown.includes("Idle Compact due"));
     assert.equal(delayed.length, 0, "no tick once the deadline passed");
     assert.equal(rpcCalls(host.calls, "snapshot").length, 1);
 });
@@ -2782,7 +2925,7 @@ test("session page shows an error with Refresh and reloads on Refresh", async ()
     assert.ok(shown.includes("Main session"));
     assert.ok(!shown.includes("snapshot boom"));
     assert.equal(rpcCalls(host.calls, "snapshot").length, 2);
-    button(panel, "Settings").onPress();
+    button(panel, "Global settings").onPress();
     assert.deepEqual(host.openedSettings, ["fazuh-context-watch"]);
 });
 
@@ -2791,21 +2934,23 @@ test("session page shows loading before the snapshot lands", async () => {
     loadPlugin().setup(host.ctx);
     const view = createView();
     const panel = host.ctx.panel.render(view, makePanelProps());
-    assert.ok(texts(panel).join("\n").includes("Loading Idle Compact\u2026"));
+    assert.ok(texts(panel).join("\n").includes("Loading Context Watch\u2026"));
     await settle();
 });
 
 test("session page reports a snapshot with no entry for the routed session", async () => {
     const { render } = await openPanel({ snapshots: [] });
     const shown = texts(render()).join("\n");
-    assert.ok(shown.includes("No snapshot for this session yet"));
-    assert.ok(shown.includes("Idle Compact reports this session after a context step."));
+    assert.ok(shown.includes("No context reading yet"));
+    assert.ok(shown.includes("Context Watch reports this session after a context step."));
 });
 
 test("session page asks for a session when none is routed", async () => {
     const { render } = await openPanel({}, { sessionId: null, directory: "" });
     const panel = render();
-    assert.ok(texts(panel).join("\n").includes("Open a session to see Idle Compact."));
+    const shown = texts(panel).join("\n");
+    assert.ok(shown.includes("No session open"));
+    assert.ok(shown.includes("Open a session to see its context and change its settings."));
     assert.equal(button(panel, "Refresh").disabled, true);
 });
 
@@ -2836,17 +2981,17 @@ test("session page follows context-watch events by reloading the snapshot", asyn
     assert.equal(rpcCalls(host.calls, "snapshot").length, 2);
 });
 
-test("panel page switch moves between Session and Global both ways", async () => {
+test("panel page switch moves between Session and All sessions both ways", async () => {
     const { host, render } = await openPanel({ snapshots: [snapshotFixture()] });
     let panel = render();
     assert.equal(button(panel, "Session").pressed, true);
-    assert.equal(button(panel, "Global").pressed, false);
+    assert.equal(button(panel, "All sessions").pressed, false);
     assert.ok(texts(panel).join("\n").includes("Main session"));
-    button(panel, "Global").onPress();
+    button(panel, "All sessions").onPress();
     render();
     await settle();
     panel = render();
-    assert.equal(button(panel, "Global").pressed, true);
+    assert.equal(button(panel, "All sessions").pressed, true);
     assert.ok(texts(panel).join("\n").includes("No active sessions."));
     button(panel, "Session").onPress();
     panel = render();
@@ -2866,6 +3011,9 @@ function globalRows(tree) {
         const [markCell, title, ...rest] = nested ? cells.slice(1) : cells;
         const mark = markCell.args[1][0] || null;
         const time = rest[rest.length - 1];
+        const hasBadge = !nested && rest.length > 2;
+        const badge = hasBadge ? rest[0].args[0] : null;
+        const folderNode = nested ? null : hasBadge ? rest[1] : rest[0];
         rows.push({
             id: key.slice("cw-row:".length),
             nested,
@@ -2873,8 +3021,11 @@ function globalRows(tree) {
             markColor: mark ? props(mark).color : undefined,
             markWeight: mark ? props(mark).weight : undefined,
             title: title.args[0],
-            folder: nested ? null : rest[0].args[0],
-            folderWidth: nested ? null : props(rest[0]).w,
+            badge,
+            badgeColor: hasBadge ? props(rest[0]).color : undefined,
+            label: props(node).label,
+            folder: folderNode ? folderNode.args[0] : null,
+            folderWidth: folderNode ? props(folderNode).w : null,
             time: time.args[0],
             timeColor: props(time).color,
             help: props(node).help,
@@ -3262,15 +3413,15 @@ test("pressing a row shows its detail, with Back and Open session", async (t) =>
     assert.deepEqual(globalRows(panel), [], "the detail replaces the list");
     assert.ok(shown.includes("Busy \u00b7 openai/gpt-5-mini"));
     assert.ok(shown.includes("63% \u00b7 252k / 400k"));
-    assert.ok(button(panel, "Global"), "the header stays");
+    assert.ok(button(panel, "All sessions"), "the header stays");
     button(panel, "Open session").onPress();
     assert.deepEqual(host.remote.tabCalls, [{ sessionId: "ses_1", focus: true, server: "local" }]);
     assert.ok(!texts(render()).join("\n").includes("Could not open"));
-    button(panel, "\u2190 Global").onPress();
+    button(panel, "\u2190 All sessions").onPress();
     assert.deepEqual(rowIdsOf(render()), ["ses_1", "ses_sum"]);
 });
 
-test("the Global button also leaves the detail, and a running subagent has one", async (t) => {
+test("the All sessions button also leaves the detail, and a running subagent has one", async (t) => {
     const { host, render } = await openDetail(t);
     rowById(render(), "ses_sum").press();
     let panel = render();
@@ -3279,7 +3430,7 @@ test("the Global button also leaves the detail, and a running subagent has one",
     assert.ok(shown.includes("Subagent \u00b7 explore \u00b7 running 0:05"));
     button(panel, "Open session").onPress();
     assert.equal(host.remote.tabCalls[0].sessionId, "ses_sum");
-    button(panel, "Global").onPress();
+    button(panel, "All sessions").onPress();
     assert.deepEqual(rowIdsOf(render()), ["ses_1", "ses_sum"]);
 });
 
@@ -3565,6 +3716,582 @@ test("panel tightens its padding and folder column at mobile and narrow widths",
         assert.equal(pad(narrow), 8);
         assert.equal(rowById(narrow, "ses_1").folderWidth, 64);
         assert.ok(button(narrow, "Session"));
-        assert.ok(button(narrow, "Global"));
+        assert.ok(button(narrow, "All sessions"));
     }
+});
+
+test("session settings section starts inherited and Change opens all rows in fixed order", async () => {
+    const { render } = await openPanel({ snapshots: [snapshotFixture()] });
+    let panel = await renderSettled(render);
+    let shown = texts(panel).join("\n");
+    assert.ok(shown.includes("Settings for this session"));
+    assert.ok(shown.includes("Uses global settings."));
+    assert.ok(button(panel, "Change"));
+    assert.equal(button(panel, "Reset all").text, undefined);
+    button(panel, "Change").onPress();
+    panel = render();
+    shown = texts(panel).join("\n");
+    assert.ok(!shown.includes("Uses global settings."));
+    const labels = [
+        "Compact after",
+        "Minimum context",
+        "Compact idle subagents",
+        "Warn and compact",
+        "Include subagents",
+        "Warn at tokens",
+        "Warn at percent",
+        "Compact model",
+    ];
+    const order = labels.map((label) => shown.indexOf(label));
+    order.forEach((at, index) => assert.ok(at >= 0, labels[index] + " is shown"));
+    for (let index = 1; index < order.length; index++) {
+        assert.ok(order[index] > order[index - 1], labels[index] + " stays after " + labels[index - 1]);
+    }
+    assert.ok(shown.includes("When idle"));
+    assert.ok(shown.includes("At the threshold"));
+    assert.ok(shown.includes("Both"));
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactMinutes"), "Global: 5 min");
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactMinTokens"), "Global: 200k");
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "Global: Off");
+    assert.equal(pickLabel(panel, "ses_1", "thresholdCompact"), "Global: On");
+    assert.equal(pickLabel(panel, "ses_1", "compactSubagents"), "Global: Off");
+    assert.equal(pickLabel(panel, "ses_1", "warnTokens"), "Global: 150k");
+    assert.equal(pickLabel(panel, "ses_1", "warnPercent"), "Global: 77%");
+    assert.equal(pickLabel(panel, "ses_1", "compactModel"), "Global: Same as session model");
+    assert.ok(button(panel, "Show less"));
+    button(panel, "Show less").onPress();
+    panel = render();
+    assert.ok(texts(panel).join("\n").includes("Uses global settings."));
+});
+
+test("session settings pickers list the spec choices, save at once, and Reset removes one", async () => {
+    const { host, render } = await openPanel({ snapshots: [snapshotFixture()] });
+    let panel = await renderSettled(render);
+    button(panel, "Change").onPress();
+    panel = render();
+    const minutesMenu = await openMenu(host, pickNode(panel, "ses_1", "idleCompactMinutes"), "auto");
+    assert.deepEqual(
+        menuLeaves(minutesMenu.items).map((item) => item.title),
+        ["Use global (5 min)", "Auto", "Off", "Custom\u2026"]
+    );
+    await settle();
+    panel = render();
+    assert.deepEqual(rpcCalls(host.calls, "setSessionOverride")[0].input, {
+        sessionID: "ses_1",
+        key: "idleCompactMinutes",
+        value: "auto",
+    });
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactMinutes"), "Auto");
+    assert.ok(texts(panel).join("\n").includes("1 override. It applies to this session and its subagents."));
+
+    const subagentsMenu = await openMenu(host, pickNode(panel, "ses_1", "idleCompactSubagents"), "true");
+    assert.deepEqual(
+        menuLeaves(subagentsMenu.items).map((item) => item.title),
+        ["Use global (Off)", "On", "Off"]
+    );
+    await settle();
+    panel = render();
+    let shown = texts(panel).join("\n");
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "On");
+    assert.ok(shown.includes("This session \u00b7 Global: Off"));
+    assert.ok(shown.includes("2 overrides. They apply to this session and its subagents."));
+    assert.ok(button(panel, "Reset all"));
+
+    resetButton(panel, "idleCompactMinutes").onPress();
+    await settle();
+    panel = render();
+    shown = texts(panel).join("\n");
+    assert.deepEqual(rpcCalls(host.calls, "resetSessionOverride")[0].input, {
+        sessionID: "ses_1",
+        key: "idleCompactMinutes",
+    });
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactMinutes"), "Global: 5 min");
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "On", "the other override stays");
+    assert.ok(shown.includes("1 override. It applies to this session and its subagents."));
+    assert.ok(!shown.includes("2 overrides"));
+
+    await openMenu(host, pickNode(panel, "ses_1", "idleCompactSubagents"), "__use_global__");
+    await settle();
+    panel = render();
+    const resets = rpcCalls(host.calls, "resetSessionOverride");
+    assert.equal(resets.length, 2);
+    assert.deepEqual(resets[1].input, { sessionID: "ses_1", key: "idleCompactSubagents" });
+    assert.ok(texts(panel).join("\n").includes("Uses global settings."));
+});
+
+test("choosing the same value as global still creates a session override", async () => {
+    const { host, render } = await openPanel({ snapshots: [snapshotFixture()] });
+    let panel = await renderSettled(render);
+    button(panel, "Change").onPress();
+    panel = render();
+    await openMenu(host, pickNode(panel, "ses_1", "idleCompactSubagents"), "false");
+    await settle();
+    panel = render();
+    const shown = texts(panel).join("\n");
+    assert.deepEqual(rpcCalls(host.calls, "setSessionOverride")[0].input, {
+        sessionID: "ses_1",
+        key: "idleCompactSubagents",
+        value: false,
+    });
+    assert.ok(shown.includes("1 override. It applies to this session and its subagents."));
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "Off");
+    assert.ok(shown.includes("This session \u00b7 Global: Off"));
+    assert.ok(button(panel, "Reset all"));
+});
+
+test("session custom field validates, sets on Set and Enter, and saves nothing until then", async () => {
+    const { host, render } = await openPanel({ snapshots: [snapshotFixture()] });
+    let panel = await renderSettled(render);
+    button(panel, "Change").onPress();
+    panel = render();
+    await openMenu(host, pickNode(panel, "ses_1", "idleCompactMinutes"), "__custom__");
+    panel = render();
+    let field = fieldNode(panel, "Minutes");
+    assert.equal(field.editor.Text(), "5");
+    assert.ok(texts(panel).join("\n").includes("Minutes \u00b7 Global: 5 min"));
+    assert.equal(rpcCalls(host.calls, "setSessionOverride").length, 0, "nothing saves until Set");
+    field.editor.SetText("-5");
+    button(panel, "Set").onPress();
+    panel = render();
+    assert.ok(texts(panel).join("\n").includes("Enter 0 or more minutes. The setting has not changed."));
+    assert.equal(fieldNode(panel, "Minutes").invalid, true);
+    assert.equal(rpcCalls(host.calls, "setSessionOverride").length, 0);
+    fieldNode(panel, "Minutes").editor.SetText("15");
+    button(panel, "Set").onPress();
+    await settle();
+    panel = render();
+    assert.deepEqual(rpcCalls(host.calls, "setSessionOverride")[0].input, {
+        sessionID: "ses_1",
+        key: "idleCompactMinutes",
+        value: 15,
+    });
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactMinutes"), "15 min");
+    assert.equal(findNode(panel, (n) => n.kind === "field" && props(n).label === "Minutes"), null);
+
+    await openMenu(host, pickNode(panel, "ses_1", "warnPercent"), "__custom__");
+    panel = render();
+    fieldNode(panel, "Percent").editor.SetText("60");
+    fieldNode(panel, "Percent").onSubmit();
+    await settle();
+    panel = render();
+    const calls = rpcCalls(host.calls, "setSessionOverride");
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1].input, { sessionID: "ses_1", key: "warnPercent", value: 0.6 });
+    assert.equal(pickLabel(panel, "ses_1", "warnPercent"), "60%");
+});
+
+test("session custom drafts are keyed by session ID and setting", async () => {
+    const fixtures = [
+        snapshotFixture({ sessionID: "ses_1", title: "Alpha", state: "busy" }),
+        snapshotFixture({ sessionID: "ses_2", title: "Beta", state: "busy" }),
+    ];
+    const { host, render } = await openPanel({ snapshots: fixtures });
+    let panel = await renderSettled(render);
+    button(panel, "Change").onPress();
+    panel = render();
+    await openMenu(host, pickNode(panel, "ses_1", "warnPercent"), "__custom__");
+    panel = render();
+    fieldNode(panel, "Percent").editor.SetText("60");
+
+    panel = render({ sessionId: "ses_2", directory: "/repo" });
+    await settle();
+    panel = render({ sessionId: "ses_2", directory: "/repo" });
+    button(panel, "Change").onPress();
+    panel = render({ sessionId: "ses_2", directory: "/repo" });
+    await openMenu(host, pickNode(panel, "ses_2", "warnPercent"), "__custom__");
+    panel = render({ sessionId: "ses_2", directory: "/repo" });
+    assert.equal(fieldNode(panel, "Percent").editor.Text(), "77", "the other session starts from its own global");
+
+    panel = render({ sessionId: "ses_1", directory: "/repo" });
+    assert.equal(fieldNode(panel, "Percent").editor.Text(), "60", "the first session keeps its draft");
+    assert.equal(rpcCalls(host.calls, "setSessionOverride").length, 0);
+});
+
+test("session override save failure keeps the old value and shows the error under the row", async () => {
+    const { host, render } = await openPanel({
+        snapshots: [snapshotFixture()],
+        overrides: { ses_1: { idleCompactSubagents: true } },
+    });
+    let panel = await renderSettled(render);
+    button(panel, "Show all settings").onPress();
+    panel = render();
+    host.remote.failSessionOverride.idleCompactMinutes = "save boom";
+    await openMenu(host, pickNode(panel, "ses_1", "idleCompactMinutes"), "auto");
+    await settle();
+    panel = render();
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactMinutes"), "Global: 5 min", "the old value stays");
+    assert.ok(texts(panel).join("\n").includes("save boom"));
+    assert.ok(texts(panel).join("\n").includes("1 override. It applies to this session and its subagents."));
+});
+
+test("session settings controls are disabled while a save is in flight", async () => {
+    const { host, render } = await openPanel({ snapshots: [snapshotFixture()], holdSessionOverride: true });
+    let panel = await renderSettled(render);
+    button(panel, "Change").onPress();
+    panel = render();
+    await openMenu(host, pickNode(panel, "ses_1", "idleCompactSubagents"), "true");
+    await settle();
+    panel = render();
+    assert.equal(props(pickNode(panel, "ses_1", "idleCompactSubagents")).disabled, true);
+    assert.equal(button(panel, "Show less").disabled, true);
+    host.remote.holdSessionOverride = false;
+    host.remote.releaseSessionOverride();
+    await settle();
+    panel = render();
+    assert.equal(props(pickNode(panel, "ses_1", "idleCompactSubagents")).disabled, false);
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "On");
+});
+
+test("session settings loading shows Loading settings in the section only", async () => {
+    const host = setupHost({ snapshots: [snapshotFixture()], holdSessionSettings: true });
+    loadPlugin().setup(host.ctx);
+    const view = createView();
+    host.ctx.panel.render(view, makePanelProps());
+    await settle();
+    let panel = host.ctx.panel.render(view, makePanelProps());
+    let shown = texts(panel).join("\n");
+    assert.ok(shown.includes("Main session"), "the status stays visible while settings load");
+    assert.ok(shown.includes("Loading settings\u2026"));
+    assert.ok(!shown.includes("Loading Context Watch\u2026"));
+    await settle();
+    host.remote.holdSessionSettings = false;
+    host.remote.releaseSessionSettings();
+    await settle();
+    panel = host.ctx.panel.render(view, makePanelProps());
+    assert.ok(texts(panel).join("\n").includes("Uses global settings."));
+});
+
+test("session settings failure shows error and Retry while status stays visible", async () => {
+    const { host, render } = await openPanel({
+        snapshots: [snapshotFixture({ context: { tokens: 250000, window: 400000, percent: 63 } })],
+        failSessionSettings: { ses_1: "settings boom" },
+    });
+    let panel = await renderSettled(render);
+    let shown = texts(panel).join("\n");
+    assert.ok(shown.includes("Main session"));
+    assert.ok(shown.includes("63% \u00b7 250k / 400k"), "the status stays visible");
+    assert.ok(shown.includes("settings boom"));
+    button(panel, "Retry").onPress();
+    await settle();
+    panel = render();
+    shown = texts(panel).join("\n");
+    assert.ok(!shown.includes("settings boom"));
+    assert.ok(shown.includes("Uses global settings."));
+    assert.equal(rpcCalls(host.calls, "getSessionSettings").length, 2);
+});
+
+test("a session without a snapshot still shows working settings", async () => {
+    const { host, render } = await openPanel({
+        snapshots: [],
+        overrides: { ses_1: { idleCompactSubagents: true } },
+    });
+    let panel = await renderSettled(render);
+    const shown = texts(panel).join("\n");
+    assert.ok(shown.includes("No context reading yet"));
+    assert.ok(shown.includes("1 override. It applies to this session and its subagents."));
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "On");
+    button(panel, "Reset all").onPress();
+    await settle();
+    panel = render();
+    assert.ok(texts(panel).join("\n").includes("Uses global settings."));
+    assert.equal(rpcCalls(host.calls, "resetSessionAllOverrides").length, 1);
+});
+
+test("no session open shows the help line and Global settings", async () => {
+    const { host, render } = await openPanel({}, { sessionId: null, directory: "" });
+    const panel = render();
+    const shown = texts(panel).join("\n");
+    assert.ok(shown.includes("No session open"));
+    assert.ok(shown.includes("Open a session to see its context and change its settings."));
+    assert.ok(shown.includes("Context Watch"));
+    button(panel, "Global settings").onPress();
+    assert.deepEqual(host.openedSettings, ["fazuh-context-watch"]);
+});
+
+test("a subagent shows the parent's settings read-only and Show parent opens it", async () => {
+    const parent = snapshotFixture({ sessionID: "ses_1", title: "Main session", state: "busy" });
+    const { host, render } = await openPanel(
+        {
+            snapshots: [parent],
+            overrides: { ses_1: { idleCompactSubagents: true, idleCompactMinutes: 15 } },
+            subagentOwners: { ses_child: { ownerSessionID: "ses_1", ownerTitle: "Main session" } },
+        },
+        { sessionId: "ses_child", directory: "/repo" }
+    );
+    const panel = await renderSettled(render);
+    const shown = texts(panel).join("\n");
+    assert.ok(shown.includes("Settings from the parent session"));
+    assert.ok(shown.includes("\u201cMain session\u201d has 2 overrides, and they apply here."));
+    assert.ok(button(panel, "Show parent"));
+    assert.equal(
+        findNode(panel, (n) => n.kind === "row" && typeof props(n).key === "string" && props(n).key.startsWith("cw-pick:")),
+        null,
+        "a subagent has no editing pickers"
+    );
+    assert.equal(button(panel, "Reset all").text, undefined);
+    button(panel, "Show parent").onPress();
+    assert.deepEqual(host.remote.tabCalls, [{ sessionId: "ses_1", focus: true, server: "local" }]);
+});
+
+test("the All sessions detail shows the session settings section", async () => {
+    const parent = snapshotFixture({ sessionID: "ses_1", title: "Main session", state: "busy", context: full(63) });
+    const { render } = await openGlobalPanel({
+        snapshots: { "/repo": [parent] },
+        overrides: { ses_1: { idleCompactSubagents: true } },
+        sessions: [listedSession("ses_1", "/repo")],
+    });
+    let panel = render();
+    rowById(panel, "ses_1").press();
+    panel = render();
+    await settle();
+    panel = render();
+    const shown = texts(panel).join("\n");
+    assert.ok(button(panel, "\u2190 All sessions"));
+    assert.ok(shown.includes("Settings for this session"));
+    assert.ok(shown.includes("1 override. It applies to this session and its subagents."));
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "On");
+});
+
+test("a subagent detail's Show parent switches the detail to the parent session", async () => {
+    const now = Date.now();
+    const parent = snapshotFixture({
+        sessionID: "ses_1",
+        title: "Main session",
+        state: "idle",
+        subagents: [
+            {
+                sessionID: "ses_child",
+                title: "Child task",
+                agent: "explore",
+                startedAt: now - 1000,
+                elapsedMs: 1000,
+            },
+        ],
+    });
+    const { render } = await openGlobalPanel({
+        snapshots: { "/repo": [parent] },
+        overrides: { ses_1: { idleCompactSubagents: true } },
+        subagentOwners: { ses_child: { ownerSessionID: "ses_1", ownerTitle: "Main session" } },
+        sessions: [listedSession("ses_1", "/repo")],
+    });
+    let panel = render();
+    rowById(panel, "ses_child").press();
+    panel = render();
+    await settle();
+    panel = render();
+    let shown = texts(panel).join("\n");
+    assert.ok(shown.includes("Settings from the parent session"));
+    assert.ok(shown.includes("\u201cMain session\u201d has 1 override, and it applies here."));
+    button(panel, "Show parent").onPress();
+    panel = render();
+    await settle();
+    panel = render();
+    shown = texts(panel).join("\n");
+    assert.ok(shown.includes("Settings for this session"));
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "On");
+    assert.ok(button(panel, "\u2190 All sessions"));
+});
+
+test("global settings changes flow to inherited rows but not overridden ones", async () => {
+    const { host, render } = await openPanel({
+        snapshots: [snapshotFixture()],
+        overrides: { ses_1: { idleCompactSubagents: true } },
+    });
+    let panel = await renderSettled(render);
+    button(panel, "Show all settings").onPress();
+    panel = render();
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactMinutes"), "Global: 5 min");
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "On");
+    host.remote.settings.idleCompactMinutes = 9;
+    host.remote.settings.idleCompactSubagents = true;
+    host.remote.events["rpc.context-watch.settingsChanged"]({
+        data: { settings: Object.assign({}, host.remote.settings) },
+    });
+    await settle();
+    panel = render();
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactMinutes"), "Global: 9 min", "the inherited row follows");
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "On", "the override stays");
+    assert.ok(texts(panel).join("\n").includes("This session \u00b7 Global: On"));
+    delayed.length = 0;
+});
+
+test("Compact after inherits the by-model global value for the session model", async () => {
+    const fixtures = [
+        snapshotFixture({ sessionID: "ses_1", title: "Alpha", state: "busy", model: { providerID: "openai", id: "gpt-5-mini" } }),
+        snapshotFixture({ sessionID: "ses_2", title: "Beta", state: "busy", model: { providerID: "anthropic", id: "claude-sonnet" } }),
+    ];
+    const { render } = await openPanel({
+        snapshots: fixtures,
+        settings: { idleCompactByModel: { "openai/gpt-5-mini": 10 } },
+        overrides: { ses_1: { idleCompactMinutes: 20 } },
+    });
+    let panel = await renderSettled(render);
+    button(panel, "Show all settings").onPress();
+    panel = render();
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactMinutes"), "20 min");
+    assert.ok(texts(panel).join("\n").includes("This session \u00b7 Global: 10 min"));
+    panel = render({ sessionId: "ses_2", directory: "/repo" });
+    await settle();
+    panel = render({ sessionId: "ses_2", directory: "/repo" });
+    button(panel, "Change").onPress();
+    panel = render({ sessionId: "ses_2", directory: "/repo" });
+    assert.equal(pickLabel(panel, "ses_2", "idleCompactMinutes"), "Global: 5 min");
+});
+
+test("switching sessions shows each session's own title, values, and count", async () => {
+    const fixtures = [
+        snapshotFixture({ sessionID: "ses_1", title: "Alpha", state: "busy" }),
+        snapshotFixture({ sessionID: "ses_2", title: "Beta", state: "busy" }),
+    ];
+    const { render } = await openPanel({
+        snapshots: fixtures,
+        overrides: {
+            ses_1: { idleCompactSubagents: true },
+            ses_2: { idleCompactMinutes: 15, warnPercent: 0.5 },
+        },
+    });
+    let panel = await renderSettled(render);
+    let shown = texts(panel).join("\n");
+    assert.ok(shown.includes("Alpha"));
+    assert.ok(shown.includes("1 override. It applies to this session and its subagents."));
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "On");
+    panel = render({ sessionId: "ses_2", directory: "/repo" });
+    await settle();
+    panel = render({ sessionId: "ses_2", directory: "/repo" });
+    shown = texts(panel).join("\n");
+    assert.ok(shown.includes("Beta"));
+    assert.ok(shown.includes("2 overrides. They apply to this session and its subagents."));
+    assert.equal(pickLabel(panel, "ses_2", "idleCompactMinutes"), "15 min");
+    assert.equal(pickLabel(panel, "ses_2", "warnPercent"), "50%");
+    assert.equal(
+        findNode(panel, (n) => n.kind === "row" && props(n).key === "cw-pick:ses_2:idleCompactSubagents"),
+        null,
+        "only overridden rows show without Show all"
+    );
+    panel = render({ sessionId: "ses_1", directory: "/repo" });
+    assert.ok(texts(panel).join("\n").includes("Alpha"));
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "On");
+});
+
+test("a pick opened before a session switch lands on the session from when the menu opened", async () => {
+    const fixtures = [
+        snapshotFixture({ sessionID: "ses_1", title: "Alpha", state: "busy" }),
+        snapshotFixture({ sessionID: "ses_2", title: "Beta", state: "busy" }),
+    ];
+    const { host, render } = await openPanel({ snapshots: fixtures });
+    let panel = await renderSettled(render);
+    button(panel, "Change").onPress();
+    panel = render();
+    let resolvePick;
+    host.remote.menuPick = new Promise((resolve) => {
+        resolvePick = resolve;
+    });
+    const pressing = props(pickNode(panel, "ses_1", "idleCompactSubagents")).onPress();
+    render({ sessionId: "ses_2", directory: "/repo" });
+    await settle();
+    render({ sessionId: "ses_2", directory: "/repo" });
+    resolvePick("true");
+    await pressing;
+    await settle();
+    const calls = rpcCalls(host.calls, "setSessionOverride");
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].input, {
+        sessionID: "ses_1",
+        key: "idleCompactSubagents",
+        value: true,
+    });
+    panel = render({ sessionId: "ses_1", directory: "/repo" });
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "On");
+});
+
+test("All sessions marks override rows, lists idle override sessions, and labels them", async (t) => {
+    const now = 9000000;
+    const { render } = await openRows(
+        t,
+        now,
+        [],
+        {
+            "/repo": [
+                snapshotFixture({ sessionID: "ses_1", title: "Busy one", state: "busy", context: full(63) }),
+                snapshotFixture({ sessionID: "ses_2", title: "Idle override", state: "idle", context: full(10) }),
+            ],
+        },
+        {
+            overrides: {
+                ses_1: { idleCompactSubagents: true, idleCompactMinutes: 15 },
+                ses_2: { idleCompactSubagents: true },
+            },
+        }
+    );
+    const panel = render();
+    const busy = rowById(panel, "ses_1");
+    assert.equal(busy.badge, "2 set");
+    assert.equal(busy.badgeColor, "accent");
+    assert.equal(busy.folder, "repo");
+    assert.equal(busy.label, "Busy one \u00b7 2 overrides");
+    assert.ok(busy.help.includes("2 overrides"));
+    const idle = rowById(panel, "ses_2");
+    assert.equal(idle.badge, "1 set");
+    assert.equal(idle.label, "Idle override \u00b7 1 override");
+    assert.equal(idle.time, "\u2013");
+});
+
+test("unknown overrides appear under Other with value and Reset so the count matches rows", async () => {
+    const { host, render } = await openPanel({
+        snapshots: [snapshotFixture()],
+        overrides: { ses_1: { message: "custom text", idleCompactSubagents: true } },
+    });
+    let panel = await renderSettled(render);
+    let shown = texts(panel).join("\n");
+    assert.ok(shown.includes("2 overrides. They apply to this session and its subagents."));
+    assert.ok(shown.includes("Other"));
+    assert.ok(shown.includes("message"));
+    assert.ok(shown.includes("custom text"));
+    const resetOther = props(
+        findNode(panel, (n) => n.kind === "button" && props(n).key === "cw-reset-other:message")
+    );
+    resetOther.onPress();
+    await settle();
+    panel = render();
+    assert.deepEqual(rpcCalls(host.calls, "resetSessionOverride")[0].input, {
+        sessionID: "ses_1",
+        key: "message",
+    });
+    assert.ok(!texts(panel).join("\n").includes("custom text"));
+});
+
+test("overridesChanged updates cached session settings without a reload", async () => {
+    const { host, render } = await openPanel({ snapshots: [snapshotFixture()] });
+    let panel = await renderSettled(render);
+    host.remote.overrides.ses_1 = { idleCompactSubagents: true };
+    host.remote.events["rpc.context-watch.overridesChanged"]({
+        data: { sessionID: "ses_1", overrides: { idleCompactSubagents: true }, count: 1 },
+    });
+    panel = render();
+    const shown = texts(panel).join("\n");
+    assert.ok(shown.includes("1 override. It applies to this session and its subagents."));
+    assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "On");
+    assert.equal(rpcCalls(host.calls, "getSessionSettings").length, 1, "the event updates cached settings");
+    delayed.length = 0;
+});
+
+test("session settings wrap and keep pickers and Reset reachable at the narrowest width", async () => {
+    const { render } = await openPanel({
+        snapshots: [snapshotFixture()],
+        overrides: { ses_1: { idleCompactSubagents: true } },
+    });
+    let panel = await renderSettled(render, { placement: "mobile", width: 300 });
+    assert.ok(pickNode(panel, "ses_1", "idleCompactSubagents"));
+    const labelRow = findNode(panel, (n) => n.kind === "row" && props(n).key === "cw-pick-row:idleCompactSubagents");
+    assert.equal(props(labelRow).wrap, true);
+    resetButton(panel, "idleCompactSubagents");
+    button(panel, "Show all settings").onPress();
+    panel = render({ placement: "mobile", width: 300 });
+    assert.ok(pickNode(panel, "ses_1", "compactModel"));
+    const overrideLine = findNode(
+        panel,
+        (n) => n.kind === "row" && props(n).key === "cw-override-line:idleCompactSubagents"
+    );
+    assert.equal(props(overrideLine).wrap, true);
+    resetButton(panel, "idleCompactSubagents");
 });

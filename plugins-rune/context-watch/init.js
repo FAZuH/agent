@@ -19,6 +19,25 @@ const PROVIDER_POPULAR_ORDER = [
     "openrouter",
     "vercel",
 ];
+const USE_GLOBAL_CHOICE = "__use_global__";
+const CUSTOM_CHOICE = "__custom__";
+const SESSION_SETTINGS = Object.freeze([
+    Object.freeze({ group: "When idle", label: "Compact after", key: "idleCompactMinutes", kind: "minutes" }),
+    Object.freeze({ group: "When idle", label: "Minimum context", key: "idleCompactMinTokens", kind: "tokens" }),
+    Object.freeze({ group: "When idle", label: "Compact idle subagents", key: "idleCompactSubagents", kind: "boolean" }),
+    Object.freeze({ group: "At the threshold", label: "Warn and compact", key: "thresholdCompact", kind: "boolean" }),
+    Object.freeze({ group: "At the threshold", label: "Include subagents", key: "compactSubagents", kind: "boolean" }),
+    Object.freeze({ group: "At the threshold", label: "Warn at tokens", key: "warnTokens", kind: "tokensNullable" }),
+    Object.freeze({ group: "At the threshold", label: "Warn at percent", key: "warnPercent", kind: "percentNullable" }),
+    Object.freeze({ group: "Both", label: "Compact model", key: "compactModel", kind: "model" }),
+]);
+const SESSION_SETTING_GROUPS = Object.freeze(["When idle", "At the threshold", "Both"]);
+const SESSION_SETTING_BY_KEY = Object.freeze(
+    SESSION_SETTINGS.reduce((acc, setting) => {
+        acc[setting.key] = setting;
+        return acc;
+    }, {})
+);
 
 function errorText(error) {
     if (error && error.message) return String(error.message);
@@ -85,6 +104,82 @@ function parseField(field, raw) {
         return { ok: false, error: fieldErrorMessage(field, nonNegative) };
     }
     return { ok: true, value: value };
+}
+
+function parseCustomSetting(setting, raw) {
+    const text = String(raw === undefined || raw === null ? "" : raw).trim();
+    if (setting.kind === "minutes") {
+        const value = Number(text);
+        if (text === "" || !Number.isFinite(value) || value < 0) {
+            return { ok: false, error: "Enter 0 or more minutes. The setting has not changed." };
+        }
+        return { ok: true, value: value };
+    }
+    if (setting.kind === "tokens") {
+        const value = Number(text);
+        if (text === "" || !Number.isFinite(value) || value < 0) {
+            return { ok: false, error: "Enter 0 or more tokens. The setting has not changed." };
+        }
+        return { ok: true, value: value };
+    }
+    if (setting.kind === "tokensNullable") {
+        const value = Number(text);
+        if (text === "" || !Number.isFinite(value) || value <= 0) {
+            return { ok: false, error: "Enter a number greater than 0. The setting has not changed." };
+        }
+        return { ok: true, value: value };
+    }
+    if (setting.kind === "percentNullable") {
+        const value = Number(text);
+        if (text === "" || !Number.isFinite(value) || value <= 0 || value > 100) {
+            return { ok: false, error: "Enter a percentage greater than 0 and up to 100. The setting has not changed." };
+        }
+        return { ok: true, value: value / 100 };
+    }
+    return { ok: false, error: "Unsupported setting." };
+}
+
+function customInitialText(setting, value) {
+    if (value === null || value === undefined) return "";
+    if (setting.kind === "percentNullable") {
+        return typeof value === "number" && Number.isFinite(value)
+            ? String(Math.round(value * 10000) / 100)
+            : "";
+    }
+    if (setting.kind === "minutes" || setting.kind === "tokens" || setting.kind === "tokensNullable") {
+        return typeof value === "number" && Number.isFinite(value) ? String(value) : "";
+    }
+    return "";
+}
+
+function customFieldLabel(setting) {
+    if (setting.kind === "minutes") return "Minutes";
+    if (setting.kind === "percentNullable") return "Percent";
+    return "Tokens";
+}
+
+function customFieldPlaceholder(setting) {
+    if (setting.kind === "minutes") return "15";
+    if (setting.kind === "percentNullable") return "77";
+    return "200000";
+}
+
+function otherValueText(value) {
+    if (value === null || value === undefined) return "Off";
+    if (typeof value === "boolean") return value ? "On" : "Off";
+    if (typeof value === "object") return JSON.stringify(value);
+    return String(value);
+}
+
+function valuesEqual(a, b) {
+    if (a === b) return true;
+    if (typeof a === "object" || typeof b === "object") return JSON.stringify(a) === JSON.stringify(b);
+    return false;
+}
+
+function overrideCountOf(entry) {
+    const count = finiteNumber(entry && entry.overrideCount);
+    return count !== null && count > 0 ? Math.floor(count) : 0;
 }
 
 function idleByModelMap(settings) {
@@ -218,6 +313,7 @@ function normalizeSession(raw, receivedAt) {
         context,
         compaction: normalizeCompaction(raw.compaction),
         idle: normalizeIdle(raw.idle, receivedAt),
+        overrideCount: overrideCountOf(raw),
         subagents,
         _receivedAt: receivedAt,
     });
@@ -388,6 +484,16 @@ function mergeSession(a, b) {
     out.context = mergeContext(a.context, b.context);
     out.compaction = mergeCompaction(a.compaction, b.compaction);
     out.idle = mergeIdle(a.idle, b.idle);
+    if (
+        out.idle &&
+        out.idle.armed !== true &&
+        b.idle &&
+        typeof b.idle.reason === "string" &&
+        b.idle.reason.length > 0
+    ) {
+        out.idle = Object.assign({}, out.idle, { reason: b.idle.reason });
+    }
+    out.overrideCount = overrideCountOf(b);
     out.subagents = mergeSubagentList(a.subagents, b.subagents);
     if (!out._receivedAt && b._receivedAt) out._receivedAt = b._receivedAt;
     return out;
@@ -542,7 +648,8 @@ function globalRows(sessions) {
     const listed = new Set();
     for (const entry of nodes.values()) {
         const active = isAgentActive(entry);
-        if (active || (entry.idle && entry.idle.armed === true)) listed.add(entry.sessionID);
+        const hasOverride = !entry.isSubagent && overrideCountOf(entry) > 0;
+        if (active || (entry.idle && entry.idle.armed === true) || hasOverride) listed.add(entry.sessionID);
         const parentID = parentIDOf(entry);
         if (active && parentID && nodes.has(parentID)) listed.add(parentID);
     }
@@ -627,6 +734,7 @@ const ROW = Object.freeze({
 const MARK_CELL = Object.freeze({ w: 36, justify: "end", align: "center", shrink: false });
 const MARK = Object.freeze({ size: 12, color: "text-weak", tabular: true, noWrap: true });
 const MARK_OVER = Object.freeze({ size: 12, color: "status-warning", weight: "semibold", tabular: true, noWrap: true });
+const OVERRIDE_BADGE = Object.freeze({ size: 12, color: "accent", noWrap: true, shrink: false });
 const TITLE = Object.freeze({ size: 13, noWrap: true, truncate: true, grow: 1, shrink: true, minW: 0 });
 const SUBAGENT_TITLE = Object.freeze(Object.assign({}, TITLE, { size: 12, color: "text-weak" }));
 const FOLDER = Object.freeze({
@@ -957,6 +1065,61 @@ module.exports = plugin.defineWindow((ctx) => {
         return [output, null];
     }
 
+    function modelMenuTrigger(spec) {
+        const disabled = spec.disabled === true;
+        const triggerDisabled = disabled || !Menu || typeof Menu.OpenAsync !== "function";
+        return ui.row(
+            {
+                key: spec.anchorKey,
+                role: "button",
+                label: spec.label,
+                h: 24,
+                py: 4,
+                pl: 8,
+                pr: 4,
+                gap: 4,
+                radius: 4,
+                align: "center",
+                hover: "surface-hover",
+                press: "surface-press",
+                hoverTransition: "instant",
+                shrink: true,
+                minW: 0,
+                menuTrigger: true,
+                disabled: triggerDisabled,
+                onPress: async () => {
+                    if (triggerDisabled) return;
+                    let picked;
+                    try {
+                        picked = await Menu.OpenAsync({
+                            anchorKey: spec.anchorKey,
+                            label: spec.label,
+                            align: "end",
+                            minWidth: 240,
+                            items: typeof spec.items === "function" ? spec.items() : spec.items,
+                        });
+                    } catch (error) {
+                        if (typeof spec.onError === "function") spec.onError(error);
+                        return;
+                    }
+                    if (typeof spec.onPick === "function") spec.onPick(picked);
+                },
+            },
+            [
+                ui.text(spec.triggerLabel, {
+                    size: spec.size || 13,
+                    weight: spec.weight || "medium",
+                    lineHeight: 16,
+                    color: spec.color || "text-chrome",
+                    truncate: true,
+                    shrink: true,
+                    minW: 0,
+                }),
+                ui.icon("select-chevron", { size: 16, color: "icon-weak" }),
+            ]
+        );
+    }
+
     let sidebarEnabled = true;
     let sidebarLoaded = false;
     let sidebarLoading = false;
@@ -1036,6 +1199,7 @@ module.exports = plugin.defineWindow((ctx) => {
             }
             s.settings[settingKey] = value;
             if (settingKey === "sidebar") setSidebarEnabled(value);
+            refreshCachedSessionSettings();
             return true;
         } catch (error) {
             s.error = errorText(error);
@@ -1122,6 +1286,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 }
                 s.settings[change.key] = change.value;
             }
+            refreshCachedSessionSettings();
         } catch (error) {
             s.error = errorText(error);
         } finally {
@@ -1164,62 +1329,21 @@ module.exports = plugin.defineWindow((ctx) => {
         return v.Memo("context-watch-settings", version, () => {
             const disabled = !s || !s.settings || s.busy;
             const compactModel = s && s.settings ? s.settings.compactModel : null;
-            const modelMenuTrigger = (anchorKey, label, items, triggerLabel, onPick) => {
-                const triggerDisabled = disabled || !Menu || typeof Menu.OpenAsync !== "function";
-                return ui.row(
-                    {
-                        key: anchorKey,
-                        role: "button",
-                        label: label,
-                        h: 24,
-                        py: 4,
-                        pl: 8,
-                        pr: 4,
-                        gap: 4,
-                        radius: 4,
-                        align: "center",
-                        hover: "surface-hover",
-                        press: "surface-press",
-                        hoverTransition: "instant",
-                        shrink: true,
-                        minW: 0,
-                        menuTrigger: true,
-                        disabled: triggerDisabled,
-                        onPress: async () => {
-                            if (disabled || !Menu || typeof Menu.OpenAsync !== "function") return;
-                            let picked;
-                            try {
-                                picked = await Menu.OpenAsync({
-                                    anchorKey: anchorKey,
-                                    label: label,
-                                    align: "end",
-                                    minWidth: 240,
-                                    items: typeof items === "function" ? items() : items,
-                                });
-                            } catch (error) {
-                                if (s) {
-                                    s.error = errorText(error);
-                                    changed.Fire();
-                                }
-                                return;
-                            }
-                            onPick(picked);
-                        },
+            const settingsMenuTrigger = (anchorKey, label, items, triggerLabel, onPick) =>
+                modelMenuTrigger({
+                    anchorKey: anchorKey,
+                    label: label,
+                    items: items,
+                    triggerLabel: triggerLabel,
+                    disabled: disabled,
+                    onPick: onPick,
+                    onError: (error) => {
+                        if (s) {
+                            s.error = errorText(error);
+                            changed.Fire();
+                        }
                     },
-                    [
-                        ui.text(triggerLabel, {
-                            size: 13,
-                            weight: "medium",
-                            lineHeight: 16,
-                            color: "text-chrome",
-                            truncate: true,
-                            shrink: true,
-                            minW: 0,
-                        }),
-                        ui.icon("select-chevron", { size: 16, color: "icon-weak" }),
-                    ]
-                );
-            };
+                });
             const compactValue = modelValue(compactModel);
             const compactCurrent =
                 compactValue && compactModel && typeof compactModel === "object"
@@ -1242,7 +1366,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     },
                     ui.col({ w: 220, shrink: false }, [
                         ui.row({ w: "full", justify: "end" }, [
-                            modelMenuTrigger(
+                            settingsMenuTrigger(
                                 "context-watch-compact-model",
                                 "Compact model",
                                 compactItems,
@@ -1348,7 +1472,7 @@ module.exports = plugin.defineWindow((ctx) => {
                               : row.model;
                     const modelColumn = [
                         ui.row({ w: "full", justify: "start" }, [
-                            modelMenuTrigger(
+                            settingsMenuTrigger(
                                 "context-watch-idle-model-" + row.id,
                                 "Model for Idle Compact minutes",
                                 rowItems,
@@ -1549,12 +1673,668 @@ module.exports = plugin.defineWindow((ctx) => {
         retryToken: 0,
     };
     let panelPage = "session";
-    // The Global row whose detail is shown, and why opening it last failed.
+    // The All sessions row whose detail is shown, and why opening it last failed.
     let detailID = null;
+    let detailDirectory = "";
     let openError = null;
     let currentView = null;
     let eventRefreshScheduled = false;
     let ticker = null;
+
+    const sessionSettingsStates = {};
+
+    function sessionSettingsFor(sid) {
+        if (!sessionSettingsStates[sid]) {
+            sessionSettingsStates[sid] = {
+                data: null,
+                loading: false,
+                loaded: false,
+                error: null,
+                busy: false,
+                actionError: null,
+                rowErrors: {},
+                showAll: false,
+                custom: {},
+                generation: 0,
+                directory: "",
+            };
+        }
+        return sessionSettingsStates[sid];
+    }
+
+    function normalizeSessionSettingsResult(result, sid) {
+        const overrides =
+            result.overrides && typeof result.overrides === "object" && !Array.isArray(result.overrides)
+                ? Object.assign({}, result.overrides)
+                : {};
+        const global =
+            result.global && typeof result.global === "object" && !Array.isArray(result.global)
+                ? Object.assign({}, result.global)
+                : {};
+        const effective =
+            result.effective && typeof result.effective === "object" && !Array.isArray(result.effective)
+                ? Object.assign({}, result.effective)
+                : Object.assign({}, global, overrides);
+        return {
+            sessionID: typeof result.sessionID === "string" && result.sessionID.length > 0 ? result.sessionID : sid,
+            ownerSessionID:
+                typeof result.ownerSessionID === "string" && result.ownerSessionID.length > 0
+                    ? result.ownerSessionID
+                    : sid,
+            ownerTitle: typeof result.ownerTitle === "string" ? result.ownerTitle : "",
+            isSubagent: result.isSubagent === true,
+            overrides: overrides,
+            overrideCount:
+                typeof result.overrideCount === "number" && Number.isFinite(result.overrideCount)
+                    ? result.overrideCount
+                    : Object.keys(overrides).length,
+            global: global,
+            effective: effective,
+        };
+    }
+
+    function applyEffective(data) {
+        const effective = Object.assign({}, data.global, data.overrides);
+        if (Object.prototype.hasOwnProperty.call(data.overrides, "idleCompactMinutes")) {
+            effective.idleCompactByModel = {};
+        }
+        data.effective = effective;
+    }
+
+    function requestSessionSettings(sid, directory, options) {
+        const opts = options || {};
+        const s = sessionSettingsFor(sid);
+        s.directory = directory;
+        s.loading = true;
+        s.error = null;
+        if (opts.clearData) {
+            s.data = null;
+            s.loaded = false;
+        }
+        s.generation += 1;
+        const generation = s.generation;
+        task.spawn(async () => {
+            changed.Fire();
+            try {
+                const [result, err] = await rpc("getSessionSettings", { sessionID: sid }, directory);
+                if (s.generation !== generation) return;
+                if (err || !result || result.ok === false) {
+                    s.error = err || (result && result.error) || "Failed to load settings";
+                    return;
+                }
+                s.data = normalizeSessionSettingsResult(result, sid);
+                s.loaded = true;
+                s.rowErrors = {};
+                s.actionError = null;
+            } catch (error) {
+                if (s.generation === generation) s.error = errorText(error);
+            } finally {
+                if (s.generation === generation) {
+                    s.loading = false;
+                    changed.Fire();
+                }
+            }
+        });
+    }
+
+    function refreshCachedSessionSettings() {
+        for (const sid of Object.keys(sessionSettingsStates)) {
+            const s = sessionSettingsStates[sid];
+            if (!s.data) continue;
+            requestSessionSettings(sid, s.directory || "");
+        }
+    }
+
+    function applyOverridesChangedEvent(sessionID, overrides, count) {
+        let touched = false;
+        for (const key of Object.keys(sessionSettingsStates)) {
+            const s = sessionSettingsStates[key];
+            if (!s.data) continue;
+            const matches =
+                key === sessionID || (s.data.isSubagent && s.data.ownerSessionID === sessionID);
+            if (!matches) continue;
+            s.data.overrides =
+                overrides && typeof overrides === "object" && !Array.isArray(overrides)
+                    ? Object.assign({}, overrides)
+                    : {};
+            s.data.overrideCount =
+                typeof count === "number" && Number.isFinite(count)
+                    ? count
+                    : Object.keys(s.data.overrides).length;
+            applyEffective(s.data);
+            s.rowErrors = {};
+            touched = true;
+        }
+        if (touched) changed.Fire();
+    }
+
+    async function saveSessionOverride(sid, directory, key, value) {
+        const s = sessionSettingsFor(sid);
+        if (!s.data || s.busy) return;
+        s.busy = true;
+        s.actionError = null;
+        const errors = Object.assign({}, s.rowErrors);
+        delete errors[key];
+        s.rowErrors = errors;
+        changed.Fire();
+        try {
+            const [result, err] = await rpc("setSessionOverride", { sessionID: sid, key: key, value: value }, directory);
+            if (err || !result || result.ok === false) {
+                s.rowErrors = Object.assign({}, s.rowErrors, {
+                    [key]: err || (result && result.error) || "Save failed",
+                });
+                return;
+            }
+            const overrides = Object.assign({}, s.data.overrides);
+            overrides[key] = value;
+            s.data.overrides = overrides;
+            s.data.overrideCount = Object.keys(overrides).length;
+            applyEffective(s.data);
+            delete s.custom[key];
+        } catch (error) {
+            s.rowErrors = Object.assign({}, s.rowErrors, { [key]: errorText(error) });
+        } finally {
+            s.busy = false;
+            changed.Fire();
+        }
+    }
+
+    async function resetSessionOverride(sid, directory, key) {
+        const s = sessionSettingsFor(sid);
+        if (!s.data || s.busy) return;
+        s.busy = true;
+        s.actionError = null;
+        const errors = Object.assign({}, s.rowErrors);
+        delete errors[key];
+        s.rowErrors = errors;
+        changed.Fire();
+        try {
+            const [result, err] = await rpc("resetSessionOverride", { sessionID: sid, key: key }, directory);
+            if (err || !result || result.ok === false) {
+                s.rowErrors = Object.assign({}, s.rowErrors, {
+                    [key]: err || (result && result.error) || "Reset failed",
+                });
+                return;
+            }
+            const overrides = Object.assign({}, s.data.overrides);
+            delete overrides[key];
+            s.data.overrides = overrides;
+            s.data.overrideCount = Object.keys(overrides).length;
+            if (s.data.overrideCount === 0) s.showAll = false;
+            applyEffective(s.data);
+            delete s.custom[key];
+        } catch (error) {
+            s.rowErrors = Object.assign({}, s.rowErrors, { [key]: errorText(error) });
+        } finally {
+            s.busy = false;
+            changed.Fire();
+        }
+    }
+
+    async function resetSessionAllOverrides(sid, directory) {
+        const s = sessionSettingsFor(sid);
+        if (!s.data || s.busy) return;
+        s.busy = true;
+        s.actionError = null;
+        changed.Fire();
+        try {
+            const [result, err] = await rpc("resetSessionAllOverrides", { sessionID: sid }, directory);
+            if (err || !result || result.ok === false) {
+                s.actionError = err || (result && result.error) || "Reset failed";
+                return;
+            }
+            s.data.overrides = {};
+            s.data.overrideCount = 0;
+            s.showAll = false;
+            applyEffective(s.data);
+            s.rowErrors = {};
+            s.custom = {};
+        } catch (error) {
+            s.actionError = errorText(error);
+        } finally {
+            s.busy = false;
+            changed.Fire();
+        }
+    }
+
+    function sessionSettingsVersion(s) {
+        if (!s) return "";
+        const custom = Object.keys(s.custom || {})
+            .sort()
+            .map((key) => key + ":" + s.custom[key].editor.Version() + ":" + (s.custom[key].error || ""))
+            .join(",");
+        return [
+            s.loaded ? "1" : "0",
+            s.loading ? "1" : "0",
+            s.busy ? "1" : "0",
+            s.error || "",
+            s.actionError || "",
+            s.showAll ? "1" : "0",
+            s.data ? s.data.overrideCount : "",
+            s.data ? Object.keys(s.data.overrides).sort().join(",") : "",
+            custom,
+        ].join("|");
+    }
+
+    function settingValueText(setting, value) {
+        if (setting.kind === "minutes") {
+            if (value === "auto") return "Auto";
+            if (typeof value === "number") return value <= 0 ? "Off" : String(value) + " min";
+            return String(value === undefined ? "" : value);
+        }
+        if (setting.kind === "boolean") return value === true ? "On" : "Off";
+        if (setting.kind === "tokens" || setting.kind === "tokensNullable") {
+            if (value === null || value === undefined) return "Off";
+            return tokensShort(Number(value));
+        }
+        if (setting.kind === "percentNullable") {
+            if (value === null || value === undefined) return "Off";
+            return Math.round(Number(value) * 100) + "%";
+        }
+        if (setting.kind === "model") {
+            if (value === null || value === undefined) return "Same as session model";
+            if (
+                typeof value === "object" &&
+                typeof value.providerID === "string" &&
+                typeof value.id === "string"
+            ) {
+                const label = modelDisplayLabel(value.providerID, value.id);
+                return typeof value.variant === "string" && value.variant.length > 0
+                    ? label + " (" + value.variant + ")"
+                    : label;
+            }
+            return String(value);
+        }
+        return String(value);
+    }
+
+    function showParentSession(parentID) {
+        if (!parentID) return;
+        if (panelPage === "global" && detailID !== null) {
+            const parentEntry = globalNodes(globalPage.sessions).get(parentID);
+            detailID = parentID;
+            detailDirectory = parentEntry && typeof parentEntry.directory === "string" ? parentEntry.directory : detailDirectory;
+            openError = null;
+            changed.Fire();
+            return;
+        }
+        openSession(parentID);
+    }
+
+    function renderCustomRow(def, sid, directory, s, custom, globalLabel) {
+        const disabled = s.busy;
+        const fieldLabel = customFieldLabel(def);
+        const submit = () => {
+            if (s.busy) return;
+            const parsed = parseCustomSetting(def, custom.editor.Text());
+            if (!parsed.ok) {
+                custom.error = parsed.error;
+                changed.Fire();
+                return;
+            }
+            custom.error = null;
+            task.spawn(() => saveSessionOverride(sid, directory, def.key, parsed.value));
+        };
+        const children = [
+            ui.row({ key: "cw-custom-row:" + def.key, w: "full", gap: 8, align: "center", wrap: true }, [
+                ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, [
+                    ui.text(fieldLabel + " \u00b7 Global: " + globalLabel, {
+                        size: 12,
+                        color: "text-weak",
+                        wrap: true,
+                    }),
+                    ui.field({
+                        key: "cw-custom-field:" + def.key,
+                        label: fieldLabel,
+                        editor: custom.editor,
+                        w: "full",
+                        placeholder: customFieldPlaceholder(def),
+                        disabled: disabled,
+                        invalid: !!custom.error,
+                        onSubmit: submit,
+                    }),
+                ]),
+                ui.button({
+                    key: "cw-custom-set:" + def.key,
+                    text: "Set",
+                    variant: "neutral",
+                    size: "small",
+                    disabled: disabled,
+                    onPress: submit,
+                }),
+                ui.button({
+                    key: "cw-custom-cancel:" + def.key,
+                    text: "Cancel",
+                    variant: "ghost-muted",
+                    size: "small",
+                    disabled: disabled,
+                    onPress: () => {
+                        delete s.custom[def.key];
+                        changed.Fire();
+                    },
+                }),
+            ]),
+        ];
+        if (custom.error) {
+            children.push(ui.text(custom.error, { size: 12, color: "status-danger", wrap: true }));
+        }
+        return ui.col({ key: "cw-custom:" + def.key, w: "full", gap: 2 }, children);
+    }
+
+    function renderSettingRow(def, sid, directory, s, data) {
+        const overrides = data.overrides || {};
+        const overridden = Object.prototype.hasOwnProperty.call(overrides, def.key);
+        const globalValue = data.global ? data.global[def.key] : undefined;
+        const globalLabel = settingValueText(def, globalValue);
+        const displayValue = overridden ? settingValueText(def, overrides[def.key]) : "Global: " + globalLabel;
+        const disabled = s.busy;
+        const anchorKey = "cw-pick:" + sid + ":" + def.key;
+        const items = () => {
+            const current = overridden ? overrides[def.key] : undefined;
+            const list = [
+                {
+                    id: USE_GLOBAL_CHOICE,
+                    title: "Use global (" + globalLabel + ")",
+                    checked: !overridden,
+                },
+            ];
+            if (def.kind === "minutes") {
+                list.push({ id: "auto", title: "Auto", checked: overridden && current === "auto" });
+                list.push({ id: "0", title: "Off", checked: overridden && current === 0 });
+                list.push({ id: CUSTOM_CHOICE, title: "Custom\u2026" });
+            } else if (def.kind === "tokens") {
+                list.push({ id: CUSTOM_CHOICE, title: "Custom\u2026" });
+            } else if (def.kind === "boolean") {
+                list.push({ id: "true", title: "On", checked: overridden && current === true });
+                list.push({ id: "false", title: "Off", checked: overridden && current === false });
+            } else if (def.kind === "tokensNullable" || def.kind === "percentNullable") {
+                list.push({ id: "null", title: "Off", checked: overridden && current === null });
+                list.push({ id: CUSTOM_CHOICE, title: "Custom\u2026" });
+            } else if (def.kind === "model") {
+                const currentModel =
+                    overridden &&
+                    current &&
+                    typeof current === "object" &&
+                    typeof current.providerID === "string" &&
+                    typeof current.id === "string"
+                        ? { providerID: current.providerID, modelID: current.id }
+                        : null;
+                list.push({ id: "null", title: "Same as session model", checked: overridden && current === null });
+                const groups = buildModelGroups(currentModel, (providerID, modelID) =>
+                    modelValue({ providerID: providerID, id: modelID })
+                );
+                for (const group of groups) list.push(group);
+            }
+            return list;
+        };
+        const handlePick = (picked) => {
+            if (picked === null || picked === undefined) return;
+            if (s.busy) return;
+            if (picked === USE_GLOBAL_CHOICE) {
+                task.spawn(() => resetSessionOverride(sid, directory, def.key));
+                return;
+            }
+            if (picked === CUSTOM_CHOICE) {
+                if (!s.custom[def.key]) {
+                    const source = overridden ? overrides[def.key] : globalValue;
+                    const editor = ctx.CreateEditor();
+                    editor.SetText(customInitialText(def, source));
+                    s.custom[def.key] = { editor: editor, error: null };
+                }
+                changed.Fire();
+                return;
+            }
+            let value;
+            if (def.kind === "minutes") {
+                if (picked === "auto") value = "auto";
+                else if (picked === "0") value = 0;
+                else return;
+            } else if (def.kind === "boolean") {
+                if (picked === "true") value = true;
+                else if (picked === "false") value = false;
+                else return;
+            } else if (def.kind === "tokensNullable" || def.kind === "percentNullable") {
+                if (picked === "null") value = null;
+                else return;
+            } else if (def.kind === "model") {
+                if (picked === "null") {
+                    value = null;
+                } else {
+                    const currentModel = overridden ? overrides[def.key] : null;
+                    const next = modelRef(picked, currentModel);
+                    if (next === undefined) return;
+                    value = next;
+                }
+            } else {
+                return;
+            }
+            if (overridden && valuesEqual(overrides[def.key], value)) return;
+            task.spawn(() => saveSessionOverride(sid, directory, def.key, value));
+        };
+        const trigger = modelMenuTrigger({
+            anchorKey: anchorKey,
+            label: def.label,
+            items: items,
+            triggerLabel: displayValue,
+            color: overridden ? "text-chrome" : "text-weak",
+            weight: overridden ? "medium" : "regular",
+            disabled: disabled,
+            onPick: handlePick,
+            onError: (error) => {
+                s.rowErrors = Object.assign({}, s.rowErrors, { [def.key]: errorText(error) });
+                changed.Fire();
+            },
+        });
+        const children = [
+            ui.row({ key: "cw-pick-row:" + def.key, w: "full", gap: 8, align: "center", wrap: true }, [
+                ui.text(def.label, { size: 13, wrap: true, grow: 1, shrink: true, minW: 0 }),
+                trigger,
+            ]),
+        ];
+        if (overridden) {
+            children.push(
+                ui.row({ key: "cw-override-line:" + def.key, w: "full", gap: 8, align: "center", wrap: true }, [
+                    ui.text("This session \u00b7 Global: " + globalLabel, {
+                        size: 12,
+                        color: "text-weak",
+                        wrap: true,
+                        grow: 1,
+                        shrink: true,
+                        minW: 0,
+                    }),
+                    ui.button({
+                        key: "cw-reset:" + def.key,
+                        text: "Reset",
+                        variant: "ghost-muted",
+                        size: "small",
+                        disabled: disabled,
+                        onPress: () => task.spawn(() => resetSessionOverride(sid, directory, def.key)),
+                    }),
+                ])
+            );
+        }
+        const custom = s.custom ? s.custom[def.key] : null;
+        if (custom && def.kind !== "boolean" && def.kind !== "model") {
+            children.push(renderCustomRow(def, sid, directory, s, custom, globalLabel));
+        }
+        const error = s.rowErrors ? s.rowErrors[def.key] : null;
+        if (error) children.push(ui.text(error, { size: 12, color: "status-danger", wrap: true }));
+        return ui.col({ key: "cw-setting:" + def.key, w: "full", gap: 2 }, children);
+    }
+
+    function renderOtherRow(key, value, sid, directory, s) {
+        const children = [
+            ui.row({ key: "cw-other-row:" + key, w: "full", gap: 8, align: "center", wrap: true }, [
+                ui.text(key, { size: 13, wrap: true, grow: 1, shrink: true, minW: 0 }),
+                ui.text(otherValueText(value), { size: 13, wrap: true }),
+                ui.button({
+                    key: "cw-reset-other:" + key,
+                    text: "Reset",
+                    variant: "ghost-muted",
+                    size: "small",
+                    disabled: s.busy,
+                    onPress: () => task.spawn(() => resetSessionOverride(sid, directory, key)),
+                }),
+            ]),
+        ];
+        const error = s.rowErrors ? s.rowErrors[key] : null;
+        if (error) children.push(ui.text(error, { size: 12, color: "status-danger", wrap: true }));
+        return ui.col({ key: "cw-setting-other:" + key, w: "full", gap: 2 }, children);
+    }
+
+    function renderSessionSettings(sid, directory) {
+        if (!sid) return null;
+        const s = sessionSettingsFor(sid);
+        if (directory && s.directory && s.directory !== directory) {
+            s.directory = directory;
+            s.data = null;
+            s.loaded = false;
+            s.loading = false;
+            s.error = null;
+            s.rowErrors = {};
+            s.custom = {};
+        }
+        if (!s.loaded && !s.loading && !s.error) requestSessionSettings(sid, directory);
+        const header = (buttons) =>
+            ui.row({ key: "cw-settings-header", w: "full", gap: 8, align: "center", wrap: true }, [
+                ui.text("Settings for this session", {
+                    size: 13,
+                    weight: "semibold",
+                    wrap: true,
+                    grow: 1,
+                    shrink: true,
+                    minW: 0,
+                }),
+            ].concat(buttons || []));
+        const errorBlock = () =>
+            ui.col({ key: "cw-session-settings", w: "full", gap: 6, pt: 8 }, [
+                header([]),
+                ui.text(s.error, { size: 12, color: "status-danger", wrap: true }),
+                ui.button({
+                    key: "cw-settings-retry",
+                    text: "Retry",
+                    variant: "neutral",
+                    size: "small",
+                    onPress: () => {
+                        s.error = null;
+                        requestSessionSettings(sid, directory, { clearData: true });
+                        changed.Fire();
+                    },
+                }),
+            ]);
+        if (s.error) return errorBlock();
+        if (!s.data) {
+            return ui.col({ key: "cw-session-settings", w: "full", gap: 6, pt: 8 }, [
+                header([]),
+                ui.text("Loading settings\u2026", { size: 12, color: "text-weak", wrap: true }),
+            ]);
+        }
+        const data = s.data;
+        if (data.isSubagent) {
+            const title = data.ownerTitle || "Parent session";
+            const count = data.overrideCount;
+            const line =
+                count === 0
+                    ? "\u201c" + title + "\u201d has no overrides."
+                    : count === 1
+                      ? "\u201c" + title + "\u201d has 1 override, and it applies here."
+                      : "\u201c" + title + "\u201d has " + count + " overrides, and they apply here.";
+            const parentID = data.ownerSessionID;
+            return ui.col({ key: "cw-session-settings", w: "full", gap: 6, pt: 8 }, [
+                ui.text("Settings from the parent session", { size: 13, weight: "semibold", wrap: true }),
+                ui.text(line, { size: 12, color: "text-weak", wrap: true }),
+                ui.row({ key: "cw-show-parent-row", w: "full", gap: 8, wrap: true }, [
+                    ui.button({
+                        key: "cw-show-parent",
+                        text: "Show parent",
+                        variant: "neutral",
+                        size: "small",
+                        disabled: !parentID,
+                        onPress: () => showParentSession(parentID),
+                    }),
+                ]),
+            ]);
+        }
+        const overrides = data.overrides || {};
+        const hasOverride = (key) => Object.prototype.hasOwnProperty.call(overrides, key);
+        const unknownKeys = Object.keys(overrides).filter((key) => !SESSION_SETTING_BY_KEY[key]);
+        const showAll = s.showAll === true;
+        const count = data.overrideCount;
+        const disabled = s.busy;
+        const headerButtons = [];
+        if (count > 0) {
+            headerButtons.push(
+                ui.button({
+                    key: "cw-reset-all",
+                    text: "Reset all",
+                    variant: "ghost-muted",
+                    size: "small",
+                    disabled: disabled,
+                    onPress: () => task.spawn(() => resetSessionAllOverrides(sid, directory)),
+                })
+            );
+        } else if (!showAll) {
+            headerButtons.push(
+                ui.button({
+                    key: "cw-change",
+                    text: "Change",
+                    variant: "ghost-muted",
+                    size: "small",
+                    disabled: disabled,
+                    onPress: () => {
+                        s.showAll = true;
+                        changed.Fire();
+                    },
+                })
+            );
+        }
+        const children = [header(headerButtons)];
+        if (s.actionError) {
+            children.push(ui.text(s.actionError, { size: 12, color: "status-danger", wrap: true }));
+        }
+        if (count === 0 && !showAll) {
+            children.push(ui.text("Uses global settings.", { size: 12, color: "text-weak", wrap: true }));
+            return ui.col({ key: "cw-session-settings", w: "full", gap: 6, pt: 8 }, children);
+        }
+        if (count > 0) {
+            const countLine =
+                count === 1
+                    ? "1 override. It applies to this session and its subagents."
+                    : count + " overrides. They apply to this session and its subagents.";
+            children.push(ui.text(countLine, { size: 12, color: "text-weak", wrap: true }));
+        }
+        for (const group of SESSION_SETTING_GROUPS) {
+            const defs = SESSION_SETTINGS.filter((setting) => setting.group === group);
+            const visible = showAll ? defs : defs.filter((setting) => hasOverride(setting.key));
+            if (visible.length === 0) continue;
+            children.push(ui.text(group, { size: 12, weight: "semibold", color: "text-weak", wrap: true }));
+            for (const def of visible) {
+                children.push(renderSettingRow(def, sid, directory, s, data));
+            }
+        }
+        if (unknownKeys.length > 0) {
+            children.push(ui.text("Other", { size: 12, weight: "semibold", color: "text-weak", wrap: true }));
+            for (const key of unknownKeys) {
+                children.push(renderOtherRow(key, overrides[key], sid, directory, s));
+            }
+        }
+        children.push(
+            ui.row({ key: "cw-show-row", w: "full", gap: 8, wrap: true }, [
+                ui.button({
+                    key: showAll ? "cw-show-less" : "cw-show-all",
+                    text: showAll ? "Show less" : "Show all settings",
+                    variant: "ghost-muted",
+                    size: "small",
+                    disabled: disabled,
+                    onPress: () => {
+                        s.showAll = !showAll;
+                        changed.Fire();
+                    },
+                }),
+            ])
+        );
+        return ui.col({ key: "cw-session-settings", w: "full", gap: 6, pt: 8 }, children);
+    }
 
     function sessionPageFor(directory) {
         const key = directory || "";
@@ -1880,13 +2660,19 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
-    for (const name of ["activityChanged", "idleChanged", "changed", "settingsChanged"]) {
+    for (const name of ["activityChanged", "idleChanged", "changed", "settingsChanged", "overridesChanged"]) {
         if (!Server || typeof Server.OnEvent !== "function") break;
         const signal = Server.OnEvent("rpc.context-watch." + name);
         if (signal && typeof signal.Connect === "function") {
             signal.Connect((event) => {
-                if (name === "settingsChanged" && event && event.data && event.data.settings) {
-                    setSidebarEnabled(event.data.settings.sidebar);
+                if (name === "settingsChanged") {
+                    if (event && event.data && event.data.settings) {
+                        setSidebarEnabled(event.data.settings.sidebar);
+                    }
+                    refreshCachedSessionSettings();
+                }
+                if (name === "overridesChanged" && event && event.data) {
+                    applyOverridesChangedEvent(event.data.sessionID, event.data.overrides, event.data.count);
                 }
                 scheduleEventRefresh();
             });
@@ -1923,10 +2709,26 @@ module.exports = plugin.defineWindow((ctx) => {
         ]);
     }
 
-    function renderContextSection(entry) {
+    function idleStatusLine(entry, now) {
+        const idle = entry.idle || { armed: false, minTokens: 0 };
+        if (idle.armed === true) {
+            const remaining = idleRemaining(idle, now);
+            if (remaining === null) return "Idle Compact armed";
+            if (remaining <= 0) return "Idle Compact due";
+            return "Idle Compact in " + countdownText(remaining);
+        }
+        if (typeof idle.reason === "string" && idle.reason.length > 0) return idle.reason;
+        const floor = finiteNumber(idle.minTokens) ?? 0;
+        const tokens = finiteNumber(entry.context && entry.context.tokens);
+        if (tokens !== null && tokens < floor) return "Below the " + tokensShort(floor) + " minimum";
+        return "No timer. The next turn can start one.";
+    }
+
+    function renderStatusSection(entry, now) {
         // The Session page and the row detail are the detail view: show the
-        // fill for any session with a context sample. Global rows limit it to
-        // active agents (rowMark).
+        // fill for any session with a context sample. All sessions rows limit
+        // it to active agents (rowMark). One status block, fill first, with
+        // the Idle Compact line under it.
         const context = entry.context || {};
         const percent = contextPercent(context);
         const tokens = finiteNumber(context.tokens);
@@ -1942,7 +2744,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (context.over === true) {
             detail.push(ui.text("Over warn band", { size: 12, weight: "medium", color: "status-warning", wrap: true }));
         }
-        if (detail.length === 0) return null;
+        detail.push(ui.text(idleStatusLine(entry, now), { size: 12, color: "text-weak", wrap: true }));
         const content = [];
         if (percent !== null) {
             content.push(
@@ -1957,7 +2759,7 @@ module.exports = plugin.defineWindow((ctx) => {
         }
         content.push(ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, detail));
         return ui.row(
-            { key: "cw-context:" + entry.sessionID, w: "full", gap: 10, align: "center", wrap: true },
+            { key: "cw-status:" + entry.sessionID, w: "full", gap: 10, align: "center", wrap: true },
             content
         );
     }
@@ -1993,41 +2795,6 @@ module.exports = plugin.defineWindow((ctx) => {
         }
         if (children.length === 0) return null;
         return ui.col({ key: "cw-compaction:" + entry.sessionID, w: "full", gap: 4 }, children);
-    }
-
-    function renderIdleSection(entry, now) {
-        const idle = entry.idle || { armed: false, minTokens: 0 };
-        const children = [];
-        if (idle.armed === true) {
-            const remaining = idleRemaining(idle, now);
-            if (remaining === null) {
-                children.push(ui.text("Armed", { size: 15, weight: "semibold" }));
-            } else if (remaining <= 0) {
-                children.push(ui.text("Compaction due", { size: 15, weight: "semibold" }));
-            } else {
-                children.push(
-                    ui.text(countdownText(remaining), {
-                        size: 32,
-                        weight: "semibold",
-                        tabular: true,
-                        lineHeight: 40,
-                    })
-                );
-                children.push(ui.text("Until Idle Compact", { size: 12, color: "text-weak", wrap: true }));
-            }
-        } else {
-            const floor = finiteNumber(idle.minTokens) ?? 0;
-            const tokens = finiteNumber(entry.context && entry.context.tokens);
-            const below = tokens !== null && tokens < floor;
-            children.push(
-                ui.text(below ? "Below " + tokensShort(floor) + " floor" : "No Idle Compact timer", {
-                    size: 12,
-                    color: "text-weak",
-                    wrap: true,
-                })
-            );
-        }
-        return ui.col({ key: "cw-idle:" + entry.sessionID, w: "full", gap: 4 }, children);
     }
 
     function renderSubagentSummary(sub, now, prefix) {
@@ -2068,15 +2835,15 @@ module.exports = plugin.defineWindow((ctx) => {
         );
     }
 
-    function renderSessionBody(entry, now) {
+    function renderSessionBody(entry, now, sid, directory) {
         return ui.col(
             { w: "full", px: 8, gap: 12 },
             [
                 renderIdentity(entry, now),
-                renderContextSection(entry),
+                renderStatusSection(entry, now),
                 renderCompactionSection(entry, now),
-                renderIdleSection(entry, now),
                 renderSubagentsSection(entry, now),
+                renderSessionSettings(sid || entry.sessionID, directory || entry.directory || ""),
             ].filter(Boolean)
         );
     }
@@ -2085,22 +2852,41 @@ module.exports = plugin.defineWindow((ctx) => {
         return ui.text(text, { size: 12, color: color || "text-weak", wrap: true, px: 8 });
     }
 
-    function renderSessionContent(sid, page, entry, now) {
-        if (!sid) return [note("Open a session to see Idle Compact.")];
+    function renderSessionContent(sid, page, entry, now, directory) {
+        if (!sid) {
+            return [
+                ui.col({ w: "full", px: 8, gap: 2 }, [
+                    ui.text("No session open", { size: 15, weight: "semibold", wrap: true }),
+                    ui.text("Open a session to see its context and change its settings.", {
+                        size: 12,
+                        color: "text-weak",
+                        wrap: true,
+                    }),
+                ]),
+            ];
+        }
         if (page && page.error) {
             return [
                 ui.text("No data", { size: 15, weight: "semibold", wrap: true, px: 8 }),
                 note(page.error, "status-danger"),
+                renderSessionSettings(sid, directory),
             ];
         }
-        if (!page || !page.loaded) return [note("Loading Idle Compact\u2026")];
+        if (!page || !page.loaded) return [note("Loading Context Watch\u2026")];
         if (!entry) {
             return [
-                ui.text("No snapshot for this session yet", { size: 13, weight: "semibold", wrap: true, px: 8 }),
-                note("Idle Compact reports this session after a context step."),
+                ui.col({ w: "full", px: 8, gap: 2 }, [
+                    ui.text("No context reading yet", { size: 15, weight: "semibold", wrap: true }),
+                    ui.text("Context Watch reports this session after a context step.", {
+                        size: 12,
+                        color: "text-weak",
+                        wrap: true,
+                    }),
+                ]),
+                renderSessionSettings(sid, directory),
             ];
         }
-        return [renderSessionBody(entry, now)];
+        return [renderSessionBody(entry, now, sid, directory)];
     }
 
     // The state cell: a loader while compacting, the failed icon, or the
@@ -2137,7 +2923,11 @@ module.exports = plugin.defineWindow((ctx) => {
     function renderRow(row, now, tight, folders) {
         const entry = row.entry;
         const title = entry.title || shortSessionID(entry.sessionID);
+        const overrideCount = overrideCountOf(entry);
+        const overrideLabel =
+            overrideCount > 0 ? overrideCount + (overrideCount === 1 ? " override" : " overrides") : "";
         const tip = [title];
+        if (overrideLabel) tip.push(overrideLabel);
         if (entry.directory) tip.push(entry.directory);
         const tokens = finiteNumber(entry.context && entry.context.tokens);
         const window = finiteNumber(entry.context && entry.context.window);
@@ -2150,16 +2940,22 @@ module.exports = plugin.defineWindow((ctx) => {
             ui.text(title, row.nested ? SUBAGENT_TITLE : TITLE),
         ];
         if (row.nested) cells.unshift(ui.box(tight ? INDENT_TIGHT : INDENT));
-        else cells.push(ui.text(folders.get(entry.directory) || "", tight ? FOLDER_TIGHT : FOLDER));
+        else {
+            if (overrideCount > 0) {
+                cells.push(ui.text(overrideCount + " set", OVERRIDE_BADGE, { key: "cw-override-badge:" + entry.sessionID }));
+            }
+            cells.push(ui.text(folders.get(entry.directory) || "", tight ? FOLDER_TIGHT : FOLDER));
+        }
         cells.push(ui.text(time[0], TIME, { color: time[1] }));
         return ui.row(
             ROW,
             {
                 key: "cw-row:" + entry.sessionID,
                 help: tip.join(" \u00b7 "),
-                label: title,
+                label: overrideLabel ? title + " \u00b7 " + overrideLabel : title,
                 onPress: () => {
                     detailID = entry.sessionID;
+                    detailDirectory = typeof entry.directory === "string" ? entry.directory : "";
                     openError = null;
                     changed.Fire();
                 },
@@ -2183,15 +2979,17 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function renderDetail(entry, now) {
         const sessionID = detailID;
+        const directory = entry && typeof entry.directory === "string" ? entry.directory : detailDirectory;
         const children = [
             ui.row({ key: "cw-detail-bar", w: "full", gap: 8, justify: "between", wrap: true }, [
                 ui.button({
                     key: "cw-back",
-                    text: "\u2190 Global",
+                    text: "\u2190 All sessions",
                     variant: "ghost-muted",
                     size: "small",
                     onPress: () => {
                         detailID = null;
+                        detailDirectory = "";
                         changed.Fire();
                     },
                 }),
@@ -2206,7 +3004,11 @@ module.exports = plugin.defineWindow((ctx) => {
             ]),
         ];
         if (openError) children.push(note(openError, "status-danger"));
-        children.push(entry ? renderSessionBody(entry, now) : note("No snapshot for this session."));
+        if (entry) children.push(renderSessionBody(entry, now, sessionID, directory));
+        else {
+            children.push(note("No snapshot for this session."));
+            children.push(renderSessionSettings(sessionID, directory));
+        }
         return children;
     }
 
@@ -2225,7 +3027,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 ]),
             ];
         }
-        if (!globalPage.loaded) return [note("Loading Idle Compact\u2026")];
+        if (!globalPage.loaded) return [note("Loading Context Watch\u2026")];
         const folders = folderLabels(rows.filter((row) => !row.nested).map((row) => row.entry.directory));
         const list = rows.map((row) => renderRow(row, now, tight, folders));
         if (rows.length === 0) list.push(note("No active sessions."));
@@ -2252,6 +3054,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 if (panelPage === page && detailID === null) return;
                 panelPage = page;
                 detailID = null;
+                detailDirectory = "";
                 changed.Fire();
             },
         });
@@ -2308,6 +3111,8 @@ module.exports = plugin.defineWindow((ctx) => {
             globalPage.error || "",
             globalPage.sessions.length,
         ].join("|");
+        const settingsSid = panelPage === "global" ? detailID : sid;
+        const settingsVersion = sessionSettingsVersion(settingsSid ? sessionSettingsFor(settingsSid) : null);
         const version = [
             changed.Version(),
             panelPage,
@@ -2320,6 +3125,7 @@ module.exports = plugin.defineWindow((ctx) => {
             Math.floor(now / 1000),
             sessionVersion,
             globalVersion,
+            settingsVersion,
         ].join(":");
         const detail = panelPage === "global" && detailID !== null;
         return v.Memo("context-watch-panel:" + (sid || "") + ":" + panelPage, version, () => {
@@ -2327,20 +3133,20 @@ module.exports = plugin.defineWindow((ctx) => {
             const header = ui.row({ key: "cw-header", w: "full", px: 8, gap: 8, align: "center", wrap: true }, [
                 ui.row({ gap: 6, align: "center", grow: 1, minW: 0 }, [
                     ui.icon("outline-eye", { size: 16, color: "text-base" }),
-                    ui.text("Idle Compact", { size: 15, weight: "semibold", wrap: true }),
+                    ui.text("Context Watch", { size: 15, weight: "semibold", wrap: true }),
                 ]),
                 ui.row({ gap: 4, align: "center", wrap: true }, [
                     pageButton("session", "Session"),
-                    pageButton("global", "Global"),
+                    pageButton("global", "All sessions"),
                 ]),
             ]);
             let body;
             if (detail) body = renderDetail(entry, now);
             else if (panelPage === "global") body = renderGlobalContent(rows, now, tight);
-            else body = renderSessionContent(sid, sessionPage, entry, now);
+            else body = renderSessionContent(sid, sessionPage, entry, now, directory);
             const loadingNow = panelPage === "global" ? globalPage.loading : !!(sessionPage && sessionPage.loading);
             const canRefresh = panelPage === "global" || !!sid;
-            // A Global page that failed to load has its own Retry instead.
+            // An All sessions page that failed to load has its own Retry instead.
             const refreshShown = !(panelPage === "global" && globalPage.error);
             const footer = ui.row({ key: "cw-actions", w: "full", gap: 8, wrap: true }, [
                 refreshShown && ui.button({
@@ -2359,7 +3165,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 }),
                 ui.button({
                     key: "cw-settings",
-                    text: "Settings",
+                    text: "Global settings",
                     variant: "ghost-muted",
                     size: "small",
                     onPress: () => Layout.OpenSettings(PAGE_ID),
@@ -2381,10 +3187,10 @@ module.exports = plugin.defineWindow((ctx) => {
 
     ctx.AddPanel({
         id: PANEL_ID,
-        title: "Idle Compact",
+        title: "Context Watch",
         icon: "outline-eye",
         pane: "side",
-        mobile: { title: "Idle Compact", order: 60, kind: "menu", icon: "outline-eye" },
+        mobile: { title: "Context Watch", order: 60, kind: "menu", icon: "outline-eye" },
         enabled: () => {
             requestSidebarSetting();
             return sidebarEnabled;
@@ -2413,6 +3219,7 @@ module.exports = plugin.defineWindow((ctx) => {
         run: () => {
             panelPage = "session";
             detailID = null;
+            detailDirectory = "";
             changed.Fire();
             Layout.OpenPanel(PANEL_ID);
         },
@@ -2425,6 +3232,7 @@ module.exports = plugin.defineWindow((ctx) => {
         run: () => {
             panelPage = "global";
             detailID = null;
+            detailDirectory = "";
             changed.Fire();
             Layout.OpenPanel(PANEL_ID);
         },
