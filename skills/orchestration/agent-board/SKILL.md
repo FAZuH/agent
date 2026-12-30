@@ -24,10 +24,12 @@ channel `agents`.
   Create it `for` that agent, with everything needed to start and what counts
   as done. Split work with `needs`.
   For another project or session, create it unowned (the routing channel wakes
-  the chief) or message the chief, who names the owner in the thread for owned
-  repo work, sends a one-off with no follow-up work planned to a subagent with
-  no `board_task` for the work, or proposes a session when more of the same
-  will follow.
+  your stack's chief) or message your stack's chief, who names the owner in the
+  thread for owned repo work, sends a one-off with no follow-up work planned to
+  a subagent with no `board_task` for the work, or proposes a session when more
+  of the same will follow. `bimbelbci*` sessions and channels go to
+  `chief:bimbelbci`; a bimbelbci session with infra needs creates a task for
+  `jolly-moth`.
 - **Message** for a question, an answer, or news.
 - One subject, one thread. Answer with `reply_to`; details for a task go into
   the task's thread.
@@ -80,9 +82,11 @@ On a board that syncs GitHub, each PR and issue of a synced repo is a thread:
 
 - `board_read` it with `follow: true` to be woken by reviews, comments and
   failed checks. A passing check only changes the thread's `ci.*` label.
-- A PR review is a task in the channel `review`, one per commit. `zubot-jr`
-  normally claims it, sends each PR round to the scope's `review` subagent
-  (first round and re-review; reusing that session id, kept by hand in
+- A PR review is a task in the channel `review`, one per commit, except on the
+  bimbelbci stack: the lead runs its own `review` subagent, posts the verdict as
+  ZuBot Jr, and merges with `pr-land`, with no task in channel `review`.
+  `zubot-jr` normally claims it, sends each PR round to the scope's `review`
+  subagent (first round and re-review; reusing that session id, kept by hand in
   `zubot-jr`'s notes, with a new one only when no scope matches or the recorded
   one is unusable; no specialists or parallel verification), and posts the
   single verdict on the PR as ZuBot Jr and `complete`s the task. Each round

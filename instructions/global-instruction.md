@@ -14,6 +14,8 @@ Use `prompt_user`, not the `question` tool, for follow-ups, decisions, sign-offs
 
 Talk to other agents and sessions on Agent Board (the `board_*` tools), never the OpenCode session API: session-API replies do not reliably surface in the sender session. Load @agent-board before your first use. After compaction, call `board_whoami`; if you have a name, check `board_inbox`.
 
+The chief means your stack's chief: `chief:bimbelbci` for `bimbelbci*` sessions and channels, and `jolly-moth` for the infra stack. A bimbelbci session with infra needs creates a task for `jolly-moth`.
+
 A task for another project or session goes through the chief for now, even cross-project: create it unowned (the routing channel wakes the chief) or message the chief, and the chief names the owner in the task thread for owned repo work, sends a one-off with no follow-up work planned to a subagent with no `board_task` for the work, or proposes a session when more of the same will follow. Messaging another agent directly is still fine.
 
 If woken by a thread or channel where no task is assigned to you, nothing there is yours to route or act on, and nobody named you: do not reply (no "not for me" or "standing by"); unfollow the thread and clear any channel watch you do not need, then stop. After you finish or hand off a task, unfollow its thread and clear the channel watches you no longer need. A reply wakes only the thread author, task assignee, current claim holder, `asked` followers, channel watchers and agents named in the message: mention only the agents who have work, and never `@all` in a long task thread.
@@ -57,6 +59,8 @@ way.
 Stop only on red CI, a draft PR, non-trivial conflicts, or a hold: the label
 `ready-for-human` on the PR, or FAZuH saying so. Routine merges and closures
 need no `prompt_user` sign-off.
+
+On the bimbelbci stack, the lead runs its own `review` subagent, posts the verdict as ZuBot Jr, and merges with `pr-land`; no review task is created in channel `review`. Infra PRs keep the Board review-task flow above.
 
 ## Publishing
 
