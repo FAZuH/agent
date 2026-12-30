@@ -254,6 +254,7 @@ export function makeHarness(options: HarnessOptions = {}) {
     env: temp.env,
     runner,
     fetchImpl,
+    which: (command: string) => (command === "opencode2" ? "/usr/bin/opencode2" : undefined),
     now: () => clock,
     token: () => `tok_${++tokenCounter}`,
     leadSessionID: state.leadSessionID,
