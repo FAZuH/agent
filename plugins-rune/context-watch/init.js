@@ -25,19 +25,36 @@ const SESSION_SETTINGS = Object.freeze([
     Object.freeze({ group: "When idle", label: "Compact after", key: "idleCompactMinutes", kind: "minutes" }),
     Object.freeze({ group: "When idle", label: "Minimum context", key: "idleCompactMinTokens", kind: "tokens" }),
     Object.freeze({ group: "When idle", label: "Compact idle subagents", key: "idleCompactSubagents", kind: "boolean" }),
-    Object.freeze({ group: "At the threshold", label: "Warn and compact", key: "thresholdCompact", kind: "boolean" }),
-    Object.freeze({ group: "At the threshold", label: "Include subagents", key: "compactSubagents", kind: "boolean" }),
-    Object.freeze({ group: "At the threshold", label: "Warn at tokens", key: "warnTokens", kind: "tokensNullable" }),
-    Object.freeze({ group: "At the threshold", label: "Warn at percent", key: "warnPercent", kind: "percentNullable" }),
+    Object.freeze({ group: "As it fills up", label: "Warn and compact", key: "thresholdCompact", kind: "boolean" }),
+    Object.freeze({ group: "As it fills up", label: "Include subagents", key: "compactSubagents", kind: "boolean" }),
+    Object.freeze({ group: "As it fills up", label: "Warn at tokens", key: "warnTokens", kind: "tokensNullable" }),
+    Object.freeze({ group: "As it fills up", label: "Warn at percent", key: "warnPercent", kind: "percentNullable" }),
     Object.freeze({ group: "Both", label: "Compact model", key: "compactModel", kind: "model" }),
 ]);
-const SESSION_SETTING_GROUPS = Object.freeze(["When idle", "At the threshold", "Both"]);
+const SESSION_SETTING_GROUPS = Object.freeze(["When idle", "As it fills up", "Both"]);
 const SESSION_SETTING_BY_KEY = Object.freeze(
     SESSION_SETTINGS.reduce((acc, setting) => {
         acc[setting.key] = setting;
         return acc;
     }, {})
 );
+const GLOBAL_SETTING_LABELS = Object.freeze({
+    sidebar: "Sidebar",
+    verbose: "Verbose logging",
+    thresholdCompact: "Warn and compact",
+    idleCompactMinutes: "Compact after (minutes)",
+    idleCompactMinTokens: "Minimum context",
+    idleCompactSubagents: "Compact idle subagents",
+    compactModel: "Compact model",
+    idleCompactByModel: "Idle Compact by model",
+    warnPercent: "Warn percent",
+    warnTokens: "Warn tokens",
+    windowTokens: "Window tokens",
+    rearmPercent: "Rearm percent",
+    rearmTokens: "Rearm tokens",
+    compactSubagents: "Include subagents",
+    message: "Message",
+});
 
 function errorText(error) {
     if (error && error.message) return String(error.message);
@@ -226,12 +243,33 @@ function countdownText(ms) {
     return hours + ":" + String(minutes).padStart(2, "0") + ":" + seconds;
 }
 
+function durationWords(ms) {
+    const total = Math.max(0, Math.ceil(ms / 1000));
+    if (total < 60) return total + " s";
+    const minutes = Math.floor(total / 60);
+    if (minutes < 60) return minutes + " min";
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    return rest > 0 ? hours + " h " + rest + " min" : hours + " h";
+}
+
+function timePhrase(ms, detail) {
+    if (detail) return countdownText(ms);
+    return durationWords(ms);
+}
+
 function finiteNumber(value) {
     return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 function tokensShort(value) {
-    return value >= 1000 ? Math.round(value / 1000) + "k" : String(Math.round(value));
+    if (value >= 1000000) {
+        const millions = value / 1000000;
+        const rounded = Math.round(millions * 10) / 10;
+        return (Number.isInteger(rounded) ? String(rounded) : String(rounded)) + "M";
+    }
+    if (value >= 1000) return Math.round(value / 1000) + "k";
+    return String(Math.round(value));
 }
 
 function shortSessionID(id) {
@@ -242,10 +280,10 @@ function shortSessionID(id) {
 
 function stateLabel(state) {
     if (state === "idle") return "Idle";
-    if (state === "busy") return "Busy";
+    if (state === "busy") return "Working";
     if (state === "retry") return "Retry";
     if (state === "compacting") return "Compacting";
-    return "Unknown";
+    return "";
 }
 
 function modelText(ref) {
@@ -259,14 +297,271 @@ function modelText(ref) {
 
 function contextPercent(context) {
     if (!context || typeof context !== "object") return null;
-    const percent = finiteNumber(context.percent);
-    if (percent !== null) return Math.max(0, Math.min(100, percent));
     const tokens = finiteNumber(context.tokens);
     const window = finiteNumber(context.window);
     if (tokens !== null && window !== null && window > 0) {
-        return Math.max(0, Math.min(100, (tokens / window) * 100));
+        return Math.max(0, (tokens / window) * 100);
     }
     return null;
+}
+
+function contextTokens(entry) {
+    return finiteNumber(entry && entry.context && entry.context.tokens);
+}
+
+function contextWindow(entry) {
+    return finiteNumber(entry && entry.context && entry.context.window);
+}
+
+function amountText(entry, detail) {
+    const tokens = contextTokens(entry);
+    const window = contextWindow(entry);
+    if (tokens === null) return "No token count yet";
+    if (window === null) return tokensShort(tokens) + " tokens, window size unknown";
+    const amount = tokensShort(tokens) + " of " + tokensShort(window);
+    return detail ? amount + " tokens" : amount;
+}
+
+function percentText(percent) {
+    return percent === null ? "\u2013" : Math.round(percent) + "%";
+}
+
+function isFull(entry) {
+    const tokens = contextTokens(entry);
+    const window = contextWindow(entry);
+    return tokens !== null && window !== null && window > 0 && tokens >= window;
+}
+
+function isWorkingState(entry) {
+    return entry._running === true || entry.state === "busy";
+}
+
+function thresholdCompacts(entry) {
+    if (entry.thresholdCompact === true) return true;
+    if (entry.thresholdCompact === false) return false;
+    const context = entry.context || {};
+    return finiteNumber(context.warnPercent) !== null || finiteNumber(context.warnTokens) !== null;
+}
+
+function willCompact(entry) {
+    if (!thresholdCompacts(entry)) return false;
+    if (entry.isSubagent === true) return entry.compactSubagents === true;
+    return true;
+}
+
+function fullNotCompacting(entry) {
+    return isFull(entry) && !isCompacting(entry) && !isCompactionPending(entry);
+}
+
+function entryAttentionSelf(entry) {
+    if (isFailed(entry)) return true;
+    if (fullNotCompacting(entry)) return true;
+    if (isWorkingState(entry) && entry.context && entry.context.over === true) return true;
+    return false;
+}
+
+function warningInfo(context) {
+    const ctx = context && typeof context === "object" ? context : {};
+    const warnTokens = finiteNumber(ctx.warnTokens);
+    const warnPercent = finiteNumber(ctx.warnPercent);
+    const window = finiteNumber(ctx.window);
+    const candidates = [];
+    if (warnTokens !== null && warnTokens > 0) candidates.push({ kind: "tokens", value: warnTokens });
+    if (warnPercent !== null && warnPercent > 0 && window !== null && window > 0) {
+        candidates.push({ kind: "tokens", value: warnPercent * window });
+    }
+    if (candidates.length > 0) {
+        return candidates.reduce((best, item) => (item.value < best.value ? item : best));
+    }
+    if (warnPercent !== null && warnPercent > 0) return { kind: "percent", value: warnPercent };
+    return null;
+}
+
+function warningLabel(context) {
+    const info = warningInfo(context);
+    if (!info) return null;
+    return info.kind === "tokens" ? tokensShort(info.value) + "-token" : percentLabel(info.value);
+}
+
+function lastReplyAt(entry) {
+    if (!entry || typeof entry !== "object") return null;
+    const values = [
+        entry.context && entry.context.lastStepAt,
+        entry.idle && entry.idle.lastRequestAt,
+        entry.idle && entry.idle.armedAt,
+    ];
+    let latest = null;
+    for (const value of values) {
+        const number = finiteNumber(value);
+        if (number !== null && number > 0 && (latest === null || number > latest)) latest = number;
+    }
+    return latest;
+}
+
+function lastReplyText(entry, now) {
+    const at = lastReplyAt(entry);
+    if (at === null) return "no reply yet";
+    const elapsed = Math.max(0, now - at);
+    if (elapsed < 60000) return "last reply " + Math.max(0, Math.round(elapsed / 1000)) + " s ago";
+    return "last reply " + Math.floor(elapsed / 60000) + " min ago";
+}
+
+function cutTitle(title, max) {
+    if (title.length <= max) return title;
+    const head = title.slice(0, max - 26);
+    const tail = title.slice(-24);
+    const space = head.lastIndexOf(" ");
+    const cutHead = space > 0 ? head.slice(0, space) : head;
+    const tailSpace = tail.indexOf(" ");
+    const cutTail = tailSpace >= 0 ? tail.slice(tailSpace + 1) : tail;
+    return cutHead + " \u2026 " + cutTail;
+}
+
+function ownSettingsText(count) {
+    return "Own settings (" + count + ")";
+}
+
+function entryNextSentences(entry, now, options) {
+    const detail = !!(options && options.detail);
+    const context = entry.context || {};
+    const tokens = finiteNumber(context.tokens);
+    const window = finiteNumber(context.window);
+    const over = context.over === true;
+    const idle = entry.idle || {};
+    const armed = idle.armed === true;
+    const remaining = armed ? idleRemaining(idle, now) : null;
+    const running = entry._summary ? subagentElapsed(entry._summary, now) : null;
+    const isSub = entry.isSubagent === true;
+    const working = isWorkingState(entry);
+    const compacting = isCompacting(entry);
+    const starting = !compacting && isCompactionPending(entry);
+    const failed = isFailed(entry);
+    const retry = entry.state === "retry" && !failed;
+    const sentences = [];
+    if (failed) return ["The last turn failed."];
+    if (compacting) {
+        const elapsed = elapsedSince(entry.compaction && entry.compaction.startedAt, now);
+        if (elapsed !== null) sentences.push("Compacting now, " + timePhrase(elapsed, detail) + " so far.");
+        else sentences.push("Compacting now.");
+        return sentences;
+    }
+    if (starting) return ["Compact is starting."];
+    if (retry) return ["Retrying after an error."];
+    if (tokens === null && working && !(isSub && running !== null)) {
+        return ["The count appears after the first reply."];
+    }
+    if (isFull(entry)) {
+        if (working) {
+            sentences.push(willCompact(entry) ? "Full. Compacts when this turn ends." : "Full.");
+        } else if (armed) {
+            if (remaining !== null && remaining <= 0) sentences.push("Full. Compacts any moment now.");
+            else {
+                sentences.push(
+                    "Full. Compacts in " +
+                        timePhrase(remaining === null ? 0 : remaining, detail) +
+                        " unless you use it."
+                );
+            }
+        } else {
+            sentences.push("Full, and no compact is scheduled.");
+        }
+        if (running !== null) sentences.push("Running for " + timePhrase(running, detail) + ".");
+        return sentences;
+    }
+    if (working && over) {
+        const label = warningLabel(context);
+        sentences.push("Past its " + (label || "warning") + " warning.");
+        if (isSub && running !== null) {
+            sentences.push("Running for " + timePhrase(running, detail) + ".");
+            if (armed) sentences.push(timerSentence(remaining, detail));
+            return sentences;
+        }
+        if (window !== null && willCompact(entry)) {
+            sentences.push("Compacts at " + tokensShort(window) + " tokens.");
+        }
+        return sentences;
+    }
+    if (working) {
+        if (isSub && running !== null) {
+            sentences.push("Running for " + timePhrase(running, detail) + ".");
+            if (armed) sentences.push(timerSentence(remaining, detail));
+            return sentences;
+        }
+        if (tokens !== null) {
+            const info = warningInfo(context);
+            if (info === null) sentences.push("Warnings are off.");
+            else if (info.kind === "tokens") sentences.push("Next: a warning at " + tokensShort(info.value) + " tokens.");
+            else sentences.push("Next: a warning at " + percentLabel(info.value) + ".");
+        }
+        if (running !== null) sentences.push("Running for " + timePhrase(running, detail) + ".");
+        return sentences;
+    }
+    if (armed) {
+        sentences.push(timerSentence(remaining, detail));
+        if (running !== null) sentences.push("Running for " + timePhrase(running, detail) + ".");
+        return sentences;
+    }
+    sentences.push(idleSentence(entry));
+    if (running !== null) sentences.push("Running for " + timePhrase(running, detail) + ".");
+    return sentences;
+}
+
+function timerSentence(remaining, detail) {
+    if (remaining === null) return "Compacts unless you use it.";
+    if (remaining <= 0) return "Compacts any moment now.";
+    return "Compacts in " + timePhrase(remaining, detail) + " unless you use it.";
+}
+
+function idleSentence(entry) {
+    const idle = entry.idle || {};
+    const tokens = contextTokens(entry);
+    const reason = typeof idle.reason === "string" ? idle.reason : "";
+    if (reason === "Idle Compact is off") return "Won't compact while idle (turned off).";
+    if (reason === "Off for subagents") return "Won't compact while idle (off for subagents).";
+    if (reason.startsWith("Below the ")) {
+        let floor = finiteNumber(idle.minTokens);
+        if (floor === null || floor <= 0) {
+            const match = /^Below the (\d+)([kKmM]?) minimum/.exec(reason);
+            if (match) {
+                const base = Number(match[1]);
+                const unit = match[2].toLowerCase();
+                floor = unit === "k" ? base * 1000 : unit === "m" ? base * 1000000 : base;
+            }
+        }
+        return floor !== null && floor > 0
+            ? "Won't compact under " + tokensShort(floor) + " tokens."
+            : "Won't compact under the minimum.";
+    }
+    if (reason === "No timer. The next turn can start one.") return "The next turn can start a timer.";
+    if (reason.length > 0) return reason;
+    const floor = finiteNumber(idle.minTokens) ?? 0;
+    if (tokens !== null && tokens < floor) return "Won't compact under " + tokensShort(floor) + " tokens.";
+    return "The next turn can start a timer.";
+}
+
+function detailSentences(entry, now) {
+    const sentences = entryNextSentences(entry, now, { detail: true }).slice();
+    const context = entry.context || {};
+    const tokens = finiteNumber(context.tokens);
+    const window = finiteNumber(context.window);
+    const over = context.over === true;
+    const working = isWorkingState(entry);
+    const full = isFull(entry);
+    const failed = isFailed(entry);
+    const compacting = isCompacting(entry);
+    const starting = isCompactionPending(entry);
+    const retry = entry.state === "retry" && !failed;
+    if (compacting) return [];
+    if (failed || starting || retry) return sentences;
+    const warning = warningLabel(context);
+    if (over && warning && !full && !working) {
+        sentences.unshift("Past its " + warning + " warning.");
+    }
+    if (working && !full && window !== null && tokens !== null && willCompact(entry)) {
+        const line = "Compacts at " + tokensShort(window) + " tokens.";
+        if (!sentences.includes(line)) sentences.push(line);
+    }
+    return sentences;
 }
 
 function normalizeIdle(raw, receivedAt) {
@@ -623,80 +918,171 @@ function globalNodes(sessions) {
     return nodes;
 }
 
-// Lower sorts first: failed, over the warn band, compacting, countdown by
-// deadline, then the order the host lists sessions in.
-function urgencyOf(entry, position) {
-    if (isFailed(entry)) return [0, 0, entry.sessionID];
-    if (isAgentActive(entry) && entry.context && entry.context.over === true) return [1, 0, entry.sessionID];
-    if (isCompacting(entry) || isCompactionPending(entry)) return [2, 0, entry.sessionID];
-    if (entry.idle && entry.idle.armed === true) {
-        // The server's deadline, not the time left, so a tick never reorders.
-        const deadline = finiteNumber(entry.idle.deadline) ?? finiteNumber(entry.idle._endsAt) ?? Number.MAX_SAFE_INTEGER;
-        return [3, deadline, entry.sessionID];
-    }
-    return [4, position, entry.sessionID];
-}
-
-function compareUrgency(a, b) {
-    return a[0] - b[0] || a[1] - b[1] || a[2].localeCompare(b[2]);
-}
-
 function startedAtOf(entry) {
     const summary = entry._summary;
     return (summary && finiteNumber(summary._startedAt)) ?? Number.MAX_SAFE_INTEGER;
 }
 
-// The Global list, flat: active sessions and subagents plus idle ones with an
-// armed timer. A running subagent's parent stays as its header. Each group
-// ranks by its most urgent row; subagents run longest first.
-function globalRows(sessions) {
+function titleOf(entry) {
+    if (entry && typeof entry.title === "string" && entry.title.trim().length > 0) return entry.title;
+    return shortSessionID(entry && entry.sessionID) || "Session";
+}
+
+function isListedEntry(entry) {
+    if (isFailed(entry)) return true;
+    if (isAgentActive(entry)) return true;
+    if (entry.idle && entry.idle.armed === true) return true;
+    if (contextTokens(entry) !== null) return true;
+    if (!entry.isSubagent && overrideCountOf(entry) > 0) return true;
+    return false;
+}
+
+function attentionPriority(row) {
+    const entry = row.entry;
+    if (isFailed(entry)) return 0;
+    if (isFull(entry)) return 1;
+    if (isWorkingState(entry) && entry.context && entry.context.over === true) return 2;
+    if (row.attentionSub) return 3;
+    return 4;
+}
+
+function percentSortValue(entry) {
+    const percent = contextPercent(entry.context);
+    return percent === null ? -Infinity : percent;
+}
+
+function deadlineOf(entry) {
+    const idle = entry.idle || {};
+    return finiteNumber(idle.deadline) ?? finiteNumber(idle._endsAt) ?? Number.MAX_SAFE_INTEGER;
+}
+
+// The All sessions list in its four named groups. Every active session, armed
+// idle timer, failed session, session with a token count, or top-level session
+// with own settings is listed. Running subagents fold under their listed parent;
+// one with no listed parent gets its own row.
+function buildGlobalList(sessions, now, resolveGates) {
     const nodes = globalNodes(sessions);
+    if (typeof resolveGates === "function") {
+        for (const [id, entry] of nodes) nodes.set(id, resolveGates(entry));
+    }
+    const position = new Map();
+    let index = 0;
+    for (const entry of nodes.values()) {
+        index += 1;
+        position.set(entry.sessionID, index);
+    }
     const listed = new Set();
     for (const entry of nodes.values()) {
-        const active = isAgentActive(entry);
-        const hasOverride = !entry.isSubagent && overrideCountOf(entry) > 0;
-        if (active || (entry.idle && entry.idle.armed === true) || hasOverride) listed.add(entry.sessionID);
-        const parentID = parentIDOf(entry);
-        if (active && parentID && nodes.has(parentID)) listed.add(parentID);
-    }
-    // The topmost listed ancestor; a parent cycle leaves the entry on its own.
-    const headOf = (id) => {
-        let head = id;
-        const seen = new Set([id]);
-        let cursor = parentIDOf(nodes.get(id));
-        while (cursor && nodes.has(cursor)) {
-            if (seen.has(cursor)) return id;
-            seen.add(cursor);
-            if (listed.has(cursor)) head = cursor;
-            cursor = parentIDOf(nodes.get(cursor));
-        }
-        return head;
-    };
-    const groups = new Map();
-    let position = 0;
-    for (const entry of nodes.values()) {
-        position += 1;
-        if (!listed.has(entry.sessionID)) continue;
-        const headID = headOf(entry.sessionID);
-        let group = groups.get(headID);
-        if (!group) {
-            group = { head: null, subagents: [], urgency: null };
-            groups.set(headID, group);
-        }
-        const urgency = urgencyOf(entry, position);
-        if (!group.urgency || compareUrgency(urgency, group.urgency) < 0) group.urgency = urgency;
-        if (headID === entry.sessionID) group.head = entry;
-        else group.subagents.push({ entry, urgency });
+        if (entry._running) continue;
+        if (isListedEntry(entry)) listed.add(entry.sessionID);
     }
     const rows = [];
-    for (const group of Array.from(groups.values()).sort((a, b) => compareUrgency(a.urgency, b.urgency))) {
-        rows.push({ entry: group.head, nested: false });
-        group.subagents.sort(
-            (a, b) => startedAtOf(a.entry) - startedAtOf(b.entry) || compareUrgency(a.urgency, b.urgency)
-        );
-        for (const item of group.subagents) rows.push({ entry: item.entry, nested: true });
+    const byID = new Map();
+    const makeRow = (entry, standaloneSubagent) => {
+        const row = {
+            entry,
+            id: entry.sessionID,
+            isSubagent: entry.isSubagent === true,
+            standaloneSubagent: standaloneSubagent === true,
+            subagents: [],
+            attentionSub: false,
+            duplicate: false,
+            suffix: "",
+            group: null,
+            attention: false,
+            position: position.get(entry.sessionID) || 0,
+        };
+        rows.push(row);
+        byID.set(row.id, row);
+        return row;
+    };
+    for (const entry of nodes.values()) {
+        if (!listed.has(entry.sessionID)) continue;
+        makeRow(entry, entry.isSubagent === true);
     }
-    return rows;
+    const closestListedAncestor = (entry) => {
+        const seen = new Set([entry.sessionID]);
+        let cursor = parentIDOf(entry);
+        while (cursor && nodes.has(cursor)) {
+            if (seen.has(cursor)) break;
+            seen.add(cursor);
+            if (byID.has(cursor)) return cursor;
+            cursor = parentIDOf(nodes.get(cursor));
+        }
+        return null;
+    };
+    for (const entry of nodes.values()) {
+        if (!entry._running) continue;
+        const hostID = closestListedAncestor(entry);
+        if (hostID) {
+            const host = byID.get(hostID);
+            if (host) host.subagents.push(entry);
+            continue;
+        }
+        if (!byID.has(entry.sessionID)) makeRow(entry, entry.isSubagent === true);
+    }
+    const folders = folderLabels(rows.map((row) => row.entry.directory));
+    const duplicateCounts = new Map();
+    for (const row of rows) {
+        const key =
+            titleOf(row.entry) +
+            "\u0000" +
+            (folders.get(row.entry.directory) || "") +
+            "\u0000" +
+            (row.entry.agent || "");
+        duplicateCounts.set(key, (duplicateCounts.get(key) || 0) + 1);
+    }
+    for (const row of rows) {
+        const key =
+            titleOf(row.entry) +
+            "\u0000" +
+            (folders.get(row.entry.directory) || "") +
+            "\u0000" +
+            (row.entry.agent || "");
+        if ((duplicateCounts.get(key) || 0) > 1) {
+            row.duplicate = true;
+            const id = row.entry.sessionID || "";
+            row.suffix = " (ID \u2026" + id.slice(-4) + ")";
+        }
+        row.subagents.sort(
+            (a, b) =>
+                startedAtOf(a) - startedAtOf(b) ||
+                (position.get(a.sessionID) || 0) - (position.get(b.sessionID) || 0)
+        );
+        row.attentionSub = row.subagents.some((sub) => entryAttentionSelf(sub));
+        row.attention = row.attentionSub || entryAttentionSelf(row.entry);
+        if (row.attention) row.group = "attention";
+        else if (row.entry.idle && row.entry.idle.armed === true) row.group = "soon";
+        else if (isAgentActive(row.entry)) row.group = "work";
+        else row.group = "idle";
+    }
+    const byPosition = (a, b) => a.position - b.position || a.id.localeCompare(b.id);
+    const groups = {
+        attention: rows.filter((row) => row.group === "attention"),
+        soon: rows.filter((row) => row.group === "soon"),
+        work: rows.filter((row) => row.group === "work"),
+        idle: rows.filter((row) => row.group === "idle"),
+    };
+    groups.attention.sort(
+        (a, b) =>
+            attentionPriority(a) - attentionPriority(b) ||
+            percentSortValue(b.entry) - percentSortValue(a.entry) ||
+            byPosition(a, b)
+    );
+    groups.soon.sort((a, b) => deadlineOf(a.entry) - deadlineOf(b.entry) || byPosition(a, b));
+    groups.work.sort(
+        (a, b) => percentSortValue(b.entry) - percentSortValue(a.entry) || byPosition(a, b)
+    );
+    groups.idle.sort((a, b) => {
+        const ownA = overrideCountOf(a.entry);
+        const ownB = overrideCountOf(b.entry);
+        if ((ownA > 0) !== (ownB > 0)) return ownA > 0 ? -1 : 1;
+        const replyA = lastReplyAt(a.entry) ?? -Infinity;
+        const replyB = lastReplyAt(b.entry) ?? -Infinity;
+        if (replyA !== replyB) return replyB - replyA;
+        return byPosition(a, b);
+    });
+    return { nodes, rows, byID, folders, groups };
 }
 
 function pathParts(directory) {
@@ -726,37 +1112,100 @@ function folderLabels(directories) {
 const ROW = Object.freeze({
     role: "button",
     w: "full",
-    h: 28,
-    px: 8,
     gap: 8,
-    align: "center",
-    radius: 4,
+    pad: 8,
+    align: "start",
     hover: "surface-hover",
     press: "surface-press",
     hoverTransition: "instant",
     focusable: true,
     shrink: false,
 });
-const MARK_CELL = Object.freeze({ w: 36, justify: "end", align: "center", shrink: false });
-const MARK = Object.freeze({ size: 12, color: "text-weak", tabular: true, noWrap: true });
-const MARK_OVER = Object.freeze({ size: 12, color: "status-warning", weight: "semibold", tabular: true, noWrap: true });
-const OVERRIDE_BADGE = Object.freeze({ size: 12, color: "accent", noWrap: true, shrink: false });
-const TITLE = Object.freeze({ size: 13, noWrap: true, truncate: true, grow: 1, shrink: true, minW: 0 });
-const SUBAGENT_TITLE = Object.freeze(Object.assign({}, TITLE, { size: 12, color: "text-weak" }));
-const FOLDER = Object.freeze({
-    w: 112,
-    size: 12,
-    color: "text-weaker",
+const ROW_TITLE = Object.freeze({
+    size: 13,
+    weight: "medium",
     noWrap: true,
     truncate: true,
-    textAlign: "end",
-    shrink: false,
+    grow: 1,
+    shrink: true,
+    minW: 0,
 });
-const FOLDER_TIGHT = Object.freeze(Object.assign({}, FOLDER, { w: 64 }));
-const TIME = Object.freeze({ w: 60, size: 12, tabular: true, noWrap: true, textAlign: "end", shrink: false });
-// The indent is 16 (12 when narrow), of which the row gap is 8.
-const INDENT = Object.freeze({ w: 8, shrink: false });
-const INDENT_TIGHT = Object.freeze({ w: 4, shrink: false });
+const SUBAGENT_ROW_TITLE = Object.freeze(Object.assign({}, ROW_TITLE, { weight: "regular" }));
+const FILL_CELL = Object.freeze({ w: 60, gap: 6, align: "center", shrink: false });
+const FILL_PERCENT = Object.freeze({ size: 12, weight: "semibold", tabular: true, noWrap: true });
+const FACT_TEXT = Object.freeze({
+    size: 12,
+    color: "text-weak",
+    noWrap: true,
+    truncate: true,
+    shrink: true,
+    minW: 0,
+});
+const OWN_TEXT = Object.freeze({ size: 12, color: "accent", noWrap: true, shrink: false });
+const SENTENCE_TEXT = Object.freeze({ size: 12, wrap: true });
+const DETAIL_SENTENCE = Object.freeze({ size: 12, color: "text-weak", wrap: true });
+const NEXT_COLUMN = Object.freeze({ w: 280, shrink: false });
+const CARD = Object.freeze({ w: "full", fill: "surface-2", border: "border-weak", radius: 6, gap: 0 });
+const CARD_INSET = Object.freeze({
+    w: "full",
+    fill: "surface-3",
+    radius: 6,
+    gap: 0,
+    ml: 16,
+    mr: 8,
+    mt: 4,
+    mb: 2,
+});
+const GROUP_HEADING = Object.freeze({ size: 13, weight: "semibold", noWrap: true });
+const GROUP_ORDER = Object.freeze({ size: 12, color: "text-weak", noWrap: true });
+const WEAK_NOTE = Object.freeze({ size: 12, color: "text-weak", wrap: true });
+const CARD_ROW = Object.freeze({ w: "full", gap: 4, px: 8, py: 6 });
+
+function withDividers(nodes, prefix) {
+    const out = [];
+    nodes.forEach((node, index) => {
+        if (index > 0) out.push(ui.divider({ key: (prefix || "cw-div") + ":" + index }));
+        out.push(node);
+    });
+    return out;
+}
+
+function factsRow(pieces, style) {
+    const rowProps = { wrap: true, gap: 0, align: "center" };
+    if (!style || (style.grow === undefined && style.w === undefined)) rowProps.w = "full";
+    const nodes = pieces.map((piece, index) => {
+        const item = typeof piece === "string" ? { text: piece } : piece;
+        const base = item.own === true ? OWN_TEXT : FACT_TEXT;
+        const overrides = { pr: index < pieces.length - 1 ? 12 : 0 };
+        if (item.color) overrides.color = item.color;
+        if (item.key) overrides.key = item.key;
+        return ui.text(item.text, base, overrides);
+    });
+    return ui.row(Object.assign(rowProps, style || {}), nodes);
+}
+
+function sentenceRow(sentences, color, style) {
+    const nodes = sentences.map((sentence, index) =>
+        ui.text(
+            sentence,
+            SENTENCE_TEXT,
+            { color: color || "text-weak", pr: index < sentences.length - 1 ? 4 : 0 }
+        )
+    );
+    return ui.row(Object.assign({ w: "full", wrap: true, gap: 0, align: "start" }, style || {}), nodes);
+}
+
+function settingsCard(title, rows, key) {
+    const name = key || title;
+    return ui.col({ key: "cw-settings-group:" + name, w: "full", gap: 6, mt: 8 }, [
+        ui.text(title, { size: 12, color: "text-weak", wrap: true, px: 8 }),
+        ui.col(CARD, { key: "cw-settings-card:" + name }, withDividers(rows, "cw-settings-div:" + name)),
+    ]);
+}
+
+function globalSettingLabel(key) {
+    return Object.prototype.hasOwnProperty.call(GLOBAL_SETTING_LABELS, key) ? GLOBAL_SETTING_LABELS[key] : key;
+}
 
 module.exports = plugin.defineWindow((ctx) => {
     const Server = ctx.GetService("Server");
@@ -828,7 +1277,7 @@ module.exports = plugin.defineWindow((ctx) => {
     };
     const idleCompactMinutesField = {
         key: "idleCompactMinutes",
-        title: "Idle Compact minutes",
+        title: "Compact after (minutes)",
         note: "Minutes, or auto to follow the cache lifetime; 0 disables",
         placeholder: "auto",
         nullable: false,
@@ -838,7 +1287,7 @@ module.exports = plugin.defineWindow((ctx) => {
     };
     const idleCompactMinTokensField = {
         key: "idleCompactMinTokens",
-        title: "Idle Compact min tokens",
+        title: "Minimum context",
         note: "Minimum context tokens that arm Idle Compact; default 200000",
         placeholder: "200000",
         nullable: false,
@@ -856,12 +1305,12 @@ module.exports = plugin.defineWindow((ctx) => {
     };
     const compactSubagentsSetting = {
         key: "compactSubagents",
-        title: "Compact subagents at threshold",
+        title: "Include subagents",
         note: "Allow threshold warnings and compaction on subagents",
     };
     const thresholdCompactSetting = {
         key: "thresholdCompact",
-        title: "Threshold compaction",
+        title: "Warn and compact",
         note: "Warn at the threshold and allow compact_context",
     };
     const numberFields = [idleCompactMinutesField, idleCompactMinTokensField].concat(numericFields);
@@ -1146,7 +1595,10 @@ module.exports = plugin.defineWindow((ctx) => {
         task.spawn(async () => {
             try {
                 const [settings, err] = await rpc("getSettings", {}, directory);
-                if (!err && settings) setSidebarEnabled(settings.sidebar);
+                if (!err && settings) {
+                    fallbackGlobalSettings = settings;
+                    setSidebarEnabled(settings.sidebar);
+                }
             } catch {
                 // A missing server setting leaves the panel available.
             } finally {
@@ -1368,7 +1820,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     {
                         id: "context-watch-setting-compactModel",
                         title: "Compact model",
-                        description: "Model for manual compaction",
+                        description: "Model used for compacting",
                     },
                     ui.col({ w: 220, shrink: false }, [
                         ui.row({ w: "full", justify: "end" }, [
@@ -1614,7 +2066,7 @@ module.exports = plugin.defineWindow((ctx) => {
             );
             children.push(
                 ui.settingsList(
-                    { title: "Thresholds", w: "full" },
+                    { title: "As it fills up", w: "full" },
                     numericFields.map(fieldRow).concat([switchRow(compactSubagentsSetting)])
                 )
             );
@@ -1686,8 +2138,77 @@ module.exports = plugin.defineWindow((ctx) => {
     let currentView = null;
     let eventRefreshScheduled = false;
     let ticker = null;
+    const expandedGroups = new Set();
+    const subagentFold = {};
+    let panelStateVersion = 0;
 
     const sessionSettingsStates = {};
+    let fallbackGlobalSettings = null;
+    let fallbackGlobalLoading = false;
+    let fallbackGlobalAttempted = false;
+
+    function requestFallbackGlobalSettings() {
+        if (fallbackGlobalSettings || fallbackGlobalLoading || fallbackGlobalAttempted) return;
+        fallbackGlobalAttempted = true;
+        fallbackGlobalLoading = true;
+        const routed = Sessions && typeof Sessions.Routed === "function" ? Sessions.Routed() : null;
+        const directory = routed && typeof routed.directory === "string" ? routed.directory : "";
+        task.spawn(async () => {
+            try {
+                const [settings, err] = await rpc("getSettings", {}, directory);
+                if (!err && settings && typeof settings === "object") {
+                    fallbackGlobalSettings = settings;
+                    setSidebarEnabled(settings.sidebar);
+                }
+            } catch {
+                // Without settings the snapshot warning bands remain the fallback.
+            } finally {
+                fallbackGlobalLoading = false;
+                changed.Fire();
+            }
+        });
+    }
+
+    function effectiveGateEntry(entry) {
+        if (!entry || typeof entry !== "object") return entry;
+        if (typeof entry.thresholdCompact === "boolean" && typeof entry.compactSubagents === "boolean") return entry;
+        const sid = typeof entry.sessionID === "string" ? entry.sessionID : "";
+        const parentID = typeof entry.parentID === "string" ? entry.parentID : "";
+        const ids = entry.isSubagent === true && parentID ? [parentID, sid] : [sid];
+        let data = null;
+        for (const id of ids) {
+            const st = sessionSettingsStates[id];
+            if (st && st.data) {
+                const hasOverrides = Object.keys(st.data.overrides || {}).length > 0;
+                if (!data || hasOverrides) data = st.data;
+            }
+        }
+        if ((entry.overrideCount || 0) > 0) {
+            for (const id of ids) {
+                if (!id) continue;
+                const st = sessionSettingsFor(id);
+                if (!st.loaded && !st.loading && !st.error) requestSessionSettings(id, entry.directory || "");
+            }
+        }
+        if (!data) {
+            if (!fallbackGlobalSettings && !fallbackGlobalAttempted) requestFallbackGlobalSettings();
+            if (fallbackGlobalSettings) data = { global: fallbackGlobalSettings, overrides: {} };
+        }
+        if (!data) return entry;
+        const glob = data.global && typeof data.global === "object" ? data.global : {};
+        const ov = data.overrides && typeof data.overrides === "object" ? data.overrides : {};
+        const pick = (key) => (Object.prototype.hasOwnProperty.call(ov, key) ? ov[key] : glob[key]);
+        const out = Object.assign({}, entry);
+        if (typeof out.thresholdCompact !== "boolean") {
+            const v = pick("thresholdCompact");
+            if (typeof v === "boolean") out.thresholdCompact = v;
+        }
+        if (typeof out.compactSubagents !== "boolean") {
+            const v = pick("compactSubagents");
+            if (typeof v === "boolean") out.compactSubagents = v;
+        }
+        return out;
+    }
 
     function sessionSettingsFor(sid) {
         if (!sessionSettingsStates[sid]) {
@@ -1931,7 +2452,7 @@ module.exports = plugin.defineWindow((ctx) => {
             return percentLabel(value);
         }
         if (setting.kind === "model") {
-            if (value === null || value === undefined) return "Same as session model";
+            if (value === null || value === undefined) return "Session model";
             if (
                 typeof value === "object" &&
                 typeof value.providerID === "string" &&
@@ -1975,49 +2496,59 @@ module.exports = plugin.defineWindow((ctx) => {
             task.spawn(() => saveSessionOverride(sid, directory, def.key, parsed.value));
         };
         const children = [
-            ui.row({ key: "cw-custom-row:" + def.key, w: "full", gap: 8, align: "center", wrap: true }, [
-                ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, [
-                    ui.text(fieldLabel + " \u00b7 Global: " + globalLabel, {
-                        size: 12,
-                        color: "text-weak",
-                        wrap: true,
-                    }),
-                    ui.field({
-                        key: "cw-custom-field:" + def.key,
-                        label: fieldLabel,
-                        editor: custom.editor,
-                        w: "full",
-                        placeholder: customFieldPlaceholder(def),
-                        disabled: disabled,
-                        invalid: !!custom.error,
-                        onSubmit: submit,
-                    }),
-                ]),
-                ui.button({
-                    key: "cw-custom-set:" + def.key,
-                    text: "Set",
-                    variant: "neutral",
-                    size: "small",
-                    disabled: disabled,
-                    onPress: submit,
+            ui.col({ key: "cw-custom-row:" + def.key, w: "full", gap: 4 }, [
+                factsRow([{ text: fieldLabel }, { text: "Global: " + globalLabel }], {
+                    key: "cw-custom-label:" + def.key,
                 }),
-                ui.button({
-                    key: "cw-custom-cancel:" + def.key,
-                    text: "Cancel",
-                    variant: "ghost-muted",
-                    size: "small",
-                    disabled: disabled,
-                    onPress: () => {
-                        delete s.custom[def.key];
-                        changed.Fire();
-                    },
-                }),
+                ui.row(
+                    { key: "cw-custom-field-row:" + def.key, w: "full", gap: 8, align: "center", wrap: true },
+                    [
+                        ui.col({ grow: 1, shrink: true, minW: 120 }, [
+                            ui.field({
+                                key: "cw-custom-field:" + def.key,
+                                label: fieldLabel,
+                                editor: custom.editor,
+                                w: "full",
+                                placeholder: customFieldPlaceholder(def),
+                                disabled: disabled,
+                                invalid: !!custom.error,
+                                onSubmit: submit,
+                            }),
+                        ]),
+                        ui.button({
+                            key: "cw-custom-set:" + def.key,
+                            text: "Set",
+                            variant: "neutral",
+                            size: "small",
+                            disabled: disabled,
+                            onPress: submit,
+                        }),
+                        ui.button({
+                            key: "cw-custom-cancel:" + def.key,
+                            text: "Cancel",
+                            variant: "ghost-muted",
+                            size: "small",
+                            disabled: disabled,
+                            onPress: () => {
+                                delete s.custom[def.key];
+                                changed.Fire();
+                            },
+                        }),
+                    ]
+                ),
             ]),
         ];
         if (custom.error) {
-            children.push(ui.text(custom.error, { size: 12, color: "status-danger", wrap: true }));
+            children.push(
+                ui.text(custom.error, {
+                    key: "cw-custom-error:" + def.key,
+                    size: 12,
+                    color: "status-danger",
+                    wrap: true,
+                })
+            );
         }
-        return ui.col({ key: "cw-custom:" + def.key, w: "full", gap: 2 }, children);
+        return ui.col({ key: "cw-custom:" + def.key, w: "full", gap: 4 }, children);
     }
 
     function renderSettingRow(def, sid, directory, s, data) {
@@ -2115,7 +2646,7 @@ module.exports = plugin.defineWindow((ctx) => {
             label: def.label,
             items: items,
             triggerLabel: displayValue,
-            color: overridden ? "text-chrome" : "text-weak",
+            color: overridden ? "text-base" : "text-weak",
             weight: overridden ? "medium" : "regular",
             disabled: disabled,
             onPick: handlePick,
@@ -2126,21 +2657,17 @@ module.exports = plugin.defineWindow((ctx) => {
         });
         const children = [
             ui.row({ key: "cw-pick-row:" + def.key, w: "full", gap: 8, align: "center", wrap: true }, [
-                ui.text(def.label, { size: 13, wrap: true, grow: 1, shrink: true, minW: 0 }),
+                ui.text(def.label, { size: 13, noWrap: true, shrink: false, grow: 1 }),
                 trigger,
             ]),
         ];
         if (overridden) {
             children.push(
                 ui.row({ key: "cw-override-line:" + def.key, w: "full", gap: 8, align: "center", wrap: true }, [
-                    ui.text("This session \u00b7 Global: " + globalLabel, {
-                        size: 12,
-                        color: "text-weak",
-                        wrap: true,
-                        grow: 1,
-                        shrink: true,
-                        minW: 0,
-                    }),
+                    factsRow(
+                        [{ text: "Own setting", own: true }, { text: "Global: " + globalLabel }],
+                        { key: "cw-override-pieces:" + def.key, grow: 1, shrink: true, minW: 0 }
+                    ),
                     ui.button({
                         key: "cw-reset:" + def.key,
                         text: "Reset",
@@ -2157,14 +2684,23 @@ module.exports = plugin.defineWindow((ctx) => {
             children.push(renderCustomRow(def, sid, directory, s, custom, globalLabel));
         }
         const error = s.rowErrors ? s.rowErrors[def.key] : null;
-        if (error) children.push(ui.text(error, { size: 12, color: "status-danger", wrap: true }));
-        return ui.col({ key: "cw-setting:" + def.key, w: "full", gap: 2 }, children);
+        if (error) {
+            children.push(
+                ui.text(error, { key: "cw-setting-error:" + def.key, size: 12, color: "status-danger", wrap: true })
+            );
+        }
+        return ui.col(Object.assign({}, CARD_ROW, { key: "cw-setting:" + def.key }), children);
     }
 
     function renderOtherRow(key, value, sid, directory, s) {
         const children = [
             ui.row({ key: "cw-other-row:" + key, w: "full", gap: 8, align: "center", wrap: true }, [
-                ui.text(key, { size: 13, wrap: true, grow: 1, shrink: true, minW: 0 }),
+                ui.text(globalSettingLabel(key), {
+                    size: 13,
+                    noWrap: true,
+                    shrink: false,
+                    grow: 1,
+                }),
                 ui.text(otherValueText(value), { size: 13, wrap: true }),
                 ui.button({
                     key: "cw-reset-other:" + key,
@@ -2177,8 +2713,12 @@ module.exports = plugin.defineWindow((ctx) => {
             ]),
         ];
         const error = s.rowErrors ? s.rowErrors[key] : null;
-        if (error) children.push(ui.text(error, { size: 12, color: "status-danger", wrap: true }));
-        return ui.col({ key: "cw-setting-other:" + key, w: "full", gap: 2 }, children);
+        if (error) {
+            children.push(
+                ui.text(error, { key: "cw-other-error:" + key, size: 12, color: "status-danger", wrap: true })
+            );
+        }
+        return ui.col(Object.assign({}, CARD_ROW, { key: "cw-setting-other:" + key }), children);
     }
 
     function renderSessionSettings(sid, directory) {
@@ -2195,7 +2735,7 @@ module.exports = plugin.defineWindow((ctx) => {
         }
         if (!s.loaded && !s.loading && !s.error) requestSessionSettings(sid, directory);
         const header = (buttons) =>
-            ui.row({ key: "cw-settings-header", w: "full", gap: 8, align: "center", wrap: true }, [
+            ui.row({ key: "cw-settings-header", w: "full", gap: 8, align: "center", wrap: true, px: 8 }, [
                 ui.text("Settings for this session", {
                     size: 13,
                     weight: "semibold",
@@ -2206,26 +2746,34 @@ module.exports = plugin.defineWindow((ctx) => {
                 }),
             ].concat(buttons || []));
         const errorBlock = () =>
-            ui.col({ key: "cw-session-settings", w: "full", gap: 6, pt: 8 }, [
+            ui.col({ key: "cw-session-settings", w: "full", gap: 6 }, [
                 header([]),
-                ui.text(s.error, { size: 12, color: "status-danger", wrap: true }),
-                ui.button({
-                    key: "cw-settings-retry",
-                    text: "Retry",
-                    variant: "neutral",
-                    size: "small",
-                    onPress: () => {
-                        s.error = null;
-                        requestSessionSettings(sid, directory, { clearData: true });
-                        changed.Fire();
-                    },
-                }),
+                ui.text(s.error, { key: "cw-settings-error", size: 12, color: "status-danger", wrap: true, px: 8 }),
+                ui.row({ key: "cw-settings-retry-row", w: "full", px: 8 }, [
+                    ui.button({
+                        key: "cw-settings-retry",
+                        text: "Retry",
+                        variant: "neutral",
+                        size: "small",
+                        onPress: () => {
+                            s.error = null;
+                            requestSessionSettings(sid, directory, { clearData: true });
+                            changed.Fire();
+                        },
+                    }),
+                ]),
             ]);
         if (s.error) return errorBlock();
         if (!s.data) {
-            return ui.col({ key: "cw-session-settings", w: "full", gap: 6, pt: 8 }, [
+            return ui.col({ key: "cw-session-settings", w: "full", gap: 6 }, [
                 header([]),
-                ui.text("Loading settings\u2026", { size: 12, color: "text-weak", wrap: true }),
+                ui.text("Loading settings\u2026", {
+                    key: "cw-settings-loading",
+                    size: 12,
+                    color: "text-weak",
+                    wrap: true,
+                    px: 8,
+                }),
             ]);
         }
         const data = s.data;
@@ -2234,12 +2782,12 @@ module.exports = plugin.defineWindow((ctx) => {
             const count = data.overrideCount;
             const line =
                 count === 0
-                    ? "\u201c" + title + "\u201d has no overrides."
+                    ? "\u201c" + title + "\u201d has no own settings."
                     : count === 1
-                      ? "\u201c" + title + "\u201d has 1 override, and it applies here."
-                      : "\u201c" + title + "\u201d has " + count + " overrides, and they apply here.";
+                      ? "\u201c" + title + "\u201d has 1 own setting. It applies here too."
+                      : "\u201c" + title + "\u201d has " + count + " own settings. They apply here too.";
             const parentID = data.ownerSessionID;
-            return ui.col({ key: "cw-session-settings", w: "full", gap: 6, pt: 8 }, [
+            return ui.col({ key: "cw-session-settings", w: "full", gap: 6, px: 8 }, [
                 ui.text("Settings from the parent session", { size: 13, weight: "semibold", wrap: true }),
                 ui.text(line, { size: 12, color: "text-weak", wrap: true }),
                 ui.row({ key: "cw-show-parent-row", w: "full", gap: 8, wrap: true }, [
@@ -2289,33 +2837,51 @@ module.exports = plugin.defineWindow((ctx) => {
         }
         const children = [header(headerButtons)];
         if (s.actionError) {
-            children.push(ui.text(s.actionError, { size: 12, color: "status-danger", wrap: true }));
+            children.push(
+                ui.text(s.actionError, { size: 12, color: "status-danger", wrap: true, px: 8 })
+            );
         }
         if (count === 0 && !showAll) {
-            children.push(ui.text("Uses global settings.", { size: 12, color: "text-weak", wrap: true }));
-            return ui.col({ key: "cw-session-settings", w: "full", gap: 6, pt: 8 }, children);
+            children.push(
+                ui.text("Uses global settings.", {
+                    key: "cw-settings-uses-global",
+                    size: 12,
+                    color: "text-weak",
+                    wrap: true,
+                    px: 8,
+                })
+            );
+            return ui.col({ key: "cw-session-settings", w: "full", gap: 6 }, children);
         }
         if (count > 0) {
             const countLine =
                 count === 1
-                    ? "1 override. It applies to this session and its subagents."
-                    : count + " overrides. They apply to this session and its subagents.";
-            children.push(ui.text(countLine, { size: 12, color: "text-weak", wrap: true }));
+                    ? "1 own setting. It applies to this session and its subagents."
+                    : count + " own settings. They apply to this session and its subagents.";
+            children.push(
+                ui.text(countLine, { key: "cw-settings-count", size: 12, color: "text-weak", wrap: true, px: 8 })
+            );
         }
         for (const group of SESSION_SETTING_GROUPS) {
             const defs = SESSION_SETTINGS.filter((setting) => setting.group === group);
             const visible = showAll ? defs : defs.filter((setting) => hasOverride(setting.key));
             if (visible.length === 0) continue;
-            children.push(ui.text(group, { size: 12, weight: "semibold", color: "text-weak", wrap: true }));
-            for (const def of visible) {
-                children.push(renderSettingRow(def, sid, directory, s, data));
-            }
+            children.push(
+                settingsCard(
+                    group,
+                    visible.map((def) => renderSettingRow(def, sid, directory, s, data)),
+                    group
+                )
+            );
         }
         if (unknownKeys.length > 0) {
-            children.push(ui.text("Other", { size: 12, weight: "semibold", color: "text-weak", wrap: true }));
-            for (const key of unknownKeys) {
-                children.push(renderOtherRow(key, overrides[key], sid, directory, s));
-            }
+            children.push(
+                settingsCard(
+                    "Other",
+                    unknownKeys.map((key) => renderOtherRow(key, overrides[key], sid, directory, s)),
+                    "Other"
+                )
+            );
         }
         children.push(
             ui.row({ key: "cw-show-row", w: "full", gap: 8, wrap: true }, [
@@ -2332,7 +2898,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 }),
             ])
         );
-        return ui.col({ key: "cw-session-settings", w: "full", gap: 6, pt: 8 }, children);
+        return ui.col({ key: "cw-session-settings", w: "full", gap: 6 }, children);
     }
 
     function sessionPageFor(directory) {
@@ -2695,79 +3261,257 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
-    function renderIdentity(entry, now) {
-        const title = entry.title || shortSessionID(entry.sessionID) || "Session";
-        const meta = [];
-        if (typeof entry.state === "string" && entry.state.length > 0 && entry.state !== "unknown") {
-            meta.push(stateLabel(entry.state));
-        }
-        if (entry.isSubagent) meta.push("Subagent");
-        if (typeof entry.agent === "string" && entry.agent.length > 0) meta.push(entry.agent);
-        const model = modelText(entry.model);
-        if (model) meta.push(model);
-        if (entry.outcome && entry.outcome !== "succeeded") meta.push(entry.outcome);
-        if (entry._summary) {
-            const elapsed = subagentElapsed(entry._summary, now);
-            if (elapsed !== null) meta.push("running " + countdownText(elapsed));
-        }
-        return ui.col({ w: "full", gap: 2 }, [
-            ui.text(title, { size: 15, weight: "semibold", wrap: true, w: "full" }),
-            ui.text(meta.join(" \u00b7 "), { size: 12, color: "text-weak", wrap: true }),
-        ]);
+    function toneColor(tone) {
+        if (tone === "bad") return "status-danger";
+        if (tone === "warn") return "status-warning";
+        return "accent";
     }
 
-    function idleStatusLine(entry, now) {
-        const idle = entry.idle || { armed: false, minTokens: 0 };
-        if (idle.armed === true) {
-            const remaining = idleRemaining(idle, now);
-            if (remaining === null) return "Idle Compact armed";
-            if (remaining <= 0) return "Idle Compact due";
-            return "Idle Compact in " + countdownText(remaining);
+    function rowTone(entry, attention) {
+        if (!attention) return null;
+        if (isFailed(entry)) return "bad";
+        if (isFull(entry)) return "bad";
+        if (isWorkingState(entry) && entry.context && entry.context.over === true) return "warn";
+        return null;
+    }
+
+    function detailTone(entry) {
+        if (!entryAttentionSelf(entry)) return null;
+        if (isFull(entry)) return "bad";
+        if (isWorkingState(entry) && entry.context && entry.context.over === true) return "warn";
+        return null;
+    }
+
+    function rowFillNodes(entry) {
+        if (isCompacting(entry) || isCompactionPending(entry)) {
+            return [ui.loader({ key: "cw-row-loader:" + entry.sessionID, size: 14 })];
         }
-        if (typeof idle.reason === "string" && idle.reason.length > 0) return idle.reason;
-        const floor = finiteNumber(idle.minTokens) ?? 0;
-        const tokens = finiteNumber(entry.context && entry.context.tokens);
-        if (tokens !== null && tokens < floor) return "Below the " + tokensShort(floor) + " minimum";
-        return "No timer. The next turn can start one.";
+        if (isFailed(entry)) {
+            return [ui.icon("circle-x", { key: "cw-row-fail:" + entry.sessionID, size: 16, color: "status-danger" })];
+        }
+        const percent = contextPercent(entry.context);
+        const tone = rowTone(entry, entryAttentionSelf(entry) || false);
+        return [
+            ui.progressCircle({
+                key: "cw-row-ring:" + entry.sessionID,
+                percentage: percent === null ? 0 : Math.min(100, Math.max(0, percent)),
+                appearance: "indicator",
+                size: 16,
+                track: "surface-4",
+                progress: tone ? toneColor(tone) : "accent",
+            }),
+        ];
+    }
+
+    function detailFillNodes(entry, tone) {
+        if (isFailed(entry)) {
+            return [
+                ui.icon("circle-x", {
+                    key: "cw-context-fail:" + entry.sessionID,
+                    size: 20,
+                    color: "status-danger",
+                }),
+            ];
+        }
+        if (isCompacting(entry) || isCompactionPending(entry)) {
+            return [ui.loader({ key: "cw-context-loader:" + entry.sessionID, size: 14 })];
+        }
+        const percent = contextPercent(entry.context);
+        return [
+            ui.progressCircle({
+                key: "cw-context-ring:" + entry.sessionID,
+                percentage: percent === null ? 0 : Math.min(100, Math.max(0, percent)),
+                appearance: "indicator",
+                size: 36,
+                track: "surface-4",
+                progress: tone ? toneColor(tone) : "accent",
+            }),
+        ];
+    }
+
+    function openRowDetail(entry) {
+        detailID = entry.sessionID;
+        detailDirectory = typeof entry.directory === "string" ? entry.directory : "";
+        openError = null;
+        if (panelPage === "session") panelPage = "global";
+        changed.Fire();
+    }
+
+    function renderRow(row, ctx) {
+        const entry = row.entry;
+        const options = ctx || {};
+        const now = options.now || Date.now();
+        const wide = options.wide === true;
+        const folders = options.folders || new Map();
+        const showProject =
+            options.showProject !== undefined ? options.showProject === true : row.standaloneSubagent === true;
+        const rawTitle = titleOf(entry);
+        let titleText = cutTitle(rawTitle, wide ? 110 : 64);
+        if (row.duplicate) titleText += row.suffix || "";
+        const project = folders.get(entry.directory) || "";
+        const pieces = [];
+        if (row.isSubagent) {
+            pieces.push({ text: "Subagent" });
+            if (showProject && project) pieces.push({ text: project });
+            if (entry.agent) pieces.push({ text: entry.agent });
+            pieces.push({ text: amountText(entry, false) });
+            if (row.duplicate) pieces.push({ text: lastReplyText(entry, now) });
+        } else {
+            pieces.push({ text: amountText(entry, false) });
+            if (project) pieces.push({ text: project });
+            if (entry.agent) pieces.push({ text: entry.agent });
+            if (row.duplicate) pieces.push({ text: lastReplyText(entry, now) });
+            const own = overrideCountOf(entry);
+            if (own > 0) pieces.push({ text: ownSettingsText(own), own: true });
+        }
+        const attention = row.attention === true || (row.attention === undefined && entryAttentionSelf(entry));
+        const tone = rowTone(entry, attention);
+        const sentences = row.attentionSub
+            ? ["A subagent needs attention."]
+            : entryNextSentences(entry, now, { detail: false });
+        const nextColor = attention ? (tone === "bad" ? "status-danger" : "status-warning") : "text-weak";
+        const percent = contextPercent(entry.context);
+        const percentColor = isFailed(entry) ? "text-base" : tone ? toneColor(tone) : "text-base";
+        const fillCell = ui.row(FILL_CELL, { key: "cw-row-fill:" + entry.sessionID }, rowFillNodes(entry).concat([
+            ui.text(percentText(percent), FILL_PERCENT, {
+                key: "cw-row-pct:" + entry.sessionID,
+                color: percentColor,
+            }),
+        ]));
+        const titleNode = ui.text(titleText, row.nested ? SUBAGENT_ROW_TITLE : ROW_TITLE, {
+            key: "cw-row-title:" + entry.sessionID,
+        });
+        const facts = factsRow(pieces, { key: "cw-row-facts:" + entry.sessionID });
+        const next = sentenceRow(sentences, nextColor, wide ? { w: 280, shrink: false } : { w: "full" });
+        const contentChildren = [titleNode, facts];
+        if (!wide) contentChildren.push(next);
+        const content = ui.col(
+            { key: "cw-row-content:" + entry.sessionID, grow: 1, shrink: true, minW: 0, gap: 2 },
+            contentChildren
+        );
+        const tip = [rawTitle];
+        const tipProject = row.isSubagent ? (showProject ? entry.directory || "" : "") : entry.directory || "";
+        if (tipProject) tip.push(tipProject);
+        tip.push(amountText(entry, false));
+        const own = overrideCountOf(entry);
+        const label = rawTitle + (own > 0 && !row.isSubagent ? " \u00b7 " + ownSettingsText(own) : "");
+        const rowProps = {
+            key: "cw-row:" + entry.sessionID,
+            label: label,
+            help: tip.join(" \u00b7 "),
+            onPress: () => openRowDetail(entry),
+        };
+        if (row.nested) rowProps.pr = 0;
+        const children = [fillCell, content];
+        if (wide) children.push(next);
+        return ui.row(ROW, rowProps, children);
+    }
+
+    function renderRowItem(row, ctx) {
+        const rowNode = renderRow(row, ctx);
+        if (!row.subagents || row.subagents.length === 0) return rowNode;
+        const id = row.id;
+        const hasAttention = row.attentionSub === true;
+        const open = Object.prototype.hasOwnProperty.call(subagentFold, id) ? subagentFold[id] === true : hasAttention;
+        const count = row.subagents.length;
+        const children = [
+            rowNode,
+            ui.row({ key: "cw-fold-row:" + id, w: "full", pl: 68 }, [
+                ui.button({
+                    key: "cw-fold:" + id,
+                    text: (open ? "Hide " : "Show ") + count + " running subagent" + (count === 1 ? "" : "s"),
+                    variant: "ghost-muted",
+                    size: "small",
+                    onPress: () => {
+                        subagentFold[id] = !open;
+                        panelStateVersion += 1;
+                        changed.Fire();
+                    },
+                }),
+            ]),
+        ];
+        if (open) {
+            const subRows = row.subagents.map((sub) => {
+                const subRow = {
+                    entry: sub,
+                    id: sub.sessionID,
+                    isSubagent: true,
+                    standaloneSubagent: false,
+                    subagents: [],
+                    attentionSub: false,
+                    duplicate: false,
+                    suffix: "",
+                    group: null,
+                    attention: entryAttentionSelf(sub),
+                    nested: true,
+                };
+                return renderRow(subRow, Object.assign({}, ctx, { showProject: false }));
+            });
+            children.push(
+                ui.col(CARD_INSET, { key: "cw-subagent-inset:" + id }, withDividers(subRows, "cw-subagent-div:" + id))
+            );
+        }
+        return ui.col({ key: "cw-item:" + id, w: "full", gap: 0, pb: 6 }, children);
+    }
+
+    function renderIdentity(entry, now, opts) {
+        const options = opts || {};
+        const folders = options.folders || folderLabels(entry.directory ? [entry.directory] : []);
+        let title = titleOf(entry);
+        if (options.duplicate) title += options.suffix || "";
+        const pieces = [];
+        const state = stateLabel(entry.state);
+        if (state) pieces.push({ text: state });
+        if (entry.isSubagent) pieces.push({ text: "Subagent" });
+        else if (entry.directory) {
+            const project = folders.get(entry.directory) || "";
+            if (project) pieces.push({ text: project });
+        }
+        if (typeof entry.agent === "string" && entry.agent.length > 0) pieces.push({ text: entry.agent });
+        const model = modelText(entry.model);
+        if (model) pieces.push({ text: model });
+        const children = [
+            ui.text(title, { key: "cw-identity-title", size: 15, weight: "semibold", wrap: true, w: "full" }),
+        ];
+        if (pieces.length > 0) {
+            children.push(factsRow(pieces, { key: "cw-identity-facts" }));
+        }
+        return ui.col({ key: "cw-identity", w: "full", gap: 2, px: 8 }, children);
     }
 
     function renderStatusSection(entry, now) {
-        // The Session page and the row detail are the detail view: show the
-        // fill for any session with a context sample. All sessions rows limit
-        // it to active agents (rowMark). One status block, fill first, with
-        // the Idle Compact line under it.
-        const context = entry.context || {};
-        const percent = contextPercent(context);
-        const tokens = finiteNumber(context.tokens);
-        const window = finiteNumber(context.window);
-        const stats = [];
-        if (percent !== null) stats.push(Math.round(percent) + "%");
-        if (tokens !== null && window !== null) stats.push(tokensShort(tokens) + " / " + tokensShort(window));
-        else if (tokens !== null) stats.push(tokensShort(tokens) + " tokens");
-        const detail = [];
-        if (stats.length > 0) {
-            detail.push(ui.text(stats.join(" \u00b7 "), { size: 13, weight: "medium", wrap: true }));
-        }
-        if (context.over === true) {
-            detail.push(ui.text("Over warn band", { size: 12, weight: "medium", color: "status-warning", wrap: true }));
-        }
-        detail.push(ui.text(idleStatusLine(entry, now), { size: 12, color: "text-weak", wrap: true }));
-        const content = [];
-        if (percent !== null) {
-            content.push(
-                ui.progressCircle({
-                    key: "cw-context-ring:" + entry.sessionID,
-                    percentage: percent,
-                    size: 36,
-                    track: "surface-4",
-                    progress: context.over === true ? "status-warning" : "accent",
+        const tone = detailTone(entry);
+        const percent = contextPercent(entry.context);
+        const amount = amountText(entry, true);
+        const headline = percent === null ? amount : Math.round(percent) + "% \u00b7 " + amount;
+        const headlineColor = isFailed(entry)
+            ? "text-base"
+            : tone === "bad"
+              ? "status-danger"
+              : tone === "warn"
+                ? "status-warning"
+                : "text-base";
+        const sentences = detailSentences(entry, now);
+        const detail = [
+            ui.text(headline, {
+                key: "cw-status-headline:" + entry.sessionID,
+                size: 13,
+                weight: "medium",
+                color: headlineColor,
+                wrap: true,
+            }),
+        ].concat(
+            sentences.map((sentence, index) =>
+                ui.text(sentence, DETAIL_SENTENCE, {
+                    key: "cw-status-sentence:" + entry.sessionID + ":" + index,
                 })
-            );
-        }
-        content.push(ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, detail));
+            )
+        );
         return ui.row(
-            { key: "cw-status:" + entry.sessionID, w: "full", gap: 10, align: "center", wrap: true },
-            content
+            { key: "cw-status:" + entry.sessionID, w: "full", px: 8, gap: 8, align: "center", wrap: true },
+            detailFillNodes(entry, tone).concat([
+                ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, detail),
+            ])
         );
     }
 
@@ -2781,100 +3525,116 @@ module.exports = plugin.defineWindow((ctx) => {
             ];
             const elapsed = elapsedSince(compaction.startedAt, now);
             if (elapsed !== null) {
-                row.push(ui.text("elapsed " + countdownText(elapsed), { size: 12, color: "text-weak", tabular: true }));
+                row.push(
+                    ui.text(countdownText(elapsed) + " so far", {
+                        size: 12,
+                        color: "text-weak",
+                        tabular: true,
+                    })
+                );
             }
             children.push(ui.row({ w: "full", gap: 6, align: "center", wrap: true }, row));
             if (typeof compaction.reason === "string" && compaction.reason.length > 0) {
-                children.push(ui.text("Reason: " + compaction.reason, { size: 12, color: "text-weak", wrap: true }));
+                children.push(ui.text("Reason: " + compaction.reason, WEAK_NOTE));
             }
-        }
-        if (compaction.attemptPending === true) {
-            children.push(ui.text("Compaction starting", { size: 12, weight: "medium", wrap: true }));
         }
         if (compaction.pendingModel && typeof compaction.pendingModel === "object") {
             const compactModel = modelText(compaction.pendingModel.compact);
             const originalModel = modelText(compaction.pendingModel.original);
             if (compactModel || originalModel) {
-                let line = "Pending model override: " + (compactModel || originalModel);
-                if (compactModel && originalModel) line += " (from " + originalModel + ")";
-                children.push(ui.text(line, { size: 12, color: "text-weak", wrap: true }));
+                let line;
+                if (compactModel && originalModel) {
+                    line = "Using " + compactModel + ", then back to " + originalModel + ".";
+                } else if (compactModel) {
+                    line = "Using " + compactModel + ".";
+                } else {
+                    line = "Back to " + originalModel + ".";
+                }
+                children.push(ui.text(line, WEAK_NOTE));
             }
         }
         if (children.length === 0) return null;
-        return ui.col({ key: "cw-compaction:" + entry.sessionID, w: "full", gap: 4 }, children);
+        return ui.col({ key: "cw-compaction:" + entry.sessionID, w: "full", gap: 4, px: 8 }, children);
     }
 
-    function renderSubagentSummary(sub, now, prefix) {
-        const title = sub.title || shortSessionID(sub.sessionID) || "Subagent";
-        const meta = [];
-        if (sub.agent) meta.push(sub.agent);
-        const elapsed = subagentElapsed(sub, now);
-        if (elapsed !== null) meta.push("elapsed " + countdownText(elapsed));
-        else meta.push("running");
-        const children = [
-            ui.text(title, { size: 13, weight: "semibold", wrap: true }),
-            ui.text(meta.join(" \u00b7 "), { size: 12, color: "text-weak", wrap: true }),
-        ];
-        if (sub.idle && sub.idle.armed === true) {
-            const remaining = idleRemaining(sub.idle, now);
-            const idleRow = [];
-            if (remaining === null) {
-                idleRow.push(ui.text("Idle Compact timer armed", { size: 13, weight: "semibold" }));
-            } else if (remaining <= 0) {
-                idleRow.push(ui.text("Idle Compact due", { size: 13, weight: "semibold" }));
-            } else {
-                idleRow.push(ui.text(countdownText(remaining), { size: 15, weight: "semibold", tabular: true }));
-                idleRow.push(ui.text("until Idle Compact", { size: 12, color: "text-weak" }));
-            }
-            children.push(ui.row({ gap: 6, align: "center", wrap: true }, idleRow));
+    function renderSubagentsSection(entry, now, opts) {
+        const summaries = Array.isArray(entry.subagents) ? entry.subagents : [];
+        if (summaries.length === 0) return null;
+        const options = opts || {};
+        const nodes = options.nodes || globalNodes([entry]);
+        const folders = options.folders || new Map();
+        const rows = [];
+        for (const summary of summaries) {
+            const sub = nodes.get(summary.sessionID);
+            if (!sub) continue;
+            const resolvedSub = effectiveGateEntry(sub);
+            rows.push({
+                entry: resolvedSub,
+                id: sub.sessionID,
+                isSubagent: true,
+                standaloneSubagent: false,
+                subagents: [],
+                attentionSub: false,
+                duplicate: false,
+                suffix: "",
+                group: null,
+                attention: entryAttentionSelf(sub),
+                nested: false,
+            });
         }
-        return ui.col({ key: "cw-subagent:" + (prefix || "") + sub.sessionID, w: "full", gap: 2 }, children);
+        if (rows.length === 0) return null;
+        const rendered = rows.map((row) =>
+            renderRow(row, {
+                now,
+                tight: options.tight,
+                wide: options.wide === true,
+                folders,
+                showProject: false,
+            })
+        );
+        return ui.col({ key: "cw-subagents:" + entry.sessionID, w: "full", gap: 6 }, [
+            ui.text("Running subagents (" + rows.length + ")", {
+                key: "cw-subagents-title",
+                size: 13,
+                weight: "semibold",
+                px: 8,
+                noWrap: true,
+            }),
+            ui.col(
+                CARD,
+                { key: "cw-subagents-card:" + entry.sessionID },
+                withDividers(rendered, "cw-subagents-div:" + entry.sessionID)
+            ),
+        ]);
     }
 
-    function renderSubagentsSection(entry, now) {
-        const items = (Array.isArray(entry.subagents) ? entry.subagents : []).map((sub) =>
-            renderSubagentSummary(sub, now, entry.sessionID + ":")
-        );
-        if (items.length === 0) return null;
-        return ui.col(
-            { key: "cw-subagents:" + entry.sessionID, w: "full", gap: 6 },
-            [ui.text("Subagents", { size: 12, weight: "semibold" })].concat(items)
-        );
-    }
-
-    function renderSessionBody(entry, now, sid, directory) {
-        return ui.col(
-            { w: "full", px: 8, gap: 12 },
-            [
-                renderIdentity(entry, now),
-                renderStatusSection(entry, now),
-                renderCompactionSection(entry, now),
-                renderSubagentsSection(entry, now),
-                renderSessionSettings(sid || entry.sessionID, directory || entry.directory || ""),
-            ].filter(Boolean)
-        );
+    function renderSessionBody(entry, now, sid, directory, ctx) {
+        const options = ctx || {};
+        return ui.col({ key: "cw-session-body", w: "full", gap: 14 }, [
+            renderIdentity(entry, now, options),
+            renderStatusSection(entry, now),
+            renderCompactionSection(entry, now),
+            renderSubagentsSection(entry, now, options),
+            renderSessionSettings(sid || entry.sessionID, directory || entry.directory || ""),
+        ].filter(Boolean));
     }
 
     function note(text, color) {
         return ui.text(text, { size: 12, color: color || "text-weak", wrap: true, px: 8 });
     }
 
-    function renderSessionContent(sid, page, entry, now, directory) {
+    function renderSessionContent(sid, page, entry, now, directory, ctx) {
         if (!sid) {
             return [
-                ui.col({ w: "full", px: 8, gap: 2 }, [
+                ui.col({ key: "cw-no-session", w: "full", gap: 2, px: 8 }, [
                     ui.text("No session open", { size: 15, weight: "semibold", wrap: true }),
-                    ui.text("Open a session to see its context and change its settings.", {
-                        size: 12,
-                        color: "text-weak",
-                        wrap: true,
-                    }),
+                    ui.text("Open a session to see its context and change its settings.", WEAK_NOTE),
                 ]),
             ];
         }
         if (page && page.error) {
             return [
-                ui.text("No data", { size: 15, weight: "semibold", wrap: true, px: 8 }),
+                ui.text("No data", { key: "cw-no-data", size: 15, weight: "semibold", wrap: true, px: 8 }),
                 note(page.error, "status-danger"),
                 renderSessionSettings(sid, directory),
             ];
@@ -2882,93 +3642,14 @@ module.exports = plugin.defineWindow((ctx) => {
         if (!page || !page.loaded) return [note("Loading Context Watch\u2026")];
         if (!entry) {
             return [
-                ui.col({ w: "full", px: 8, gap: 2 }, [
+                ui.col({ key: "cw-no-reading", w: "full", gap: 2, px: 8 }, [
                     ui.text("No context reading yet", { size: 15, weight: "semibold", wrap: true }),
-                    ui.text("Context Watch reports this session after a context step.", {
-                        size: 12,
-                        color: "text-weak",
-                        wrap: true,
-                    }),
+                    ui.text("Context Watch shows this session after its next reply.", WEAK_NOTE),
                 ]),
                 renderSessionSettings(sid, directory),
             ];
         }
-        return [renderSessionBody(entry, now, sid, directory)];
-    }
-
-    // The state cell: a loader while compacting, the failed icon, or the
-    // context fill of an active row. An idle row leaves it blank.
-    function rowMark(entry) {
-        if (isCompacting(entry) || isCompactionPending(entry)) {
-            return [ui.loader({ key: "cw-row-loader:" + entry.sessionID, size: 12 })];
-        }
-        if (isFailed(entry)) return [ui.icon("circle-x", { size: 14, color: "status-danger" })];
-        if (!isAgentActive(entry)) return [];
-        const percent = contextPercent(entry.context);
-        if (percent === null) return [];
-        const over = !!entry.context && entry.context.over === true;
-        return [ui.text(Math.round(percent) + "%", over ? MARK_OVER : MARK)];
-    }
-
-    // The time cell and its colour: a plain time counts down, "+" counts up.
-    function rowTime(entry, now) {
-        if (isCompacting(entry)) {
-            const elapsed = elapsedSince(entry.compaction && entry.compaction.startedAt, now);
-            return [elapsed === null ? "now" : "+" + countdownText(elapsed), "accent"];
-        }
-        if (isCompactionPending(entry)) return ["starting", "accent"];
-        const remaining = idleRemaining(entry.idle, now);
-        if (remaining !== null) {
-            return remaining > 0 ? [countdownText(remaining), "text-base"] : ["due", "accent"];
-        }
-        if (isFailed(entry)) return ["failed", "status-danger"];
-        const running = entry._summary ? subagentElapsed(entry._summary, now) : null;
-        if (running !== null) return ["+" + countdownText(running), "text-weak"];
-        return ["\u2013", "text-weaker"];
-    }
-
-    function renderRow(row, now, tight, folders) {
-        const entry = row.entry;
-        const title = entry.title || shortSessionID(entry.sessionID);
-        const overrideCount = overrideCountOf(entry);
-        const overrideLabel =
-            overrideCount > 0 ? overrideCount + (overrideCount === 1 ? " override" : " overrides") : "";
-        const tip = [title];
-        if (overrideLabel) tip.push(overrideLabel);
-        if (entry.directory) tip.push(entry.directory);
-        const tokens = finiteNumber(entry.context && entry.context.tokens);
-        const window = finiteNumber(entry.context && entry.context.window);
-        if (isAgentActive(entry) && tokens !== null && window !== null) {
-            tip.push(tokensShort(tokens) + " / " + tokensShort(window));
-        }
-        const time = rowTime(entry, now);
-        const cells = [
-            ui.row(MARK_CELL, rowMark(entry)),
-            ui.text(title, row.nested ? SUBAGENT_TITLE : TITLE),
-        ];
-        if (row.nested) cells.unshift(ui.box(tight ? INDENT_TIGHT : INDENT));
-        else {
-            if (overrideCount > 0) {
-                cells.push(ui.text(overrideCount + " set", OVERRIDE_BADGE, { key: "cw-override-badge:" + entry.sessionID }));
-            }
-            cells.push(ui.text(folders.get(entry.directory) || "", tight ? FOLDER_TIGHT : FOLDER));
-        }
-        cells.push(ui.text(time[0], TIME, { color: time[1] }));
-        return ui.row(
-            ROW,
-            {
-                key: "cw-row:" + entry.sessionID,
-                help: tip.join(" \u00b7 "),
-                label: overrideLabel ? title + " \u00b7 " + overrideLabel : title,
-                onPress: () => {
-                    detailID = entry.sessionID;
-                    detailDirectory = typeof entry.directory === "string" ? entry.directory : "";
-                    openError = null;
-                    changed.Fire();
-                },
-            },
-            cells
-        );
+        return [renderSessionBody(effectiveGateEntry(entry), now, sid, directory, ctx)];
     }
 
     function openSession(sessionID) {
@@ -2984,7 +3665,7 @@ module.exports = plugin.defineWindow((ctx) => {
         changed.Fire();
     }
 
-    function renderDetail(entry, now) {
+    function renderDetail(entry, now, ctx) {
         const sessionID = detailID;
         const directory = entry && typeof entry.directory === "string" ? entry.directory : detailDirectory;
         const children = [
@@ -3011,19 +3692,41 @@ module.exports = plugin.defineWindow((ctx) => {
             ]),
         ];
         if (openError) children.push(note(openError, "status-danger"));
-        if (entry) children.push(renderSessionBody(entry, now, sessionID, directory));
+        if (entry) children.push(renderSessionBody(entry, now, sessionID, directory, ctx));
         else {
-            children.push(note("No snapshot for this session."));
+            children.push(
+                ui.text("No context reading for this session.", {
+                    key: "cw-detail-missing",
+                    size: 12,
+                    color: "text-weak",
+                    wrap: true,
+                    px: 8,
+                })
+            );
             children.push(renderSessionSettings(sessionID, directory));
         }
         return children;
     }
 
-    function renderGlobalContent(rows, now, tight) {
+    function failedFoldersNote() {
+        const count = globalPage.failed;
+        return ui.row(
+            { key: "cw-failed-note", w: "full", px: 8, gap: 8, align: "center", wrap: true },
+            [
+                ui.icon("warning", { size: 14, color: "text-weak" }),
+                ui.text(
+                    (count === 1 ? "1 folder" : count + " folders") + " could not be loaded",
+                    { size: 12, color: "text-weak", wrap: true }
+                ),
+            ]
+        );
+    }
+
+    function renderGlobalContent(list, now, ctx) {
         if (globalPage.error) {
             return [
                 note(globalPage.error, "status-danger"),
-                ui.row({ px: 8 }, [
+                ui.row({ key: "cw-retry-row", w: "full", px: 8 }, [
                     ui.button({
                         key: "cw-retry",
                         text: "Retry",
@@ -3035,19 +3738,88 @@ module.exports = plugin.defineWindow((ctx) => {
             ];
         }
         if (!globalPage.loaded) return [note("Loading Context Watch\u2026")];
-        const folders = folderLabels(rows.filter((row) => !row.nested).map((row) => row.entry.directory));
-        const list = rows.map((row) => renderRow(row, now, tight, folders));
-        if (rows.length === 0) list.push(note("No active sessions."));
-        if (globalPage.failed > 0) {
-            const count = globalPage.failed;
-            list.push(
-                ui.row({ w: "full", h: 28, px: 8, gap: 8, align: "center", shrink: false }, [
-                    ui.row(MARK_CELL, [ui.icon("warning", { size: 14, color: "text-weak" })]),
-                    ui.text((count === 1 ? "1 folder" : count + " folders") + " could not be loaded", SUBAGENT_TITLE),
+        const options = ctx || {};
+        const total = list.rows.length;
+        if (total === 0) {
+            const nodes = [
+                ui.col({ key: "cw-empty-list", w: "full", gap: 2, px: 8 }, [
+                    ui.text("No sessions to show", { size: 15, weight: "semibold", wrap: true }),
+                    ui.text("A session appears here when it next replies.", WEAK_NOTE),
+                ]),
+            ];
+            if (globalPage.failed > 0) nodes.push(failedFoldersNote());
+            return nodes;
+        }
+        const nodes = [];
+        const intro = [
+            sentenceRow(
+                ["% is how much of the context window is used.", "Sizes are in tokens."],
+                "text-weak"
+            ),
+        ];
+        if (list.groups.attention.length === 0) {
+            intro.unshift(ui.text("Nothing needs attention", { size: 13, weight: "medium", wrap: true }));
+        }
+        nodes.push(ui.col({ key: "cw-list-intro", w: "full", gap: 2, px: 8 }, intro));
+        const defs = [
+            ["attention", "Needs attention", "most urgent first", Infinity],
+            ["soon", "Idle, will compact", "soonest first", 5],
+            ["work", "Working", "fullest first", 5],
+            ["idle", "Idle, nothing scheduled", "own settings first", 3],
+        ];
+        const rowCtx = {
+            now,
+            tight: options.tight === true,
+            wide: options.wide === true,
+            folders: list.folders,
+        };
+        for (const [key, name, order, cap] of defs) {
+            const rows = list.groups[key];
+            if (!rows.length) continue;
+            const expanded = expandedGroups.has(key);
+            const shown = expanded ? rows : rows.slice(0, cap);
+            const items = shown.map((row) => renderRowItem(row, rowCtx));
+            if (!expanded && rows.length > cap) {
+                const remaining = rows.length - cap;
+                items.push(
+                    ui.row({ key: "cw-more-row:" + key, w: "full", px: 8, py: 4 }, [
+                        ui.button({
+                            key: "cw-more:" + key,
+                            text: "Show " + remaining + " more",
+                            variant: "ghost-muted",
+                            size: "small",
+                            onPress: () => {
+                                expandedGroups.add(key);
+                                panelStateVersion += 1;
+                                changed.Fire();
+                            },
+                        }),
+                    ])
+                );
+            }
+            const heading = ui.row(
+                { key: "cw-group-heading:" + key, w: "full", px: 8, gap: 8, align: "center", wrap: true },
+                [ui.text(name + " (" + rows.length + ")", GROUP_HEADING, { key: "cw-group-title:" + key })].concat(
+                    rows.length > 1
+                        ? [ui.text(order, GROUP_ORDER, { key: "cw-group-order:" + key })]
+                        : []
+                )
+            );
+            nodes.push(
+                ui.col({ key: "cw-group:" + key, w: "full", gap: 6 }, [
+                    heading,
+                    ui.col(CARD, { key: "cw-group-card:" + key }, withDividers(items, "cw-group-div:" + key)),
                 ])
             );
         }
-        return [ui.col({ key: "cw-global-list", w: "full", gap: 0, shrink: false }, list)];
+        if (globalPage.failed > 0) nodes.push(failedFoldersNote());
+        nodes.push(
+            ui.text(
+                "Sessions that have not replied since the plugin last loaded are not listed.",
+                { key: "cw-missing-note", size: 12, color: "text-weak", wrap: true, px: 8 }
+            )
+        );
+        return nodes;
     }
 
     function pageButton(page, label) {
@@ -3067,6 +3839,18 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
+    function rowNeedsTick(row, now) {
+        if (entryNeedsTick(row.entry, now)) return true;
+        if (row.duplicate) {
+            const at = lastReplyAt(row.entry);
+            if (at !== null && now - at < 60000) return true;
+        }
+        for (const sub of row.subagents || []) {
+            if (entryNeedsTick(sub, now)) return true;
+        }
+        return false;
+    }
+
     function renderAutoCompact(v, props) {
         const options = props || {};
         const sid = options.sessionId || null;
@@ -3076,7 +3860,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const now = Date.now();
         let sessionPage = null;
         let entry = null;
-        let rows = [];
+        let list = null;
         let needsTick = false;
         if (panelPage === "session") {
             if (sid) {
@@ -3094,11 +3878,11 @@ module.exports = plugin.defineWindow((ctx) => {
                 requestGlobalLoad();
             }
             if (globalPage.loaded) {
+                list = buildGlobalList(globalPage.sessions, now, effectiveGateEntry);
                 if (detailID === null) {
-                    rows = globalRows(globalPage.sessions);
-                    needsTick = rows.some((row) => entryNeedsTick(row.entry, now));
+                    needsTick = list.rows.some((row) => rowNeedsTick(row, now));
                 } else {
-                    entry = globalNodes(globalPage.sessions).get(detailID) || null;
+                    entry = list.nodes.get(detailID) || null;
                     needsTick = entryNeedsTick(entry, now);
                 }
             }
@@ -3129,6 +3913,7 @@ module.exports = plugin.defineWindow((ctx) => {
             options.width !== undefined ? options.width : "",
             options.placement || "",
             detailID || "",
+            panelStateVersion,
             Math.floor(now / 1000),
             sessionVersion,
             globalVersion,
@@ -3136,21 +3921,47 @@ module.exports = plugin.defineWindow((ctx) => {
         ].join(":");
         const detail = panelPage === "global" && detailID !== null;
         return v.Memo("context-watch-panel:" + (sid || "") + ":" + panelPage, version, () => {
-            const tight = options.placement === "mobile" || (typeof options.width === "number" && options.width < 420);
-            const header = ui.row({ key: "cw-header", w: "full", px: 8, gap: 8, align: "center", wrap: true }, [
-                ui.row({ gap: 6, align: "center", grow: 1, minW: 0 }, [
-                    ui.icon("outline-eye", { size: 16, color: "text-base" }),
-                    ui.text("Context Watch", { size: 15, weight: "semibold", wrap: true }),
-                ]),
+            const width = typeof options.width === "number" ? options.width : null;
+            const tight = options.placement === "mobile" || (width !== null && width < 420);
+            const wide = width !== null && width >= 800;
+            const titleRow = ui.row({ gap: 6, align: "center", grow: 1, minW: 0 }, [
+                !tight && ui.icon("outline-eye", { size: 16, color: "text-base" }),
+                ui.text("Context Watch", { size: 15, weight: "semibold", noWrap: true }),
+            ]);
+            const header = ui.row({ key: "cw-header", w: "full", gap: 8, align: "center", wrap: true }, [
+                titleRow,
                 ui.row({ gap: 4, align: "center", wrap: true }, [
                     pageButton("session", "Session"),
                     pageButton("global", "All sessions"),
                 ]),
             ]);
             let body;
-            if (detail) body = renderDetail(entry, now);
-            else if (panelPage === "global") body = renderGlobalContent(rows, now, tight);
-            else body = renderSessionContent(sid, sessionPage, entry, now, directory);
+            if (detail) {
+                const row =
+                    list && (list.byID.get(detailID) || list.rows.find((item) =>
+                        (item.subagents || []).some((sub) => sub.sessionID === detailID)
+                    ));
+                const isTop = !!row && row.id === detailID;
+                const ctx = {
+                    tight,
+                    wide,
+                    folders: list ? list.folders : new Map(),
+                    nodes: list ? list.nodes : new Map(),
+                    duplicate: isTop && row.duplicate === true,
+                    suffix: isTop ? row.suffix || "" : "",
+                };
+                body = renderDetail(entry, now, ctx);
+            } else if (panelPage === "global") {
+                body = renderGlobalContent(list, now, { tight, wide });
+            } else {
+                const nodes = sessionPage ? globalNodes(sessionPage.sessions) : new Map();
+                body = renderSessionContent(sid, sessionPage, entry, now, directory, {
+                    tight,
+                    wide,
+                    nodes,
+                    folders: folderLabels(sessionPage ? sessionPage.sessions.map((item) => item.directory) : []),
+                });
+            }
             const loadingNow = panelPage === "global" ? globalPage.loading : !!(sessionPage && sessionPage.loading);
             const canRefresh = panelPage === "global" || !!sid;
             // An All sessions page that failed to load has its own Retry instead.
@@ -3184,10 +3995,12 @@ module.exports = plugin.defineWindow((ctx) => {
                     w: "full",
                     h: "full",
                     pad: tight ? 8 : 12,
-                    gap: 12,
+                    gap: 0,
                     scrollY: true,
                 },
-                [header].concat(body, [footer])
+                [
+                    ui.col({ key: "cw-inner", w: "full", maxW: 880, gap: 14 }, [header].concat(body, [footer])),
+                ]
             );
         });
     }
@@ -3260,11 +4073,11 @@ module.exports = plugin.defineWindow((ctx) => {
         entries: [
             { id: "context-watch-setting-sidebar", title: "Sidebar" },
             { id: "context-watch-setting-verbose", title: "Verbose logging" },
-            { id: "context-watch-setting-thresholdCompact", title: "Threshold compaction" },
+            { id: "context-watch-setting-thresholdCompact", title: "Warn and compact" },
             { id: "context-watch-setting-idleCompact", title: "Idle Compact" },
             { id: "context-watch-setting-compactModel", title: "Compact model" },
-            { id: "context-watch-setting-idleCompactMinutes", title: "Idle Compact minutes" },
-            { id: "context-watch-setting-idleCompactMinTokens", title: "Idle Compact min tokens" },
+            { id: "context-watch-setting-idleCompactMinutes", title: "Compact after (minutes)" },
+            { id: "context-watch-setting-idleCompactMinTokens", title: "Minimum context" },
             { id: "context-watch-setting-idleCompactSubagents", title: "Compact idle subagents" },
             { id: "context-watch-setting-idleCompactByModel", title: "Idle Compact by model" },
             { id: "context-watch-setting-warnPercent", title: "Warn percent" },
@@ -3272,7 +4085,7 @@ module.exports = plugin.defineWindow((ctx) => {
             { id: "context-watch-setting-windowTokens", title: "Window tokens" },
             { id: "context-watch-setting-rearmPercent", title: "Rearm percent" },
             { id: "context-watch-setting-rearmTokens", title: "Rearm tokens" },
-            { id: "context-watch-setting-compactSubagents", title: "Compact subagents at threshold" },
+            { id: "context-watch-setting-compactSubagents", title: "Include subagents" },
             { id: "context-watch-setting-message", title: "Message" },
         ],
         render: (v) => renderSettings(v),

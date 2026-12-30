@@ -669,13 +669,13 @@ test("loads getSettings values and shows them in switches and fields", async () 
     assert.ok(messageBlock, "the Message full-width block carries the setting-context-watch-setting-message search key");
     assert.equal(switchNode(panel, "Sidebar").checked, true);
     assert.equal(switchNode(panel, "Verbose logging").checked, false);
-    assert.equal(switchNode(panel, "Threshold compaction").checked, true);
+    assert.equal(switchNode(panel, "Warn and compact").checked, true);
     assert.equal(switchNode(panel, "Idle Compact").checked, true);
     assert.equal(switchNode(panel, "Compact idle subagents").checked, false);
-    assert.equal(switchNode(panel, "Compact subagents at threshold").checked, false);
+    assert.equal(switchNode(panel, "Include subagents").checked, false);
     assert.equal(compactTriggerLabel(panel), "Same as session model", "compactModel defaults to no override");
-    assert.equal(fieldNode(panel, "Idle Compact minutes").editor.Text(), "5");
-    assert.equal(fieldNode(panel, "Idle Compact min tokens").editor.Text(), "200000");
+    assert.equal(fieldNode(panel, "Compact after (minutes)").editor.Text(), "5");
+    assert.equal(fieldNode(panel, "Minimum context").editor.Text(), "200000");
     assert.equal(idleRows(panel).length, 0, "idle compact by model starts with no rows");
     assert.equal(fieldNode(panel, "Warn percent").editor.Text(), "0.77");
     assert.equal(fieldNode(panel, "Warn tokens").editor.Text(), "150000");
@@ -1296,7 +1296,7 @@ test("page and row descriptions are short and have no trailing period", async ()
         "context-watch-setting-sidebar": "Show Context Watch in the sidebar",
         "context-watch-setting-verbose": "Log every context warning",
         "context-watch-setting-thresholdCompact": "Warn at the threshold and allow compact_context",
-        "context-watch-setting-compactModel": "Model for manual compaction",
+        "context-watch-setting-compactModel": "Model used for compacting",
         "context-watch-setting-idleCompact": "Compact idle sessions after the timeout",
         "context-watch-setting-idleCompactMinutes": "Minutes, or auto to follow the cache lifetime; 0 disables",
         "context-watch-setting-idleCompactMinTokens": "Minimum context tokens that arm Idle Compact; default 200000",
@@ -1364,9 +1364,9 @@ test("missing switch keys keep sidebar on, verbose off, and subagents off", asyn
     const { panel } = await openSettingsPage(host);
     assert.equal(switchNode(panel, "Sidebar").checked, true, "missing sidebar defaults on");
     assert.equal(switchNode(panel, "Verbose logging").checked, false, "missing verbose defaults off");
-    assert.equal(switchNode(panel, "Threshold compaction").checked, true, "missing thresholdCompact defaults on");
+    assert.equal(switchNode(panel, "Warn and compact").checked, true, "missing thresholdCompact defaults on");
     assert.equal(switchNode(panel, "Compact idle subagents").checked, false, "missing idle subagents defaults off");
-    assert.equal(switchNode(panel, "Compact subagents at threshold").checked, false, "missing compact subagents defaults off");
+    assert.equal(switchNode(panel, "Include subagents").checked, false, "missing compact subagents defaults off");
 });
 
 test("Compact idle subagents switch defaults off and reflects only server true", async () => {
@@ -1482,7 +1482,7 @@ test("Compact idle subagents switch respects the disabled guard", async () => {
     assert.equal(busyHost.remote.settings.idleCompactSubagents, false, "the ignored write leaves state unchanged");
 });
 
-test("Compact subagents at threshold switch defaults off and reflects only server true", async () => {
+test("Include subagents switch defaults off and reflects only server true", async () => {
     const host = setupHost();
     loadPlugin().setup(host.ctx);
     const { panel } = await openSettingsPage(host);
@@ -1490,24 +1490,24 @@ test("Compact subagents at threshold switch defaults off and reflects only serve
         (entry) => entry.id === "context-watch-setting-compactSubagents"
     );
     assert.deepEqual(entries, [
-        { id: "context-watch-setting-compactSubagents", title: "Compact subagents at threshold" },
+        { id: "context-watch-setting-compactSubagents", title: "Include subagents" },
     ]);
     const row = findNode(
         panel,
         (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-compactSubagents"
     );
-    assert.ok(row, "the Compact subagents at threshold settingsRow exists");
+    assert.ok(row, "the Include subagents settingsRow exists");
     const thresholdsList = findNode(
         panel,
-        (node) => node.kind === "settingsList" && props(node).title === "Thresholds"
+        (node) => node.kind === "settingsList" && props(node).title === "As it fills up"
     );
-    assert.ok(thresholdsList, "the Thresholds settingsList exists");
+    assert.ok(thresholdsList, "the As it fills up settingsList exists");
     assert.ok(
         findNode(
             thresholdsList,
             (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-compactSubagents"
         ),
-        "the Compact subagents at threshold row sits in the Thresholds section"
+        "the Include subagents row sits in the As it fills up section"
     );
     const compactionList = findNode(
         panel,
@@ -1520,7 +1520,7 @@ test("Compact subagents at threshold switch defaults off and reflects only serve
             (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-compactSubagents"
         ),
         null,
-        "the Compact subagents at threshold row is not in the Compaction section"
+        "the Include subagents row is not in the Compaction section"
     );
     assert.ok(
         !findNode(
@@ -1534,10 +1534,10 @@ test("Compact subagents at threshold switch defaults off and reflects only serve
         (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-sidebar"
     );
     assert.equal(row.args[1].kind, sidebarRow.args[1].kind, "the switch row matches the other switch rows");
-    assert.equal(props(row).title, "Compact subagents at threshold");
+    assert.equal(props(row).title, "Include subagents");
     assert.equal(props(row).description, "Allow threshold warnings and compaction on subagents");
     assert.equal(props(row).description.endsWith("."), false, "the description has no trailing period");
-    const switchProps = switchNode(panel, "Compact subagents at threshold");
+    const switchProps = switchNode(panel, "Include subagents");
     assert.equal(switchProps.checked, false, "the switch defaults off");
     assert.equal(switchProps.disabled, false);
 
@@ -1545,7 +1545,7 @@ test("Compact subagents at threshold switch defaults off and reflects only serve
     loadPlugin().setup(onHost.ctx);
     const onOpened = await openSettingsPage(onHost);
     assert.equal(
-        switchNode(onOpened.panel, "Compact subagents at threshold").checked,
+        switchNode(onOpened.panel, "Include subagents").checked,
         true,
         "server true checks the switch"
     );
@@ -1555,7 +1555,7 @@ test("Compact subagents at threshold switch defaults off and reflects only serve
     loadPlugin().setup(missingHost.ctx);
     const missingOpened = await openSettingsPage(missingHost);
     assert.equal(
-        switchNode(missingOpened.panel, "Compact subagents at threshold").checked,
+        switchNode(missingOpened.panel, "Include subagents").checked,
         false,
         "a missing key is treated as off"
     );
@@ -1564,17 +1564,17 @@ test("Compact subagents at threshold switch defaults off and reflects only serve
     loadPlugin().setup(truthyHost.ctx);
     const truthyOpened = await openSettingsPage(truthyHost);
     assert.equal(
-        switchNode(truthyOpened.panel, "Compact subagents at threshold").checked,
+        switchNode(truthyOpened.panel, "Include subagents").checked,
         false,
         "a non-boolean true value is treated as off"
     );
 });
 
-test("Compact subagents at threshold switch writes through setSetting and updates state", async () => {
+test("Include subagents switch writes through setSetting and updates state", async () => {
     const host = setupHost();
     loadPlugin().setup(host.ctx);
     const { view, panel } = await openSettingsPage(host);
-    switchNode(panel, "Compact subagents at threshold").onChange({ checked: true });
+    switchNode(panel, "Include subagents").onChange({ checked: true });
     await settle();
     let writes = rpcCalls(host.calls, "setSetting");
     assert.equal(writes.length, 1, "the switch posts setSetting once");
@@ -1582,28 +1582,28 @@ test("Compact subagents at threshold switch writes through setSetting and update
     assert.deepEqual(writes[0].input, { key: "compactSubagents", value: true });
     let reloaded = host.ctx.settingsPage.render(view, {});
     assert.equal(
-        switchNode(reloaded, "Compact subagents at threshold").checked,
+        switchNode(reloaded, "Include subagents").checked,
         true,
         "the switch shows the saved value"
     );
-    switchNode(reloaded, "Compact subagents at threshold").onChange({ checked: false });
+    switchNode(reloaded, "Include subagents").onChange({ checked: false });
     await settle();
     writes = rpcCalls(host.calls, "setSetting");
     assert.equal(writes.length, 2, "toggling back posts setSetting once");
     assert.deepEqual(writes[1].input, { key: "compactSubagents", value: false });
     reloaded = host.ctx.settingsPage.render(view, {});
-    assert.equal(switchNode(reloaded, "Compact subagents at threshold").checked, false);
+    assert.equal(switchNode(reloaded, "Include subagents").checked, false);
     assert.equal(host.remote.settings.compactSubagents, false);
 });
 
-test("Compact subagents at threshold switch respects the disabled guard", async () => {
+test("Include subagents switch respects the disabled guard", async () => {
     const noSessionHost = setupHost({ noSession: true });
     loadPlugin().setup(noSessionHost.ctx);
     const noSessionView = createView();
     noSessionHost.ctx.settingsPage.render(noSessionView, {});
     await settle();
     const noSessionPanel = noSessionHost.ctx.settingsPage.render(noSessionView, {});
-    const disabledSwitch = switchNode(noSessionPanel, "Compact subagents at threshold");
+    const disabledSwitch = switchNode(noSessionPanel, "Include subagents");
     assert.equal(disabledSwitch.disabled, true, "no routed session disables the switch");
     disabledSwitch.onChange({ checked: true });
     await settle();
@@ -1615,7 +1615,7 @@ test("Compact subagents at threshold switch respects the disabled guard", async 
     switchNode(opened.panel, "Sidebar").onChange({ checked: false });
     await flush();
     const busyPanel = busyHost.ctx.settingsPage.render(opened.view, {});
-    const busySwitch = switchNode(busyPanel, "Compact subagents at threshold");
+    const busySwitch = switchNode(busyPanel, "Include subagents");
     assert.equal(busySwitch.disabled, true, "a busy page disables the switch");
     busySwitch.onChange({ checked: true });
     await flush();
@@ -1819,12 +1819,12 @@ test("no routed session disables the controls and explains why", async () => {
     assert.ok(shown.includes("Open a session to change Context Watch settings."), "the no-session hint shows");
     assert.equal(switchNode(panel, "Sidebar").disabled, true);
     assert.equal(switchNode(panel, "Verbose logging").disabled, true);
-    assert.equal(switchNode(panel, "Threshold compaction").disabled, true);
+    assert.equal(switchNode(panel, "Warn and compact").disabled, true);
     assert.equal(switchNode(panel, "Compact idle subagents").disabled, true);
-    assert.equal(switchNode(panel, "Compact subagents at threshold").disabled, true);
+    assert.equal(switchNode(panel, "Include subagents").disabled, true);
     assert.equal(compactTrigger(panel).disabled, true, "the compact model picker is disabled without a session");
-    assert.equal(fieldNode(panel, "Idle Compact minutes").disabled, true);
-    assert.equal(fieldNode(panel, "Idle Compact min tokens").disabled, true);
+    assert.equal(fieldNode(panel, "Compact after (minutes)").disabled, true);
+    assert.equal(fieldNode(panel, "Minimum context").disabled, true);
     assert.equal(button(idleByModelBlock(panel), "Add").disabled, true, "the idle model Add button is disabled without a session");
     assert.equal(fieldNode(panel, "Warn percent").disabled, true);
     assert.equal(fieldNode(panel, "Message").disabled, true);
@@ -1836,7 +1836,7 @@ test("idle compact minutes saves 0 through setSetting", async () => {
     const host = setupHost();
     loadPlugin().setup(host.ctx);
     const { view, panel } = await openSettingsPage(host);
-    const field = fieldNode(panel, "Idle Compact minutes");
+    const field = fieldNode(panel, "Compact after (minutes)");
     assert.equal(field.placeholder, "auto");
     field.editor.SetText("0");
     button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
@@ -1847,7 +1847,7 @@ test("idle compact minutes saves 0 through setSetting", async () => {
         [{ key: "idleCompactMinutes", value: 0 }],
         "0 is accepted and saved as a number"
     );
-    assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Idle Compact minutes").editor.Text(), "0");
+    assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Compact after (minutes)").editor.Text(), "0");
 });
 
 test("idle compact min tokens defaults to 200000 and saves through setSetting", async () => {
@@ -1858,7 +1858,7 @@ test("idle compact min tokens defaults to 200000 and saves through setSetting", 
         (entry) => entry.id === "context-watch-setting-idleCompactMinTokens"
     );
     assert.deepEqual(entries, [
-        { id: "context-watch-setting-idleCompactMinTokens", title: "Idle Compact min tokens" },
+        { id: "context-watch-setting-idleCompactMinTokens", title: "Minimum context" },
     ]);
     const compactionList = findNode(
         panel,
@@ -1877,14 +1877,14 @@ test("idle compact min tokens defaults to 200000 and saves through setSetting", 
         "the min tokens field sits immediately after the minutes field"
     );
 
-    const field = fieldNode(panel, "Idle Compact min tokens");
+    const field = fieldNode(panel, "Minimum context");
     assert.equal(field.placeholder, "200000");
     assert.equal(field.editor.Text(), "200000");
     button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
     await settle();
     assert.equal(rpcCalls(host.calls, "setSetting").length, 0, "the default sends no RPC");
 
-    fieldNode(panel, "Idle Compact min tokens").editor.SetText("150000");
+    fieldNode(panel, "Minimum context").editor.SetText("150000");
     button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
     await settle();
     let writes = rpcCalls(host.calls, "setSetting");
@@ -1895,33 +1895,33 @@ test("idle compact min tokens defaults to 200000 and saves through setSetting", 
     );
     assert.equal(host.remote.settings.idleCompactMinTokens, 150000);
     let reloaded = host.ctx.settingsPage.render(view, {});
-    assert.equal(fieldNode(reloaded, "Idle Compact min tokens").editor.Text(), "150000");
+    assert.equal(fieldNode(reloaded, "Minimum context").editor.Text(), "150000");
     button(reloaded, "Save").onPress();
     await settle();
     assert.equal(rpcCalls(host.calls, "setSetting").length, 1, "an unchanged value sends no RPC");
 
-    fieldNode(reloaded, "Idle Compact min tokens").editor.SetText("0");
+    fieldNode(reloaded, "Minimum context").editor.SetText("0");
     button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
     await settle();
     writes = rpcCalls(host.calls, "setSetting");
     assert.equal(writes.length, 2, "0 is accepted and saves once");
     assert.deepEqual(writes[1].input, { key: "idleCompactMinTokens", value: 0 });
-    assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Idle Compact min tokens").editor.Text(), "0");
+    assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Minimum context").editor.Text(), "0");
 });
 
 test("blank, negative, and non-numeric idle compact min tokens are rejected client-side", async () => {
     const host = setupHost();
     loadPlugin().setup(host.ctx);
     const { view, panel } = await openSettingsPage(host);
-    const expected = "Idle Compact min tokens must be a number greater than or equal to 0.";
+    const expected = "Minimum context must be a number greater than or equal to 0.";
     for (const raw of ["", "-1", "abc", "Infinity"]) {
-        fieldNode(host.ctx.settingsPage.render(view, {}), "Idle Compact min tokens").editor.SetText(raw);
+        fieldNode(host.ctx.settingsPage.render(view, {}), "Minimum context").editor.SetText(raw);
         button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
         await settle();
         assert.equal(rpcCalls(host.calls, "setSetting").length, 0, raw + " sends no RPC");
         const shown = texts(host.ctx.settingsPage.render(view, {})).join("\n");
         assert.ok(shown.includes(expected), raw + " shows the non-negative error");
-        assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Idle Compact min tokens").invalid, true);
+        assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Minimum context").invalid, true);
     }
 });
 
@@ -1929,16 +1929,16 @@ test("auto idle compact minutes shows, saves, and turns the switch on", async ()
     const host = setupHost({ settings: { idleCompactMinutes: "auto" } });
     loadPlugin().setup(host.ctx);
     const { view, panel } = await openSettingsPage(host);
-    assert.equal(fieldNode(panel, "Idle Compact minutes").editor.Text(), "auto");
+    assert.equal(fieldNode(panel, "Compact after (minutes)").editor.Text(), "auto");
     assert.equal(switchNode(panel, "Idle Compact").checked, true);
     button(panel, "Save").onPress();
     await settle();
     assert.equal(rpcCalls(host.calls, "setSetting").length, 0, "an unchanged auto value sends no RPC");
 
-    fieldNode(panel, "Idle Compact minutes").editor.SetText("7");
+    fieldNode(panel, "Compact after (minutes)").editor.SetText("7");
     button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
     await settle();
-    fieldNode(panel, "Idle Compact minutes").editor.SetText(" auto ");
+    fieldNode(panel, "Compact after (minutes)").editor.SetText(" auto ");
     button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
     await settle();
     assert.deepEqual(
@@ -1951,23 +1951,23 @@ test("blank and negative idle compact minutes are rejected client-side", async (
     const host = setupHost();
     loadPlugin().setup(host.ctx);
     const { view, panel } = await openSettingsPage(host);
-    fieldNode(panel, "Idle Compact minutes").editor.SetText("-1");
+    fieldNode(panel, "Compact after (minutes)").editor.SetText("-1");
     button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
     await settle();
     assert.equal(rpcCalls(host.calls, "setSetting").length, 0, "a negative value sends no RPC");
     let shown = texts(host.ctx.settingsPage.render(view, {})).join("\n");
     assert.ok(
-        shown.includes("Idle Compact minutes must be auto or a number greater than or equal to 0."),
+        shown.includes("Compact after (minutes) must be auto or a number greater than or equal to 0."),
         "the non-negative error shows"
     );
-    assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Idle Compact minutes").invalid, true);
+    assert.equal(fieldNode(host.ctx.settingsPage.render(view, {}), "Compact after (minutes)").invalid, true);
 
-    fieldNode(host.ctx.settingsPage.render(view, {}), "Idle Compact minutes").editor.SetText("");
+    fieldNode(host.ctx.settingsPage.render(view, {}), "Compact after (minutes)").editor.SetText("");
     button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
     await settle();
     assert.equal(rpcCalls(host.calls, "setSetting").length, 0, "a blank value sends no RPC");
     shown = texts(host.ctx.settingsPage.render(view, {})).join("\n");
-    assert.ok(shown.includes("Idle Compact minutes must be auto or a number greater than or equal to 0."), "the blank error shows");
+    assert.ok(shown.includes("Compact after (minutes) must be auto or a number greater than or equal to 0."), "the blank error shows");
 });
 
 test("Idle Compact switch is checked only when idleCompactMinutes is above 0", async () => {
@@ -2029,7 +2029,7 @@ test("Idle Compact switch writes auto from 0 or off, and preserves a tuned value
     );
     let reloaded = host.ctx.settingsPage.render(view, {});
     assert.equal(switchNode(reloaded, "Idle Compact").checked, true, "the switch shows the saved value");
-    assert.equal(fieldNode(reloaded, "Idle Compact minutes").editor.Text(), "auto", "the minutes field follows");
+    assert.equal(fieldNode(reloaded, "Compact after (minutes)").editor.Text(), "auto", "the minutes field follows");
 
     switchNode(reloaded, "Idle Compact").onChange({ checked: false });
     await settle();
@@ -2038,7 +2038,7 @@ test("Idle Compact switch writes auto from 0 or off, and preserves a tuned value
     assert.deepEqual(writes[1].input, { key: "idleCompactMinutes", value: 0 }, "turning off writes 0");
     reloaded = host.ctx.settingsPage.render(view, {});
     assert.equal(switchNode(reloaded, "Idle Compact").checked, false);
-    assert.equal(fieldNode(reloaded, "Idle Compact minutes").editor.Text(), "0");
+    assert.equal(fieldNode(reloaded, "Compact after (minutes)").editor.Text(), "0");
 
     const tunedHost = setupHost({ settings: { idleCompactMinutes: 55 } });
     loadPlugin().setup(tunedHost.ctx);
@@ -2049,7 +2049,7 @@ test("Idle Compact switch writes auto from 0 or off, and preserves a tuned value
     assert.equal(tunedHost.remote.settings.idleCompactMinutes, 55, "the tuned value is preserved");
 });
 
-test("Threshold compaction switch sits first in Compaction and persists off through setSetting", async () => {
+test("Warn and compact switch sits first in Compaction and persists off through setSetting", async () => {
     const host = setupHost();
     loadPlugin().setup(host.ctx);
     const { view, panel } = await openSettingsPage(host);
@@ -2057,7 +2057,7 @@ test("Threshold compaction switch sits first in Compaction and persists off thro
         (entry) => entry.id === "context-watch-setting-thresholdCompact"
     );
     assert.deepEqual(entries, [
-        { id: "context-watch-setting-thresholdCompact", title: "Threshold compaction" },
+        { id: "context-watch-setting-thresholdCompact", title: "Warn and compact" },
     ]);
     const row = findNode(
         panel,
@@ -2079,27 +2079,27 @@ test("Threshold compaction switch sits first in Compaction and persists off thro
         (node) => node.kind === "settingsRow" && props(node).id === "context-watch-setting-sidebar"
     );
     assert.equal(row.args[1].kind, sidebarRow.args[1].kind, "the switch row matches the other switch rows");
-    assert.equal(props(row).title, "Threshold compaction");
+    assert.equal(props(row).title, "Warn and compact");
     assert.equal(props(row).description, "Warn at the threshold and allow compact_context");
     assert.equal(props(row).description.endsWith("."), false, "the description has no trailing period");
-    assert.equal(switchNode(panel, "Threshold compaction").checked, true, "the switch defaults on");
-    assert.equal(switchNode(panel, "Threshold compaction").disabled, false);
+    assert.equal(switchNode(panel, "Warn and compact").checked, true, "the switch defaults on");
+    assert.equal(switchNode(panel, "Warn and compact").disabled, false);
 
-    switchNode(panel, "Threshold compaction").onChange({ checked: false });
+    switchNode(panel, "Warn and compact").onChange({ checked: false });
     await settle();
     const writes = rpcCalls(host.calls, "setSetting");
     assert.equal(writes.length, 1, "the switch posts setSetting once");
     assert.equal(writes[0].method, "POST");
     assert.deepEqual(writes[0].input, { key: "thresholdCompact", value: false });
     const reloaded = host.ctx.settingsPage.render(view, {});
-    assert.equal(switchNode(reloaded, "Threshold compaction").checked, false, "the switch shows the saved value");
+    assert.equal(switchNode(reloaded, "Warn and compact").checked, false, "the switch shows the saved value");
     assert.equal(host.remote.settings.thresholdCompact, false);
 
     const offHost = setupHost({ settings: { thresholdCompact: false } });
     loadPlugin().setup(offHost.ctx);
     const reopened = await openSettingsPage(offHost);
     assert.equal(
-        switchNode(reopened.panel, "Threshold compaction").checked,
+        switchNode(reopened.panel, "Warn and compact").checked,
         false,
         "a reopened page with server false shows the switch off"
     );
@@ -2385,7 +2385,7 @@ test("Save sends only changed idle keys and skips an unchanged map", async () =>
     loadPlugin().setup(host.ctx);
     const { view } = await openSettingsPage(host);
     let panel = host.ctx.settingsPage.render(view, {});
-    fieldNode(panel, "Idle Compact minutes").editor.SetText("0");
+    fieldNode(panel, "Compact after (minutes)").editor.SetText("0");
     button(idleByModelBlock(panel), "Add").onPress();
     panel = host.ctx.settingsPage.render(view, {});
     await openMenu(host, idleRows(panel)[1].triggerNode, "anthropic/claude-sonnet");
@@ -2501,6 +2501,8 @@ function snapshotFixture(overrides) {
         context: { warnPercent: 0.77, warnTokens: 150000, over: false },
         compaction: { active: false, attemptPending: false },
         idle: { armed: false, minTokens: 200000 },
+        thresholdCompact: true,
+        compactSubagents: false,
         subagents: [],
     };
     return Object.assign({}, base, opts, {
@@ -2694,10 +2696,10 @@ test("the countdown and global commands open the panel on their page", async () 
     assert.equal(button(panel, "All sessions").pressed, true);
     await settle();
     panel = host.ctx.panel.render(view, makePanelProps());
-    assert.ok(texts(panel).join("\n").includes("No active sessions."));
+    assert.ok(texts(panel).join("\n").includes("No sessions to show"));
 });
 
-test("session page shows an active session's fill, model, and over warn band only", async () => {
+test("session page shows an active session's fill, model, and warning sentences", async () => {
     const fixture = snapshotFixture({
         state: "busy",
         outcome: "succeeded",
@@ -2709,10 +2711,15 @@ test("session page shows an active session's fill, model, and over warn band onl
     const shown = texts(panel).join("\n");
     assert.ok(shown.includes("Context Watch"), "the panel header names Context Watch");
     assert.ok(shown.includes("Main session"));
-    assert.ok(shown.includes("Busy \u00b7 openai/gpt-5-mini"), "the identity line carries state and model");
-    assert.ok(shown.includes("90% \u00b7 180k / 200k"));
-    assert.ok(shown.includes("Over warn band"));
+    assert.ok(shown.includes("Working"), "busy is labelled Working");
+    assert.ok(shown.includes("repo"), "the identity line names the project");
+    assert.ok(shown.includes("openai/gpt-5-mini"), "the identity line carries the model");
+    assert.ok(!shown.includes("Busy"), "the old Busy label is gone");
+    assert.ok(shown.includes("90% \u00b7 180k of 200k tokens"));
+    assert.ok(shown.includes("Past its 150k-token warning."));
+    assert.ok(shown.includes("Compacts at 200k tokens."));
     for (const cut of [
+        "Over warn band",
         "Compaction",
         "Warn at",
         "Within warn band",
@@ -2725,31 +2732,32 @@ test("session page shows an active session's fill, model, and over warn band onl
     ]) {
         assert.ok(!shown.includes(cut), cut + " is cut");
     }
-    assert.ok(shown.includes("Below the 200k minimum"));
     assert.equal(button(panel, "Refresh").disabled, false);
     assert.equal(button(panel, "Global settings").disabled, undefined);
     const ring = progressCircleNode(panel);
     assert.ok(ring, "a context progress ring renders");
+    assert.equal(props(ring).size, 36, "the detail ring is 36 px");
     assert.equal(props(ring).percentage, 90);
-    assert.equal(props(ring).progress, "status-warning", "over-band ring uses the warning color");
+    assert.equal(props(ring).progress, "status-warning", "an attention detail ring uses the warning color");
     const calls = rpcCalls(host.calls, "snapshot");
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0].input, {});
     assert.equal(pathDirectory(calls[0].path), "/repo");
 });
 
-test("session page shows an idle session's fill and over warn band, and the floor in one line", async () => {
+test("session page shows an idle session's fill and past-warning sentence", async () => {
     const fixture = snapshotFixture({ context: { tokens: 180000, window: 200000, percent: 90, over: true } });
     const { render } = await openPanel({ snapshots: [fixture] });
     const panel = render();
     const shown = texts(panel).join("\n");
-    assert.ok(shown.includes("90% \u00b7 180k / 200k"), "the Session page shows fill for an idle session");
-    assert.ok(shown.includes("Over warn band"), "the Session page marks an idle session over the warn band");
+    assert.ok(shown.includes("90% \u00b7 180k of 200k tokens"), "the Session page shows fill for an idle session");
+    assert.ok(shown.includes("Past its 150k-token warning."), "the Session page says the idle session is past the warning");
+    assert.ok(shown.includes("Won't compact under 200k tokens."));
+    assert.ok(!shown.includes("Over warn band"));
     const ring = progressCircleNode(panel);
     assert.ok(ring, "an idle session keeps its context progress ring");
     assert.equal(props(ring).percentage, 90);
-    assert.equal(props(ring).progress, "status-warning");
-    assert.ok(shown.includes("Below the 200k minimum"));
+    assert.equal(props(ring).progress, "accent", "an idle warning alone is not attention");
     assert.ok(!shown.includes("No Idle Compact timer"), "the reason line replaces the old wording");
 });
 
@@ -2768,7 +2776,7 @@ test("session page falls back to the generic no-timer reason above the floor", a
     const fixture = snapshotFixture({ context: { tokens: 250000, window: 400000, percent: 63 } });
     const { render } = await openPanel({ snapshots: [fixture] });
     const shown = texts(render()).join("\n");
-    assert.ok(shown.includes("No timer. The next turn can start one."));
+    assert.ok(shown.includes("The next turn can start a timer."));
     assert.ok(!shown.includes("floor"));
 });
 
@@ -2781,7 +2789,8 @@ test("session page hides unknown state and missing agent, and shows a real agent
         snapshots: [snapshotFixture({ state: "busy", agent: "build" })],
     });
     const knownText = texts(known.render()).join("\n");
-    assert.ok(knownText.includes("Busy \u00b7 build"), "real state and agent are rendered");
+    assert.ok(knownText.includes("Working"), "real state is rendered");
+    assert.ok(knownText.includes("build"), "real agent is rendered");
     assert.ok(!knownText.includes("Unknown"));
 });
 
@@ -2803,8 +2812,8 @@ test("session page counts down an armed idle timer and ticks while active", asyn
     });
     const { host, render } = await openPanel({ snapshots: [fixture] });
     let shown = texts(render()).join("\n");
-    assert.ok(shown.includes("4:05"));
-    assert.ok(shown.includes("Idle Compact in 4:05"));
+    assert.ok(shown.includes("Compacts in 4:05 unless you use it."));
+    assert.ok(shown.includes("Past its 150k-token warning."));
     assert.ok(!shown.includes("min timeout"));
     assert.ok(!shown.includes("floor"), "the floor shows only without a timer");
     assert.ok(!shown.includes("Deadline "));
@@ -2816,12 +2825,12 @@ test("session page counts down an armed idle timer and ticks while active", asyn
     now += 66000;
     delayed.shift()();
     shown = texts(render()).join("\n");
-    assert.ok(shown.includes("2:59"));
+    assert.ok(shown.includes("Compacts in 2:59 unless you use it."));
     assert.equal(delayed.length, 1);
     now += 600000;
     delayed.shift()();
     shown = texts(render()).join("\n");
-    assert.ok(shown.includes("Idle Compact due"));
+    assert.ok(shown.includes("Compacts any moment now."));
     assert.equal(delayed.length, 0, "no tick once the deadline passed");
     assert.equal(rpcCalls(host.calls, "snapshot").length, 1);
 });
@@ -2846,15 +2855,16 @@ test("session page shows active compaction elapsed, pending attempt, and pending
     const { render } = await openPanel({ snapshots: [fixture] });
     let shown = texts(render()).join("\n");
     assert.ok(shown.includes("Compacting now"));
-    assert.ok(shown.includes("elapsed 0:05"));
+    assert.ok(shown.includes("0:05 so far"));
     assert.ok(shown.includes("Reason: context threshold"));
-    assert.ok(shown.includes("Compaction starting"));
-    assert.ok(shown.includes("Pending model override: anthropic/claude-sonnet (high) (from openai/gpt-5-mini)"));
+    assert.ok(shown.includes("Using anthropic/claude-sonnet (high), then back to openai/gpt-5-mini."));
+    assert.ok(!shown.includes("Compaction starting"));
+    assert.ok(!shown.includes("Pending model override"));
     assert.equal(delayed.length, 1, "active compaction elapsed ticks");
     now += 3000;
     delayed.shift()();
     shown = texts(render()).join("\n");
-    assert.ok(shown.includes("elapsed 0:08"));
+    assert.ok(shown.includes("0:08 so far"));
 });
 
 test("session page lists running subagents with elapsed time and child idle countdown", async (t) => {
@@ -2889,21 +2899,23 @@ test("session page lists running subagents with elapsed time and child idle coun
     });
     const { render } = await openPanel({ snapshots: [fixture] });
     let shown = texts(render()).join("\n");
-    assert.ok(shown.includes("Subagents"));
+    assert.ok(shown.includes("Running subagents (2)"));
     assert.ok(shown.includes("Explore repo"));
-    assert.ok(shown.includes("explore \u00b7 elapsed 1:05"));
-    assert.ok(shown.includes("2:05"));
-    assert.ok(shown.includes("until Idle Compact"));
-    assert.ok(!shown.includes("3 min"));
+    assert.ok(shown.includes("Subagent"));
+    assert.ok(shown.includes("explore"));
+    assert.ok(shown.includes("Running for 1 min."));
+    assert.ok(shown.includes("Compacts in 2 min unless you use it."));
     assert.ok(shown.includes("Child two"));
-    assert.ok(shown.includes("build \u00b7 elapsed 0:02"));
+    assert.ok(shown.includes("build"));
+    assert.ok(shown.includes("Running for 2 s."));
     assert.ok(!shown.includes("No running subagents"));
     assert.equal(delayed.length, 1);
     now += 1000;
     delayed.shift()();
     shown = texts(render()).join("\n");
-    assert.ok(shown.includes("explore \u00b7 elapsed 1:06"));
-    assert.ok(shown.includes("2:04"));
+    assert.ok(shown.includes("Running for 1 min."));
+    assert.ok(shown.includes("Compacts in 2 min unless you use it."));
+    assert.ok(shown.includes("Running for 3 s."));
 });
 
 test("session page shows an error with Refresh and reloads on Refresh", async () => {
@@ -2942,7 +2954,7 @@ test("session page reports a snapshot with no entry for the routed session", asy
     const { render } = await openPanel({ snapshots: [] });
     const shown = texts(render()).join("\n");
     assert.ok(shown.includes("No context reading yet"));
-    assert.ok(shown.includes("Context Watch reports this session after a context step."));
+    assert.ok(shown.includes("Context Watch shows this session after its next reply."));
 });
 
 test("session page asks for a session when none is routed", async () => {
@@ -2992,7 +3004,7 @@ test("panel page switch moves between Session and All sessions both ways", async
     await settle();
     panel = render();
     assert.equal(button(panel, "All sessions").pressed, true);
-    assert.ok(texts(panel).join("\n").includes("No active sessions."));
+    assert.ok(texts(panel).join("\n").includes("No sessions to show"));
     button(panel, "Session").onPress();
     panel = render();
     assert.equal(button(panel, "Session").pressed, true);
@@ -3000,34 +3012,58 @@ test("panel page switch moves between Session and All sessions both ways", async
     assert.equal(rpcCalls(host.calls, "snapshot").length, 2, "switching back reuses the loaded Session snapshot");
 });
 
-// The Global list's rows in order, one object per row with its four cells.
+// The Global list's rows in order, with fill, title, facts and next-step pieces.
+function childNodes(node) {
+    const last = node && node.args[node.args.length - 1];
+    return Array.isArray(last) ? last : [];
+}
+
 function globalRows(tree) {
     const rows = [];
     walk(tree, (node) => {
-        const key = node.kind === "row" ? props(node).key : null;
+        if (node.kind !== "row") return;
+        const key = props(node).key;
         if (typeof key !== "string" || !key.startsWith("cw-row:")) return;
-        const cells = node.args[2];
-        const nested = cells[0].kind === "box";
-        const [markCell, title, ...rest] = nested ? cells.slice(1) : cells;
-        const mark = markCell.args[1][0] || null;
-        const time = rest[rest.length - 1];
-        const hasBadge = !nested && rest.length > 2;
-        const badge = hasBadge ? rest[0].args[0] : null;
-        const folderNode = nested ? null : hasBadge ? rest[1] : rest[0];
+        const children = childNodes(node);
+        const fill = children[0];
+        const fillChildren = childNodes(fill);
+        const mark = fillChildren[0] || null;
+        const pct = fillChildren[1] || null;
+        const content = children[1];
+        const contentChildren = childNodes(content);
+        const title = contentChildren[0] || null;
+        const facts = contentChildren[1] || null;
+        const next = contentChildren[2] || children[2] || null;
+        const factNodes = childNodes(facts);
+        const sentenceNodes = childNodes(next);
+        let markKind = "";
+        if (mark) {
+            if (mark.kind === "loader") markKind = "loader";
+            else if (mark.kind === "icon") markKind = mark.args[0];
+            else if (mark.kind === "progressCircle") markKind = "ring";
+            else markKind = mark.kind;
+        }
         rows.push({
             id: key.slice("cw-row:".length),
-            nested,
-            mark: !mark ? "" : mark.kind === "loader" ? "loader" : mark.args[0],
-            markColor: mark ? props(mark).color : undefined,
-            markWeight: mark ? props(mark).weight : undefined,
-            title: title.args[0],
-            badge,
-            badgeColor: hasBadge ? props(rest[0]).color : undefined,
+            nested: props(node).pr === 0,
+            mark: markKind,
+            percentage: mark && mark.kind === "progressCircle" ? props(mark).percentage : undefined,
+            markColor: mark
+                ? mark.kind === "progressCircle"
+                    ? props(mark).progress
+                    : props(mark).color
+                : undefined,
+            markSize: mark ? props(mark).size : undefined,
+            percent: pct ? pct.args[0] : "",
+            percentColor: pct ? props(pct).color : undefined,
+            title: title ? title.args[0] : "",
+            facts: factNodes.map((piece) => piece.args[0]),
+            factNodes,
+            sentences: sentenceNodes.map((piece) => piece.args[0]),
+            sentenceNodes,
+            nextInColumn: contentChildren.length > 2,
+            nextWidth: next ? props(next).w : undefined,
             label: props(node).label,
-            folder: folderNode ? folderNode.args[0] : null,
-            folderWidth: folderNode ? props(folderNode).w : null,
-            time: time.args[0],
-            timeColor: props(time).color,
             help: props(node).help,
             press: props(node).onPress,
         });
@@ -3091,12 +3127,17 @@ test("global page fans out by unique directory and merges a session seen twice",
         "snapshot calls send an empty input"
     );
     assert.deepEqual(rowIdsOf(panel), ["ses_merge"]);
-    assert.equal(rowById(panel, "ses_merge").title, "Merged richer title");
-    assert.equal(rowById(panel, "ses_merge").time, "1:00");
+    const row = rowById(panel, "ses_merge");
+    assert.equal(row.title, "Merged richer title");
+    assert.equal(row.percent, "\u2013");
+    assert.equal(row.mark, "ring");
+    assert.equal(row.percentage, 0);
+    assert.ok(row.facts.includes("No token count yet"));
+    assert.ok(row.sentences.includes("Compacts in 1 min unless you use it."));
     assert.equal(delayed.length, 1, "active countdowns share one tick");
 });
 
-test("global page lists only active agents and armed timers, with fill on active rows only", async (t) => {
+test("global page lists active sessions, idle token counts, armed timers, failures, and own settings", async (t) => {
     const now = 4200000;
     const { render } = await openRows(t, now, [], {
         "/repo": [
@@ -3125,37 +3166,68 @@ test("global page lists only active agents and armed timers, with fill on active
         ],
     });
     const panel = render();
-    assert.deepEqual(rowIdsOf(panel), ["ses_hot", "ses_timer", "ses_busy", "ses_retry"]);
+    assert.deepEqual(rowIdsOf(panel), [
+        "ses_idle_failed",
+        "ses_hot",
+        "ses_timer",
+        "ses_busy",
+        "ses_retry",
+        "ses_idle",
+        "ses_idle_over",
+    ]);
     const shown = texts(panel).join("\n");
-    assert.ok(!shown.includes("Idle, no timer"), "an idle session without a timer is not listed");
-    assert.ok(!shown.includes("Idle over limit"), "context over the band alone does not list a session");
-    assert.ok(!shown.includes("Idle failed"), "a failure alone does not list a session");
+    assert.ok(shown.includes("Idle, no timer"), "an idle session with a token count is listed");
+    assert.ok(shown.includes("Idle over limit"), "context over the band is listed without attention");
+    assert.ok(shown.includes("Idle failed"), "a failure is listed");
+    assert.ok(shown.includes("Needs attention (2)"));
+    assert.ok(shown.includes("Idle, will compact (1)"));
+    assert.ok(shown.includes("Working (2)"));
+    assert.ok(shown.includes("Idle, nothing scheduled (2)"));
 
     const timer = rowById(panel, "ses_timer");
-    assert.equal(timer.mark, "", "an idle countdown row shows no fill, so no over-limit styling");
-    assert.equal(timer.time, "2:00");
-    assert.equal(timer.timeColor, "text-base");
-    assert.ok(!timer.help.includes("380k"), "nor token counts in its tooltip");
-    assert.deepEqual(
-        globalRows(panel).filter((row) => row.mark.endsWith("%")).map((row) => row.id),
-        ["ses_hot", "ses_busy"],
-        "only active rows show a percentage"
-    );
+    assert.equal(timer.percent, "95%");
+    assert.equal(timer.mark, "ring");
+    assert.equal(timer.markColor, "accent", "an idle warning alone is not attention");
+    assert.equal(timer.percentColor, "text-base");
+    assert.ok(timer.facts.includes("380k of 400k"));
+    assert.ok(timer.sentences.includes("Compacts in 2 min unless you use it."));
 
     const hot = rowById(panel, "ses_hot");
-    assert.equal(hot.mark, "93%");
+    assert.equal(hot.percent, "93%");
+    assert.equal(hot.mark, "ring");
     assert.equal(hot.markColor, "status-warning");
-    assert.equal(hot.markWeight, "semibold");
-    assert.ok(hot.help.includes("372k / 400k"));
+    assert.equal(hot.percentColor, "status-warning");
+    assert.ok(hot.facts.includes("372k of 400k"));
+    assert.ok(hot.sentences.includes("Past its 150k-token warning."));
+    assert.ok(hot.sentences.includes("Compacts at 400k tokens."));
+    assert.ok(hot.help.includes("372k of 400k"));
+
     const busy = rowById(panel, "ses_busy");
-    assert.equal(busy.mark, "63%");
-    assert.equal(busy.markColor, "text-weak");
-    assert.equal(busy.time, "\u2013");
-    assert.equal(busy.timeColor, "text-weaker");
-    assert.equal(rowById(panel, "ses_retry").mark, "", "no context sample, no fill");
+    assert.equal(busy.percent, "63%");
+    assert.equal(busy.mark, "ring");
+    assert.equal(busy.markColor, "accent");
+    assert.equal(busy.percentColor, "text-base");
+    assert.ok(busy.facts.includes("252k of 400k"));
+    assert.ok(busy.sentences.includes("Next: a warning at 150k tokens."));
+
+    const retry = rowById(panel, "ses_retry");
+    assert.equal(retry.percent, "\u2013");
+    assert.equal(retry.mark, "ring");
+    assert.equal(retry.percentage, 0);
+    assert.ok(retry.sentences.includes("Retrying after an error."));
+
+    const failed = rowById(panel, "ses_idle_failed");
+    assert.equal(failed.mark, "circle-x");
+    assert.equal(failed.markColor, "status-danger");
+    assert.equal(failed.percent, "\u2013");
+    assert.equal(failed.percentColor, "text-base");
+    assert.ok(failed.sentences.includes("The last turn failed."));
+
+    assert.equal(rowById(panel, "ses_idle").percent, "12%");
+    assert.equal(rowById(panel, "ses_idle_over").percent, "95%");
 });
 
-test("global page keeps a parent as the header of its running subagents, longest first", async (t) => {
+test("global page folds running subagents under their parent, longest first", async (t) => {
     const now = 7000000;
     const sub = (id, title, ms) => ({
         sessionID: id,
@@ -3192,28 +3264,43 @@ test("global page keeps a parent as the header of its running subagents, longest
         }
     );
     let panel = render();
-    assert.deepEqual(rowIdsOf(panel), ["ses_root", "ses_child", "ses_short"]);
+    assert.deepEqual(rowIdsOf(panel), ["ses_root"]);
     const root = rowById(panel, "ses_root");
     assert.equal(root.nested, false);
-    assert.equal(root.mark, "", "an idle parent shows no fill");
-    assert.equal(root.time, "\u2013");
-    assert.equal(root.folder, "alpha");
+    assert.equal(root.mark, "ring");
+    assert.equal(root.percentage, 88);
+    assert.equal(root.markColor, "accent", "an idle warning alone is not attention");
+    assert.ok(root.facts.includes("alpha"));
+    assert.ok(root.facts.includes("352k of 400k"));
+    assert.ok(button(panel, "Show 2 running subagents"));
+    button(panel, "Show 2 running subagents").onPress();
+    panel = render();
+    assert.deepEqual(rowIdsOf(panel), ["ses_root", "ses_child", "ses_short"]);
     const child = rowById(panel, "ses_child");
     assert.equal(child.nested, true);
     assert.equal(child.title, "Child snapshot");
-    assert.equal(child.mark, "41%", "the child's fill comes from its own snapshot entry");
-    assert.equal(child.time, "+1:05");
-    assert.equal(child.timeColor, "text-weak");
-    assert.equal(child.folder, null, "a subagent row repeats no folder");
-    assert.equal(rowById(panel, "ses_short").time, "+0:05");
+    assert.equal(child.percent, "41%", "the child's fill comes from its own snapshot entry");
+    assert.equal(child.markColor, "accent");
+    assert.ok(child.facts.includes("Subagent"));
+    assert.ok(child.facts.includes("explore"));
+    assert.ok(child.facts.includes("164k of 400k"));
+    assert.ok(!child.facts.includes("alpha"), "a folded subagent repeats no project");
+    assert.ok(child.sentences.includes("Running for 1 min."));
+    const short = rowById(panel, "ses_short");
+    assert.equal(short.nested, true);
+    assert.equal(short.percent, "\u2013");
+    assert.ok(short.facts.includes("Subagent"));
+    assert.ok(short.facts.includes("explore"));
+    assert.ok(short.facts.includes("No token count yet"));
+    assert.ok(short.sentences.includes("Running for 5 s."));
     assert.equal(delayed.length, 1, "running time ticks");
     clock.now += 1000;
     delayed.shift()();
     panel = render();
-    assert.equal(rowById(panel, "ses_child").time, "+1:06");
+    assert.ok(rowById(panel, "ses_short").sentences.includes("Running for 6 s."));
 });
 
-test("global page shows an idle subagent's timer under a listed parent, or on its own", async (t) => {
+test("global page lists an idle subagent on its own row with its project", async (t) => {
     const now = 7100000;
     const child = (id, parentID) =>
         snapshotFixture({ sessionID: id, title: id, parentID, isSubagent: true, context: full(50), idle: armed(now, 90000) });
@@ -3226,10 +3313,16 @@ test("global page shows an idle subagent's timer under a listed parent, or on it
         ],
     });
     const panel = render();
-    assert.deepEqual(rowIdsOf(panel), ["ses_alone", "ses_root", "ses_under"]);
-    assert.equal(rowById(panel, "ses_under").nested, true);
-    assert.equal(rowById(panel, "ses_under").mark, "");
-    assert.equal(rowById(panel, "ses_alone").nested, false, "an idle child does not pull in its parent");
+    assert.deepEqual(rowIdsOf(panel), ["ses_alone", "ses_under", "ses_root"]);
+    for (const id of ["ses_under", "ses_alone"]) {
+        const row = rowById(panel, id);
+        assert.equal(row.nested, false, "an idle subagent gets its own row");
+        assert.ok(row.facts.includes("Subagent"));
+        assert.ok(row.facts.includes("repo"), "a standalone subagent carries its project");
+        assert.equal(row.percent, "50%");
+        assert.ok(row.sentences.includes("Compacts in 1 min unless you use it."));
+    }
+    assert.equal(rowById(panel, "ses_root").percent, "\u2013");
 });
 
 test("global page shows compacting, starting, due, and failed states", async (t) => {
@@ -3251,21 +3344,46 @@ test("global page shows compacting, starting, due, and failed states", async (t)
         ],
     });
     const panel = render();
-    const cells = (id) => {
-        const row = rowById(panel, id);
-        return [row.mark, row.time, row.timeColor];
-    };
-    assert.deepEqual(cells("ses_compacting"), ["loader", "+0:42", "accent"]);
-    assert.deepEqual(cells("ses_compacting_unknown"), ["loader", "now", "accent"]);
-    assert.deepEqual(cells("ses_pending"), ["loader", "starting", "accent"]);
-    assert.deepEqual(cells("ses_due"), ["", "due", "accent"]);
-    assert.deepEqual(cells("ses_failed"), ["circle-x", "failed", "status-danger"]);
-    assert.deepEqual(cells("ses_failed_timer"), ["circle-x", "0:30", "text-base"]);
-    assert.deepEqual(cells("ses_error"), ["circle-x", "0:45", "text-base"]);
-    assert.equal(rowById(panel, "ses_failed").markColor, "status-danger");
+    assert.deepEqual(rowIdsOf(panel), [
+        "ses_failed",
+        "ses_error",
+        "ses_failed_timer",
+        "ses_due",
+        "ses_compacting",
+        "ses_compacting_unknown",
+        "ses_pending",
+    ]);
+    const compacting = rowById(panel, "ses_compacting");
+    assert.equal(compacting.mark, "loader");
+    assert.equal(compacting.percent, "91%");
+    assert.ok(compacting.sentences.includes("Compacting now, 42 s so far."));
+    assert.ok(compacting.facts.includes("364k of 400k"));
+    const unknown = rowById(panel, "ses_compacting_unknown");
+    assert.equal(unknown.mark, "loader");
+    assert.equal(unknown.percent, "\u2013");
+    assert.ok(unknown.sentences.includes("Compacting now."));
+    const pending = rowById(panel, "ses_pending");
+    assert.equal(pending.mark, "loader");
+    assert.ok(pending.sentences.includes("Compact is starting."));
+    const due = rowById(panel, "ses_due");
+    assert.equal(due.mark, "ring");
+    assert.equal(due.percent, "70%");
+    assert.equal(due.markColor, "accent");
+    assert.ok(due.sentences.includes("Compacts any moment now."));
+    const failed = rowById(panel, "ses_failed");
+    assert.equal(failed.mark, "circle-x");
+    assert.equal(failed.markColor, "status-danger");
+    assert.equal(failed.percent, "54%");
+    assert.equal(failed.percentColor, "text-base");
+    assert.ok(failed.sentences.includes("The last turn failed."));
+    const failedTimer = rowById(panel, "ses_failed_timer");
+    assert.equal(failedTimer.mark, "circle-x");
+    assert.equal(failedTimer.percent, "\u2013");
+    assert.ok(failedTimer.sentences.includes("The last turn failed."));
+    assert.equal(rowById(panel, "ses_error").mark, "circle-x");
 });
 
-test("global page orders by urgency, and a tick does not reorder countdowns", async (t) => {
+test("global page groups by urgency, and a tick does not reorder countdowns", async (t) => {
     const now = 9500000;
     const { render, clock } = await openRows(
         t,
@@ -3286,13 +3404,13 @@ test("global page orders by urgency, and a tick does not reorder countdowns", as
     const order = [
         "ses_failed",
         "ses_over",
-        "ses_pending",
         "ses_sooner",
         "ses_later",
         "ses_z_first",
         "ses_a_second",
+        "ses_pending",
     ];
-    assert.deepEqual(rowIdsOf(render()), order, "rows without a timer keep the host's list order");
+    assert.deepEqual(rowIdsOf(render()), order, "attention, then soonest timer, then fullest work");
     clock.now += 900000;
     delayed.shift()();
     assert.deepEqual(rowIdsOf(render()), order);
@@ -3328,19 +3446,19 @@ test("global page tells same-named folders apart and puts the full path in the t
         "/repo": [entry("ses_1", "/a/one/app"), entry("ses_2", "/a/two/app"), entry("ses_3", "/a/two/lib/")],
     });
     const panel = render();
-    assert.equal(rowById(panel, "ses_1").folder, "one/app");
-    assert.equal(rowById(panel, "ses_2").folder, "two/app");
-    assert.equal(rowById(panel, "ses_3").folder, "lib");
-    assert.equal(rowById(panel, "ses_1").help, "ses_1 \u00b7 /a/one/app \u00b7 80k / 400k");
+    assert.ok(rowById(panel, "ses_1").facts.includes("one/app"));
+    assert.ok(rowById(panel, "ses_2").facts.includes("two/app"));
+    assert.ok(rowById(panel, "ses_3").facts.includes("lib"));
+    assert.equal(rowById(panel, "ses_1").help, "ses_1 \u00b7 /a/one/app \u00b7 80k of 400k");
 });
 
 test("global page shows an empty state when nothing is active", async (t) => {
     const { render } = await openRows(t, 4100000, [listedSession("ses_1", "/repo")], {
-        "/repo": [snapshotFixture({ context: full(95, { over: true }) })],
+        "/repo": [snapshotFixture()],
     });
     const panel = render();
     const shown = texts(panel).join("\n");
-    assert.ok(shown.includes("No active sessions."));
+    assert.ok(shown.includes("No sessions to show"));
     assert.ok(!shown.includes("Main session"));
     assert.ok(button(panel, "Refresh"), "Refresh stays available on the empty state");
     assert.equal(delayed.length, 0);
@@ -3410,24 +3528,34 @@ test("pressing a row shows its detail, with Back and Open session", async (t) =>
     rowById(render(), "ses_1").press();
     let panel = render();
     let shown = texts(panel).join("\n");
-    assert.deepEqual(globalRows(panel), [], "the detail replaces the list");
-    assert.ok(shown.includes("Busy \u00b7 openai/gpt-5-mini"));
-    assert.ok(shown.includes("63% \u00b7 252k / 400k"));
+    assert.deepEqual(rowIdsOf(panel), ["ses_sum"], "the detail replaces the list and keeps its running subagents");
+    assert.ok(shown.includes("Working"));
+    assert.ok(shown.includes("repo"));
+    assert.ok(shown.includes("openai/gpt-5-mini"));
+    assert.ok(shown.includes("63% \u00b7 252k of 400k tokens"));
+    assert.ok(shown.includes("Next: a warning at 150k tokens."));
+    assert.ok(shown.includes("Compacts at 400k tokens."));
     assert.ok(button(panel, "All sessions"), "the header stays");
     button(panel, "Open session").onPress();
     assert.deepEqual(host.remote.tabCalls, [{ sessionId: "ses_1", focus: true, server: "local" }]);
     assert.ok(!texts(render()).join("\n").includes("Could not open"));
     button(panel, "\u2190 All sessions").onPress();
-    assert.deepEqual(rowIdsOf(render()), ["ses_1", "ses_sum"]);
+    assert.deepEqual(rowIdsOf(render()), ["ses_1"]);
 });
 
 test("the All sessions button also leaves the detail, and a running subagent has one", async (t) => {
     const { host, render } = await openDetail(t);
-    rowById(render(), "ses_sum").press();
     let panel = render();
+    button(panel, "Show 1 running subagent").onPress();
+    panel = render();
+    rowById(panel, "ses_sum").press();
+    panel = render();
     const shown = texts(panel).join("\n");
     assert.ok(shown.includes("Summary only"));
-    assert.ok(shown.includes("Subagent \u00b7 explore \u00b7 running 0:05"));
+    assert.ok(shown.includes("Subagent"));
+    assert.ok(shown.includes("explore"));
+    assert.ok(shown.includes("No token count yet"));
+    assert.ok(shown.includes("Running for 0:05."));
     button(panel, "Open session").onPress();
     assert.equal(host.remote.tabCalls[0].sessionId, "ses_sum");
     button(panel, "All sessions").onPress();
@@ -3448,8 +3576,8 @@ test("the detail says when the session cannot be opened or is gone", async (t) =
     takeDelay(5)();
     await settle();
     const panel = render();
-    assert.ok(texts(panel).join("\n").includes("No snapshot for this session."));
-    assert.ok(button(panel, "\u2190 Global"));
+    assert.ok(texts(panel).join("\n").includes("No context reading for this session."));
+    assert.ok(button(panel, "\u2190 All sessions"));
 });
 
 test("context-watch events refresh the Global page once per batch", async (t) => {
@@ -3457,7 +3585,7 @@ test("context-watch events refresh the Global page once per batch", async (t) =>
     const { host, render } = await openRows(t, now, [listedSession("ses_1", "/repo")], {
         "/repo": [snapshotFixture()],
     });
-    assert.ok(texts(render()).join("\n").includes("No active sessions."));
+    assert.ok(texts(render()).join("\n").includes("No sessions to show"));
     const before = rpcCalls(host.calls, "snapshot").length;
     host.remote.snapshots["/repo"] = [snapshotFixture({ idle: armed(now, 245000) })];
     for (const name of ["activityChanged", "idleChanged", "changed", "settingsChanged"]) {
@@ -3473,7 +3601,7 @@ test("context-watch events refresh the Global page once per batch", async (t) =>
     await settle();
     const panel = render();
     assert.equal(rpcCalls(host.calls, "snapshot").length, before + 1, "events in one batch trigger one snapshot");
-    assert.equal(rowById(panel, "ses_1").time, "4:05");
+    assert.ok(rowById(panel, "ses_1").sentences.includes("Compacts in 4 min unless you use it."));
 });
 
 test("global page fans out only to loaded locations, skipping historical directories", async (t) => {
@@ -3593,7 +3721,9 @@ test("global page keeps at most six snapshot requests in flight", async (t) => {
     const panel = render();
     assert.equal(maxInFlight, 6, "snapshot fanout never exceeds the concurrency cap");
     assert.equal(rpcCalls(host.calls, "snapshot").length, 12);
-    assert.equal(rowIdsOf(panel).length, 12);
+    assert.equal(rowIdsOf(panel).length, 5, "the Working group shows five rows before Show more");
+    button(panel, "Show 7 more").onPress();
+    assert.equal(rowIdsOf(render()).length, 12);
 });
 
 test("global events during an in-flight load coalesce into one throttled follow-up", async (t) => {
@@ -3697,7 +3827,7 @@ test("an inactive panel does not tick", async (t) => {
     assert.equal(delayed.length, 1, "visible panel starts one tick");
 });
 
-test("panel tightens its padding and folder column at mobile and narrow widths", async (t) => {
+test("panel width controls the next-step column, max width, and tight header", async (t) => {
     const now = 8100000;
     const { render } = await openRows(
         t,
@@ -3708,15 +3838,33 @@ test("panel tightens its padding and folder column at mobile and narrow widths",
         { width: 750 }
     );
     const pad = (panel) => props(findNode(panel, (node) => node.kind === "col" && props(node).key === "cw-panel")).pad;
-    const wide = render();
+    const inner = (panel) => props(findNode(panel, (node) => node.kind === "col" && props(node).key === "cw-inner"));
+    const eye = (panel) =>
+        findNode(panel, (node) => node.kind === "icon" && node.args[0] === "outline-eye");
+    const title = (panel) =>
+        findNode(panel, (node) => node.kind === "text" && node.args[0] === "Context Watch");
+
+    const narrow = render();
+    assert.equal(pad(narrow), 12);
+    assert.equal(inner(narrow).maxW, 880);
+    assert.ok(eye(narrow), "the eye icon stays above 420 px");
+    assert.equal(rowById(narrow, "ses_1").nextInColumn, true, "below 800 px the next step sits under the title");
+    assert.equal(rowById(narrow, "ses_1").nextWidth, "full");
+
+    const wide = render({ width: 900 });
     assert.equal(pad(wide), 12);
-    assert.equal(rowById(wide, "ses_1").folderWidth, 112);
+    assert.equal(inner(wide).maxW, 880);
+    assert.equal(rowById(wide, "ses_1").nextInColumn, false, "from 800 px the next step is a right-hand column");
+    assert.equal(rowById(wide, "ses_1").nextWidth, 280);
+    assert.ok(eye(wide));
+
     for (const extra of [{ width: 360 }, { placement: "mobile", width: 750 }]) {
-        const narrow = render(extra);
-        assert.equal(pad(narrow), 8);
-        assert.equal(rowById(narrow, "ses_1").folderWidth, 64);
-        assert.ok(button(narrow, "Session"));
-        assert.ok(button(narrow, "All sessions"));
+        const tight = render(extra);
+        assert.equal(pad(tight), 8);
+        assert.equal(eye(tight), null, "below 420 px or on mobile the header drops its eye icon");
+        assert.equal(props(title(tight)).noWrap, true, "the header title stays on one line");
+        assert.ok(button(tight, "Session"));
+        assert.ok(button(tight, "All sessions"));
     }
 });
 
@@ -3748,7 +3896,7 @@ test("session settings section starts inherited and Change opens all rows in fix
         assert.ok(order[index] > order[index - 1], labels[index] + " stays after " + labels[index - 1]);
     }
     assert.ok(shown.includes("When idle"));
-    assert.ok(shown.includes("At the threshold"));
+    assert.ok(shown.includes("As it fills up"));
     assert.ok(shown.includes("Both"));
     assert.equal(pickLabel(panel, "ses_1", "idleCompactMinutes"), "Global: 5 min");
     assert.equal(pickLabel(panel, "ses_1", "idleCompactMinTokens"), "Global: 200k");
@@ -3757,7 +3905,7 @@ test("session settings section starts inherited and Change opens all rows in fix
     assert.equal(pickLabel(panel, "ses_1", "compactSubagents"), "Global: Off");
     assert.equal(pickLabel(panel, "ses_1", "warnTokens"), "Global: 150k");
     assert.equal(pickLabel(panel, "ses_1", "warnPercent"), "Global: 77%");
-    assert.equal(pickLabel(panel, "ses_1", "compactModel"), "Global: Same as session model");
+    assert.equal(pickLabel(panel, "ses_1", "compactModel"), "Global: Session model");
     assert.ok(button(panel, "Show less"));
     button(panel, "Show less").onPress();
     panel = render();
@@ -3782,7 +3930,7 @@ test("session settings pickers list the spec choices, save at once, and Reset re
         value: "auto",
     });
     assert.equal(pickLabel(panel, "ses_1", "idleCompactMinutes"), "Auto");
-    assert.ok(texts(panel).join("\n").includes("1 override. It applies to this session and its subagents."));
+    assert.ok(texts(panel).join("\n").includes("1 own setting. It applies to this session and its subagents."));
 
     const subagentsMenu = await openMenu(host, pickNode(panel, "ses_1", "idleCompactSubagents"), "true");
     assert.deepEqual(
@@ -3793,8 +3941,8 @@ test("session settings pickers list the spec choices, save at once, and Reset re
     panel = render();
     let shown = texts(panel).join("\n");
     assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "On");
-    assert.ok(shown.includes("This session \u00b7 Global: Off"));
-    assert.ok(shown.includes("2 overrides. They apply to this session and its subagents."));
+    assert.ok(shown.includes("Global: Off") && shown.includes("Own setting"));
+    assert.ok(shown.includes("2 own settings. They apply to this session and its subagents."));
     assert.ok(button(panel, "Reset all"));
 
     resetButton(panel, "idleCompactMinutes").onPress();
@@ -3807,8 +3955,8 @@ test("session settings pickers list the spec choices, save at once, and Reset re
     });
     assert.equal(pickLabel(panel, "ses_1", "idleCompactMinutes"), "Global: 5 min");
     assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "On", "the other override stays");
-    assert.ok(shown.includes("1 override. It applies to this session and its subagents."));
-    assert.ok(!shown.includes("2 overrides"));
+    assert.ok(shown.includes("1 own setting. It applies to this session and its subagents."));
+    assert.ok(!shown.includes("2 own settings"));
 
     await openMenu(host, pickNode(panel, "ses_1", "idleCompactSubagents"), "__use_global__");
     await settle();
@@ -3833,9 +3981,9 @@ test("choosing the same value as global still creates a session override", async
         key: "idleCompactSubagents",
         value: false,
     });
-    assert.ok(shown.includes("1 override. It applies to this session and its subagents."));
+    assert.ok(shown.includes("1 own setting. It applies to this session and its subagents."));
     assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "Off");
-    assert.ok(shown.includes("This session \u00b7 Global: Off"));
+    assert.ok(shown.includes("Global: Off") && shown.includes("Own setting"));
     assert.ok(button(panel, "Reset all"));
 });
 
@@ -3848,7 +3996,8 @@ test("session custom field validates, sets on Set and Enter, and saves nothing u
     panel = render();
     let field = fieldNode(panel, "Minutes");
     assert.equal(field.editor.Text(), "5");
-    assert.ok(texts(panel).join("\n").includes("Minutes \u00b7 Global: 5 min"));
+    assert.ok(texts(panel).join("\n").includes("Global: 5 min"));
+    assert.ok(texts(panel).join("\n").includes("Minutes"));
     assert.equal(rpcCalls(host.calls, "setSessionOverride").length, 0, "nothing saves until Set");
     field.editor.SetText("-5");
     button(panel, "Set").onPress();
@@ -3921,7 +4070,7 @@ test("session override save failure keeps the old value and shows the error unde
     panel = render();
     assert.equal(pickLabel(panel, "ses_1", "idleCompactMinutes"), "Global: 5 min", "the old value stays");
     assert.ok(texts(panel).join("\n").includes("save boom"));
-    assert.ok(texts(panel).join("\n").includes("1 override. It applies to this session and its subagents."));
+    assert.ok(texts(panel).join("\n").includes("1 own setting. It applies to this session and its subagents."));
 });
 
 test("session settings controls are disabled while a save is in flight", async () => {
@@ -3969,7 +4118,7 @@ test("session settings failure shows error and Retry while status stays visible"
     let panel = await renderSettled(render);
     let shown = texts(panel).join("\n");
     assert.ok(shown.includes("Main session"));
-    assert.ok(shown.includes("63% \u00b7 250k / 400k"), "the status stays visible");
+    assert.ok(shown.includes("63% \u00b7 250k of 400k tokens"), "the status stays visible");
     assert.ok(shown.includes("settings boom"));
     button(panel, "Retry").onPress();
     await settle();
@@ -3988,7 +4137,7 @@ test("a session without a snapshot still shows working settings", async () => {
     let panel = await renderSettled(render);
     const shown = texts(panel).join("\n");
     assert.ok(shown.includes("No context reading yet"));
-    assert.ok(shown.includes("1 override. It applies to this session and its subagents."));
+    assert.ok(shown.includes("1 own setting. It applies to this session and its subagents."));
     assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "On");
     button(panel, "Reset all").onPress();
     await settle();
@@ -4021,7 +4170,7 @@ test("a subagent shows the parent's settings read-only and Show parent opens it"
     const panel = await renderSettled(render);
     const shown = texts(panel).join("\n");
     assert.ok(shown.includes("Settings from the parent session"));
-    assert.ok(shown.includes("\u201cMain session\u201d has 2 overrides, and they apply here."));
+    assert.ok(shown.includes("\u201cMain session\u201d has 2 own settings. They apply here too."));
     assert.ok(button(panel, "Show parent"));
     assert.equal(
         findNode(panel, (n) => n.kind === "row" && typeof props(n).key === "string" && props(n).key.startsWith("cw-pick:")),
@@ -4048,7 +4197,7 @@ test("the All sessions detail shows the session settings section", async () => {
     const shown = texts(panel).join("\n");
     assert.ok(button(panel, "\u2190 All sessions"));
     assert.ok(shown.includes("Settings for this session"));
-    assert.ok(shown.includes("1 override. It applies to this session and its subagents."));
+    assert.ok(shown.includes("1 own setting. It applies to this session and its subagents."));
     assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "On");
 });
 
@@ -4075,13 +4224,15 @@ test("a subagent detail's Show parent switches the detail to the parent session"
         sessions: [listedSession("ses_1", "/repo")],
     });
     let panel = render();
+    button(panel, "Show 1 running subagent").onPress();
+    panel = render();
     rowById(panel, "ses_child").press();
     panel = render();
     await settle();
     panel = render();
     let shown = texts(panel).join("\n");
     assert.ok(shown.includes("Settings from the parent session"));
-    assert.ok(shown.includes("\u201cMain session\u201d has 1 override, and it applies here."));
+    assert.ok(shown.includes("\u201cMain session\u201d has 1 own setting. It applies here too."));
     button(panel, "Show parent").onPress();
     panel = render();
     await settle();
@@ -4111,7 +4262,7 @@ test("global settings changes flow to inherited rows but not overridden ones", a
     panel = render();
     assert.equal(pickLabel(panel, "ses_1", "idleCompactMinutes"), "Global: 9 min", "the inherited row follows");
     assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "On", "the override stays");
-    assert.ok(texts(panel).join("\n").includes("This session \u00b7 Global: On"));
+    assert.ok(texts(panel).join("\n").includes("Global: On") && texts(panel).join("\n").includes("Own setting"));
     delayed.length = 0;
 });
 
@@ -4129,7 +4280,8 @@ test("Compact after inherits the by-model global value for the session model", a
     button(panel, "Show all settings").onPress();
     panel = render();
     assert.equal(pickLabel(panel, "ses_1", "idleCompactMinutes"), "20 min");
-    assert.ok(texts(panel).join("\n").includes("This session \u00b7 Global: 10 min"));
+    assert.ok(texts(panel).join("\n").includes("Global: 10 min"));
+    assert.ok(texts(panel).join("\n").includes("Own setting"));
     panel = render({ sessionId: "ses_2", directory: "/repo" });
     await settle();
     panel = render({ sessionId: "ses_2", directory: "/repo" });
@@ -4153,14 +4305,14 @@ test("switching sessions shows each session's own title, values, and count", asy
     let panel = await renderSettled(render);
     let shown = texts(panel).join("\n");
     assert.ok(shown.includes("Alpha"));
-    assert.ok(shown.includes("1 override. It applies to this session and its subagents."));
+    assert.ok(shown.includes("1 own setting. It applies to this session and its subagents."));
     assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "On");
     panel = render({ sessionId: "ses_2", directory: "/repo" });
     await settle();
     panel = render({ sessionId: "ses_2", directory: "/repo" });
     shown = texts(panel).join("\n");
     assert.ok(shown.includes("Beta"));
-    assert.ok(shown.includes("2 overrides. They apply to this session and its subagents."));
+    assert.ok(shown.includes("2 own settings. They apply to this session and its subagents."));
     assert.equal(pickLabel(panel, "ses_2", "idleCompactMinutes"), "15 min");
     assert.equal(pickLabel(panel, "ses_2", "warnPercent"), "50%");
     assert.equal(
@@ -4225,28 +4377,38 @@ test("All sessions marks override rows, lists idle override sessions, and labels
     );
     const panel = render();
     const busy = rowById(panel, "ses_1");
-    assert.equal(busy.badge, "2 set");
-    assert.equal(busy.badgeColor, "accent");
-    assert.equal(busy.folder, "repo");
-    assert.equal(busy.label, "Busy one \u00b7 2 overrides");
-    assert.ok(busy.help.includes("2 overrides"));
+    const busyOwn = busy.factNodes.find((node) => node.args[0] === "Own settings (2)");
+    assert.ok(busyOwn, "the row carries its own-settings count");
+    assert.equal(props(busyOwn).color, "accent");
+    assert.ok(busy.facts.includes("repo"));
+    assert.equal(busy.label, "Busy one \u00b7 Own settings (2)");
+    assert.ok(busy.help.includes("Busy one"));
+    assert.ok(busy.help.includes("/repo"));
+    assert.ok(busy.help.includes("252k of 400k"));
     const idle = rowById(panel, "ses_2");
-    assert.equal(idle.badge, "1 set");
-    assert.equal(idle.label, "Idle override \u00b7 1 override");
-    assert.equal(idle.time, "\u2013");
+    const idleOwn = idle.factNodes.find((node) => node.args[0] === "Own settings (1)");
+    assert.ok(idleOwn, "an idle session with own settings is listed with its count");
+    assert.equal(props(idleOwn).color, "accent");
+    assert.equal(idle.label, "Idle override \u00b7 Own settings (1)");
+    assert.equal(idle.percent, "10%");
 });
 
 test("unknown overrides appear under Other with value and Reset so the count matches rows", async () => {
     const { host, render } = await openPanel({
         snapshots: [snapshotFixture()],
-        overrides: { ses_1: { message: "custom text", idleCompactSubagents: true } },
+        overrides: {
+            ses_1: { message: "custom text", idleCompactSubagents: true, futureKey: "raw value" },
+        },
     });
     let panel = await renderSettled(render);
     let shown = texts(panel).join("\n");
-    assert.ok(shown.includes("2 overrides. They apply to this session and its subagents."));
+    assert.ok(shown.includes("3 own settings. They apply to this session and its subagents."));
     assert.ok(shown.includes("Other"));
-    assert.ok(shown.includes("message"));
+    assert.ok(shown.includes("Message"), "a known override uses the Global settings label");
+    assert.ok(!shown.includes("message"), "the raw key is not shown for a known override");
     assert.ok(shown.includes("custom text"));
+    assert.ok(shown.includes("futureKey"), "an unknown key stays raw");
+    assert.ok(shown.includes("raw value"));
     const resetOther = props(
         findNode(panel, (n) => n.kind === "button" && props(n).key === "cw-reset-other:message")
     );
@@ -4269,7 +4431,7 @@ test("overridesChanged updates cached session settings without a reload", async 
     });
     panel = render();
     const shown = texts(panel).join("\n");
-    assert.ok(shown.includes("1 override. It applies to this session and its subagents."));
+    assert.ok(shown.includes("1 own setting. It applies to this session and its subagents."));
     assert.equal(pickLabel(panel, "ses_1", "idleCompactSubagents"), "On");
     assert.equal(rpcCalls(host.calls, "getSessionSettings").length, 1, "the event updates cached settings");
     delayed.length = 0;
@@ -4304,7 +4466,7 @@ test("fractional percent overrides show enough precision and round-trip through 
     });
     let panel = await renderSettled(render);
     assert.equal(pickLabel(panel, "ses_1", "warnPercent"), "2.5%");
-    assert.ok(texts(panel).join("\n").includes("This session \u00b7 Global: 0.5%"));
+    assert.ok(texts(panel).join("\n").includes("Global: 0.5%") && texts(panel).join("\n").includes("Own setting"));
     await openMenu(host, pickNode(panel, "ses_1", "warnPercent"), "__custom__");
     panel = render();
     assert.equal(fieldNode(panel, "Percent").editor.Text(), "2.5", "the custom field round-trips the fraction");
@@ -4333,4 +4495,573 @@ test("a deleted session's cached settings are dropped so the next render reloads
     render();
     assert.equal(rpcCalls(host.calls, "getSessionSettings").length, 2);
     delayed.length = 0;
+});
+
+test("global page caps long groups and expands one group with Show more", async (t) => {
+    const now = 10000000;
+    const soon = [0, 1, 2, 3, 4, 5].map((index) =>
+        snapshotFixture({
+            sessionID: "ses_soon_" + index,
+            title: "Soon " + index,
+            idle: armed(now, (index + 1) * 60000),
+        })
+    );
+    const work = [0, 1, 2, 3, 4, 5].map((index) =>
+        snapshotFixture({
+            sessionID: "ses_work_" + index,
+            title: "Work " + index,
+            state: "busy",
+            context: full(20 + index),
+        })
+    );
+    const idle = [0, 1, 2, 3].map((index) =>
+        snapshotFixture({
+            sessionID: "ses_idle_" + index,
+            title: "Idle " + index,
+            context: full(10 + index),
+        })
+    );
+    const attention = [
+        snapshotFixture({ sessionID: "ses_attn_a", title: "Attn A", outcome: "failed" }),
+        snapshotFixture({ sessionID: "ses_attn_b", title: "Attn B", outcome: "failed" }),
+    ];
+    const { render } = await openRows(t, now, [], {
+        "/repo": attention.concat(soon, work, idle),
+    });
+    let panel = render();
+    const shown = texts(panel).join("\n");
+    assert.ok(shown.includes("Needs attention (2)"));
+    assert.ok(shown.includes("Idle, will compact (6)"));
+    assert.ok(shown.includes("Working (6)"));
+    assert.ok(shown.includes("Idle, nothing scheduled (4)"));
+    const showMoreCount = (tree) => {
+        let count = 0;
+        walk(tree, (node) => {
+            if (node.kind === "button" && props(node).text === "Show 1 more") count += 1;
+        });
+        return count;
+    };
+    assert.equal(rowIdsOf(panel).length, 15, "attention 2, soon 5, work 5, idle 3");
+    assert.equal(showMoreCount(panel), 3);
+    button(panel, "Show 1 more").onPress();
+    panel = render();
+    assert.equal(rowIdsOf(panel).length, 16, "the first Show more reveals one more row");
+    assert.equal(showMoreCount(panel), 2);
+});
+
+test("global page says Nothing needs attention and hides empty groups", async (t) => {
+    const now = 10100000;
+    const { render } = await openRows(t, now, [], {
+        "/repo": [snapshotFixture({ sessionID: "ses_idle", title: "Quiet", context: full(10) })],
+    });
+    const panel = render();
+    const shown = texts(panel).join("\n");
+    assert.ok(shown.includes("Nothing needs attention"));
+    assert.ok(shown.includes("% is how much of the context window is used."));
+    assert.ok(shown.includes("Sizes are in tokens."));
+    assert.ok(!shown.includes("Needs attention ("));
+    assert.ok(!shown.includes("Idle, will compact ("));
+    assert.ok(!shown.includes("Working ("));
+    assert.ok(shown.includes("Idle, nothing scheduled (1)"));
+    assert.ok(!shown.includes("Show 1 more"));
+});
+
+test("an idle session past its warning stays out of Needs attention but its detail says so", async (t) => {
+    const now = 10200000;
+    const { render } = await openRows(t, now, [], {
+        "/repo": [
+            snapshotFixture({
+                sessionID: "ses_warned",
+                title: "Warned idle",
+                context: full(95, { over: true }),
+            }),
+        ],
+    });
+    let panel = render();
+    const shown = texts(panel).join("\n");
+    assert.ok(!shown.includes("Needs attention ("));
+    assert.ok(shown.includes("Idle, nothing scheduled (1)"));
+    const row = rowById(panel, "ses_warned");
+    assert.equal(row.markColor, "accent");
+    assert.equal(row.percentColor, "text-base");
+    assert.ok(row.sentences.includes("The next turn can start a timer."));
+    row.press();
+    panel = render();
+    assert.ok(texts(panel).join("\n").includes("Past its 150k-token warning."));
+});
+
+test("a full session needs attention unless it is compacting", async (t) => {
+    const now = 10300000;
+    const { render } = await openRows(t, now, [], {
+        "/repo": [
+            snapshotFixture({
+                sessionID: "ses_full_work",
+                title: "Full working",
+                state: "busy",
+                context: full(105),
+            }),
+            snapshotFixture({
+                sessionID: "ses_full_idle",
+                title: "Full idle",
+                context: full(100),
+            }),
+            snapshotFixture({
+                sessionID: "ses_full_timer",
+                title: "Full timer",
+                context: full(100),
+                idle: armed(now, 60000),
+            }),
+            snapshotFixture({
+                sessionID: "ses_full_compacting",
+                title: "Full compacting",
+                state: "compacting",
+                context: full(110),
+                compaction: { active: true, startedAt: now - 1000 },
+            }),
+        ],
+    });
+    const panel = render();
+    const shown = texts(panel).join("\n");
+    assert.ok(shown.includes("Needs attention (3)"));
+    assert.ok(shown.includes("Working (1)"));
+    const fullWork = rowById(panel, "ses_full_work");
+    assert.equal(fullWork.percent, "105%");
+    assert.equal(fullWork.percentage, 100, "the ring caps at 100");
+    assert.equal(fullWork.markColor, "status-danger");
+    assert.equal(fullWork.percentColor, "status-danger");
+    assert.deepEqual(fullWork.sentences, ["Full. Compacts when this turn ends."]);
+    assert.deepEqual(rowById(panel, "ses_full_idle").sentences, ["Full, and no compact is scheduled."]);
+    assert.deepEqual(rowById(panel, "ses_full_timer").sentences, [
+        "Full. Compacts in 1 min unless you use it.",
+    ]);
+    const compacting = rowById(panel, "ses_full_compacting");
+    assert.equal(compacting.mark, "loader");
+    assert.equal(compacting.percent, "110%");
+    assert.equal(compacting.percentage, undefined);
+});
+
+test("a full session says only Full. when its compaction gate is off", async (t) => {
+    const now = 10400000;
+    const { render } = await openRows(t, now, [], {
+        "/repo": [
+            snapshotFixture({
+                sessionID: "ses_parent_off",
+                title: "Parent gate off",
+                state: "busy",
+                context: full(110),
+                thresholdCompact: false,
+            }),
+            snapshotFixture({
+                sessionID: "ses_sub_off",
+                title: "Subagent gate off",
+                state: "busy",
+                isSubagent: true,
+                context: full(110),
+                thresholdCompact: true,
+                compactSubagents: false,
+            }),
+            snapshotFixture({
+                sessionID: "ses_sub_on",
+                title: "Subagent gate on",
+                state: "busy",
+                isSubagent: true,
+                context: full(110),
+                thresholdCompact: true,
+                compactSubagents: true,
+            }),
+        ],
+    });
+    const panel = render();
+    assert.deepEqual(rowById(panel, "ses_parent_off").sentences, ["Full."]);
+    assert.deepEqual(rowById(panel, "ses_sub_off").sentences, ["Full."]);
+    assert.deepEqual(rowById(panel, "ses_sub_on").sentences, ["Full. Compacts when this turn ends."]);
+});
+
+test("a subagent that needs attention moves its parent and opens folded", async (t) => {
+    const now = 10500000;
+    const sub = (id, title, ms) => ({
+        sessionID: id,
+        title,
+        agent: "explore",
+        startedAt: now - ms,
+        elapsedMs: ms,
+        idle: { armed: false, minTokens: 0 },
+    });
+    const { render } = await openRows(t, now, [], {
+        "/repo": [
+            snapshotFixture({
+                sessionID: "ses_parent",
+                title: "Parent",
+                context: full(30),
+                subagents: [sub("ses_hot_child", "Hot child", 1000)],
+            }),
+            snapshotFixture({
+                sessionID: "ses_hot_child",
+                title: "Hot child",
+                parentID: "ses_parent",
+                isSubagent: true,
+                state: "busy",
+                context: full(100),
+            }),
+            snapshotFixture({
+                sessionID: "ses_quiet",
+                title: "Quiet parent",
+                context: full(20),
+                subagents: [sub("ses_quiet_child", "Quiet child", 2000)],
+            }),
+        ],
+    });
+    const panel = render();
+    const shown = texts(panel).join("\n");
+    assert.ok(shown.includes("Needs attention (1)"));
+    assert.deepEqual(rowIdsOf(panel), ["ses_parent", "ses_hot_child", "ses_quiet"]);
+    const parent = rowById(panel, "ses_parent");
+    assert.equal(parent.nested, false);
+    assert.deepEqual(parent.sentences, ["A subagent needs attention."]);
+    const child = rowById(panel, "ses_hot_child");
+    assert.equal(child.nested, true);
+    assert.ok(child.facts.includes("Subagent"));
+    assert.deepEqual(child.sentences, ["Full.", "Running for 1 s."]);
+    assert.ok(button(panel, "Hide 1 running subagent"));
+    assert.ok(button(panel, "Show 1 running subagent"));
+});
+
+test("percent can exceed 100 while the ring and detail ring cap at 100", async (t) => {
+    const now = 10600000;
+    const { render } = await openRows(t, now, [], {
+        "/repo": [
+            snapshotFixture({
+                sessionID: "ses_over",
+                title: "Over the window",
+                state: "busy",
+                context: { tokens: 260000, window: 200000, over: true },
+            }),
+        ],
+    });
+    let panel = render();
+    const row = rowById(panel, "ses_over");
+    assert.equal(row.percent, "130%");
+    assert.equal(row.percentage, 100);
+    row.press();
+    panel = render();
+    const shown = texts(panel).join("\n");
+    assert.ok(shown.includes("130% \u00b7 260k of 200k tokens"));
+    const ring = progressCircleNode(panel);
+    assert.equal(props(ring).percentage, 100);
+    assert.equal(props(ring).size, 36);
+});
+
+test("unknown window and missing token count show a dash and explain the amount", async (t) => {
+    const now = 10700000;
+    const { render } = await openRows(t, now, [], {
+        "/repo": [
+            snapshotFixture({
+                sessionID: "ses_nowindow",
+                title: "No window",
+                state: "busy",
+                context: { tokens: 212000, window: null, over: false },
+            }),
+            snapshotFixture({
+                sessionID: "ses_notokens",
+                title: "No count",
+                state: "busy",
+                context: {},
+            }),
+        ],
+    });
+    const panel = render();
+    const noWindow = rowById(panel, "ses_nowindow");
+    assert.equal(noWindow.percent, "\u2013");
+    assert.equal(noWindow.percentage, 0);
+    assert.ok(noWindow.facts.includes("212k tokens, window size unknown"));
+    const noTokens = rowById(panel, "ses_notokens");
+    assert.equal(noTokens.percent, "\u2013");
+    assert.equal(noTokens.percentage, 0);
+    assert.ok(noTokens.facts.includes("No token count yet"));
+    assert.deepEqual(noTokens.sentences, ["The count appears after the first reply."]);
+});
+
+test("duplicate long titles get cut, an ID suffix, and a last-reply line", async (t) => {
+    const now = 10800000;
+    const longTitle =
+        "Migrate the customer notification pipeline to the new queue and keep retries in order part one";
+    const { render } = await openRows(t, now, [], {
+        "/repo": [
+            snapshotFixture({
+                sessionID: "ses_dup_abcd",
+                title: longTitle,
+                directory: "/repo",
+                agent: "builder",
+                state: "busy",
+                context: full(20, { lastStepAt: now - 120000 }),
+            }),
+            snapshotFixture({
+                sessionID: "ses_dup_9x2q",
+                title: longTitle,
+                directory: "/repo",
+                agent: "builder",
+                state: "busy",
+                context: full(30),
+            }),
+        ],
+    });
+    let panel = render();
+    const first = rowById(panel, "ses_dup_abcd");
+    const second = rowById(panel, "ses_dup_9x2q");
+    assert.ok(first.title.startsWith("Migrate the customer"));
+    assert.ok(first.title.includes("\u2026"));
+    assert.ok(first.title.includes("part one"));
+    assert.ok(first.title.endsWith("(ID \u2026abcd)"));
+    assert.ok(second.title.endsWith("(ID \u20269x2q)"));
+    assert.ok(first.facts.includes("last reply 2 min ago"));
+    assert.ok(second.facts.includes("no reply yet"));
+    first.press();
+    panel = render();
+    assert.ok(texts(panel).join("\n").includes(longTitle + " (ID \u2026abcd)"));
+});
+
+test("next steps cover full, warnings off, idle off, and retry states", async (t) => {
+    const now = 10900000;
+    const { render } = await openRows(t, now, [], {
+        "/repo": [
+            snapshotFixture({
+                sessionID: "ses_warn_off",
+                title: "Warnings off",
+                state: "busy",
+                context: { tokens: 100000, window: 400000, warnTokens: null, warnPercent: null, over: false },
+            }),
+            snapshotFixture({
+                sessionID: "ses_idle_off",
+                title: "Idle off",
+                context: full(20),
+                idle: { armed: false, minTokens: 200000, reason: "Idle Compact is off" },
+            }),
+            snapshotFixture({
+                sessionID: "ses_sub_idle_off",
+                title: "Subagent idle off",
+                isSubagent: true,
+                context: full(20),
+                idle: { armed: false, minTokens: 200000, reason: "Off for subagents" },
+            }),
+            snapshotFixture({
+                sessionID: "ses_retry",
+                title: "Retrying",
+                state: "retry",
+            }),
+        ],
+    });
+    const panel = render();
+    assert.deepEqual(rowById(panel, "ses_warn_off").sentences, ["Warnings are off."]);
+    assert.deepEqual(rowById(panel, "ses_idle_off").sentences, [
+        "Won't compact while idle (turned off).",
+    ]);
+    assert.deepEqual(rowById(panel, "ses_sub_idle_off").sentences, [
+        "Won't compact while idle (off for subagents).",
+    ]);
+    assert.deepEqual(rowById(panel, "ses_retry").sentences, ["Retrying after an error."]);
+});
+
+test("session settings sit in cards and Compact model says Session model with its menu unchanged", async () => {
+    const { host, render } = await openPanel({
+        snapshots: [snapshotFixture()],
+        overrides: {
+            ses_1: { idleCompactMinutes: 15, idleCompactSubagents: true, compactModel: null },
+        },
+    });
+    const panel = await renderSettled(render);
+    const card = findNode(
+        panel,
+        (node) => node.kind === "col" && props(node).key === "cw-settings-card:When idle"
+    );
+    assert.ok(card, "the When idle card exists");
+    assert.equal(props(card).fill, "surface-2");
+    assert.equal(props(card).border, "border-weak");
+    assert.equal(props(card).radius, 6);
+    assert.ok(
+        findNode(card, (node) => node.kind === "divider"),
+        "rows in a card are separated by dividers"
+    );
+    const label = findNode(panel, (node) => node.kind === "text" && node.args[0] === "Compact model");
+    assert.equal(props(label).noWrap, true, "setting labels do not wrap");
+    assert.equal(pickLabel(panel, "ses_1", "compactModel"), "Session model");
+    const own = findNode(panel, (node) => node.kind === "text" && node.args[0] === "Own setting");
+    assert.equal(props(own).color, "accent");
+    assert.ok(texts(panel).join("\n").includes("Global: Session model"));
+    const spec = await openMenu(host, pickNode(panel, "ses_1", "compactModel"), null);
+    assert.equal(spec.items[0].title, "Use global (Session model)");
+    const same = spec.items.find((item) => item.title === "Same as session model");
+    assert.ok(same, "the menu keeps Same as session model");
+    assert.equal(same.checked, true);
+});
+
+test("an orphan running subagent gets its own row with its project", async (t) => {
+    const now = 11000000;
+    const { render } = await openRows(
+        t,
+        now,
+        [listedSession("ses_other", "/repo")],
+        {
+            "/repo": [
+                snapshotFixture({
+                    sessionID: "ses_parent",
+                    title: "Unlisted parent",
+                    subagents: [
+                        {
+                            sessionID: "ses_orphan",
+                            title: "Orphan child",
+                            agent: "explore",
+                            startedAt: now - 5000,
+                            elapsedMs: 5000,
+                            idle: { armed: false, minTokens: 0 },
+                        },
+                    ],
+                }),
+                snapshotFixture({
+                    sessionID: "ses_orphan",
+                    title: "Orphan child",
+                    parentID: "ses_parent",
+                    isSubagent: true,
+                    state: "busy",
+                    context: full(20),
+                }),
+            ],
+        }
+    );
+    const panel = render();
+    assert.deepEqual(rowIdsOf(panel), ["ses_orphan"]);
+    const row = rowById(panel, "ses_orphan");
+    assert.ok(row.facts.includes("Subagent"));
+    assert.ok(row.facts.includes("repo"), "the orphan row carries its project");
+    assert.ok(row.help.includes("/repo"), "the tooltip keeps its folder");
+    assert.deepEqual(row.sentences, ["Running for 5 s."]);
+});
+
+test("a nested running subagent folds under its closest listed parent", async (t) => {
+    const now = 11100000;
+    const { render } = await openRows(
+        t,
+        now,
+        [
+            listedSession("ses_top", "/repo"),
+            listedSession("ses_mid", "/repo", { parentId: "ses_top" }),
+        ],
+        {
+            "/repo": [
+                snapshotFixture({
+                    sessionID: "ses_top",
+                    title: "Top session",
+                    state: "busy",
+                    context: full(20),
+                }),
+                snapshotFixture({
+                    sessionID: "ses_mid",
+                    title: "Mid subagent",
+                    parentID: "ses_top",
+                    isSubagent: true,
+                    state: "busy",
+                    context: full(10),
+                    subagents: [
+                        {
+                            sessionID: "ses_leaf",
+                            title: "Leaf",
+                            agent: "explore",
+                            startedAt: now - 2000,
+                            elapsedMs: 2000,
+                            idle: { armed: false, minTokens: 0 },
+                        },
+                    ],
+                }),
+            ],
+        }
+    );
+    const panel = render();
+    assert.deepEqual(rowIdsOf(panel), ["ses_top", "ses_mid"], "the leaf is folded, not a top-level row");
+    assert.ok(
+        findNode(panel, (node) => node.kind === "button" && props(node).key === "cw-fold:ses_mid"),
+        "the leaf folds under its listed parent"
+    );
+    assert.equal(
+        findNode(panel, (node) => node.kind === "button" && props(node).key === "cw-fold:ses_top"),
+        null,
+        "the leaf does not skip to the topmost listed ancestor"
+    );
+});
+
+test("session page running subagents use the 280 px next-step column from 800 px", async (t) => {
+    const now = 11200000;
+    t.mock.method(Date, "now", () => now);
+    const fixture = snapshotFixture({
+        context: full(20),
+        subagents: [
+            {
+                sessionID: "ses_child",
+                title: "Explore repo",
+                agent: "explore",
+                startedAt: now - 65000,
+                elapsedMs: 65000,
+                idle: { armed: false, minTokens: 0 },
+            },
+        ],
+    });
+    const { render } = await openPanel({ snapshots: [fixture] }, { width: 900 });
+    const wide = rowById(render(), "ses_child");
+    assert.equal(wide.nextInColumn, false, "from 800 px the next step is a sibling column");
+    assert.equal(wide.nextWidth, 280);
+    const narrow = rowById(render({ width: 360 }), "ses_child");
+    assert.equal(narrow.nextInColumn, true, "below 800 px the next step sits under the title");
+    assert.equal(narrow.nextWidth, "full");
+});
+
+test("pinned-server snapshots without gate fields fall back to global and session settings", async (t) => {
+    const now = 11300000;
+    const sub = (id) => ({ sessionID: id, title: id, agent: "explore", startedAt: now - 5000, elapsedMs: 5000, idle: { armed: false, minTokens: 0 } });
+    const pinned = (fixture) => {
+        delete fixture.thresholdCompact;
+        delete fixture.compactSubagents;
+        return fixture;
+    };
+    const { render, host } = await openRows(
+        t,
+        now,
+        [
+            listedSession("ses_root", "/repo"),
+            listedSession("ses_off", "/repo"),
+            listedSession("ses_p0", "/repo"),
+            listedSession("ses_p1", "/repo"),
+        ],
+        {
+            "/repo": [
+                pinned(snapshotFixture({ sessionID: "ses_root", title: "Root", state: "busy", context: full(100) })),
+                Object.assign(pinned(snapshotFixture({ sessionID: "ses_off", title: "Root off", state: "busy", context: full(100) })), { thresholdCompact: false }),
+                pinned(snapshotFixture({ sessionID: "ses_p0", title: "P0", state: "busy", context: full(10), subagents: [sub("ses_s0")] })),
+                pinned(snapshotFixture({ sessionID: "ses_s0", title: "S0", parentID: "ses_p0", isSubagent: true, state: "busy", context: full(100) })),
+                pinned(snapshotFixture({ sessionID: "ses_p1", title: "P1", state: "busy", context: full(10), overrideCount: 1, subagents: [sub("ses_s1")] })),
+                pinned(snapshotFixture({ sessionID: "ses_s1", title: "S1", parentID: "ses_p1", isSubagent: true, state: "busy", context: full(100), overrideCount: 1 })),
+            ],
+        },
+        { settings: { thresholdCompact: true, compactSubagents: false }, overrides: { ses_p1: { compactSubagents: true } } }
+    );
+    await settle();
+    let panel = render();
+    await settle();
+    panel = render();
+    assert.ok(rowById(panel, "ses_root").sentences.includes("Full. Compacts when this turn ends."));
+    assert.ok(rowById(panel, "ses_off").sentences.includes("Full."), "a snapshot field still wins when present");
+    assert.ok(rowById(panel, "ses_s0").sentences.includes("Full."), "global Include subagents off means a full subagent does not compact");
+    assert.ok(rowById(panel, "ses_s1").sentences.includes("Full. Compacts when this turn ends."), "a session override enables subagent compaction");
+    assert.equal(typeof host, "object");
+});
+
+test("pinned-server root fallback follows the global Warn and compact setting", async (t) => {
+    const now = 11400000;
+    const fixture = snapshotFixture({ sessionID: "ses_root", title: "Root", state: "busy", context: full(100) });
+    delete fixture.thresholdCompact;
+    delete fixture.compactSubagents;
+    const { render } = await openRows(t, now, [listedSession("ses_root", "/repo")], { "/repo": [fixture] }, {
+        settings: { thresholdCompact: false, compactSubagents: false },
+    });
+    render();
+    await settle();
+    const panel = render();
+    assert.ok(rowById(panel, "ses_root").sentences.includes("Full."), "global Warn and compact off");
 });
