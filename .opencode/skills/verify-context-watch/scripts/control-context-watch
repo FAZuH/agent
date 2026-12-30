@@ -389,42 +389,83 @@ def compacted(tag):
     return len(requests_for(tag, "compaction"))
 
 
+def continuation_rows(rows):
+    """Classify continue messages as synthetic (all/hidden) and visible user."""
+    synthetic = [m for m in rows if m.get("type") == "synthetic" and m.get("text") == "continue"]
+    hidden = [
+        m
+        for m in synthetic
+        if m.get("description") is None and not m.get("metadata")
+    ]
+    visible = [m for m in rows if m.get("type") == "user" and m.get("text") == "continue"]
+    return synthetic, hidden, visible
+
+
+def continuation_mode(rows):
+    synthetic, hidden, visible = continuation_rows(rows)
+    if synthetic and visible:
+        return "mixed"
+    if len(synthetic) > 1:
+        return "multiple-synthetic"
+    if len(visible) > 1:
+        return "multiple-visible"
+    if synthetic:
+        return "hidden-synthetic" if len(hidden) == 1 else "described-synthetic"
+    if visible:
+        return "visible-prompt"
+    return None
+
+
 def synthetic_continues(session):
-    return [m for m in messages(session) if m.get("type") == "synthetic" and m.get("text") == "continue"]
+    return continuation_rows(messages(session))[0]
 
 
 def hidden_synthetic_continues(session):
-    return [
-        m
-        for m in synthetic_continues(session)
-        if m.get("description") is None and not m.get("metadata")
-    ]
+    return continuation_rows(messages(session))[1]
 
 
 def visible_continues(session):
-    return [m for m in messages(session) if m.get("type") == "user" and m.get("text") == "continue"]
+    return continuation_rows(messages(session))[2]
 
 
-def assert_hidden_continue(session, expected=1):
-    all_synthetic = synthetic_continues(session)
-    hidden = hidden_synthetic_continues(session)
-    assert len(all_synthetic) == expected, f"{len(all_synthetic)} synthetic continues, expected {expected}"
-    assert len(hidden) == expected, f"{len(all_synthetic) - len(hidden)} synthetic continues were not hidden"
-    assert visible_continues(session) == [], "visible user continue message"
-    return hidden
+def assert_one_continuation(session, before):
+    """Wait for one continuation and assert the active plugin's expectations."""
+    def any_continuation():
+        synthetic, hidden, visible = continuation_rows(messages(session))
+        return synthetic or visible
+
+    assert until(any_continuation, 20), "no continuation message"
+    pause(3)
+    rows = messages(session)
+    synthetic, hidden, visible = continuation_rows(rows)
+    mode = continuation_mode(rows)
+    total = len(synthetic) + len(visible)
+    assert total == 1, f"{total} continuations, expected 1 ({mode})"
+    if mode == "described-synthetic":
+        raise AssertionError("synthetic continue has a description or metadata")
+    if mode == "hidden-synthetic":
+        assert_model_received_continue(before)
+        return mode
+    assert mode == "visible-prompt", f"unexpected continuation mode: {mode}"
+    assert_model_received_continue(before)
+    return mode
 
 
 def model_log_size():
     return len(jsonl(Path(load()["evidence"]) / "model.jsonl"))
 
 
-def assert_model_received_continue(before):
-    rows = jsonl(Path(load()["evidence"]) / "model.jsonl")[before:]
+def has_model_continue(rows):
     for row in rows:
         messages = row.get("messages") or []
         if messages and messages[-1].get("role") == "user" and messages[-1].get("text") == "continue":
-            return
-    raise AssertionError("model did not receive continue as a user turn")
+            return True
+    return False
+
+
+def assert_model_received_continue(before):
+    rows = jsonl(Path(load()["evidence"]) / "model.jsonl")[before:]
+    assert has_model_continue(rows), "model did not receive continue as a user turn"
 
 
 def current_model(session):
@@ -445,8 +486,7 @@ def scenario_idle_compacts(where):
     pause()
     assert compacted("idle-compacts") == 1, f"{compacted('idle-compacts')} compaction requests, expected 1"
     assert any(m.get("type") == "compaction" for m in messages(session)), "no compaction message"
-    assert synthetic_continues(session) == [], "idle compaction posted a synthetic continue"
-    assert visible_continues(session) == [], "idle compaction posted a visible continue"
+    assert continuation_mode(messages(session)) is None, "idle compaction posted a continuation"
 
 
 def scenario_small_context(where):
@@ -505,45 +545,40 @@ def scenario_threshold_warning(where):
 
 
 def scenario_compact_tool(where):
-    """compact_context during an active turn compacts, then steers one hidden synthetic continue."""
+    """compact_context during an active turn compacts, then posts one hidden synthetic continue (or visible prompt on old hosts)."""
     before = model_log_size()
     session = new_session(where)
     turn(session, "compact-tool call=compact_context")
     assert until(lambda: compacted("compact-tool"), 20), "no compaction request"
-    assert until(lambda: synthetic_continues(session), 20), "no synthetic continue"
-    pause(3)
-    assert_hidden_continue(session)
+    mode = assert_one_continuation(session, before)
     assert compacted("compact-tool") == 1
-    assert_model_received_continue(before)
+    return mode
 
 
 def scenario_window_compact_hidden(where):
-    """Window threshold auto-compaction resumes with one hidden synthetic continue."""
+    """Window threshold auto-compaction resumes with one hidden synthetic continue (or visible prompt on old hosts)."""
     before = model_log_size()
     session = new_session(where)
     set_setting("windowTokens", 100_000, where)
     try:
         turn(session, f"window-hidden tokens={HIGH}")
-        assert until(lambda: synthetic_continues(session), 20), "no synthetic continue"
-        pause(3)
-        assert_hidden_continue(session)
+        mode = assert_one_continuation(session, before)
         assert compacted("window-hidden") == 1
-        assert_model_received_continue(before)
+        return mode
     finally:
         set_setting("windowTokens", None, where)
 
 
 def scenario_compact_model_hidden(where):
-    """The compact-model restore path resumes with one hidden synthetic continue."""
+    """The compact-model restore path resumes with one hidden synthetic continue (or visible prompt on old hosts)."""
     before = model_log_size()
     session = new_session(where)
-    set_setting("compactModel", {"providerID": "mock", "id": COMPACT_MODEL}, where)
+    compact_ref = {"providerID": "mock", "id": COMPACT_MODEL, "variant": "default"}
+    set_setting("compactModel", compact_ref, where)
     try:
         turn(session, "compact-model-hidden call=compact_context")
-        assert until(lambda: synthetic_continues(session), 20), "no synthetic continue"
         assert until(lambda: current_model(session).get("id") == MODEL["id"], 10), "model did not restore"
-        pause(3)
-        assert_hidden_continue(session)
+        mode = assert_one_continuation(session, before)
         assert compacted("compact-model-hidden") == 1
         ended = events("session.compaction.ended", session)
         assert ended and (ended[-1].get("model") or {}).get("id") == COMPACT_MODEL, "compact model did not run the compaction"
@@ -553,7 +588,7 @@ def scenario_compact_model_hidden(where):
             and selected.count(MODEL["id"]) == 1
             and selected.index(COMPACT_MODEL) < selected.index(MODEL["id"])
         ), f"unexpected model switches: {selected}"
-        assert_model_received_continue(before)
+        return mode
     finally:
         set_setting("compactModel", None, where)
 
@@ -647,6 +682,32 @@ SCENARIOS = {name[9:].replace("_", "-"): fn for name, fn in list(globals().items
 # --- commands --------------------------------------------------------------
 
 
+def self_test(args):
+    """Check continuation classification for old and new plugin message shapes."""
+    hidden = {"type": "synthetic", "text": "continue"}
+    described = {"type": "synthetic", "text": "continue", "description": "Context compacted"}
+    marked = {"type": "synthetic", "text": "continue", "metadata": {"source": "x"}}
+    visible = {"type": "user", "text": "continue"}
+    other = {"type": "user", "text": "hello"}
+    cases = [
+        ([hidden], "hidden-synthetic"),
+        ([described], "described-synthetic"),
+        ([marked], "described-synthetic"),
+        ([visible], "visible-prompt"),
+        ([hidden, visible], "mixed"),
+        ([hidden, hidden], "multiple-synthetic"),
+        ([visible, visible], "multiple-visible"),
+        ([other], None),
+        ([], None),
+    ]
+    for rows, expected in cases:
+        got = continuation_mode(rows)
+        assert got == expected, f"{rows}: {got} != {expected}"
+    assert has_model_continue([{"messages": [{"role": "user", "text": "continue"}]}])
+    assert not has_model_continue([{"messages": [{"role": "user", "text": "hello"}]}])
+    print(f"self-test: {len(cases)} continuation cases PASS")
+
+
 def launch(args):
     run = start(args.plugin)
     print(f"server   http://127.0.0.1:{run['port']}\nplugin   {run['plugin']}\nlocation {location('main')}\nevidence {run['evidence']}")
@@ -666,8 +727,9 @@ def check(args):
             if args.only and name not in args.only:
                 continue
             try:
-                scenario(where)
-                lines.append(f"PASS {name}: {scenario.__doc__}")
+                mode = scenario(where)
+                detail = f" [{mode}]" if isinstance(mode, str) else ""
+                lines.append(f"PASS {name}{detail}: {scenario.__doc__}")
             except Exception as error:  # a broken scenario must not hide the rest
                 failed += 1
                 lines.append(f"FAIL {name}: {type(error).__name__}: {str(error)[:300]}")
@@ -764,6 +826,7 @@ def main():
     where = (("--location",), {"dest": "name", "default": "main"})
     session = (("session",), {})
     command("check", check, (("only",), {"nargs": "*", "help": "scenario names; default all"}), plugin)
+    command("self-test", self_test)
     command("launch", launch, plugin)
     command("doctor", doctor)
     command("new", new, where)

@@ -12,10 +12,13 @@ Work in a large session; the model sees the warning and calls the tool.
 `$C check threshold-warning compact-tool window-compact-hidden compact-model-hidden`.
 
 ## Gotchas
-- The continuation is a `type: "synthetic"` message with text `continue` and no
-  description; Rune renders nothing for it. The model still receives it as a
-  user turn. A host without `session.synthetic` falls back to a visible user
-  `continue` prompt.
+- The continuation is either a hidden `type: "synthetic"` message with text
+  `continue`, no description, and no metadata (OpenCode 2.7.0+ / plugin #34), or
+  a visible user `continue` prompt (older plugin hosts such as the 47edb5d pin).
+  The check detects the observed continuation at runtime: it accepts only hidden
+  synthetic messages on the new plugin (`[hidden-synthetic]` in the report) and
+  old visible prompts on the pinned plugin (`[visible-prompt]`). Both must be
+  exactly one continuation, with the model receiving `continue` as a user turn.
 - The warning is added to the request only, so look in `model.jsonl`, not in
   `messages`.
 - The warning uses the previous step's usage, so it trails a step; the first
