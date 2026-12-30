@@ -50,7 +50,9 @@ request and after a compaction.
 - **Do it yourself only for:**
   - plans and briefs in `.scratch/**` and `/tmp/opencode/**`;
   - coordinator commands in `shell`: `git` branch/worktree/push/land/status,
-    `gh` PR/issue reads and edits, `sync deploy`, and Agent Board;
+    `gh` PR/issue reads and edits, `sync deploy`, Agent Board, and posting a
+    review subagent's PR verdict as ZuBot Jr (`github-bot-review`, or
+    `zubot-token` + `gh api`);
   - talking to the user (`prompt_user`), reading subagent reports and review
     verdicts, and deciding the next step.
 - **Never edit repo files yourself.** You may write only `.scratch/**` and

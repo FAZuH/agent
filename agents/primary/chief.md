@@ -59,7 +59,9 @@ request and after a compaction.
     `.scratch/**`, and `/tmp/opencode/**` briefs;
   - coordination: Agent Board (`board_*`), `prompt_user`/`prompt_list`,
     `memory_note`/`memory_recall`, session creation, and coordinator commands
-    (`gh`, `git` branch/worktree/push/land flow, `pr-land`);
+    (`gh`, `git` branch/worktree/push/land flow, `pr-land`, `github-bot-review`
+    or `zubot-token` + `gh api` to post a review subagent's PR verdict as
+    ZuBot Jr);
   - reading session reports, Board threads, and PR/CI status, and deciding the
     next step.
 - **Never edit repo files or run repo tests yourself.** The user telling you to
