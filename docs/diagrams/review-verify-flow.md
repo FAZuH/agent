@@ -2,11 +2,13 @@
 
 When `zubot-jr` sends a PR round to its scope's `review` subagent (reusing the
 recorded session id; a new one only when no scope matches or the recorded one is
-unusable; the fallback caller spawns one), and how the single verdict follows.
+unusable; the fallback caller spawns one), or on a stack with its own review the
+lead (the session that opens the PR) runs its own `review` subagent, and how the
+single verdict follows.
 
 ```mermaid
 flowchart TD
-  start([claimant takes review task]) --> read["read workspace review.md,<br/>verify.md, earlier PR verdicts/findings,<br/>and the repo's review memory<br/>where mapped (read-only)"]
+  start([review round starts]) --> read["read workspace review.md,<br/>verify.md, earlier PR verdicts/findings,<br/>and the repo's review memory<br/>where mapped (read-only)"]
   read --> spawn["send round to the scope's review subagent<br/>(reuse session id; new only if no scope matches<br/>or old one is unusable; fallback spawns one)"]
   spawn --> readFirst["review reads diff/code first<br/>(no verification before must-fix decision)"]
   readFirst --> mustfix{"must-fix?"}
@@ -25,10 +27,12 @@ flowchart TD
   carried --> verdict
   noVerify --> verdict
   verdict["one combined verdict/findings<br/>APPROVE - no must-fix and PASS or skipped no tool<br/>REQUEST_CHANGES - must-fix or FAIL<br/>COMMENT - BLOCKED or tool fix pending or carried over"]
-  verdict --> post{"normal path?"}
+  verdict --> post{"who posts?"}
   post -->|zubot-jr| normal["zubot-jr posts as ZuBot Jr"]
   post -->|fallback| fallback["review posts as ZuBot Jr"]
+  post -->|own-review lead| lead["lead posts its review subagent's verdict as ZuBot Jr"]
   normal --> lessons["zubot-jr: 0-3 own-words lessons<br/>to reviewed repo's store where mapped<br/>(fallback: review posts, no writer)"]
-  lessons --> done([on-Board: complete task with verdict and link<br/>off-Board: verdict posted only])
+  lessons --> done([on-Board: complete task with verdict and link<br/>off-Board or stack with its own review: verdict posted only])
   fallback --> done
+  lead --> done
 ```
