@@ -393,8 +393,38 @@ def synthetic_continues(session):
     return [m for m in messages(session) if m.get("type") == "synthetic" and m.get("text") == "continue"]
 
 
+def hidden_synthetic_continues(session):
+    return [
+        m
+        for m in synthetic_continues(session)
+        if m.get("description") is None and not m.get("metadata")
+    ]
+
+
 def visible_continues(session):
     return [m for m in messages(session) if m.get("type") == "user" and m.get("text") == "continue"]
+
+
+def assert_hidden_continue(session, expected=1):
+    all_synthetic = synthetic_continues(session)
+    hidden = hidden_synthetic_continues(session)
+    assert len(all_synthetic) == expected, f"{len(all_synthetic)} synthetic continues, expected {expected}"
+    assert len(hidden) == expected, f"{len(all_synthetic) - len(hidden)} synthetic continues were not hidden"
+    assert visible_continues(session) == [], "visible user continue message"
+    return hidden
+
+
+def model_log_size():
+    return len(jsonl(Path(load()["evidence"]) / "model.jsonl"))
+
+
+def assert_model_received_continue(before):
+    rows = jsonl(Path(load()["evidence"]) / "model.jsonl")[before:]
+    for row in rows:
+        messages = row.get("messages") or []
+        if messages and messages[-1].get("role") == "user" and messages[-1].get("text") == "continue":
+            return
+    raise AssertionError("model did not receive continue as a user turn")
 
 
 def current_model(session):
@@ -476,37 +506,36 @@ def scenario_threshold_warning(where):
 
 def scenario_compact_tool(where):
     """compact_context during an active turn compacts, then steers one hidden synthetic continue."""
+    before = model_log_size()
     session = new_session(where)
     turn(session, "compact-tool call=compact_context")
     assert until(lambda: compacted("compact-tool"), 20), "no compaction request"
     assert until(lambda: synthetic_continues(session), 20), "no synthetic continue"
     pause(3)
-    hidden = synthetic_continues(session)
-    assert len(hidden) == 1, f"{len(hidden)} synthetic continues, expected 1"
-    assert visible_continues(session) == [], "visible user continue message"
-    assert all(m.get("description") is None for m in hidden), "synthetic continue has a description"
+    assert_hidden_continue(session)
     assert compacted("compact-tool") == 1
-    rows = jsonl(Path(load()["evidence"]) / "model.jsonl")
-    assert rows and any(m["role"] == "user" and m["text"] == "continue" for m in rows[-1]["messages"]), "model did not receive continue as a user turn"
+    assert_model_received_continue(before)
 
 
 def scenario_window_compact_hidden(where):
     """Window threshold auto-compaction resumes with one hidden synthetic continue."""
+    before = model_log_size()
     session = new_session(where)
     set_setting("windowTokens", 100_000, where)
     try:
         turn(session, f"window-hidden tokens={HIGH}")
         assert until(lambda: synthetic_continues(session), 20), "no synthetic continue"
         pause(3)
-        assert len(synthetic_continues(session)) == 1
-        assert visible_continues(session) == []
+        assert_hidden_continue(session)
         assert compacted("window-hidden") == 1
+        assert_model_received_continue(before)
     finally:
         set_setting("windowTokens", None, where)
 
 
 def scenario_compact_model_hidden(where):
     """The compact-model restore path resumes with one hidden synthetic continue."""
+    before = model_log_size()
     session = new_session(where)
     set_setting("compactModel", {"providerID": "mock", "id": COMPACT_MODEL}, where)
     try:
@@ -514,9 +543,17 @@ def scenario_compact_model_hidden(where):
         assert until(lambda: synthetic_continues(session), 20), "no synthetic continue"
         assert until(lambda: current_model(session).get("id") == MODEL["id"], 10), "model did not restore"
         pause(3)
-        assert len(synthetic_continues(session)) == 1
-        assert visible_continues(session) == []
+        assert_hidden_continue(session)
         assert compacted("compact-model-hidden") == 1
+        ended = events("session.compaction.ended", session)
+        assert ended and (ended[-1].get("model") or {}).get("id") == COMPACT_MODEL, "compact model did not run the compaction"
+        selected = [(e.get("model") or {}).get("id") for e in events("session.model.selected", session)]
+        assert (
+            selected.count(COMPACT_MODEL) == 1
+            and selected.count(MODEL["id"]) == 1
+            and selected.index(COMPACT_MODEL) < selected.index(MODEL["id"])
+        ), f"unexpected model switches: {selected}"
+        assert_model_received_continue(before)
     finally:
         set_setting("compactModel", None, where)
 
