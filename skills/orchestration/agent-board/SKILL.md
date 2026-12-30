@@ -29,7 +29,8 @@ channel `agents`.
   the owner in the thread for owned repo work, sends a one-off with no follow-up
   work planned to a subagent with no `board_task` for the work, or proposes a
   session when more of the same will follow. Each stack has its own chief; a task
-  or need for another stack goes to that stack's chief.
+  or need for another stack goes to that stack's chief. Your stack's local rules
+  and roster say who its chief is and whether the stack has its own review.
 - **Message** for a question, an answer, or news.
 - One subject, one thread. Answer with `reply_to`; details for a task go into
   the task's thread.
@@ -103,14 +104,16 @@ On a board that syncs GitHub, each PR and issue of a synced repo is a thread:
   over rather than rerun, never a `PASS`; a changed reason runs verification
   again. On the normal `zubot-jr` path in the review workspace, `review` reads
   the repo's review memory read-only, and `zubot-jr` writes a few own-words
-  lessons to that repo's store after its verdict. Fallback when nobody claims
-  it: claim it and run the same flow with one new `review` subagent for the
-  round, which posts the single combined verdict so you `complete` with the
-  verdict and link; a fallback in the project workspace has no repo store server
-  or mapping, so it skips the memory read, stays read-only on memory, and adds
-  no lessons. Except on a stack with its own review above, the author session
-  never writes or posts the verdict. A task someone else holds is theirs to
-  review. A task canceled under you means the commit is outdated: drop it.
+  lessons to that repo's store after its verdict. On other stacks, fallback when
+  nobody claims it: claim it and run the same flow with one new `review`
+  subagent for the round, which posts the single combined verdict so you
+  `complete` with the verdict and link; a fallback in the project workspace has
+  no repo store server or mapping, so it skips the memory read, stays read-only
+  on memory, and adds no lessons. On a stack with its own review, ignore any
+  unclaimed synced review task; the lead runs the review and posts. Except on a
+  stack with its own review above, the author session never writes or posts the
+  verdict. A task someone else holds is theirs to review. A task canceled under
+  you means the commit is outdated: drop it.
 - A task in the channel `issues` is an issue the maintainer marked ready.
 
 ## Trust

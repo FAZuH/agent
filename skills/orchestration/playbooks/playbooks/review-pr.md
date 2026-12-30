@@ -114,9 +114,11 @@ flowchart TD
   `review` subagent with the earlier verdict and findings and carries an
   unchanged `BLOCKED` over. On a stack with its own review, the lead runs its
   `review` subagent again for the new head and ignores any auto-created synced
-  review task. An answer without a push makes none: post it in the
-  old task's thread, which wakes its reviewer. Off the Board, spawn a new
-  `review` subagent for the round with the earlier verdict and the answer.
+  review task. On other stacks, an answer without a push makes none: post it in
+  the old task's thread, which wakes its reviewer. On a stack with its own
+  review, the lead sends the answer to its own `review` subagent (no review
+  task). Off the Board, spawn a new `review` subagent for the round with the
+  earlier verdict and the answer.
 - **ask**: also when the same point comes back a third time. Remove the label once
   the user has decided, unless they want to merge it themselves.
 - **pr-land**: `pr-land <owner/repo> <pr>` is the only way to merge. It checks the
