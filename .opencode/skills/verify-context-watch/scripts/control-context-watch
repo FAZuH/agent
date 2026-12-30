@@ -428,8 +428,40 @@ def visible_continues(session):
     return continuation_rows(messages(session))[2]
 
 
+EXPECTED_CONTINUATION = "visible-prompt"
+EXPECTED_SOURCE = "default"
+PLUGIN_PATH = PLUGIN
+
+
+def expected_mode_for(plugin):
+    """Old checkouts post a visible prompt; the synthetic build calls postContinue/session.synthetic."""
+    source = plugin / "src"
+    if not source.is_dir():
+        return "visible-prompt"
+    text = "\n".join(p.read_text(errors="ignore") for p in sorted(source.glob("*.ts")))
+    return "hidden-synthetic" if "postContinue" in text or "session.synthetic" in text else "visible-prompt"
+
+
+def resolve_expected(plugin, override):
+    if override:
+        return override, "--expect"
+    return expected_mode_for(plugin), "inferred from plugin source"
+
+
+def check_continuation_rows(rows, expected):
+    synthetic, hidden, visible = continuation_rows(rows)
+    mode = continuation_mode(rows)
+    total = len(synthetic) + len(visible)
+    assert total == 1, f"{total} continuations, expected 1 ({mode})"
+    if mode == "described-synthetic":
+        raise AssertionError("synthetic continue has a description or metadata")
+    if mode != expected:
+        raise AssertionError(f"continuation mismatch: expected {expected}, observed {mode}")
+    return mode
+
+
 def assert_one_continuation(session, before):
-    """Wait for one continuation and assert the active plugin's expectations."""
+    """Wait for one continuation and assert it matches the expected plugin mode."""
     def any_continuation():
         synthetic, hidden, visible = continuation_rows(messages(session))
         return synthetic or visible
@@ -437,16 +469,7 @@ def assert_one_continuation(session, before):
     assert until(any_continuation, 20), "no continuation message"
     pause(3)
     rows = messages(session)
-    synthetic, hidden, visible = continuation_rows(rows)
-    mode = continuation_mode(rows)
-    total = len(synthetic) + len(visible)
-    assert total == 1, f"{total} continuations, expected 1 ({mode})"
-    if mode == "described-synthetic":
-        raise AssertionError("synthetic continue has a description or metadata")
-    if mode == "hidden-synthetic":
-        assert_model_received_continue(before)
-        return mode
-    assert mode == "visible-prompt", f"unexpected continuation mode: {mode}"
+    mode = check_continuation_rows(rows, EXPECTED_CONTINUATION)
     assert_model_received_continue(before)
     return mode
 
@@ -705,7 +728,14 @@ def self_test(args):
         assert got == expected, f"{rows}: {got} != {expected}"
     assert has_model_continue([{"messages": [{"role": "user", "text": "continue"}]}])
     assert not has_model_continue([{"messages": [{"role": "user", "text": "hello"}]}])
-    print(f"self-test: {len(cases)} continuation cases PASS")
+    for rows, wrong in (([hidden], "visible-prompt"), ([visible], "hidden-synthetic")):
+        try:
+            check_continuation_rows(rows, wrong)
+        except AssertionError as error:
+            assert "continuation mismatch" in str(error), error
+        else:
+            raise AssertionError(f"wrong expectation {wrong} accepted for {rows}")
+    print(f"self-test: {len(cases)} continuation cases + 2 mismatch failures PASS")
 
 
 def launch(args):
@@ -825,7 +855,13 @@ def main():
     plugin = (("--plugin",), {"default": str(PLUGIN), "help": "plugin checkout under test"})
     where = (("--location",), {"dest": "name", "default": "main"})
     session = (("session",), {})
-    command("check", check, (("only",), {"nargs": "*", "help": "scenario names; default all"}), plugin)
+    command(
+        "check",
+        check,
+        (("only",), {"nargs": "*", "help": "scenario names; default all"}),
+        (("--expect",), {"choices": ("hidden-synthetic", "visible-prompt"), "default": None, "help": "expected continuation mode; default inferred from plugin source"}),
+        plugin,
+    )
     command("self-test", self_test)
     command("launch", launch, plugin)
     command("doctor", doctor)

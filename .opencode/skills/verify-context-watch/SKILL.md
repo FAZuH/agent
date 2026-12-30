@@ -28,9 +28,11 @@ $C check --plugin <checkout>      # an upstream worktree instead of the submodul
 ```
 
 `check` launches, runs, stops, prints one `PASS`/`FAIL` line per scenario and
-exits 1 on any failure. Compaction scenarios detect the observed continuation:
-`[hidden-synthetic]` on the new plugin, `[visible-prompt]` on the pinned old
-plugin. Run `self-test` to check that classification without a server. The plugin under test is the **working tree** of
+exits 1 on any failure. The expected continuation mode is inferred from the
+plugin source (`hidden-synthetic` when it calls `postContinue`/`session.synthetic`,
+otherwise `visible-prompt`), or set with `--expect hidden-synthetic|visible-prompt`;
+compaction scenarios fail on any mismatch. Run `self-test` to check classification
+and mismatch failures without a server. The plugin under test is the **working tree** of
 `plugins/opencode-context-watch`, uncommitted edits included.
 
 For a fix, show the failure on the old code too: run the same scenario with
