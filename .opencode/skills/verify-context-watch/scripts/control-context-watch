@@ -744,12 +744,14 @@ def launch(args):
 
 
 def check(args):
+    global EXPECTED_CONTINUATION, EXPECTED_SOURCE
     unknown = set(args.only) - set(SCENARIOS)
     if unknown:
         die(f"unknown scenario {' '.join(sorted(unknown))}; one of {' '.join(SCENARIOS)}")
+    EXPECTED_CONTINUATION, EXPECTED_SOURCE = resolve_expected(Path(args.plugin).resolve(), args.expect)
     run = start(args.plugin)
     head = subprocess.run(["git", "-C", run["plugin"], "describe", "--always", "--dirty"], capture_output=True, text=True)
-    lines = [f"plugin {run['plugin']} @ {head.stdout.strip()}"]
+    lines = [f"plugin {run['plugin']} @ {head.stdout.strip()}", f"expect {EXPECTED_CONTINUATION} ({EXPECTED_SOURCE})"]
     failed = 0
     try:
         where = location("main")
