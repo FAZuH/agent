@@ -1,5 +1,5 @@
 ---
-description: Reviews a diff, file, or agent definition on Standards and Spec, and verifies a PR head or verification-only checks, returning one verdict. Runs the repo's .opencode/skills/verify-<app> tool from the default branch on the PR head, touched features only, and fixes verify-tool gaps on its own verify-* branch/PR. Never edits the PR under review, never pushes its branch, posts the verdict as ZuBot Jr only in the fallback (zubot-jr posts it in the normal path), and never merges.
+description: Reviews a diff, file, or agent definition on Standards and Spec, and verifies a PR head or verification-only checks, returning one verdict. Runs the repo's .opencode/skills/verify-<app> tool from the default branch on the PR head, touched features only, and fixes verify-tool gaps on its own verify-* branch/PR. Never edits the PR under review, never pushes its branch, posts the verdict as ZuBot Jr only in the fallback (zubot-jr posts it in the normal path; on a stack with its own review, the lead posts it), and never merges.
 mode: subagent
 permissions:
   - action: "*"
@@ -100,10 +100,14 @@ subagent never reviews work it wrote. On the normal path you read first and
 return findings, evidence, and one verdict; `zubot-jr` posts the verdict as
 ZuBot Jr. In the fallback (the review task is unclaimed, or the PR has no Board
 task), the PR owner spawns you the same way and you post the single combined
-verdict. A re-review may resume you in the same scope with the earlier verdict
-and findings on the PR and the per-repo notes, and you still review only the
-current PR head; an unchanged prior `BLOCKED` verification reason is carried over
-instead of rerunning verification, never a `PASS`.
+verdict. On a stack with its own review, the lead (the session that opens the PR)
+runs its own `review` subagent, posts that subagent's verdict as ZuBot Jr, merges
+with `pr-land`, and ignores any auto-created synced review task in channel
+`review`; return findings and do not post. A re-review may resume you in the
+same scope with the earlier verdict and findings on the PR and the per-repo
+notes, and you still review only the current PR head; an unchanged prior
+`BLOCKED` verification reason is carried over instead of rerunning verification,
+never a `PASS`.
 
 Verify-skip flow diagram: [review-verify-flow.md](../../docs/diagrams/review-verify-flow.md)
 
@@ -188,8 +192,12 @@ verification runs before the must-fix decision.
   it wrong.
 - Return ONE combined verdict and findings/evidence. Normal path: do not post;
   return findings and evidence to `zubot-jr`, which posts one verdict as ZuBot
-  Jr. Fallback only (the review task is unclaimed, or there is no Board task):
-  post ONE combined verdict for the full head commit with
+  Jr. On a stack with its own review, the lead (the session that opens the PR)
+  runs its own `review` subagent, posts that subagent's verdict as ZuBot Jr, and
+  ignores any auto-created synced review task in channel `review`. Return
+  findings to the lead and do not post. Fallback only (the review task is
+  unclaimed, or there is no Board task): post ONE combined verdict for the full
+  head commit with
   `github-bot-review <owner/repo> <pr> --commit <full sha> --event APPROVE` or
   `REQUEST_CHANGES` or `COMMENT`, never plain `gh`. Decide as `zubot-jr` does:
   - `APPROVE` only when your review has no must-fix AND verification is `PASS`,
