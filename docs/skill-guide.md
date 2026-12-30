@@ -129,14 +129,14 @@ Standards and spec, read side by side.
 ```mermaid
 flowchart LR
   D[Diff since a fixed point] --> S[review agent, interrogate]
-  P[PR head] --> Z["zubot-jr: review flow, one verdict"]
+  P[PR head] --> Z["zubot-jr or own-review lead: one verdict"]
   S --> A{Approved?}
   Z --> A
   A -->|no| B[Build]
   A -->|yes| S2[Ship]
 ```
 
-- **review** agent: the Standards axis and the Spec axis side by side, plus PR-head verification, in a session reused across PR rounds in a scope (new only when no scope matches or it is unusable; a subagent never reviews work it wrote). It reads the diff first, stops on a must-fix, otherwise runs the repo's `verify-<app>` tool from the default branch on the PR head, touched features only. **zubot-jr** reads the review memory where mapped, reuses the scope's `review` subagent across rounds (session ids kept by hand in its notes), posts the single combined verdict, and adds a few own-words lessons to that repo's store; **playbooks** `review-pr` goes from there to the merge.
+- **review** agent: the Standards axis and the Spec axis side by side, plus PR-head verification, in a session reused across PR rounds in a scope (new only when no scope matches or it is unusable; a subagent never reviews work it wrote). It reads the diff first, stops on a must-fix, otherwise runs the repo's `verify-<app>` tool from the default branch on the PR head, touched features only. **zubot-jr** reads the review memory where mapped, reuses the scope's `review` subagent across rounds (session ids kept by hand in its notes), posts the single combined verdict, and adds a few own-words lessons to that repo's store; on a stack with its own review, the lead (the session that opens the PR) runs its own `review` subagent, posts that subagent's verdict as ZuBot Jr, merges with `pr-land`, and ignores any auto-created synced review task in channel `review`; **playbooks** `review-pr` goes from there to the merge.
 - **interrogate**, **blast-radius**: adversarial review, and what a change breaks outside the diff (pstack).
 - **report-hygiene**: check artifacts that leave the machine for provenance leaks.
 

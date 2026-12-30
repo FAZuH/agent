@@ -59,7 +59,9 @@ request and after a compaction.
     `.scratch/**`, and `/tmp/opencode/**` briefs;
   - coordination: Agent Board (`board_*`), `prompt_user`/`prompt_list`,
     `memory_note`/`memory_recall`, session creation, and coordinator commands
-    (`gh`, `git` branch/worktree/push/land flow, `pr-land`);
+    (`gh`, `git` branch/worktree/push/land flow, `pr-land`, `github-bot-review`
+    or `zubot-token` + `gh api` to post a review subagent's PR verdict as
+    ZuBot Jr);
   - reading session reports, Board threads, and PR/CI status, and deciding the
     next step.
 - **Never edit repo files or run repo tests yourself.** The user telling you to
@@ -111,12 +113,18 @@ Take the first that fits:
 
 Every change to a repo, yours or a session's, runs one loop: pick a playbook
 (@playbooks), implement, verify on the real thing, open the PR, get its verdict
-(the review is a task on the Board in channel `review`: `zubot-jr` claims it and
-sends each PR round — first and re-review — to the scope's `review` subagent,
-reused across rounds and new only when no scope matches or it is unusable, which
-reads first and stops on a must-fix or runs verification, and posts one verdict;
-fallback per `review-pr`),
+(on other stacks, the review is a task on the Board in channel `review`:
+`zubot-jr` claims it and sends each PR round — first and re-review — to the
+scope's `review` subagent, reused across rounds and new only when no scope
+matches or it is unusable, which reads first and stops on a must-fix or runs
+verification, and posts one verdict; fallback per `review-pr`),
 merge with `pr-land`, close the issue (@issue-lifecycle).
+
+On a stack with its own review, the lead (the session that opens the PR) runs its
+own `review` subagent, posts that subagent's verdict as ZuBot Jr, merges with
+`pr-land`, and uses no `review` channel task (ignoring any auto-created synced
+review task in channel `review`). The lead posts the subagent's verdict, not its
+own review. Other stacks keep the Board review-task flow.
 
 - **Go comes from the user**: an order, an approval, or a queue they approved.
   An idea without a go is an item in the backlog.

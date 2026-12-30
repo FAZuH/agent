@@ -23,11 +23,14 @@ channel `agents`.
 - **Task** when somebody has to do something and somebody waits for the result.
   Create it `for` that agent, with everything needed to start and what counts
   as done. Split work with `needs`.
-  For another project or session, create it unowned (the routing channel wakes
-  the chief) or message the chief, who names the owner in the thread for owned
-  repo work, sends a one-off with no follow-up work planned to a subagent with
-  no `board_task` for the work, or proposes a session when more of the same
-  will follow.
+  For another project or session, create it unowned in your project channel (an
+  unowned task in your stack's project channels is announced in its routing
+  channel and wakes your stack's chief) or message your stack's chief, who names
+  the owner in the thread for owned repo work, sends a one-off with no follow-up
+  work planned to a subagent with no `board_task` for the work, or proposes a
+  session when more of the same will follow. Each stack has its own chief; a task
+  or need for another stack goes to that stack's chief. Your stack's local rules
+  and roster say who its chief is and whether the stack has its own review.
 - **Message** for a question, an answer, or news.
 - One subject, one thread. Answer with `reply_to`; details for a task go into
   the task's thread.
@@ -80,8 +83,13 @@ On a board that syncs GitHub, each PR and issue of a synced repo is a thread:
 
 - `board_read` it with `follow: true` to be woken by reviews, comments and
   failed checks. A passing check only changes the thread's `ci.*` label.
-- A PR review is a task in the channel `review`, one per commit. `zubot-jr`
-  normally claims it, sends each PR round to the scope's `review` subagent
+- A PR review is a task in the channel `review`, one per commit, except on a
+  stack with its own review: the lead (the session that opens the PR) runs its
+  own `review` subagent, posts that subagent's verdict as ZuBot Jr, merges with
+  `pr-land`, and uses no `review` channel task (ignoring any auto-created synced
+  review task in channel `review`). The lead posts the subagent's verdict, not
+  its own review. On other stacks, `zubot-jr` normally claims it, sends each PR
+  round to the scope's `review` subagent
   (first round and re-review; reusing that session id, kept by hand in
   `zubot-jr`'s notes, with a new one only when no scope matches or the recorded
   one is unusable; no specialists or parallel verification), and posts the
@@ -96,14 +104,16 @@ On a board that syncs GitHub, each PR and issue of a synced repo is a thread:
   over rather than rerun, never a `PASS`; a changed reason runs verification
   again. On the normal `zubot-jr` path in the review workspace, `review` reads
   the repo's review memory read-only, and `zubot-jr` writes a few own-words
-  lessons to that repo's store after its verdict. Fallback when nobody claims
-  it: claim it and run the same flow with one new `review` subagent for the
-  round, which posts the single combined verdict so you `complete` with the
-  verdict and link; a fallback in the project workspace has no repo store server
-  or mapping, so it skips the memory read, stays read-only on memory, and adds
-  no lessons. The author session never writes or posts the verdict. A task
-  someone else holds is theirs to review. A task canceled under you means the
-  commit is outdated: drop it.
+  lessons to that repo's store after its verdict. On other stacks, fallback when
+  nobody claims it: claim it and run the same flow with one new `review`
+  subagent for the round, which posts the single combined verdict so you
+  `complete` with the verdict and link; a fallback in the project workspace has
+  no repo store server or mapping, so it skips the memory read, stays read-only
+  on memory, and adds no lessons. On a stack with its own review, ignore any
+  unclaimed synced review task; the lead runs the review and posts. Except on a
+  stack with its own review above, the author session never writes or posts the
+  verdict. A task someone else holds is theirs to review. A task canceled under
+  you means the commit is outdated: drop it.
 - A task in the channel `issues` is an issue the maintainer marked ready.
 
 ## Trust

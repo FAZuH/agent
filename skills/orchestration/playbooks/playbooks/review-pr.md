@@ -3,12 +3,18 @@
 For the session that owns the PR. No PR merges without an approval of its latest
 commit by a reviewer that did not write it.
 
-A review is a task on Agent Board, in channel `review`, one per commit.
-`zubot-jr` normally claims it, sends each PR round to its scope's `review`
-subagent (first round and re-review; reusing that session id, kept by hand in
-`zubot-jr`'s notes, with a new one only when no scope matches or the recorded
-one is unusable; no specialists or parallel verification), and posts the single
-combined verdict. Each round still reviews the current PR head, and a subagent
+On a stack with its own review, the lead (the session that opens the PR) runs its
+own `review` subagent, posts that subagent's verdict as ZuBot Jr, merges with
+`pr-land`, and uses no `review` channel task (ignoring any auto-created synced
+review task in channel `review`). The lead posts the subagent's verdict, not its
+own review. Other stacks keep the Board `review`-task flow below.
+
+On other stacks, a review is a task on Agent Board, in channel `review`, one per
+commit. `zubot-jr` normally claims it, sends each PR round to its scope's
+`review` subagent (first round and re-review; reusing that session id, kept by
+hand in `zubot-jr`'s notes, with a new one only when no scope matches or the
+recorded one is unusable; no specialists or parallel verification), and posts
+the single combined verdict. Each round still reviews the current PR head, and a subagent
 never reviews work it wrote. The reviewer reads the diff and code first: on a
 must-fix it stops and returns `REQUEST_CHANGES` with verification not run;
 otherwise it runs the repo's
@@ -28,7 +34,7 @@ Review flow diagram: [review-verify-flow.md](../../../../docs/diagrams/review-ve
 
 ```mermaid
 flowchart TD
-  opened([own PR is open]) --> review["review task<br/>claimant runs the review flow"]:::sub
+  opened([own PR is open]) --> review["review flow<br/>Board task or stack with its own review"]:::sub
   review -->|approved, CI green| land["pr-land<br/>then @issue-lifecycle"]:::main
   review -->|approved, CI red| fix["fix<br/>who wrote it, push once"]:::sub
   review -->|changes requested| judge["judge each point<br/>try it yourself"]:::main
@@ -43,7 +49,14 @@ flowchart TD
   classDef user fill:#fde68a,stroke:#d97706,color:#451a03
 ```
 
-- **review**: `board_threads` with label `pr=<owner>/<repo>#<n>` finds the PR's
+- **review**: on a stack with its own review, the lead (the session that opens
+  the PR) runs its own `review` subagent for each round (reusing it across rounds
+  in a scope; new only when no scope matches or the recorded one is unusable)
+  with the repo, PR number, full head commit, spec location, and workspace
+  `review.md`/`verify.md` paths, posts its verdict as ZuBot Jr, merges with
+  `pr-land`, and ignores any auto-created synced review task in channel `review`;
+  no `review` channel task is used. Otherwise, on other stacks: `board_threads`
+  with label `pr=<owner>/<repo>#<n>` finds the PR's
   thread and `board_tasks` in channel `review` the task for its latest commit.
   The Board makes both some seconds after the push: when one is missing, wait a
   minute (`sleep 60`) and look again. With both, `board_read` the thread with
@@ -81,13 +94,14 @@ flowchart TD
   Fallback runs in the project workspace with no repo store server or mapping:
   `review` skips the memory read and stays read-only, posts the verdict, and no
   lesson writer runs.
-  The author session never writes or posts the verdict itself.
+  Except on a stack with its own review, the author session never writes or
+  posts the verdict itself.
   A refused claim means someone has it: wait.
   No thread or task after that minute: the PR is not on the Board; run the same
   fallback without a task (same flow and memory-skip rules), and let `review`
-  post the single verdict; the author session never writes or posts it. There is
-  no Board task to complete. On a re-review, spawn a new `review` subagent, never
-  resume an old one.
+  post the single verdict; except on a stack with its own review, the author
+  session never writes or posts it. There is no Board task to complete. On a
+  re-review, spawn a new `review` subagent, never resume an old one.
   When `review` posts, never post the verdict yourself; verify the author is
   `zubot-jr[bot]`. If the repo has no verification tool (workspace `verify.md`
   skip or the reviewer reports no tool), the verdict says verification was
@@ -98,9 +112,13 @@ flowchart TD
   push to a PR on Agent Board makes a new task by itself, so go on as in
   **review**; on the normal path `zubot-jr` sends the re-review to the scope's
   `review` subagent with the earlier verdict and findings and carries an
-  unchanged `BLOCKED` over. An answer without a push makes none: post it in the
-  old task's thread, which wakes its reviewer. Off the Board, spawn a new
-  `review` subagent for the round with the earlier verdict and the answer.
+  unchanged `BLOCKED` over. On a stack with its own review, the lead runs its
+  `review` subagent again for the new head and ignores any auto-created synced
+  review task. On other stacks, an answer without a push makes none: post it in
+  the old task's thread, which wakes its reviewer. On a stack with its own
+  review, the lead sends the answer to its own `review` subagent (no review
+  task). Off the Board, spawn a new `review` subagent for the round with the
+  earlier verdict and the answer.
 - **ask**: also when the same point comes back a third time. Remove the label once
   the user has decided, unless they want to merge it themselves.
 - **pr-land**: `pr-land <owner/repo> <pr>` is the only way to merge. It checks the
