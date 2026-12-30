@@ -5011,3 +5011,57 @@ test("session page running subagents use the 280 px next-step column from 800 px
     assert.equal(narrow.nextInColumn, true, "below 800 px the next step sits under the title");
     assert.equal(narrow.nextWidth, "full");
 });
+
+test("pinned-server snapshots without gate fields fall back to global and session settings", async (t) => {
+    const now = 11300000;
+    const sub = (id) => ({ sessionID: id, title: id, agent: "explore", startedAt: now - 5000, elapsedMs: 5000, idle: { armed: false, minTokens: 0 } });
+    const pinned = (fixture) => {
+        delete fixture.thresholdCompact;
+        delete fixture.compactSubagents;
+        return fixture;
+    };
+    const { render, host } = await openRows(
+        t,
+        now,
+        [
+            listedSession("ses_root", "/repo"),
+            listedSession("ses_off", "/repo"),
+            listedSession("ses_p0", "/repo"),
+            listedSession("ses_p1", "/repo"),
+        ],
+        {
+            "/repo": [
+                pinned(snapshotFixture({ sessionID: "ses_root", title: "Root", state: "busy", context: full(100) })),
+                Object.assign(pinned(snapshotFixture({ sessionID: "ses_off", title: "Root off", state: "busy", context: full(100) })), { thresholdCompact: false }),
+                pinned(snapshotFixture({ sessionID: "ses_p0", title: "P0", state: "busy", context: full(10), subagents: [sub("ses_s0")] })),
+                pinned(snapshotFixture({ sessionID: "ses_s0", title: "S0", parentID: "ses_p0", isSubagent: true, state: "busy", context: full(100) })),
+                pinned(snapshotFixture({ sessionID: "ses_p1", title: "P1", state: "busy", context: full(10), overrideCount: 1, subagents: [sub("ses_s1")] })),
+                pinned(snapshotFixture({ sessionID: "ses_s1", title: "S1", parentID: "ses_p1", isSubagent: true, state: "busy", context: full(100), overrideCount: 1 })),
+            ],
+        },
+        { settings: { thresholdCompact: true, compactSubagents: false }, overrides: { ses_p1: { compactSubagents: true } } }
+    );
+    await settle();
+    let panel = render();
+    await settle();
+    panel = render();
+    assert.ok(rowById(panel, "ses_root").sentences.includes("Full. Compacts when this turn ends."));
+    assert.ok(rowById(panel, "ses_off").sentences.includes("Full."), "a snapshot field still wins when present");
+    assert.ok(rowById(panel, "ses_s0").sentences.includes("Full."), "global Include subagents off means a full subagent does not compact");
+    assert.ok(rowById(panel, "ses_s1").sentences.includes("Full. Compacts when this turn ends."), "a session override enables subagent compaction");
+    assert.equal(typeof host, "object");
+});
+
+test("pinned-server root fallback follows the global Warn and compact setting", async (t) => {
+    const now = 11400000;
+    const fixture = snapshotFixture({ sessionID: "ses_root", title: "Root", state: "busy", context: full(100) });
+    delete fixture.thresholdCompact;
+    delete fixture.compactSubagents;
+    const { render } = await openRows(t, now, [listedSession("ses_root", "/repo")], { "/repo": [fixture] }, {
+        settings: { thresholdCompact: false, compactSubagents: false },
+    });
+    render();
+    await settle();
+    const panel = render();
+    assert.ok(rowById(panel, "ses_root").sentences.includes("Full."), "global Warn and compact off");
+});

@@ -960,8 +960,11 @@ function deadlineOf(entry) {
 // idle timer, failed session, session with a token count, or top-level session
 // with own settings is listed. Running subagents fold under their listed parent;
 // one with no listed parent gets its own row.
-function buildGlobalList(sessions, now) {
+function buildGlobalList(sessions, now, resolveGates) {
     const nodes = globalNodes(sessions);
+    if (typeof resolveGates === "function") {
+        for (const [id, entry] of nodes) nodes.set(id, resolveGates(entry));
+    }
     const position = new Map();
     let index = 0;
     for (const entry of nodes.values()) {
@@ -1592,7 +1595,10 @@ module.exports = plugin.defineWindow((ctx) => {
         task.spawn(async () => {
             try {
                 const [settings, err] = await rpc("getSettings", {}, directory);
-                if (!err && settings) setSidebarEnabled(settings.sidebar);
+                if (!err && settings) {
+                    fallbackGlobalSettings = settings;
+                    setSidebarEnabled(settings.sidebar);
+                }
             } catch {
                 // A missing server setting leaves the panel available.
             } finally {
@@ -2137,6 +2143,72 @@ module.exports = plugin.defineWindow((ctx) => {
     let panelStateVersion = 0;
 
     const sessionSettingsStates = {};
+    let fallbackGlobalSettings = null;
+    let fallbackGlobalLoading = false;
+    let fallbackGlobalAttempted = false;
+
+    function requestFallbackGlobalSettings() {
+        if (fallbackGlobalSettings || fallbackGlobalLoading || fallbackGlobalAttempted) return;
+        fallbackGlobalAttempted = true;
+        fallbackGlobalLoading = true;
+        const routed = Sessions && typeof Sessions.Routed === "function" ? Sessions.Routed() : null;
+        const directory = routed && typeof routed.directory === "string" ? routed.directory : "";
+        task.spawn(async () => {
+            try {
+                const [settings, err] = await rpc("getSettings", {}, directory);
+                if (!err && settings && typeof settings === "object") {
+                    fallbackGlobalSettings = settings;
+                    setSidebarEnabled(settings.sidebar);
+                }
+            } catch {
+                // Without settings the snapshot warning bands remain the fallback.
+            } finally {
+                fallbackGlobalLoading = false;
+                changed.Fire();
+            }
+        });
+    }
+
+    function effectiveGateEntry(entry) {
+        if (!entry || typeof entry !== "object") return entry;
+        if (typeof entry.thresholdCompact === "boolean" && typeof entry.compactSubagents === "boolean") return entry;
+        const sid = typeof entry.sessionID === "string" ? entry.sessionID : "";
+        const parentID = typeof entry.parentID === "string" ? entry.parentID : "";
+        const ids = entry.isSubagent === true && parentID ? [parentID, sid] : [sid];
+        let data = null;
+        for (const id of ids) {
+            const st = sessionSettingsStates[id];
+            if (st && st.data) {
+                const hasOverrides = Object.keys(st.data.overrides || {}).length > 0;
+                if (!data || hasOverrides) data = st.data;
+            }
+        }
+        if ((entry.overrideCount || 0) > 0) {
+            for (const id of ids) {
+                if (!id) continue;
+                const st = sessionSettingsFor(id);
+                if (!st.loaded && !st.loading && !st.error) requestSessionSettings(id, entry.directory || "");
+            }
+        }
+        if (!data) {
+            if (!fallbackGlobalSettings && !fallbackGlobalAttempted) requestFallbackGlobalSettings();
+            if (fallbackGlobalSettings) data = { global: fallbackGlobalSettings, overrides: {} };
+        }
+        if (!data) return entry;
+        const glob = data.global && typeof data.global === "object" ? data.global : {};
+        const ov = data.overrides && typeof data.overrides === "object" ? data.overrides : {};
+        const pick = (key) => (Object.prototype.hasOwnProperty.call(ov, key) ? ov[key] : glob[key]);
+        const out = Object.assign({}, entry);
+        if (typeof out.thresholdCompact !== "boolean") {
+            const v = pick("thresholdCompact");
+            if (typeof v === "boolean") out.thresholdCompact = v;
+        }
+        if (typeof out.compactSubagents !== "boolean") {
+            const v = pick("compactSubagents");
+            if (typeof v === "boolean") out.compactSubagents = v;
+        }
+        return out;
+    }
 
     function sessionSettingsFor(sid) {
         if (!sessionSettingsStates[sid]) {
@@ -3495,8 +3567,9 @@ module.exports = plugin.defineWindow((ctx) => {
         for (const summary of summaries) {
             const sub = nodes.get(summary.sessionID);
             if (!sub) continue;
+            const resolvedSub = effectiveGateEntry(sub);
             rows.push({
-                entry: sub,
+                entry: resolvedSub,
                 id: sub.sessionID,
                 isSubagent: true,
                 standaloneSubagent: false,
@@ -3576,7 +3649,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 renderSessionSettings(sid, directory),
             ];
         }
-        return [renderSessionBody(entry, now, sid, directory, ctx)];
+        return [renderSessionBody(effectiveGateEntry(entry), now, sid, directory, ctx)];
     }
 
     function openSession(sessionID) {
@@ -3805,7 +3878,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 requestGlobalLoad();
             }
             if (globalPage.loaded) {
-                list = buildGlobalList(globalPage.sessions, now);
+                list = buildGlobalList(globalPage.sessions, now, effectiveGateEntry);
                 if (detailID === null) {
                     needsTick = list.rows.some((row) => rowNeedsTick(row, now));
                 } else {

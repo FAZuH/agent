@@ -56,7 +56,10 @@ opens the Context Watch settings page.
 - **What happens next**: failed says **The last turn failed.**; full working says
   **Full. Compacts when this turn ends.** when the effective gates allow it and
   **Full.** otherwise; full idle with no timer says **Full, and no compact is
-  scheduled.**; a full idle timer says **Full. Compacts in 4 min unless you use
+  scheduled.** The snapshot's `thresholdCompact` and `compactSubagents` fields
+  are preferred; when an older server omits them, the panel falls back to the
+  effective settings from `getSettings`/`getSessionSettings` (global plus
+  session override). A full idle timer says **Full. Compacts in 4 min unless you use
   it.**; working past warning says **Past its 150k-token warning.** and, when it
   will compact, **Compacts at 300k tokens.**; working below warning says **Next:
   a warning at 150k tokens.** or **Next: a warning at 77%.**, or **Warnings are
