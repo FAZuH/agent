@@ -4893,3 +4893,121 @@ test("session settings sit in cards and Compact model says Session model with it
     assert.ok(same, "the menu keeps Same as session model");
     assert.equal(same.checked, true);
 });
+
+test("an orphan running subagent gets its own row with its project", async (t) => {
+    const now = 11000000;
+    const { render } = await openRows(
+        t,
+        now,
+        [listedSession("ses_other", "/repo")],
+        {
+            "/repo": [
+                snapshotFixture({
+                    sessionID: "ses_parent",
+                    title: "Unlisted parent",
+                    subagents: [
+                        {
+                            sessionID: "ses_orphan",
+                            title: "Orphan child",
+                            agent: "explore",
+                            startedAt: now - 5000,
+                            elapsedMs: 5000,
+                            idle: { armed: false, minTokens: 0 },
+                        },
+                    ],
+                }),
+                snapshotFixture({
+                    sessionID: "ses_orphan",
+                    title: "Orphan child",
+                    parentID: "ses_parent",
+                    isSubagent: true,
+                    state: "busy",
+                    context: full(20),
+                }),
+            ],
+        }
+    );
+    const panel = render();
+    assert.deepEqual(rowIdsOf(panel), ["ses_orphan"]);
+    const row = rowById(panel, "ses_orphan");
+    assert.ok(row.facts.includes("Subagent"));
+    assert.ok(row.facts.includes("repo"), "the orphan row carries its project");
+    assert.ok(row.help.includes("/repo"), "the tooltip keeps its folder");
+    assert.deepEqual(row.sentences, ["Running for 5 s."]);
+});
+
+test("a nested running subagent folds under its closest listed parent", async (t) => {
+    const now = 11100000;
+    const { render } = await openRows(
+        t,
+        now,
+        [
+            listedSession("ses_top", "/repo"),
+            listedSession("ses_mid", "/repo", { parentId: "ses_top" }),
+        ],
+        {
+            "/repo": [
+                snapshotFixture({
+                    sessionID: "ses_top",
+                    title: "Top session",
+                    state: "busy",
+                    context: full(20),
+                }),
+                snapshotFixture({
+                    sessionID: "ses_mid",
+                    title: "Mid subagent",
+                    parentID: "ses_top",
+                    isSubagent: true,
+                    state: "busy",
+                    context: full(10),
+                    subagents: [
+                        {
+                            sessionID: "ses_leaf",
+                            title: "Leaf",
+                            agent: "explore",
+                            startedAt: now - 2000,
+                            elapsedMs: 2000,
+                            idle: { armed: false, minTokens: 0 },
+                        },
+                    ],
+                }),
+            ],
+        }
+    );
+    const panel = render();
+    assert.deepEqual(rowIdsOf(panel), ["ses_top", "ses_mid"], "the leaf is folded, not a top-level row");
+    assert.ok(
+        findNode(panel, (node) => node.kind === "button" && props(node).key === "cw-fold:ses_mid"),
+        "the leaf folds under its listed parent"
+    );
+    assert.equal(
+        findNode(panel, (node) => node.kind === "button" && props(node).key === "cw-fold:ses_top"),
+        null,
+        "the leaf does not skip to the topmost listed ancestor"
+    );
+});
+
+test("session page running subagents use the 280 px next-step column from 800 px", async (t) => {
+    const now = 11200000;
+    t.mock.method(Date, "now", () => now);
+    const fixture = snapshotFixture({
+        context: full(20),
+        subagents: [
+            {
+                sessionID: "ses_child",
+                title: "Explore repo",
+                agent: "explore",
+                startedAt: now - 65000,
+                elapsedMs: 65000,
+                idle: { armed: false, minTokens: 0 },
+            },
+        ],
+    });
+    const { render } = await openPanel({ snapshots: [fixture] }, { width: 900 });
+    const wide = rowById(render(), "ses_child");
+    assert.equal(wide.nextInColumn, false, "from 800 px the next step is a sibling column");
+    assert.equal(wide.nextWidth, 280);
+    const narrow = rowById(render({ width: 360 }), "ses_child");
+    assert.equal(narrow.nextInColumn, true, "below 800 px the next step sits under the title");
+    assert.equal(narrow.nextWidth, "full");
+});

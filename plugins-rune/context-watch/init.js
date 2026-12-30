@@ -997,27 +997,26 @@ function buildGlobalList(sessions, now) {
         if (!listed.has(entry.sessionID)) continue;
         makeRow(entry, entry.isSubagent === true);
     }
-    const topListedAncestor = (entry) => {
-        let found = null;
+    const closestListedAncestor = (entry) => {
         const seen = new Set([entry.sessionID]);
         let cursor = parentIDOf(entry);
         while (cursor && nodes.has(cursor)) {
             if (seen.has(cursor)) break;
             seen.add(cursor);
-            if (byID.has(cursor)) found = cursor;
+            if (byID.has(cursor)) return cursor;
             cursor = parentIDOf(nodes.get(cursor));
         }
-        return found;
+        return null;
     };
     for (const entry of nodes.values()) {
         if (!entry._running) continue;
-        const hostID = topListedAncestor(entry);
+        const hostID = closestListedAncestor(entry);
         if (hostID) {
             const host = byID.get(hostID);
             if (host) host.subagents.push(entry);
             continue;
         }
-        if (!byID.has(entry.sessionID)) makeRow(entry, false);
+        if (!byID.has(entry.sessionID)) makeRow(entry, entry.isSubagent === true);
     }
     const folders = folderLabels(rows.map((row) => row.entry.directory));
     const duplicateCounts = new Map();
@@ -3515,7 +3514,7 @@ module.exports = plugin.defineWindow((ctx) => {
             renderRow(row, {
                 now,
                 tight: options.tight,
-                wide: false,
+                wide: options.wide === true,
                 folders,
                 showProject: false,
             })
