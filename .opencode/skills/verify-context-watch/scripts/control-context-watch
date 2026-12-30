@@ -33,6 +33,7 @@ EVIDENCE_BASE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" 
 MODEL = {"providerID": "mock", "id": "mock-1"}
 # Mock models with a prompt-cache lifetime, for the "auto" idle timeout.
 CACHE_TTL = {"mock-ttl": 10, "mock-short": 4}
+COMPACT_MODEL = "mock-compact"
 # Short enough to wait out, long enough to act before it fires.
 IDLE_SECONDS = 6
 HIGH, LOW = 250_000, 1_000
@@ -284,7 +285,7 @@ def start(plugin):
                                 "capabilities": {"tools": True, "input": ["text"], "output": ["text"]},
                                 **({"settings": {"cache": {"ttl": f"{CACHE_TTL[name]}s"}}} if name in CACHE_TTL else {}),
                             }
-                            for name in (MODEL["id"], *CACHE_TTL)
+                            for name in (MODEL["id"], *CACHE_TTL, COMPACT_MODEL)
                         },
                     }
                 }
@@ -388,6 +389,18 @@ def compacted(tag):
     return len(requests_for(tag, "compaction"))
 
 
+def synthetic_continues(session):
+    return [m for m in messages(session) if m.get("type") == "synthetic" and m.get("text") == "continue"]
+
+
+def visible_continues(session):
+    return [m for m in messages(session) if m.get("type") == "user" and m.get("text") == "continue"]
+
+
+def current_model(session):
+    return (request("GET", f"/api/session/{session}") or {}).get("model") or {}
+
+
 # --- scenarios -------------------------------------------------------------
 # Each takes a location directory and asserts on what the model received, the
 # server's messages and its events.
@@ -402,6 +415,8 @@ def scenario_idle_compacts(where):
     pause()
     assert compacted("idle-compacts") == 1, f"{compacted('idle-compacts')} compaction requests, expected 1"
     assert any(m.get("type") == "compaction" for m in messages(session)), "no compaction message"
+    assert synthetic_continues(session) == [], "idle compaction posted a synthetic continue"
+    assert visible_continues(session) == [], "idle compaction posted a visible continue"
 
 
 def scenario_small_context(where):
@@ -460,18 +475,50 @@ def scenario_threshold_warning(where):
 
 
 def scenario_compact_tool(where):
-    """compact_context compacts, then posts exactly one continue prompt."""
+    """compact_context during an active turn compacts, then steers one hidden synthetic continue."""
     session = new_session(where)
     turn(session, "compact-tool call=compact_context")
     assert until(lambda: compacted("compact-tool"), 20), "no compaction request"
-
-    def continued():
-        return [m for m in messages(session) if m.get("type") == "user" and m.get("text") == "continue"]
-
-    assert until(continued, 20), "no continue prompt"
+    assert until(lambda: synthetic_continues(session), 20), "no synthetic continue"
     pause(3)
-    assert len(continued()) == 1, f"{len(continued())} continue prompts"
+    hidden = synthetic_continues(session)
+    assert len(hidden) == 1, f"{len(hidden)} synthetic continues, expected 1"
+    assert visible_continues(session) == [], "visible user continue message"
+    assert all(m.get("description") is None for m in hidden), "synthetic continue has a description"
     assert compacted("compact-tool") == 1
+    rows = jsonl(Path(load()["evidence"]) / "model.jsonl")
+    assert rows and any(m["role"] == "user" and m["text"] == "continue" for m in rows[-1]["messages"]), "model did not receive continue as a user turn"
+
+
+def scenario_window_compact_hidden(where):
+    """Window threshold auto-compaction resumes with one hidden synthetic continue."""
+    session = new_session(where)
+    set_setting("windowTokens", 100_000, where)
+    try:
+        turn(session, f"window-hidden tokens={HIGH}")
+        assert until(lambda: synthetic_continues(session), 20), "no synthetic continue"
+        pause(3)
+        assert len(synthetic_continues(session)) == 1
+        assert visible_continues(session) == []
+        assert compacted("window-hidden") == 1
+    finally:
+        set_setting("windowTokens", None, where)
+
+
+def scenario_compact_model_hidden(where):
+    """The compact-model restore path resumes with one hidden synthetic continue."""
+    session = new_session(where)
+    set_setting("compactModel", {"providerID": "mock", "id": COMPACT_MODEL}, where)
+    try:
+        turn(session, "compact-model-hidden call=compact_context")
+        assert until(lambda: synthetic_continues(session), 20), "no synthetic continue"
+        assert until(lambda: current_model(session).get("id") == MODEL["id"], 10), "model did not restore"
+        pause(3)
+        assert len(synthetic_continues(session)) == 1
+        assert visible_continues(session) == []
+        assert compacted("compact-model-hidden") == 1
+    finally:
+        set_setting("compactModel", None, where)
 
 
 def scenario_two_locations(where):

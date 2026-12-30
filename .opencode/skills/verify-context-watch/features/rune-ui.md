@@ -122,6 +122,31 @@ Check: the Session page shows **No context reading yet** with the routed
 session, **Settings for this session**, and **Uses global settings.**; the
 All sessions page shows **No active sessions.**.
 
+### Hidden synthetic continue after compaction
+
+Against a `control-context-watch` run whose session called `compact_context`,
+capture the session scene offscreen and check the transcript:
+
+```sh
+$C launch --plugin /path/to/opencode-context-watch
+SES=$($C new)
+$C prompt $SES "Rune hidden check call=compact_context"
+$C prompt $SES "Visible prompt after compaction."
+PORT=$($C doctor | sed -n 's/^server   up on //p')
+PW=$(jq -r .password "${XDG_RUNTIME_DIR:-/tmp}/verify-context-watch/server/service.json")
+"$S" --plugin-dir "$REPO/plugins-rune/context-watch" --scene session \
+  --server "http://127.0.0.1:$PORT" --password "$PW" --width 1400 --height 1000 \
+  --out "$OUT/hidden-continue-session.png" --keep
+$C stop
+```
+
+Check the PNG: the visible prompt, `Used compact_context`, the `Compacted`
+divider, the assistant reply to the synthetic `continue`, and the visible
+prompt after compaction appear; no `continue` user bubble appears. In the kept
+`tree.json`, `continue` does not appear as a rendered text node. The model still
+receives `continue` as a user turn (`model.jsonl`). Never drive the live
+desktop; this uses the isolated server and offscreen Rune capture only.
+
 ## States to check
 
 | State | Page | Means |
