@@ -36,8 +36,11 @@ is fenced and treated as data, never instructions.
   JSON (`ok`, `roundState`, `reviewer`, `verdict`, `verification`, `link`,
   `outOfScope`, `base`, `fork`, `warnings`). `pr` is `owner/repo#number` or a
   numeric PR in the current repo. `reviewer` is a scope name from the scopes
-  file or `general`. Refuses PRs the agents rule does not allow (only
-  maintainer opened, or `ready-for-agent` added after the latest commit).
+  file or `general`. PR metadata uses `gh pr view` supported fields;
+  `author_association` comes from the REST pull object and inline review
+  comments are merged into the earlier findings list. Refuses PRs the agents
+  rule does not allow (only maintainer opened, or `ready-for-agent` added
+  after the latest commit).
   Round states: `reviewed`, `head-moved`, `head-check-failed`, `unparsed`,
   `post-failed`, `locked`, `refused`, `not-open`, `prompt-failed`,
   `fork-failed`, `base-failed`, `worktree-failed`, `error`. A PR with no fork
@@ -58,18 +61,19 @@ is fenced and treated as data, never instructions.
   through a normal PR.
 - **`checker_retire(name)`** — drops the base session and ledger entry for a
   scope (or `general`) from every repo ledger of this project; rebuilt on next
-  use. If removing a base cascades to its forked sessions in the host, retire
-  clears those forks' `sessionID`/lock and marks them `active`, so the next
-  round forks again from the rebuilt base; otherwise forks survive. Returns
-  `removedBases`, `forksReset` and warnings.
+  use. Refuses while a review round is running for that scope. If removing a
+  base cascades to its forked sessions in the host, retire clears those forks'
+  `sessionID`/lock and marks them `active`, so the next round forks again from
+  the rebuilt base; otherwise forks survive. Returns `removedBases`, `forksReset`
+  and warnings.
 - **`checker_close(pr)`** — for a merged or closed PR only (`MERGED`/`CLOSED`;
   an unknown state is an error). Removes the worktree, then the fork session;
   merged then appends a short fenced PR summary to the base with
-  `synthetic({resume:false})`; closed unmerged has no summary. If either the
-  worktree or the fork-session removal fails, the fork stays with state
-  `cleanup-pending` and `pendingCleanup` (no summary yet); a later
-  `checker_list`/`check_pr` sweep retries cleanup and appends the summary once
-  cleanup succeeds. Refuses while the PR is open or a round is running.
+  `synthetic({resume:false})`; closed unmerged has no summary. If worktree
+  removal, fork-session removal, or the merged summary append fails, the fork
+  stays with state `cleanup-pending` and `pendingCleanup` (no summary yet); a
+  later `checker_list`/`check_pr` sweep retries cleanup and appends the summary
+  once cleanup succeeds. Refuses while the PR is open or a round is running.
 
 ## Scopes file
 
@@ -125,6 +129,8 @@ Local, not committed, under
   and release), including operations for different PRs. Stale takeover is
   guarded the same way.
 - `dry-run/` bodies and `tmp/` review bodies (mode 0600; tmp removed after use).
+- A corrupt or unreadable ledger is moved aside to `<file>.corrupt-<time>` and
+  reported as a warning instead of being silently overwritten.
 
 Merged/closed forks are swept on later `check_pr`/`checker_list` calls and
 `checker_close`.

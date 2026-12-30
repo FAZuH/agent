@@ -74,6 +74,7 @@ const prData = {
   files: [{ filename: "docs/a.md" }, { filename: "src/app.ts" }],
   commits: [{ oid: HEAD, committedDate: "2026-01-02T00:00:00Z" }],
   comments: [],
+  reviewComments: [{ user: { login: "reviewer" }, body: "Earlier inline finding", created_at: "2026-01-03T00:00:00Z" }],
   reviews: [],
   closingIssuesReferences: [],
 }
@@ -86,13 +87,34 @@ const runner: Runner = async (argv) => {
     const fields = argv[argv.indexOf("--json") + 1] ?? ""
     if (fields === "headRefOid") return out(JSON.stringify({ headRefOid: HEAD }))
     if (fields === "state,mergedAt,title") return out(JSON.stringify({ state: "OPEN", title: prData.title }))
+    const known = new Set([
+      "number",
+      "url",
+      "title",
+      "body",
+      "state",
+      "isDraft",
+      "headRefOid",
+      "baseRefName",
+      "author",
+      "labels",
+      "closingIssuesReferences",
+    ])
+    const unknown = fields.split(",").find((field) => field && !known.has(field))
+    if (unknown) return { ok: false, code: 1, stdout: "", stderr: `Unknown JSON field: "${unknown}"` }
     return out(JSON.stringify(prData))
   }
   if (base === "gh" && argv[1] === "api") {
     const endpoint = argv.slice(2).find((arg) => !arg.startsWith("-")) ?? ""
+    if (/\/pulls\/\d+$/.test(endpoint)) {
+      return out(JSON.stringify({ number: prData.number, author_association: prData.authorAssociation }))
+    }
     if (endpoint.endsWith("/timeline")) return out("[]")
     if (endpoint.endsWith("/files")) return out(JSON.stringify(prData.files))
     if (endpoint.endsWith("/commits")) return out(JSON.stringify(prData.commits))
+    if (endpoint.includes("/pulls/") && endpoint.endsWith("/comments")) {
+      return out(JSON.stringify(prData.reviewComments))
+    }
     if (endpoint.endsWith("/comments")) return out(JSON.stringify(prData.comments))
     if (endpoint.endsWith("/reviews")) return out(JSON.stringify(prData.reviews))
     return out("[]")

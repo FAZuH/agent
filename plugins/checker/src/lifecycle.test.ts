@@ -109,6 +109,34 @@ describe("checker_retire", () => {
     for (const ledger of after) expect(ledger.bases.docs).toBeUndefined()
   })
 
+  test("retire refuses while a review round is active", async () => {
+    const h = harness()
+    h.fake.pushReply(VERDICT_APPROVE)
+    let release!: () => void
+    let entered!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const started = new Promise<void>((resolve) => (entered = resolve))
+    h.fake.onPrompt = async (_sessionID, text) => {
+      if (!text.startsWith("<checker-round")) return
+      entered()
+      await gate
+    }
+    const round = h.checker.checkPr({ pr: "owner/repo#12", reviewer: "docs" })
+    await started
+    const refused = await h.checker.retire({ name: "docs" })
+    expect(refused.ok).toBe(false)
+    expect(refused.retired).toBe(false)
+    expect(refused.error).toContain("a review round is running for owner/repo#12")
+    expect(h.fake.removals).not.toContain("ses_base_0001")
+    expect(readLedger(h.temp.projectDir, "owner/repo", h.temp.env, h.now()).bases.docs).toBeDefined()
+    release()
+    const finished = await round
+    expect(finished.ok).toBe(true)
+    const retired = await h.checker.retire({ name: "docs" })
+    expect(retired.ok).toBe(true)
+    expect(retired.retired).toBe(true)
+  })
+
   test("retire refreshes forks when removing the base cascades to fork sessions", async () => {
     const h = await reviewed()
     h.fake.onRemove = (id) => {
@@ -239,6 +267,38 @@ describe("checker_close and sweep", () => {
     expect(ledger.forks["owner/repo#12"]).toBeUndefined()
     expect(h.fake.synthetics).toHaveLength(1)
     expect(h.fake.removals.filter((id) => id === "ses_fork_1")).toHaveLength(1)
+  })
+
+  test("a failed merged summary append keeps cleanup pending and sweep retries it once", async () => {
+    const h = await reviewed()
+    h.state.prState = "MERGED"
+    h.state.mergedAt = "2026-01-04T00:00:00Z"
+    let fail = true
+    h.fake.onSynthetic = () => {
+      if (fail) {
+        fail = false
+        throw new Error("base busy")
+      }
+    }
+    const closed = await h.checker.close({ pr: "owner/repo#12" })
+    expect(closed.ok).toBe(true)
+    expect(closed.closed).toBe(false)
+    expect(closed.merged).toBe(true)
+    expect(closed.summary).toBe(false)
+    expect(closed.warnings?.join(" ")).toContain("could not append summary to base docs")
+    let ledger = readLedger(h.temp.projectDir, "owner/repo", h.temp.env, h.now())
+    expect(ledger.forks["owner/repo#12"]).toMatchObject({ state: "cleanup-pending" })
+    expect(ledger.forks["owner/repo#12"]!.pendingCleanup?.warning).toContain("base busy")
+    expect(h.fake.synthetics).toHaveLength(0)
+
+    h.tick(1000)
+    const listed = await h.checker.list()
+    expect(listed.ok).toBe(true)
+    expect(listed.ok && listed.forks).toHaveLength(0)
+    expect(h.fake.synthetics).toHaveLength(1)
+    expect(h.fake.synthetics[0]!.text).toContain("[checker merge] owner/repo#12")
+    ledger = readLedger(h.temp.projectDir, "owner/repo", h.temp.env, h.now())
+    expect(ledger.forks["owner/repo#12"]).toBeUndefined()
   })
 
   test("the merged summary fences and escapes an untrusted PR title", async () => {

@@ -86,6 +86,13 @@ export function defaultPrData(overrides: Record<string, any> = {}) {
         commit: { oid: OLD_COMMIT },
       },
     ],
+    reviewComments: [
+      {
+        user: { login: "reviewer" },
+        body: "earlier inline finding",
+        created_at: "2026-01-03T00:00:00Z",
+      },
+    ],
     closingIssuesReferences: [{ number: 9, title: "Issue nine", url: "https://github.com/owner/repo/issues/9" }],
     ...overrides,
   }
@@ -155,6 +162,22 @@ export function makeHarness(options: HarnessOptions = {}) {
           }),
         )
       }
+      const known = new Set([
+        "number",
+        "url",
+        "title",
+        "body",
+        "state",
+        "isDraft",
+        "headRefOid",
+        "baseRefName",
+        "author",
+        "labels",
+        "closingIssuesReferences",
+        "mergedAt",
+      ])
+      const unknown = fields.split(",").find((field) => field && !known.has(field))
+      if (unknown) return fail(1, `Unknown JSON field: "${unknown}"`)
       return ok(JSON.stringify(prFor(number)))
     }
     if (base === "gh" && argv[1] === "issue" && argv[2] === "view") {
@@ -168,8 +191,14 @@ export function makeHarness(options: HarnessOptions = {}) {
       const match = endpoint.match(/\/(?:pulls|issues)\/(\d+)/)
       const number = match ? Number(match[1]) : Number(state.prData.number)
       const pr = prFor(number)
+      if (/\/pulls\/\d+$/.test(endpoint)) {
+        return ok(JSON.stringify({ number, author_association: pr.authorAssociation ?? "NONE" }))
+      }
       if (endpoint.endsWith("/files")) return ok(JSON.stringify(pr.files ?? []))
       if (endpoint.endsWith("/commits")) return ok(JSON.stringify(pr.commits ?? []))
+      if (endpoint.includes("/pulls/") && endpoint.endsWith("/comments")) {
+        return ok(JSON.stringify(pr.reviewComments ?? []))
+      }
       if (endpoint.endsWith("/comments")) return ok(JSON.stringify(pr.comments ?? []))
       if (endpoint.endsWith("/reviews")) return ok(JSON.stringify(pr.reviews ?? []))
       return fail(1, `unexpected gh api endpoint: ${endpoint}`)

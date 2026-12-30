@@ -49,6 +49,7 @@ import {
   lastAssistantText,
   matchesAny,
   messageCount,
+  newestMessageTime,
   outOfScopePaths,
   parseReviewerModel,
   parsePrRef,
@@ -122,6 +123,17 @@ function unwrapData(value: any): any {
     }
   }
   return current
+}
+
+function promptReceiptOf(value: any): { id?: string; created?: number } {
+  const raw = unwrapData(value)
+  if (!raw || typeof raw !== "object") return {}
+  const id = typeof raw.id === "string" && raw.id ? raw.id : undefined
+  const created = Number(raw.time?.created)
+  return {
+    ...(id ? { id } : {}),
+    ...(Number.isFinite(created) ? { created } : {}),
+  }
 }
 
 function sessionIdOf(value: any): string | undefined {
@@ -199,8 +211,8 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
     if (typeof ctx?.session?.wait === "function") await ctx.session.wait({ sessionID })
   }
 
-  async function promptSession(sessionID: string, text: string): Promise<void> {
-    await ctx.session.prompt({ sessionID, text })
+  async function promptSession(sessionID: string, text: string): Promise<{ id?: string; created?: number }> {
+    return promptReceiptOf(await ctx.session.prompt({ sessionID, text }))
   }
 
   async function synthetic(sessionID: string, text: string): Promise<void> {
@@ -505,7 +517,7 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
     warnings: string[]
   }): Promise<{ removed: boolean; summary: boolean }> {
     const { projectDir: dir, repo, key, merged, warnings } = input
-    const ledger = readLedger(dir, repo, env, now())
+    const ledger = readLedger(dir, repo, env, now(), (warning) => warnings.push(warning))
     const fork = ledger.forks[key]
     if (!fork) return { removed: false, summary: false }
     if (lockIsLive(fork.lock, now())) {
@@ -553,7 +565,13 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
           await synthetic(base.sessionID, text)
           summary = true
         } catch (error) {
-          warnings.push(`could not append summary to base ${fork.baseScope}: ${errorMessage(error)}`)
+          const warning = `could not append summary to base ${fork.baseScope}: ${errorMessage(error)}`
+          warnings.push(warning)
+          updateFork(repo, key, (entry) => {
+            entry.state = "cleanup-pending"
+            entry.pendingCleanup = { at: now(), warning }
+          })
+          return { removed: false, summary: false }
         }
       }
     }
@@ -570,7 +588,7 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
 
   async function sweep(dir: string, repo: string, config?: ScopesConfig): Promise<string[]> {
     const warnings: string[] = []
-    const ledger = readLedger(dir, repo, env, now())
+    const ledger = readLedger(dir, repo, env, now(), (warning) => warnings.push(warning))
     for (const key of Object.keys(ledger.forks)) {
       const fork = ledger.forks[key]
       if (!fork) continue
@@ -607,7 +625,7 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
     const scopesRes = readScopes(dir)
     if (!scopesRes.ok) return { ok: false as const, error: scopesRes.error }
     const config = scopesRes.config
-    const ledgers = readProjectLedgers(dir, env, now())
+    const ledgers = readProjectLedgers(dir, env, now(), (warning) => sweptWarnings.push(warning))
     const repos = ledgers.map((ledger) => ledger.repo)
     const bases = ledgers.flatMap((ledger) =>
       Object.values(ledger.bases).map((base) => ({
@@ -679,7 +697,7 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
       const dir = projectDir()
       const scopesRes = readScopes(dir)
       if (scopesRes.ok) {
-        const ledgers = readProjectLedgers(dir, env, now())
+        const ledgers = readProjectLedgers(dir, env, now(), (warning) => warnings.push(warning))
         for (const ledger of ledgers) {
           if (Object.keys(ledger.forks).length === 0) continue
           warnings.push(...(await sweep(dir, ledger.repo, scopesRes.config)))
@@ -895,13 +913,17 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
       })
 
       let beforeCount = 0
+      let beforeTime: number | undefined
       try {
-        beforeCount = messageCount(await sessionContext(forkSessionID))
+        const beforeContext = await sessionContext(forkSessionID)
+        beforeCount = messageCount(beforeContext)
+        beforeTime = newestMessageTime(beforeContext)
       } catch {
         beforeCount = 0
       }
+      let receipt: { id?: string; created?: number } = {}
       try {
-        await promptSession(forkSessionID, roundPrompt)
+        receipt = await promptSession(forkSessionID, roundPrompt)
         await waitSession(forkSessionID)
       } catch (error) {
         updateFork(ref.repo, ref.key, (fork) => {
@@ -945,7 +967,12 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
           warnings,
         }
       }
-      const finalText = lastAssistantText(finalContext, beforeCount)
+      const sentAt = beforeTime ?? receipt.created
+      const finalText = lastAssistantText(finalContext, {
+        ...(receipt.id ? { messageID: receipt.id } : {}),
+        ...(sentAt !== undefined ? { sentAt } : {}),
+        sinceIndex: beforeCount,
+      })
       const parsed = parseVerdict(finalText ?? "")
       if (!parsed.ok) {
         updateFork(ref.repo, ref.key, (fork) => {
@@ -1204,8 +1231,23 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
       if (invalid) return { ok: false, error: invalid }
     }
     const dir = projectDir()
-    const ledgers = readProjectLedgers(dir, env, now())
     const warnings: string[] = []
+    const ledgers = readProjectLedgers(dir, env, now(), (warning) => warnings.push(warning))
+    const activeKeys: string[] = []
+    for (const ledger of ledgers) {
+      for (const fork of Object.values(ledger.forks)) {
+        if (fork.baseScope === rawName && lockIsLive(fork.lock, now())) activeKeys.push(fork.key)
+      }
+    }
+    if (activeKeys.length) {
+      return {
+        ok: false,
+        name: rawName,
+        retired: false,
+        ...(warnings.length ? { warnings } : {}),
+        error: `a review round is running for ${activeKeys.join(", ")}; retire after it finishes`,
+      }
+    }
     const errors: string[] = []
     let removedBases = 0
     let removedSessions = 0
@@ -1229,7 +1271,7 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
         return { result: undefined }
       })
       removedBases++
-      const refreshed = readLedger(dir, ledger.repo, env, now())
+      const refreshed = readLedger(dir, ledger.repo, env, now(), (warning) => warnings.push(warning))
       for (const fork of Object.values(refreshed.forks)) {
         if (!fork.sessionID) continue
         const lookup = await lookupSession(fork.sessionID)
@@ -1295,7 +1337,7 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
     }
     if (!refRes.ok) return { ok: false, error: refRes.error }
     const ref = refRes.ref
-    const ledger = readLedger(dir, ref.repo, env, now())
+    const ledger = readLedger(dir, ref.repo, env, now(), (warning) => warnings.push(warning))
     const fork = ledger.forks[ref.key]
     if (!fork) return { ok: true, pr: ref.key, closed: false, note: "no fork in the ledger" }
     if (lockIsLive(fork.lock, now())) {

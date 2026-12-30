@@ -5,7 +5,7 @@
  * atomically with mode 0600.
  */
 import { createHash } from "node:crypto"
-import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
@@ -209,16 +209,69 @@ function normalizeLedger(parsed: any, projectDir: string, repo: string, now: num
   }
 }
 
+function nextCorruptBackupPath(file: string, now: number): string {
+  const base = `${file}.corrupt-${now}`
+  let candidate = base
+  for (let suffix = 1; existsSync(candidate); suffix++) candidate = `${base}-${suffix}`
+  return candidate
+}
+
+function moveCorruptLedgerAside(file: string, now: number): string | undefined {
+  const candidate = nextCorruptBackupPath(file, now)
+  try {
+    renameSync(file, candidate)
+    return candidate
+  } catch {
+    return undefined
+  }
+}
+
+function backupCorruptLedger(file: string, raw: string, now: number): string | undefined {
+  const moved = moveCorruptLedgerAside(file, now)
+  if (moved) return moved
+  const candidate = nextCorruptBackupPath(file, now)
+  try {
+    writeFileSync(candidate, raw, { encoding: "utf8", mode: 0o600 })
+    return candidate
+  } catch {
+    return undefined
+  }
+}
+
 export function readLedger(
   projectDir: string,
   repo: string,
   env: Record<string, string | undefined> = process.env,
   now: number = Date.now(),
+  onWarning?: (message: string) => void,
 ): Ledger {
+  const warn = onWarning ?? ((message: string) => console.warn(message))
+  const file = ledgerFile(projectDir, repo, env)
+  let raw: string
   try {
-    const parsed = JSON.parse(readFileSync(ledgerFile(projectDir, repo, env), "utf8"))
+    raw = readFileSync(file, "utf8")
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return emptyLedger(projectDir, repo, now)
+    const message = error instanceof Error ? error.message : String(error)
+    const moved = moveCorruptLedgerAside(file, now)
+    warn(
+      moved
+        ? `checker ledger ${file} could not be read (${message}); moved to ${moved}; starting empty`
+        : `checker ledger ${file} could not be read (${message}); starting empty`,
+    )
+    return emptyLedger(projectDir, repo, now)
+  }
+  try {
+    const parsed = JSON.parse(raw)
     return normalizeLedger(parsed, projectDir, repo, now)
-  } catch {
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    const backup = backupCorruptLedger(file, raw, now)
+    warn(
+      backup
+        ? `checker ledger ${file} was corrupt (${message}); preserved at ${backup}; starting empty`
+        : `checker ledger ${file} was corrupt (${message}); could not preserve it; starting empty`,
+    )
     return emptyLedger(projectDir, repo, now)
   }
 }
@@ -228,7 +281,9 @@ export function readProjectLedgers(
   projectDir: string,
   env: Record<string, string | undefined> = process.env,
   now: number = Date.now(),
+  onWarning?: (message: string) => void,
 ): Ledger[] {
+  const warn = onWarning ?? ((message: string) => console.warn(message))
   const dir = join(checkerStateDir(env), "ledgers")
   const prefix = `${projectKey(projectDir)}-`
   let files: string[]
@@ -240,8 +295,22 @@ export function readProjectLedgers(
   const ledgers: Ledger[] = []
   for (const file of files.sort()) {
     if (!file.startsWith(prefix) || !file.endsWith(".json")) continue
+    const path = join(dir, file)
+    let raw: string
     try {
-      const parsed = JSON.parse(readFileSync(join(dir, file), "utf8"))
+      raw = readFileSync(path, "utf8")
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      const moved = moveCorruptLedgerAside(path, now)
+      warn(
+        moved
+          ? `checker ledger ${path} could not be read (${message}); moved to ${moved}; skipped`
+          : `checker ledger ${path} could not be read (${message}); skipped`,
+      )
+      continue
+    }
+    try {
+      const parsed = JSON.parse(raw)
       const repo = typeof parsed?.repo === "string" ? parsed.repo : file.slice(prefix.length, -".json".length)
       const ledger = normalizeLedger(parsed, projectDir, repo, now)
       if (
@@ -252,7 +321,15 @@ export function readProjectLedgers(
       ) {
         ledgers.push(ledger)
       }
-    } catch {}
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      const backup = backupCorruptLedger(path, raw, now)
+      warn(
+        backup
+          ? `checker ledger ${path} was corrupt (${message}); preserved at ${backup}; skipped`
+          : `checker ledger ${path} was corrupt (${message}); could not preserve it; skipped`,
+      )
+    }
   }
   return ledgers
 }

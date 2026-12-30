@@ -53,6 +53,8 @@ export interface FakeCtx {
 
 export function makeFakeCtx(options: { directory: string; replies?: string[] } = { directory: "/tmp/project" }): FakeCtx {
   let counter = 0
+  let messageCounter = 0
+  let messageClock = 1_700_000_000_000
   const sessions = new Map<string, FakeSessionInfo>()
   const contextOverrides = new Map<string, any>()
   const replies: string[] = [...(options.replies ?? [])]
@@ -158,12 +160,19 @@ export function makeFakeCtx(options: { directory: string; replies?: string[] } =
       const info = requireSession(id)
       await fake.onPrompt?.(id, text)
       fake.prompts.push({ sessionID: id, text })
-      info.messages.push({ type: "user", text })
+      const created = ++messageClock
+      const messageID = `msg_user_${++messageCounter}`
+      info.messages.push({ id: messageID, type: "user", text, time: { created } })
       const reply = text.startsWith("You are the checker reviewer") ? "primed" : replies.length ? replies.shift()! : "pong"
       if (reply !== undefined) {
-        info.messages.push({ type: "assistant", content: [{ type: "text", text: reply }], time: { created: Date.now() } })
+        info.messages.push({
+          id: `msg_assistant_${++messageCounter}`,
+          type: "assistant",
+          content: [{ type: "text", text: reply }],
+          time: { created: ++messageClock },
+        })
       }
-      return { data: { id: `msg_${fake.prompts.length}`, type: "user" } }
+      return { data: { id: messageID, type: "user", time: { created } } }
     },
     wait: async (input: any) => {
       const id = String(input?.sessionID ?? "")

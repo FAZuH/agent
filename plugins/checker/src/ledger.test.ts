@@ -11,6 +11,7 @@ import {
   ledgerFile,
   lockFile,
   lockIsLive,
+  mutateLedger,
   projectKey,
   readLedger,
   readProjectLedgers,
@@ -117,9 +118,45 @@ describe("ledger files", () => {
       expect(read.bases.docs!.sessionID).toBe("ses_base")
       expect(read.forks["owner/repo#1"]!.head).toBe("a".repeat(40))
 
+      const warnings: string[] = []
       writeFileSync(file, "{broken")
-      expect(readLedger(projectDir, "owner/repo", env, 1000).bases).toEqual({})
+      expect(readLedger(projectDir, "owner/repo", env, 1000, (warning) => warnings.push(warning)).bases).toEqual({})
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]).toContain("was corrupt")
+      expect(warnings[0]).toContain("preserved at")
+      const backup = warnings[0]!.match(/preserved at (.+); starting empty/)![1]!
+      expect(readFileSync(backup, "utf8")).toBe("{broken")
       expect(readProjectLedgers(projectDir, env, 1000)).toEqual([])
+      expect(readLedger(projectDir, "owner/repo", env, 1000, (warning) => warnings.push(warning)).bases).toEqual({})
+      expect(warnings).toHaveLength(1)
+
+      mutateLedger(projectDir, "owner/repo", env, 1000, (ledger) => {
+        ledger.unmatched["src/a.ts"] = { path: "src/a.ts", repo: "owner/repo", pr: 1, at: 1000, count: 1 }
+        return { result: undefined }
+      })
+      expect(readFileSync(backup, "utf8")).toBe("{broken")
+      expect(readLedger(projectDir, "owner/repo", env, 1000).unmatched["src/a.ts"]!.count).toBe(1)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test("an unreadable ledger path is moved aside and warned instead of overwritten", () => {
+    const { projectDir, env, cleanup } = tempProject()
+    try {
+      const file = ledgerFile(projectDir, "owner/repo", env)
+      mkdirSync(file, { recursive: true })
+      writeFileSync(join(file, "sentinel"), "keep")
+      const warnings: string[] = []
+      const ledger = readLedger(projectDir, "owner/repo", env, 1000, (warning) => warnings.push(warning))
+      expect(ledger.bases).toEqual({})
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]).toContain("could not be read")
+      expect(warnings[0]).toContain("moved to")
+      const moved = warnings[0]!.match(/moved to (.+); starting empty/)![1]!
+      expect(readFileSync(join(moved, "sentinel"), "utf8")).toBe("keep")
+      expect(readLedger(projectDir, "owner/repo", env, 1000, (warning) => warnings.push(warning)).bases).toEqual({})
+      expect(warnings).toHaveLength(1)
     } finally {
       cleanup()
     }

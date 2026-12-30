@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { gatherPr, parseJsonPages, prAllowed } from "./github.ts"
+import { gatherPr, PR_VIEW_FIELDS, parseJsonPages, prAllowed } from "./github.ts"
 import type { RunResult, Runner } from "./runner.ts"
 
 function ok(stdout: string): RunResult {
@@ -21,10 +21,11 @@ const PR = {
   headRefOid: "a".repeat(40),
   baseRefName: "main",
   author: { login: "contributor" },
-  authorAssociation: "CONTRIBUTOR",
   labels: [{ name: "ready-for-agent" }],
   closingIssuesReferences: [],
 }
+
+const REST_PULL = { number: 12, author_association: "CONTRIBUTOR" }
 
 function endpointOf(argv: string[]): string {
   return argv.slice(2).find((arg) => !arg.startsWith("-")) ?? ""
@@ -58,6 +59,7 @@ describe("gatherPr pagination", () => {
       calls.push(argv)
       if (argv[1] === "pr" && argv[2] === "view") return ok(JSON.stringify(PR))
       const endpoint = endpointOf(argv)
+      if (endpoint === "repos/owner/repo/pulls/12") return ok(JSON.stringify(REST_PULL))
       if (endpoint.endsWith("/files")) return ok(JSON.stringify([{ filename: "docs/a.md" }]))
       if (endpoint.endsWith("/commits")) {
         return ok(JSON.stringify([{ commit: { committer: { date: "2026-01-02T00:00:00Z" } } }]))
@@ -86,6 +88,7 @@ describe("gatherPr pagination", () => {
       calls.push(argv)
       if (argv[1] === "pr" && argv[2] === "view") return ok(JSON.stringify(PR))
       const endpoint = endpointOf(argv)
+      if (endpoint === "repos/owner/repo/pulls/12") return ok(JSON.stringify(REST_PULL))
       if (endpoint.endsWith("/files")) return ok(JSON.stringify(pages))
       if (endpoint.endsWith("/commits")) return ok("[]")
       if (endpoint.endsWith("/comments") || endpoint.endsWith("/reviews") || endpoint.endsWith("/timeline")) return ok("[]")
@@ -104,6 +107,7 @@ describe("gatherPr pagination", () => {
     const runner: Runner = async (argv) => {
       if (argv[1] === "pr" && argv[2] === "view") return ok(JSON.stringify(PR))
       const endpoint = endpointOf(argv)
+      if (endpoint === "repos/owner/repo/pulls/12") return ok(JSON.stringify(REST_PULL))
       if (endpoint.endsWith("/files")) {
         return ok(
           JSON.stringify([
@@ -168,9 +172,11 @@ describe("gatherPr pagination", () => {
     const runner: Runner = async (argv) => {
       if (argv[1] === "pr" && argv[2] === "view") return ok(JSON.stringify(PR))
       const endpoint = endpointOf(argv)
+      if (endpoint === "repos/owner/repo/pulls/12") return ok(JSON.stringify(REST_PULL))
       if (endpoint.endsWith("/files")) return ok(JSON.stringify([{ filename: "docs/a.md" }]))
       if (endpoint.endsWith("/commits")) return ok(commitPages.join("\n"))
-      if (endpoint.endsWith("/comments")) return ok(commentPages.join("\n"))
+      if (endpoint.endsWith("/issues/12/comments")) return ok(commentPages.join("\n"))
+      if (endpoint.endsWith("/pulls/12/comments")) return ok("[]")
       if (endpoint.endsWith("/reviews")) return ok(reviewPages)
       if (endpoint.endsWith("/timeline")) return ok("[]")
       return fail(1, `unexpected ${argv.join(" ")}`)
@@ -185,10 +191,102 @@ describe("gatherPr pagination", () => {
     expect(data.reviews[19]).toMatchObject({ author: "r22", state: "APPROVED", body: "review 22" })
   })
 
+  test("reads author association from the REST pull object and gh pr view rejects invalid fields", async () => {
+    const calls: string[][] = []
+    const runner: Runner = async (argv) => {
+      calls.push(argv)
+      if (argv[1] === "pr" && argv[2] === "view") {
+        const fields = argv[argv.indexOf("--json") + 1] ?? ""
+        const known = new Set([
+          "number",
+          "url",
+          "title",
+          "body",
+          "state",
+          "isDraft",
+          "headRefOid",
+          "baseRefName",
+          "author",
+          "labels",
+          "closingIssuesReferences",
+        ])
+        const unknown = fields.split(",").find((field) => !known.has(field))
+        if (unknown) return fail(1, `Unknown JSON field: "${unknown}"`)
+        return ok(JSON.stringify(PR))
+      }
+      const endpoint = endpointOf(argv)
+      if (endpoint === "repos/owner/repo/pulls/12") {
+        return ok(JSON.stringify({ number: 12, author_association: "MEMBER" }))
+      }
+      if (endpoint.endsWith("/timeline")) return ok("[]")
+      if (
+        endpoint.endsWith("/files") ||
+        endpoint.endsWith("/commits") ||
+        endpoint.endsWith("/comments") ||
+        endpoint.endsWith("/reviews")
+      ) {
+        return ok("[]")
+      }
+      return fail(1, `unexpected ${argv.join(" ")}`)
+    }
+    const data = await gatherPr(runner, "owner/repo", 12)
+    expect(data.authorAssociation).toBe("MEMBER")
+    expect(prAllowed(data)).toMatchObject({ allowed: true })
+    const viewCall = calls.find((argv) => argv[1] === "pr" && argv[2] === "view")
+    expect(viewCall).toBeDefined()
+    const fields = viewCall![viewCall!.indexOf("--json") + 1]!
+    expect(fields.split(",")).not.toContain("authorAssociation")
+    expect(PR_VIEW_FIELDS.split(",")).not.toContain("authorAssociation")
+    const pullCall = calls.find((argv) => endpointOf(argv) === "repos/owner/repo/pulls/12")
+    expect(pullCall).toBeDefined()
+  })
+
+  test("paginates inline review comments and merges them into earlier comments by time", async () => {
+    const calls: string[][] = []
+    const inlinePages = [
+      JSON.stringify([
+        { user: { login: "bot" }, body: "first inline finding", created_at: "2026-01-04T00:00:00Z" },
+      ]),
+      JSON.stringify([
+        { user: { login: "author" }, body: "reply to inline", created_at: "2026-01-05T00:00:00Z", in_reply_to_id: 99 },
+      ]),
+    ].join("\n")
+    const runner: Runner = async (argv) => {
+      calls.push(argv)
+      if (argv[1] === "pr" && argv[2] === "view") return ok(JSON.stringify(PR))
+      const endpoint = endpointOf(argv)
+      if (endpoint === "repos/owner/repo/pulls/12") return ok(JSON.stringify(REST_PULL))
+      if (endpoint.endsWith("/files")) return ok(JSON.stringify([{ filename: "docs/a.md" }]))
+      if (endpoint.endsWith("/commits")) return ok("[]")
+      if (endpoint.endsWith("/issues/12/comments")) {
+        return ok(
+          JSON.stringify([
+            { user: { login: "commenter" }, body: "issue reply", created_at: "2026-01-03T00:00:00Z" },
+          ]),
+        )
+      }
+      if (endpoint.endsWith("/pulls/12/comments")) return ok(inlinePages)
+      if (endpoint.endsWith("/reviews") || endpoint.endsWith("/timeline")) return ok("[]")
+      return fail(1, `unexpected ${argv.join(" ")}`)
+    }
+    const data = await gatherPr(runner, "owner/repo", 12)
+    expect(data.comments.map((comment) => comment.body)).toEqual([
+      "issue reply",
+      "first inline finding",
+      "reply to inline",
+    ])
+    expect(data.comments[1]).toMatchObject({ author: "bot", at: "2026-01-04T00:00:00Z" })
+    const inlineCall = calls.find((argv) => endpointOf(argv) === "repos/owner/repo/pulls/12/comments")
+    expect(inlineCall).toBeDefined()
+    expect(inlineCall).toContain("--paginate")
+    expect(inlineCall).toContain("--slurp")
+  })
+
   test("throws a clear error when a paginated endpoint fails on both slurp and plain paginate", async () => {
     const runner: Runner = async (argv) => {
       if (argv[1] === "pr" && argv[2] === "view") return ok(JSON.stringify(PR))
       const endpoint = endpointOf(argv)
+      if (endpoint === "repos/owner/repo/pulls/12") return ok(JSON.stringify(REST_PULL))
       if (endpoint.endsWith("/files")) return fail(1, "files endpoint denied")
       return fail(1, "unexpected")
     }

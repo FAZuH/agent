@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url"
 import { allowedPr, normalizeGithubRemote, parseIsoTime, type AllowedResult, type PrData } from "./shared.ts"
 import type { Runner } from "./runner.ts"
 
-const PR_VIEW_FIELDS = [
+export const PR_VIEW_FIELDS = [
   "number",
   "url",
   "title",
@@ -21,7 +21,6 @@ const PR_VIEW_FIELDS = [
   "headRefOid",
   "baseRefName",
   "author",
-  "authorAssociation",
   "labels",
   "closingIssuesReferences",
 ].join(",")
@@ -118,6 +117,16 @@ async function requireApiRows(runner: Runner, endpoint: string): Promise<any[]> 
   const res = await ghApiRows(runner, endpoint)
   if (!res.ok) throw new Error(`gh api ${endpoint} failed: ${res.detail}`)
   return res.rows
+}
+
+async function requireApiObject(runner: Runner, endpoint: string): Promise<any> {
+  const result = await runner(["gh", "api", endpoint])
+  if (!result.ok) throw new Error(`gh api ${endpoint} failed: ${detail(result)}`)
+  const parsed = parseJson(result.stdout)
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`gh api ${endpoint} returned invalid JSON`)
+  }
+  return parsed
 }
 
 function asText(value: unknown): string {
@@ -242,11 +251,13 @@ function sortByTime<T extends { at: string }>(rows: T[]): T[] {
 
 export async function gatherPr(runner: Runner, repo: string, pr: number): Promise<PrData> {
   const data = await ghPrView(runner, repo, pr, PR_VIEW_FIELDS)
+  const pull = await requireApiObject(runner, `repos/${repo}/pulls/${pr}`)
   const labels = labelNames(data.labels)
-  const authorAssociation = asText(data.authorAssociation).toUpperCase()
+  const authorAssociation = asText(pull.author_association).toUpperCase()
   const fileRows = await requireApiRows(runner, `repos/${repo}/pulls/${pr}/files`)
   const commitRows = await requireApiRows(runner, `repos/${repo}/pulls/${pr}/commits`)
   const commentRows = await requireApiRows(runner, `repos/${repo}/issues/${pr}/comments`)
+  const inlineCommentRows = await requireApiRows(runner, `repos/${repo}/pulls/${pr}/comments`)
   const reviewRows = await requireApiRows(runner, `repos/${repo}/pulls/${pr}/reviews`)
   const times = commitTimes(commitRows)
   let headCommittedAt = times.length
@@ -287,7 +298,7 @@ export async function gatherPr(runner: Runner, repo: string, pr: number): Promis
   }
 
   const comments = sortByTime(
-    commentRows
+    [...commentRows, ...inlineCommentRows]
       .map((comment: any) => ({
         author: loginOf(comment?.user ?? comment?.author),
         body: asText(comment?.body).trim(),

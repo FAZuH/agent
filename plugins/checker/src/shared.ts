@@ -345,10 +345,10 @@ export function buildRoundPrompt(input: RoundPromptInput): string {
     listOrNone(input.scopePaths),
     "",
     "Changed files in scope:",
-    listOrNone(inScope),
+    listOrNone(inScope.map(escapePrData)),
     "",
     "Changed files outside this reviewer's scope (report them; do not review them):",
-    listOrNone(input.outOfScope),
+    listOrNone(input.outOfScope.map(escapePrData)),
     "",
     `Detached worktree at the pinned head: ${input.worktree}`,
     `Read the diff and log first in the worktree: git -C ${input.worktree} diff ${input.baseRefName}...${input.head} and git -C ${input.worktree} log ${input.baseRefName}..${input.head} --oneline.`,
@@ -396,8 +396,8 @@ export function parseVerdict(text: string): { ok: true; value: ParsedVerdict } |
   if (verdict === "APPROVE" && (verification === "FAIL" || verification === "BLOCKED")) {
     return { ok: false, error: `inconsistent verdict: APPROVE with verification ${verification}` }
   }
-  if (verdict === "REQUEST_CHANGES" && verification === "PASS") {
-    return { ok: false, error: "inconsistent verdict: REQUEST_CHANGES with verification PASS (must-fix reviews stop before verification)" }
+  if (verdict === "REQUEST_CHANGES" && (verification === "PASS" || verification === "BLOCKED")) {
+    return { ok: false, error: `inconsistent verdict: REQUEST_CHANGES with verification ${verification}` }
   }
   return { ok: true, value: { verdict, verification, body: text.trim() } }
 }
@@ -411,8 +411,15 @@ interface MessageLike {
   id?: string
   type?: string
   role?: string
+  time?: { created?: number }
   content?: string | MessagePartLike[]
   parts?: MessagePartLike[]
+}
+
+export interface AssistantAnchor {
+  messageID?: string
+  sentAt?: number
+  sinceIndex?: number
 }
 
 function messageText(message: MessageLike): string {
@@ -425,6 +432,61 @@ function messageText(message: MessageLike): string {
     .trim()
 }
 
+function messageRole(message: MessageLike): string {
+  return (message.type ?? message.role ?? "").toLowerCase()
+}
+
+function messageCreated(message: MessageLike): number | undefined {
+  const created = Number(message.time?.created)
+  return Number.isFinite(created) ? created : undefined
+}
+
+function chronological(messages: MessageLike[]): MessageLike[] {
+  const times = messages.map(messageCreated)
+  if (!times.every((time) => time !== undefined)) return messages
+  return messages
+    .map((message, index) => ({ message, index, time: times[index]! }))
+    .sort((a, b) => a.time - b.time || a.index - b.index)
+    .map(({ message }) => message)
+}
+
+function lastAssistantByIndex(messages: MessageLike[], sinceIndex: number): string | undefined {
+  const start = Math.max(0, sinceIndex)
+  for (let index = messages.length - 1; index >= start; index--) {
+    const message = messages[index]!
+    if (messageRole(message) !== "assistant") continue
+    const text = messageText(message)
+    if (text) return text
+  }
+  return undefined
+}
+
+function lastAssistantAfterMessage(ordered: MessageLike[], messageID: string): string | undefined {
+  const at = ordered.findIndex((message) => message.id === messageID)
+  if (at < 0) return undefined
+  let text: string | undefined
+  for (let index = at + 1; index < ordered.length; index++) {
+    const message = ordered[index]!
+    if (messageRole(message) === "user" && text !== undefined) break
+    if (messageRole(message) !== "assistant") continue
+    const candidate = messageText(message)
+    if (candidate) text = candidate
+  }
+  return text
+}
+
+function lastAssistantSince(ordered: MessageLike[], sentAt: number): string | undefined {
+  let text: string | undefined
+  for (const message of ordered) {
+    if (messageRole(message) !== "assistant") continue
+    const created = messageCreated(message)
+    if (created === undefined || created <= sentAt) continue
+    const candidate = messageText(message)
+    if (candidate) text = candidate
+  }
+  return text
+}
+
 export function messagesOf(context: unknown): MessageLike[] {
   const raw = (context as any)?.data ?? context
   if (Array.isArray(raw)) return raw as MessageLike[]
@@ -432,17 +494,34 @@ export function messagesOf(context: unknown): MessageLike[] {
   return []
 }
 
-/** The newest assistant text after `sinceIndex` (or anywhere when 0). */
-export function lastAssistantText(context: unknown, sinceIndex = 0): string | undefined {
-  const messages = messagesOf(context)
-  const start = Math.max(0, sinceIndex)
-  for (let index = messages.length - 1; index >= start; index--) {
-    const message = messages[index]!
-    const role = (message.type ?? message.role ?? "").toLowerCase()
-    if (role !== "assistant") continue
-    const text = messageText(message)
-    if (text) return text
+export function newestMessageTime(context: unknown): number | undefined {
+  let newest: number | undefined
+  for (const message of messagesOf(context)) {
+    const created = messageCreated(message)
+    if (created !== undefined && (newest === undefined || created > newest)) newest = created
   }
+  return newest
+}
+
+/**
+ * The newest assistant text after the given anchor. A prompt message id wins,
+ * then its server timestamp; the index is only a legacy fallback when the
+ * transcript carries neither. Message order is taken from timestamps when every
+ * message has one, so newest-first contexts still resolve.
+ */
+export function lastAssistantText(context: unknown, anchor: number | AssistantAnchor = 0): string | undefined {
+  const messages = messagesOf(context)
+  if (typeof anchor === "number") return lastAssistantByIndex(messages, anchor)
+  const ordered = chronological(messages)
+  if (anchor.messageID) {
+    const anchored = lastAssistantAfterMessage(ordered, anchor.messageID)
+    if (anchored !== undefined) return anchored
+  }
+  if (anchor.sentAt !== undefined) {
+    const since = lastAssistantSince(ordered, anchor.sentAt)
+    if (since !== undefined) return since
+  }
+  if (anchor.sinceIndex !== undefined) return lastAssistantByIndex(messages, anchor.sinceIndex)
   return undefined
 }
 

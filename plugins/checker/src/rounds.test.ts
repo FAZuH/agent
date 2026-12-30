@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { dirname } from "node:path"
 
-import { readLedger, writeLedger } from "./ledger.ts"
+import { ledgerFile, readLedger, writeLedger } from "./ledger.ts"
 import {
   NEW_HEAD,
   PR_HEAD,
@@ -72,6 +73,7 @@ describe("check_pr round", () => {
     expect(round.text).toContain("Detached worktree at the pinned head: /cache/review-owner-repo-12")
     expect(round.text).toContain("Issue 9")
     expect(round.text).toContain("earlier finding")
+    expect(round.text).toContain("earlier inline finding")
     expect(round.text).toContain("earlier reply")
     expect(round.text).toContain("VERDICT: APPROVE | REQUEST_CHANGES | COMMENT")
     expect(round.text).toContain(PR_DATA_OPEN)
@@ -139,6 +141,36 @@ describe("check_pr round", () => {
     expect(h.fake.prompts).toHaveLength(3)
     expect(h.fake.prompts.filter((prompt) => prompt.text.startsWith("<checker-round"))).toHaveLength(2)
     expect(second.fork?.sessionID).toBe(first.fork?.sessionID)
+  })
+
+  test("parses the round's verdict even when the session context is newest-first", async () => {
+    const h = harness()
+    h.fake.pushReply(VERDICT_APPROVE)
+    const first = await h.checker.checkPr({ pr: "owner/repo#12", reviewer: "docs" })
+    expect(first.ok).toBe(true)
+    h.fake.setContext("ses_fork_1", () => ({
+      data: [...(h.fake.sessions.get("ses_fork_1")!.messages ?? [])].reverse(),
+    }))
+    h.tick()
+    h.fake.pushReply(VERDICT_CHANGES)
+    const second = await h.checker.checkPr({ pr: "owner/repo#12", reviewer: "docs" })
+    expect(second.ok).toBe(true)
+    expect(second.verdict).toBe("REQUEST_CHANGES")
+    expect(second.verification).toBe("NOT VERIFIED")
+  })
+
+  test("a corrupt ledger is preserved by a backup and the round warns", async () => {
+    const h = harness()
+    const file = ledgerFile(h.temp.projectDir, "owner/repo", h.temp.env)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, "{broken")
+    h.fake.pushReply(VERDICT_APPROVE)
+    const result = await h.checker.checkPr({ pr: "owner/repo#12", reviewer: "docs" })
+    expect(result.ok).toBe(true)
+    expect(result.warnings?.join(" ")).toContain("was corrupt")
+    const backups = readdirSync(dirname(file)).filter((name) => name.includes(".corrupt-"))
+    expect(backups).toHaveLength(1)
+    expect(readFileSync(`${dirname(file)}/${backups[0]}`, "utf8")).toBe("{broken")
   })
 
   test("general reviewer reports no out-of-scope files", async () => {
