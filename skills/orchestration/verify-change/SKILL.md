@@ -16,10 +16,12 @@ Verify-skip flow diagram: [review-verify-flow.md](../../../docs/diagrams/review-
 
 1. Pick the closest way to exercise it:
    - PR-head verification: `zubot-jr` sends the round to the scope's `review`
-     subagent (the fallback caller spawns one for the round); it reads the diff
-     first, stops on a must-fix, otherwise runs the repo's
-     `.opencode/skills/verify-<app>` tool from the default branch on the PR head,
-     touched features only, and returns `PASS | FAIL | BLOCKED` with evidence.
+     subagent (the fallback caller spawns one for the round); on a stack with its
+     own review, the lead (the session that opens the PR) runs its own `review`
+     subagent; it reads the diff first, stops on a must-fix, otherwise runs the
+     repo's `.opencode/skills/verify-<app>` tool from the default branch on the
+     PR head, touched features only, and returns `PASS | FAIL | BLOCKED` with
+     evidence.
      When the workspace `verify.md` says
      skip (`no tool: skip verification`) or the default branch has no
      `verify-<app>` tool, record PR-head verification as skipped (`NOT
