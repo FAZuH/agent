@@ -1850,7 +1850,7 @@ describe("dismissal notices", () => {
   })
 })
 
-  test("a native-card reply passes the whole-card note through", async () => {
+  test("a native-card reply ignores a note key", async () => {
     const prompt = tools.find((tool) => tool.name === "prompt_user")
     const pending = prompt.execute(
       {
@@ -1871,9 +1871,9 @@ describe("dismissal notices", () => {
     })
     const result = await pending
     expect(result.content).toContain("card q\nyes")
-    expect(result.content).toContain("Note: from the card")
+    expect(result.content).not.toContain("Note:")
     const answered = store.readPrompts("ses_cardnote")[0]
-    expect(answered?.answers).toEqual({ "0": "yes", note: "from the card" })
+    expect(answered?.answers).toEqual({ "0": "yes" })
   })
 
   test("an empty native-card answer stays unanswered", async () => {

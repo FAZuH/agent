@@ -396,23 +396,10 @@ describe("formFieldsOf", () => {
     },
   }
 
-  test("one string field per question, keyed q0, q1, then the optional trailing note", () => {
+  test("one string field per question, keyed q0, q1, with no trailing note field", () => {
     const fields = formFieldsOf(prompt)
-    expect(fields.map((field) => field.key)).toEqual(["q0", "q1", "note"])
+    expect(fields.map((field) => field.key)).toEqual(["q0", "q1"])
     expect(fields.every((field) => field.type === "string" && field.custom === true)).toBe(true)
-  })
-
-  test("the trailing note field is optional with title and description Extra note", () => {
-    const fields = formFieldsOf(prompt)
-    expect(fields.at(-1)).toEqual({
-      key: "note",
-      title: "Extra note",
-      description: "Extra note",
-      type: "string",
-      custom: true,
-      required: false,
-      placeholder: "Extra note (optional)…",
-    })
   })
 
   test("the recommendation is the first option and the placeholder", () => {
@@ -477,12 +464,8 @@ describe("answersOfForm", () => {
     expect(answersOfForm(undefined)).toEqual({})
   })
 
-  test("passes the trailing note key through trimmed and ignores blank notes", () => {
-    expect(answersOfForm({ q0: "one", note: "  extra context  ", key: "x" })).toEqual({
-      "0": "one",
-      note: "extra context",
-    })
-    expect(answersOfForm({ q0: "one", note: "   " })).toEqual({ "0": "one" })
+  test("ignores a note key", () => {
+    expect(answersOfForm({ q0: "one", note: "  extra context  ", key: "x" })).toEqual({ "0": "one" })
   })
 })
 
