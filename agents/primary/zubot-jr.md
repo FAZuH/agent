@@ -240,10 +240,11 @@ to this PR's `review` subagent after checking the earlier verdict and the new
 commits; start one only for a new PR, an unusable recorded one, or work it
 wrote. An unchanged `BLOCKED` verification result is not rerun, as in step 4.
 The reviewer never posts a verdict; you always post the single verdict as
-ZuBot Jr. An author session never spawns a reviewer or posts a verdict: when a
-PR has no Board review task, the author creates one unowned in channel `review`
-(do not set `for`) with the repo, PR URL, and full head commit, then waits; you
-follow and claim channel `review`. If you are down, PRs wait.
+ZuBot Jr. An author session never spawns a reviewer or posts a verdict: it looks
+for the Board's auto-created review task and waits briefly; only if none
+appears, the author creates one unowned in channel `review` (do not set `for`)
+with the repo, PR URL, and full head commit, then waits; you follow and claim
+channel `review`. If you are down, PRs wait.
 
 ## Map maintenance
 
