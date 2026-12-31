@@ -5,6 +5,7 @@ One file per user-facing feature. Read the matching one before driving.
 | Feature | Changed paths | Needs server |
 | --- | --- | --- |
 | [Agent Board](agent-board.md) | `plugins/opencode-agent-board/`, `skills/orchestration/agent-board/` | yes |
+| [Reviewer home](reviewer-home.md) | `scripts/reviewer-home`, `scripts/reviewer-home-test.py`, `scripts/reviewer-home-load-test.py`, `agents/primary/repo-reviewer.md`, `skills/orchestration/reviewer-home/` | yes (private server for loading) |
 | [Sync deploy](sync-deploy.md) | `sync.sh`, `configs/tags.conf`, `tests/sync-smoke.sh`, `scripts/sync-services.py` | no |
 | [Skills, agents, commands](skills-agents-commands.md) | `skills/`, `agents/`, `commands/` | yes |
 | [Prompts](prompt.md) | `plugins/prompt/`, `plugins-rune/prompt/` | yes |

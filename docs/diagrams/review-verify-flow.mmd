@@ -1,11 +1,11 @@
 flowchart TD
   start([review round starts]) --> assign["Board assigns the review task to the repo's<br/>review session (repo-reviewer, wakes on<br/>assignment); Board wakes the repo's owning<br/>chief to create one only if the repo has none"]
-  assign --> read["repo's review session reads workspace<br/>review.md, verify.md, earlier PR verdicts/findings,<br/>and the repo's verify feature map<br/>from the default branch"]
+  assign --> read["repo's review session prepares its<br/>reviewer worktree, reads .scratch/review/<br/>review.md, verify.md, earlier PR verdicts/findings,<br/>and the repo's verify feature map<br/>from the default branch"]
   read --> spawn["give the PR a fresh review subagent<br/>(later rounds reuse its session id;<br/>new only for a new PR, unusable one,<br/>or work it wrote)"]
   spawn --> readFirst["review reads diff/code first<br/>(no verification before must-fix decision)"]
   readFirst --> mustfix{"must-fix?"}
   mustfix -->|yes| noVerify["return REQUEST_CHANGES<br/>verification not run (say so)"]
-  mustfix -->|no| skip{"workspace verify.md says skip,<br/>no tool?"}
+  mustfix -->|no| skip{".scratch/review/verify.md says skip,<br/>no tool?"}
   skip -->|yes| skipped["verification skipped<br/>NOT VERIFIED, no tool"]
   skip -->|no| carry{"re-review with prior BLOCKED,<br/>reason unchanged?"}
   carry -->|yes| carried["carry BLOCKED over,<br/>no rerun, never PASS"]
