@@ -10,20 +10,37 @@ Merges only when all of these hold:
   - every check on that commit passed
 
 --check prints the answer and merges nothing.
+After a merge it deletes the PR branch and removes every status label from
+each linked issue the PR closed; a label failure is reported without undoing
+the merge.
 Exit: 0 merged (or may merge), 1 refused, 2 bad usage or a failed command.
 Needs gh, and zubot-token on PATH or in ZUBOT_TOKEN_HELPER; the helper gives a
 token with merge rights for `--merge` only.
 """
 
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
 import urllib.parse
+from pathlib import Path
 
+
+def load_status_labels():
+    path = Path(__file__).resolve().with_name("status-labels")
+    loader = importlib.machinery.SourceFileLoader("status_labels", str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("status_labels", loader))
+    loader.exec_module(module)
+    return module
+
+
+status_labels = load_status_labels()
 REVIEWER_ID = 370127271  # zubot-jr[bot]
-HOLD_LABEL = "ready-for-human"
+HOLD_LABEL = status_labels.READY_FOR_HUMAN
+STATUS_LABEL_NAMES = status_labels.STATUS_LABEL_NAMES
 VERDICTS = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}
 PASSED = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 FIELDS = "state,isDraft,mergeable,labels,headRefOid,headRefName,isCrossRepository,statusCheckRollup"
@@ -83,6 +100,57 @@ def run(args, env=None):
     return done.stdout
 
 
+def reference_repo(reference):
+    repository = reference.get("repository") or {}
+    owner = (repository.get("owner") or {}).get("login")
+    name = repository.get("name")
+    return f"{owner}/{name}" if owner and name else None
+
+
+def clean_closed_issue_labels(repo, number):
+    """Remove status labels from linked issues the PR closed; report failures."""
+    try:
+        refs = json.loads(run([
+            "gh", "pr", "view", number, "--repo", repo,
+            "--json", "closingIssuesReferences",
+        ])).get("closingIssuesReferences") or []
+    except (CommandError, OSError, json.JSONDecodeError) as error:
+        print(f"pr-land: could not read linked issues of {repo}#{number}: {error}", file=sys.stderr)
+        return
+    for reference in refs:
+        issue_number = reference.get("number")
+        issue_repo = reference_repo(reference)
+        if issue_number is None or issue_repo is None:
+            print(f"pr-land: linked issue of {repo}#{number} has no repository: {reference}", file=sys.stderr)
+            continue
+        try:
+            issue = json.loads(run([
+                "gh", "issue", "view", str(issue_number), "--repo", issue_repo,
+                "--json", "state,labels",
+            ]))
+        except (CommandError, OSError, json.JSONDecodeError) as error:
+            print(f"pr-land: cannot check {issue_repo}#{issue_number}: {error}", file=sys.stderr)
+            continue
+        if issue.get("state") != "CLOSED":
+            continue
+        carried = [
+            label["name"] for label in issue.get("labels") or []
+            if label["name"] in STATUS_LABEL_NAMES
+        ]
+        if not carried:
+            continue
+        try:
+            run([
+                "gh", "issue", "edit", str(issue_number), "--repo", issue_repo,
+                "--remove-label", ",".join(carried),
+            ])
+        except (CommandError, OSError) as error:
+            print(
+                f"pr-land: could not remove status labels {', '.join(carried)} from {issue_repo}#{issue_number}: {error}",
+                file=sys.stderr,
+            )
+
+
 def main(argv):
     args = [a for a in argv if a != "--check"]
     if len(args) != 2 or not re.fullmatch(r"[\w.-]+/[\w.-]+", args[0]) or not args[1].isdigit():
@@ -116,6 +184,8 @@ def main(argv):
         "-f", "merge_method=merge", "-f", f"sha={head}",
     ], env))
     print(f"pr-land: merged {repo}#{number} as {merged['sha'][:7]}")
+
+    clean_closed_issue_labels(repo, number)
 
     if not pr["isCrossRepository"]:
         ref = f"repos/{repo}/git/refs/heads/{urllib.parse.quote(pr['headRefName'])}"
