@@ -26,10 +26,41 @@ function repository(dir: string): string {
   }
 }
 
-/** Board takes lowercase letters, digits, `-` and `_`, starting with a letter or digit. */
-export const channelFor = (dir: string): string =>
-  basename(repository(dir))
-    .toLowerCase()
-    .replace(/\.git$/, "")
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^[-_]+|[-_]+$/g, "") || "misc"
+// Board takes lowercase letters, digits, `-` and `_`, starting with a letter or digit.
+function repoSegment(dir: string): string {
+  return (
+    basename(repository(dir))
+      .toLowerCase()
+      .replace(/\.git$/, "")
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^[-_]+|[-_]+$/g, "") || "misc"
+  )
+}
+
+/** A repo's talk and task channel, shared by every worktree of the repo. */
+export const channelFor = (dir: string): string => `projects/${repoSegment(dir)}`
+
+/** A repo's PR threads and review tasks. */
+export const prsChannelFor = (dir: string): string => `${channelFor(dir)}/prs`
+
+/** A repo's issue threads and issue tasks. */
+export const issuesChannelFor = (dir: string): string => `${channelFor(dir)}/issues`
+
+// Channel names from before the `projects/<repo>` layout. `review` and `routing`
+// are left alone: neither maps to a chief or a project without guessing.
+const NOT_LEGACY_PROJECT = new Set(["agents", "archive", "review", "routing"])
+
+/** Whether a saved channel is an old single-segment project channel. */
+export const isLegacyProjectChannel = (channel: string): boolean =>
+  channel !== "" && !channel.includes("/") && !NOT_LEGACY_PROJECT.has(channel)
+
+/**
+ * A saved session's channel under the `projects/<repo>` layout, or `undefined`
+ * when the saved value stays. An old single-segment project channel moves to
+ * the session directory's channel when known, else `projects/<saved>`.
+ */
+export const migratedChannel = (saved: string, directory?: string, configured?: string): string | undefined => {
+  if (!isLegacyProjectChannel(saved)) return undefined
+  if (configured) return configured
+  return directory ? channelFor(directory) : `projects/${saved}`
+}

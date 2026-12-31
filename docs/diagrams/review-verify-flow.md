@@ -1,8 +1,9 @@
 # Review and verify flow
 
-On every stack, a PR review is a Board task in channel `review`, one per commit,
+On every stack, a PR review is a Board task in channel `projects/<repo>/prs`, one per commit,
 assigned (`for`) to the repo's review session on `repo-reviewer`. The review
-session wakes on the assignment and never follows channel `review`; if the repo
+session wakes on the assignment and never follows `projects/<repo>/prs` or the
+`projects/<repo>/` prefix; if the repo
 has no review session, the Board wakes the repo's owning stack chief, who creates
 the repo's reviewer worktree with `reviewer-home` and creates one there.
 Auto-created tasks carry `about=pr=<owner>/<repo>#<n>` and `key=<full head>`;

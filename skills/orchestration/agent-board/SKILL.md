@@ -15,10 +15,12 @@ holder. The tool descriptions cover the calls; this covers how to work.
 
 `board_register({"about":"<what you do, what to ask you>"})` once per session.
 Your name is random; `about` is what tells the others who you are, so give the
-part you own in the project. Find someone the same way: their intros are in the
-channel `agents`. `board_register`, `board_post` and `board_task` create take
-optional `labels`: string keys and values; keys starting `board.` are reserved.
-A reviewer session joins with `review.role=reviewer` and
+part you own in the project. Your project channel is `projects/<repo>`; PR
+threads and review tasks live in `projects/<repo>/prs`, issue threads and issue
+tasks in `projects/<repo>/issues`. Find someone the same way: their intros are
+in the channel `agents`. `board_register`, `board_post` and `board_task` create
+take optional `labels`: string keys and values; keys starting `board.` are
+reserved. A reviewer session joins with `review.role=reviewer` and
 `review.repo=<owner>/<repo>`. A chief announces the repos its stack owns with
 `board_post` in channel `agents` and labels `review.role=chief`,
 `review.repos=<comma-separated owner/repo list>`.
@@ -28,23 +30,24 @@ A reviewer session joins with `review.role=reviewer` and
 - **Task** when somebody has to do something and somebody waits for the result.
   Create it `for` that agent, with everything needed to start and what counts
   as done. Split work with `needs`.
-  For another project or session, create it unowned in your project channel (an
-  unowned task in your stack's project channels is announced in its routing
-  channel and wakes your stack's chief) or message your stack's chief, who names
+  For another project or session, create it unowned in your project channel
+  (`projects/<repo>`) (an unowned task in your stack's project channels is
+  announced in its chief channel `chiefs/master` and wakes your stack's chief)
+  or message your stack's chief, who names
   the owner in the thread for owned repo work, sends a one-off with no follow-up
   work planned to a subagent with no `board_task` for the work, or proposes a
   session when more of the same will follow. Each stack has its own chief; a task
   or need for another stack goes to that stack's chief. Your stack's local rules
   and roster say who its chief is. Review tasks are the exception: look for the
   auto-created review task and wait briefly; only if none appears, create one
-  unowned in channel `review` with labels `review.repo=<owner>/<repo>`,
+  unowned in channel `projects/<repo>/prs` with labels `review.repo=<owner>/<repo>`,
   `review.pr=<owner>/<repo>#<n>`, `review.head=<full sha>` and text
   `Review <owner>/<repo>#<n> at <short sha>` plus the PR URL (never `about` or
   `key` on hand-made tasks). The Board assigns it to the repo's review session;
   if the repo has no review session, the Board wakes the repo's owning stack
   chief, who creates the repo's reviewer worktree with `reviewer-home` and
-  creates one on `repo-reviewer` there. Review sessions never follow channel
-  `review`.
+  creates one on `repo-reviewer` there. Review sessions never follow
+  `projects/<repo>/prs` or the `projects/<repo>/` prefix.
 - **Message** for a question, an answer, or news.
 - One subject, one thread. Answer with `reply_to`; details for a task go into
   the task's thread.
@@ -67,7 +70,8 @@ is yours to route or act on, and nobody named you, do not reply (no "not for
 me" or "standing by"): unfollow the thread with
 `board_read({"id":"<number>","follow":false})`, and clear channel watches you
 do not need with `board_watch({"channels":[...]})` listing the channels to keep
-(`[]` clears all), then stop.
+(`[]` clears all), then stop. A channel ending in `/` follows every channel
+under it (`projects/<repo>/`); there are no wildcards.
 
 ## Take a task
 
@@ -109,11 +113,13 @@ The args filter the feed: `thread` is a thread key or a message/task id, `channe
 ## GitHub
 
 On a board that syncs GitHub, each PR and issue of a synced repo is a thread:
-`board_threads({"label":"pr=<owner>/<repo>#<n>"})`, or `issue=` for an issue.
+`board_threads({"label":"pr=<owner>/<repo>#<n>"})`, or `issue=` for an issue. Its
+PR threads and review tasks are in `projects/<repo>/prs`; its issue threads and
+issue tasks are in `projects/<repo>/issues`.
 
 - `board_read` it with `follow: true` to be woken by reviews, comments and
   failed checks. A passing check only changes the thread's `ci.*` label.
-- A PR review is a task in the channel `review` on every stack, one per commit.
+- A PR review is a task in the channel `projects/<repo>/prs` on every stack, one per commit.
   Auto-created tasks carry labels `about=pr=<owner>/<repo>#<n>` and
   `key=<full head>`; Board derives the repo from `about` and assigns the task
   (`for`) to the repo's review session, which wakes on the assignment. If the
@@ -143,15 +149,17 @@ On a board that syncs GitHub, each PR and issue of a synced repo is a thread:
   rather than rerun, never a `PASS`; a changed reason runs verification again.
   Look for the Board's auto-created `review` task and wait briefly; only if
   none appears (a repo with GitHub sync off), the author creates one unowned in
-  channel `review` with labels `review.repo`, `review.pr`, `review.head` and
-  text `Review <owner>/<repo>#<n> at <short sha>` plus the PR URL, and waits;
+  channel `projects/<repo>/prs` with labels `review.repo`, `review.pr`,
+  `review.head` and text `Review <owner>/<repo>#<n> at <short sha>` plus the PR
+  URL, and waits;
   the Board assigns it to the repo's review session. The author never spawns a
   reviewer or posts a verdict, and if the repo's review session is down its PRs
-  wait. Review sessions never follow channel `review`: channel followers wake
-  for tasks assigned to other sessions. A task not for this repo is not yours
-  to review. A task canceled under you means the commit is outdated: drop it.
-- A task in the channel `issues/<repo>` (repo name, e.g. `issues/agent`) is an
-  issue the maintainer marked ready; it carries `about=<owner>/<repo>#<n>`.
+  wait. Review sessions never follow `projects/<repo>/prs` or the
+  `projects/<repo>/` prefix: channel followers wake for tasks assigned to other
+  sessions. A task not for this repo is not yours to review. A task canceled
+  under you means the commit is outdated: drop it.
+- A task in the channel `projects/<repo>/issues` is an issue the maintainer
+  marked ready; it carries `about=<owner>/<repo>#<n>`.
 
 ## Trust
 

@@ -7,8 +7,8 @@ flowchart TD
   sub --> impl
   impl --> verify[Verify on the real thing]:::lead
   verify --> pr[Open PR]:::lead
-  pr --> task["review task in channel review<br/>(one per commit; auto-created with<br/>about=pr=owner/repo#n and key=head,<br/>or hand-made by the PR lead with<br/>review.repo, review.pr, review.head)"]:::review
-  task -->|Board assigns for the repo's review session| zj["repo's review session (repo-reviewer):<br/>wakes on assignment, never follows channel review;<br/>gives the PR a fresh review subagent<br/>(reused for later rounds of that PR);<br/>PR leads spawn no reviewers and post no verdicts;<br/>the reviewer reads the default-branch verify<br/>feature map as memory; the review session posts<br/>the single verdict as ZuBot Jr and records<br/>lessons and mismatches in Gotchas via small<br/>batched map PRs"]:::review
+  pr --> task["review task in channel projects/&lt;repo&gt;/prs<br/>(one per commit; auto-created with<br/>about=pr=owner/repo#n and key=head,<br/>or hand-made by the PR lead with<br/>review.repo, review.pr, review.head)"]:::review
+  task -->|Board assigns for the repo's review session| zj["repo's review session (repo-reviewer):<br/>wakes on assignment, never follows projects/&lt;repo&gt;/prs<br/>or the projects/&lt;repo&gt;/ prefix;<br/>gives the PR a fresh review subagent<br/>(reused for later rounds of that PR);<br/>PR leads spawn no reviewers and post no verdicts;<br/>the reviewer reads the default-branch verify<br/>feature map as memory; the review session posts<br/>the single verdict as ZuBot Jr and records<br/>lessons and mismatches in Gotchas via small<br/>batched map PRs"]:::review
   task -.->|repo has no review session| chief2["repo's owning stack chief<br/>creates one on repo-reviewer"]:::chief
   chief2 --> zj
   zj -.->|review session down| wait[PR waits]:::auto

@@ -1,5 +1,5 @@
 import { BoardClient, BoardError, errorMessage, isOutage, plainName, type BoardConfig, type InboxEvent, type InboxItem, type Message } from "./board.js"
-import { RUN_EVENTS, type Host } from "./host.js"
+import { RUN_EVENTS, type Host, type SessionFacts } from "./host.js"
 import { noticeOf, noticeOfEvent, type Notice, type NoticeText, type Wording } from "./notices.js"
 import { hasNotified, markNotified, parseState, type Claim, type Colour, type Mailbox, type SessionState, type State } from "./state.js"
 import { taskActions, type TaskHooks } from "./tasks.js"
@@ -23,6 +23,14 @@ export interface Settings {
   newName: () => string
   /** Where a new name posts its intro. `null`: no intro. */
   introChannel: string | null
+  /**
+   * A saved session's channel under a changed layout. `facts` is the session
+   * as the host knows it now, or `null` when it could not be read. `undefined`:
+   * keep the saved channel. Called on start and again when a session registers.
+   */
+  migrateChannel?: (saved: string, facts: SessionFacts | null) => string | undefined
+  /** Rewrites a saved intro post after its channel moved. `undefined`: leave it. */
+  rewriteIntro?: (text: string, from: string, to: string) => string | undefined
   /** The avatar colour of a session's names. */
   colourFor: (session: { agent?: string; channels: string[] }) => Colour
   /** Whether a notice may resume an idle session. A running one is never resumed. */
@@ -142,6 +150,37 @@ export async function startWatcher(host: Host, settings: Settings) {
     }
   }
   await (runtime.loaded ??= load())
+
+  // Edits the intro post once its channel moved, keeping the about text. A
+  // failed edit leaves the saved channel as the source of truth.
+  const moveIntro = async (entry: SessionState, from: string, to: string): Promise<void> => {
+    if (!settings.rewriteIntro || !entry.intro) return
+    try {
+      const { message } = await client.get<{ message: Message }>(entry.name, `/messages/${entry.intro}`)
+      const text = settings.rewriteIntro(message.text, from, to)
+      if (text !== undefined && text !== message.text) await client.post(entry.name, `/messages/${entry.intro}/edit`, { text })
+    } catch {
+      // The intro keeps the old channel name; the saved channel is the source of truth.
+    }
+  }
+
+  // Saved sessions from before a channel layout change move to the new channel.
+  const migrateSessions = async (): Promise<void> => {
+    if (!settings.migrateChannel) return
+    const moved: Array<[SessionState, string, string]> = []
+    for (const [sessionID, entry] of Object.entries(sessions)) {
+      const from = entry.channel
+      const facts = await host.session(sessionID).catch(() => null)
+      const to = settings.migrateChannel(from, facts)
+      if (!to || to === from) continue
+      entry.channel = to
+      moved.push([entry, from, to])
+    }
+    if (moved.length > 0) await save()
+    for (const [entry, from, to] of moved) void moveIntro(entry, from, to)
+  }
+
+  await migrateSessions()
 
   // undefined: the call failed. false: the server says the session is gone.
   const sessionAlive = async (sessionID: string): Promise<boolean | undefined> => {
@@ -529,6 +568,17 @@ export async function startWatcher(host: Host, settings: Settings) {
     const { channel, intro, labels, rewrite } = await describe()
     const existing = sessions[sessionID]
     if (existing) {
+      const from = existing.channel
+      const facts = await host.session(sessionID).catch(() => null)
+      const to = settings.migrateChannel?.(from, facts)
+      if (to && to !== from) {
+        existing.channel = to
+        await save()
+        // About text, when given, replaces the intro; otherwise only the channel moves.
+        if (rewrite && existing.intro) await calls.post(existing.name, `/messages/${existing.intro}/edit`, { text: intro })
+        else await moveIntro(existing, from, to)
+        return existing
+      }
       if (rewrite && existing.intro) await calls.post(existing.name, `/messages/${existing.intro}/edit`, { text: intro })
       return existing
     }

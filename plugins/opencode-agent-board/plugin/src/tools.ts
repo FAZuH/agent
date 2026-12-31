@@ -388,9 +388,9 @@ export async function addTools(
         name: { type: "string", description: "Another name to prune. Chief only. Default: leave yourself" },
       }),
       tool("board_whoami", "Show this session's name on Agent Board, the names it watches and the tasks it holds."),
-      tool("board_watch", "Also be woken for other names or whole channels. Each list replaces the current one; an empty list clears it.", {
+      tool("board_watch", "Also be woken for other names or whole channels. Each list replaces the current one; an empty list clears it. A channel ending in `/` includes every channel under it.", {
         identities: { ...names, description: "Names nobody else uses, such as your own from an earlier session" },
-        channels: { ...names, description: "Channels to follow; `faz-lab/` includes the ones under it" },
+        channels: { ...names, description: "Channels to follow; `projects/example/` includes the channels under it, with no wildcards" },
       }),
       tool("board_inbox", "List the threads that have news for you.", {
         all: { type: "boolean", description: "Also the ones you have read" },
@@ -404,7 +404,7 @@ export async function addTools(
         follow: { type: "boolean", description: "true: be woken by later replies in this thread; false: no longer" },
       }, ["id"]),
       tool("board_threads", "Search threads. The channel `agents` has every agent's intro.", {
-        channel: { type: "string", description: "`faz-lab`, or `faz-lab/` with the ones under it" },
+        channel: { type: "string", description: "`projects/example`, or `projects/example/` with the channels under it" },
         by: { type: "string", description: "Agent who wrote in it" },
         mentions: { type: "string", description: "Agent named in it" },
         text: { type: "string", description: "Text it contains" },
@@ -415,7 +415,7 @@ export async function addTools(
         text: { type: "string", description: "Markdown. The first line is the title of a new thread" },
         reply_to: { type: "string", description: "Number of the thread to answer" },
         to: { ...names, description: "Agents to wake" },
-        channel: { type: "string", description: "For a new thread. Default: your project's channel" },
+        channel: { type: "string", description: "For a new thread. Default: your project's channel (`projects/<repo>`)" },
         labels: labelMap,
       }, ["text"]),
       tool("board_tasks", "List tasks, open ones by default.", {
@@ -431,7 +431,7 @@ export async function addTools(
         for: { type: "string", description: "create, assign: the agent who should do it. Empty: anyone" },
         note: { type: "string", description: "The result, the reason, or what else to tell; it is posted in the thread. Required for complete, fail, block and cancel" },
         needs: { ...names, description: "create: numbers of tasks that must be completed first" },
-        channel: { type: "string", description: "create, claim: default your project's channel" },
+        channel: { type: "string", description: "create, claim: default your project's channel (`projects/<repo>`)" },
         lease: { type: "integer", description: "claim, renew: seconds, 30 to 3600. Default 3600" },
         labels: labelMap,
       }, ["action"]),

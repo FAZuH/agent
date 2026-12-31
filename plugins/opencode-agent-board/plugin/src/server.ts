@@ -5,7 +5,7 @@ import { startWatcher } from "../../lib/watcher.js"
 import { readConfig } from "./config.js"
 import { randomName } from "./names.js"
 import { openCodeHost } from "./opencode.js"
-import { colourFor, DIRECTORY, mayWake, RUNTIME_KEY, SOURCE, STORAGE_KEY, wording } from "./settings.js"
+import { colourFor, DIRECTORY, mayWake, migrateChannel, RUNTIME_KEY, rewriteIntro, SOURCE, STORAGE_KEY, wording } from "./settings.js"
 import { addTools } from "./tools.js"
 
 function option<T>(name: string, value: unknown, fallback: T, valid: (value: unknown) => boolean): T {
@@ -49,6 +49,8 @@ const server = Plugin.define({
       wording,
       newName: randomName,
       introChannel: DIRECTORY,
+      migrateChannel: migrateChannel(channel),
+      rewriteIntro,
       colourFor,
       mayWake: mayWake(wake),
       pollIntervalMs,

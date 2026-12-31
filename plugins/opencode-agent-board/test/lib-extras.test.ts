@@ -203,3 +203,22 @@ test("a hook that throws leaves the inbox news alone", async () => {
   await until(() => the.told.length > 0, "the reply")
   expect(the.told[0]!.metadata.threadID).toBe(message.id)
 })
+
+// channel migration
+
+test("re-registering moves a saved legacy channel and rewrites its intro", async () => {
+  const the = await front({
+    introChannel: "agents",
+    migrateChannel: (saved) => (saved === "legacy" ? "projects/legacy" : undefined),
+    rewriteIntro: (text, from, to) => text.replace(`Works on ${from}`, `Works on ${to}`),
+  })
+  const introId = the.entry.intro!
+  await the.watcher.client.post(the.entry.name, `/messages/${introId}/edit`, { text: "Works on legacy" })
+  the.watcher.sessions.ses_b!.channel = "legacy"
+
+  await the.register("ses_b")
+
+  expect(the.entry.channel).toBe("projects/legacy")
+  const { message } = await the.watcher.client.get<{ message: { text: string } }>(the.entry.name, `/messages/${introId}`)
+  expect(message.text).toBe("Works on projects/legacy")
+})

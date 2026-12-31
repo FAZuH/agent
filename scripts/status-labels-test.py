@@ -147,7 +147,8 @@ class ClaimReleaseDocs(unittest.TestCase):
             self.assertRegex(path.read_text(), r"gh label list[^\n]*(--limit 1000|--search)", path)
 
     def test_board_skill_names_the_issue_task_channel(self):
-        self.assertIn("issues/<repo>", AGENT_BOARD_SKILL.read_text())
+        for path in (AGENT_BOARD_SKILL, ISSUE_LIFECYCLE_SKILL):
+            self.assertIn("projects/<repo>/issues", path.read_text(), path)
 
 
 class Sync(unittest.TestCase):
