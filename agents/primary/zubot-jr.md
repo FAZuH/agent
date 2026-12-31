@@ -39,16 +39,16 @@ permissions:
     resource: "*/verify.md"
     effect: allow
   - action: edit
-    resource: "*/*/review.md"
+    resource: "repos/**"
     effect: deny
   - action: write
-    resource: "*/*/review.md"
+    resource: "repos/**"
     effect: deny
   - action: edit
-    resource: "*/*/verify.md"
+    resource: "*/repos/**"
     effect: deny
   - action: write
-    resource: "*/*/verify.md"
+    resource: "*/repos/**"
     effect: deny
   - action: edit
     resource: ".scratch/**"
