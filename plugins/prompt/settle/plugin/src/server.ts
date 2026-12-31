@@ -12,7 +12,7 @@ const id = {
 const block = {
   type: "object",
   description:
-    "One piece of an option. text: Markdown. code: a snippet with its language. html: a mockup rendered in a sandboxed iframe with no scripts, on the panel's own background and text colour (light or dark, following the app); set your own background if the mockup needs one. It grows to fit its content; height is only the size it starts at. image: an https or data: URL, shown at its own size or the width and height you give, never wider than the card.",
+    "One piece of an option. text: Markdown. code: a snippet with its language. html: a mockup rendered in a sandboxed iframe with no scripts, on the panel's own background and text colour (light or dark, following the app); set your own background if the mockup needs one. It grows to fit its content; height is only the size it starts at. image: an https:// or data:image/ URL with alt, shown at its own size or the width and height you give, never wider than the card. Local, loopback and http URLs are not shown.",
   properties: {
     type: { type: "string", enum: ["text", "code", "html", "image"] },
     text: { type: "string" },
@@ -93,7 +93,7 @@ Writing a good deck:
 - 2–4 options per decision. Each option stands on its own: a short title, then the blocks that show it.
 - Ids (axes, decisions and options) are normalized before use: trimmed, lowercased, and runs of characters other than letters, digits and dashes collapse to a single dash, so "Look & Feel" becomes "look-feel" and "opt_a" becomes "opt-a". A decision's axis is normalized the same way before it is matched to an axis. Two ids that normalize to the same value are an error.
 - Show, don't describe: an html mockup for anything visual, a code block for an API or config shape.
-- Each option's blocks may be omitted (they default to []), an html block requires html content, and an image block requires src and alt.
+- Each option's blocks may be omitted (they default to []), an html block requires html content, and an image block requires src and alt, with src an https:// or data:image/ URL (local, loopback and http URLs are not shown).
 - Present the options evenly. Tag an option only when it matters: Recommended for a strong recommendation, Current for what exists today. Most options have no tag. A tag is one word of at most 16 characters.`
 
 /** Per-deck tail promises so a read-modify-write cannot interleave with another. */

@@ -123,14 +123,22 @@ function parseBlock(value: unknown, path: string): Block {
         code: string(block.code, `${path}.code`),
         language: optionalString(block.language, `${path}.language`),
       }
-    case "image":
+    case "image": {
+      const src = string(block.src, `${path}.src`)
+      if (!/^(?:https:\/\/|data:image\/)/i.test(src)) {
+        fail(
+          `${path}.src`,
+          "must be an https:// URL or a data:image/ URL (local, loopback and http URLs are not shown in the panel)",
+        )
+      }
       return {
         type: "image",
-        src: string(block.src, `${path}.src`),
+        src,
         alt: string(block.alt, `${path}.alt`),
         width: optionalNumber(block.width, `${path}.width`),
         height: optionalNumber(block.height, `${path}.height`),
       }
+    }
     case "html":
       return {
         type: "html",

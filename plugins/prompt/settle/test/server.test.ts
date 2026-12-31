@@ -77,6 +77,27 @@ test("an invalid deck fails with the field that's wrong", async () => {
   await expect(tool.execute(bad, { sessionID: "ses_1" })).rejects.toThrow("needs at least 2")
 })
 
+test("an image block with a loopback URL fails with the image URL rule and stores nothing", async () => {
+  const { tools, emitted } = await load()
+  const tool = tools.find((item) => item.name === "settle")!
+  const bad = {
+    ...input,
+    decisions: [
+      {
+        ...input.decisions[0]!,
+        options: [
+          { id: "list", title: "Plain list", blocks: [{ type: "image", src: "http://127.0.0.1:8765/x.png", alt: "Preview" }] },
+          input.decisions[0]!.options[1]!,
+        ],
+      },
+    ],
+  }
+  await expect(tool.execute(bad, { sessionID: "ses_1" })).rejects.toThrow(
+    "https:// URL or a data:image/ URL",
+  )
+  expect(emitted).toEqual([])
+})
+
 test("a deck counts as done once every decision is picked, even if a save lands after finish", async () => {
   const { tools, emitted, call } = await load()
   await tools.find((item) => item.name === "settle")!.execute(input, { sessionID: "ses_1" })
