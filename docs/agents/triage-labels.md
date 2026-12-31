@@ -28,9 +28,20 @@ updates the eight labels and leaves every other label alone.
 - A blocked sub-issue is marked ready only once unblocked. Blocks are recorded
   on GitHub only (native dependency; no `blocked` label).
 - Agents triage only when asked.
+- Work from other people: agents start by themselves only on issues and PRs
+  the maintainer opened, and only when the state label allows it. On anybody
+  else's, the maintainer adds `ready-for-agent` to say an agent may work on
+  it, or review it if it is a PR. A commit newer than the label was not allowed
+  by it: treat the label as absent until the maintainer adds it again. An
+  agent never adds `ready-for-agent` to somebody else's issue or PR.
+- Before starting a `ready-for-agent` issue, check its open blockers; skip a
+  blocked issue. If a blocker appears during work, pause and remove
+  `in-progress` until the blocker closes.
+- Opening a PR does not by itself mean `ready-for-human`: a PR may merge after
+  verification and agent review pass. On a PR, `ready-for-human` is a hold; no
+  agent merges it. A PR from a `needs-design` issue gets `ready-for-human`.
 - Agent Board never writes to GitHub.
 - `planned` never appears with `ready-for-agent`.
-- `ready-for-human` is a hold: no agent merges a PR carrying it.
 - No `ready-for-review` label: opening a PR requests review.
 
 ## Lifecycle
