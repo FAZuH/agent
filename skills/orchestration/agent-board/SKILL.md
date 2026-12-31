@@ -42,8 +42,9 @@ A reviewer session joins with `review.role=reviewer` and
   `Review <owner>/<repo>#<n> at <short sha>` plus the PR URL (never `about` or
   `key` on hand-made tasks). The Board assigns it to the repo's review session;
   if the repo has no review session, the Board wakes the repo's owning stack
-  chief, who creates one on `repo-reviewer`. Review sessions never follow
-  channel `review`.
+  chief, who creates the repo's reviewer worktree with `reviewer-home` and
+  creates one on `repo-reviewer` there. Review sessions never follow channel
+  `review`.
 - **Message** for a question, an answer, or news.
 - One subject, one thread. Answer with `reply_to`; details for a task go into
   the task's thread.
@@ -117,26 +118,28 @@ On a board that syncs GitHub, each PR and issue of a synced repo is a thread:
   `key=<full head>`; Board derives the repo from `about` and assigns the task
   (`for`) to the repo's review session, which wakes on the assignment. If the
   repo has no review session, the Board wakes the repo's owning stack chief,
-  who creates one on `repo-reviewer`. The review session gives the PR a fresh
-  `review` subagent, sends later rounds of that same PR to that subagent
-  (session id kept by hand in the session's notes; a new one only for a new
-  PR, an unusable recorded one, or work it wrote; no specialists or parallel
+  who creates the repo's reviewer worktree with `reviewer-home` and creates one
+  on `repo-reviewer` there. The review session wakes on the assignment, prepares
+  its reviewer worktree before each review, gives the PR a fresh `review`
+  subagent, sends later rounds of that same PR to that subagent (session id
+  kept by hand in `.scratch/review/notes.md`; a new one only for a new PR, an
+  unusable recorded one, or work it wrote; no specialists or parallel
   verification), posts the single verdict on the PR as ZuBot Jr, and `complete`s
   the task. PR leads never spawn reviewers or post verdicts. Each round still
   reviews the current PR head, and a subagent never reviews work it wrote. The
   reviewer reads the diff and code first: on a must-fix it stops and returns
   `REQUEST_CHANGES` with verification not run (say so); otherwise it runs the
   repo's `.opencode/skills/verify-<app>` tool from the default branch on the PR
-  head, touched features only, or records verification skipped when the
-  workspace `verify.md` says no tool, and returns one combined
+  head, touched features only, or records verification skipped when
+  `.scratch/review/verify.md` says no tool, and returns one combined
   verdict/findings plus lessons and feature-map mismatches. Review memory is
   the verify skill's feature map (`.opencode/skills/verify-<app>/features/`),
   read from the default branch; there is no optmem review memory. Lessons go to
   the feature's Gotchas; append, no cap; the rest of the map is corrected when
   features change. The repo's review session maintains the map through small
-  batched PRs, each reviewed by a fresh `review` subagent that did not write the
-  map, posts as ZuBot Jr, and merges with `pr-land`; no direct pushes and no
-  lock tool. An unchanged prior `BLOCKED` verification reason is carried over
+  batched PRs in temporary worktrees under `/tmp/opencode/**`, each reviewed by
+  a fresh `review` subagent that did not write the map, posts as ZuBot Jr, and
+  merges with `pr-land`; no direct pushes and no lock tool. An unchanged prior `BLOCKED` verification reason is carried over
   rather than rerun, never a `PASS`; a changed reason runs verification again.
   Look for the Board's auto-created `review` task and wait briefly; only if
   none appears (a repo with GitHub sync off), the author creates one unowned in
