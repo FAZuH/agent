@@ -14,6 +14,9 @@ One shared set of eight GitHub status labels across active repos. `scripts/statu
 - `pr-land-cleanup`: after a merge, `scripts/pr-land` removes all shared status
   labels from linked issues in `CLOSED` state and leaves type/scope labels
   alone; cleanup is best-effort and branch deletion still runs.
+- `claim-release`: agent-side skills set `in-progress` when an issue's Board
+  task is claimed and remove it on release, fail, or block; complete leaves
+  labels to `pr-land`, and the Board server never writes GitHub.
 
 ## How to get to it (user POV)
 
