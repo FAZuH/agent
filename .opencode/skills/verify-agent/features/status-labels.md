@@ -12,8 +12,11 @@ One shared set of eight GitHub status labels across active repos. `scripts/statu
   `needs-triage`, never adding `ready-for-agent` implicitly, refusing
   `planned` + `ready-for-agent`, and validating labels against the repo.
 - `pr-land-cleanup`: after a merge, `scripts/pr-land` removes all shared status
-  labels from linked issues in `CLOSED` state and leaves type/scope labels
-  alone; cleanup is best-effort and branch deletion still runs.
+  labels from linked issues in `CLOSED` state, leaves type/scope labels alone,
+  and adds `ready-for-agent` to open approved sub-issues that the closed ones
+  unblocked; sub-issues already ready, carrying a holding label, or with an
+  open blocker are skipped. Cleanup is best-effort and branch deletion still
+  runs.
 - `claim-release`: agent-side skills set `in-progress` when an issue's Board
   task is claimed and remove it on release, fail, or block; complete leaves
   labels to `pr-land`, and the Board server never writes GitHub.
@@ -57,3 +60,6 @@ reports no failure.
   failures are reported and do not skip branch deletion.
 - `gh label list` defaults to 30 labels sorted by creation date; existence
   checks need `--limit 1000` (or `--search <label> --limit 1000`).
+- `gh issue view --json blocking,blockedBy,parent` returns nodes with only
+  `number`, `state`, and `url` (no `repository`), so `pr-land` parses the repo
+  from the URL; `parent` carries `url` too.
