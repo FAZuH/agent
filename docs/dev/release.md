@@ -81,10 +81,10 @@ PR is the UI equivalent. Wait for the required checks, then approve the PR
 and merge it with a merge commit.
 
 Agent Board creates one review task per PR commit on every stack; if the
-release PR (opened by `github-actions[bot]`) has no `review` task, create one in
-channel `review` for `zubot-jr` with the repo, PR URL, and full head commit,
-then wait; never spawn a reviewer. `zubot-jr` claims it and posts the single
-verdict as ZuBot Jr; PR leads never post verdicts.
+release PR (opened by `github-actions[bot]`) has no `review` task, create one
+unowned in channel `review` (do not set `for`) with the repo, PR URL, and full
+head commit, then wait; `zubot-jr` follows and claims it. Never spawn a reviewer.
+`zubot-jr` posts the single verdict as ZuBot Jr; PR leads never post verdicts.
 
 `release-preview.cjs` without `--bump` uses `.github/.config.cjs` `whatBump`
 instead: a `chore!(minor)` commit makes a minor release, `chore!(major)` a
