@@ -25,6 +25,7 @@ path-derived, so the category directory never reaches the installed name.
 - **[pstack-opencode](../skills/orchestration/pstack-opencode/SKILL.md)**: Map pstack's Cursor tools, subagents, models, and paths to OpenCode; harness rules win.
 - **[offload](../skills/orchestration/offload/SKILL.md)**: Move builds, checks, and agent batches to remote machines.
 - **[worktree](../skills/orchestration/worktree/SKILL.md)**: Isolate work on a branch or a PR review worktree with `scripts/review-worktree.sh`, then finish or close it.
+- **[reviewer-home](../skills/orchestration/reviewer-home/SKILL.md)**: Give a repo's review session its own reviewer worktree (`reviewer-home <project dir>`), then create, move, or retire the session and worktree.
 - **[council](../skills/orchestration/council/SKILL.md)**: Several models propose blind, blind judges vote, one synthesizer merges; unspecified seats use the current model.
 - **[review-team](../skills/orchestration/review-team/SKILL.md)**: Parallel read-only reviewers, one aspect each; the main thread collects findings.
 - **[best-of-n](../skills/orchestration/best-of-n/SKILL.md)**: N isolated parallel tries; a deterministic test or eval keeps the winner.

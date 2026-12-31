@@ -21,7 +21,7 @@ Verify-skip flow diagram: [review-verify-flow.md](../../../docs/diagrams/review-
      repo's `.opencode/skills/verify-<app>` tool from the default branch on the
      PR head, touched features only, and returns `PASS | FAIL | BLOCKED` with
      evidence.
-     When the workspace `verify.md` says
+     When `.scratch/review/verify.md` says
      skip (`no tool: skip verification`) or the default branch has no
      `verify-<app>` tool, record PR-head verification as skipped (`NOT
      VERIFIED`) and never claim a pass.

@@ -5,20 +5,23 @@ commit by a reviewer that did not write it.
 
 On every stack, a review is a task on Agent Board, in channel `review`, one per
 commit. The Board assigns it (`for`) to the repo's review session
-(`repo-reviewer`), which wakes on the assignment and never follows channel
-`review`; if the repo has no review session, the Board wakes the repo's owning
-stack chief, who creates one. The review session gives the PR a fresh `review`
-subagent and sends later rounds of that same PR to that subagent (session id
-kept by hand in the session's notes; a new subagent only for a new PR, an
-unusable recorded one, or work it wrote; no specialists or parallel
-verification), and posts the single combined verdict as ZuBot Jr. PR leads never
-spawn reviewers and never post verdicts.
+(`repo-reviewer`), which wakes on the assignment in its reviewer worktree and
+never follows channel `review`; if the repo has no review session, the Board
+wakes the repo's owning stack chief, who creates the repo's reviewer worktree
+with `reviewer-home` and creates one. The review session prepares its worktree
+before each review, gives the PR a fresh `review` subagent and sends later
+rounds of that same PR to that subagent (session id kept by hand in
+`.scratch/review/notes.md`; a new subagent only for a new PR, an unusable
+recorded one, or work it wrote; no specialists or parallel verification), and
+posts the single combined verdict as ZuBot Jr. PR leads never spawn reviewers
+and never post verdicts.
 Each round still reviews the current PR head, and a subagent never reviews work
 it wrote. The reviewer reads the diff and code first: on a must-fix it stops and
 returns `REQUEST_CHANGES` with verification not run; otherwise it runs the
 repo's `.opencode/skills/verify-<app>` tool from the default branch on the PR
-head, touched features only (or records verification skipped when `verify.md`
-says no tool), and returns one combined verdict/findings. Review memory is the
+head, touched features only (or records verification skipped when
+`.scratch/review/verify.md` says no tool), and returns one combined
+verdict/findings. Review memory is the
 verify skill's feature map (`.opencode/skills/verify-<app>/features/`), read
 from the default branch; there is no optmem review memory. Lessons go to the
 feature's Gotchas; append, no cap. The rest of the map is corrected when
@@ -72,28 +75,32 @@ flowchart TD
   session's claim runs out within the hour). Task still `ready`: nobody claimed
   it, so wait and schedule another check; the repo's review session may be
   down, and its PRs wait. Never spawn a reviewer or post a verdict.
-  The repo's review session wakes on the assignment, claims the review task,
-  reads the workspace pointers, earlier verdicts, and the default-branch feature
+  The repo's review session wakes on the assignment, prepares its reviewer
+  worktree (clean check, fetch, `git switch --detach` to the latest default
+  branch, update submodules; stop and tell the chief on dirty tree, branch
+  mismatch, or submodule failure), claims the review task, reads the
+  `.scratch/review/` pointers, earlier verdicts, and the default-branch feature
   map, then gives the PR a fresh `review` subagent (later rounds of that PR
-  reuse its session id, kept by hand in the session's notes; a new one only for
-  a new PR, an unusable recorded one, or work it wrote) with the repo, PR
-  number, full head commit, spec location, any linked context or spec from the
-  task, default-branch feature-map ref, workspace `review.md`/`verify.md` paths,
-  and on a re-review the earlier verdict and findings plus the prior
-  verification result and reason. Each round still reviews the current PR head,
-  and a subagent never reviews work it wrote. The reviewer reads first: on a
-  must-fix it stops and returns `REQUEST_CHANGES` with verification not run;
-  otherwise it runs verification from the default branch on the PR head,
-  touched features only, or records skipped when `verify.md` says no tool, reads
-  the feature map from the default branch as memory, and returns one combined
-  verdict plus lessons and feature-map mismatches. The review session posts that
-  one verdict as ZuBot Jr, records lessons and mismatches through map
-  maintenance (small batched PRs reviewed by a fresh `review` subagent; no
-  direct pushes, no lock tool), and completes the task. Never spawn a second
+  reuse its session id, kept by hand in `.scratch/review/notes.md`; a new one
+  only for a new PR, an unusable recorded one, or work it wrote) with the repo,
+  PR number, full head commit, spec location, any linked context or spec from
+  the task, default-branch feature-map ref, `.scratch/review/review.md` and
+  `.scratch/review/verify.md` paths, and on a re-review the earlier verdict and
+  findings plus the prior verification result and reason. Each round still
+  reviews the current PR head, and a subagent never reviews work it wrote. The
+  reviewer reads first: on a must-fix it stops and returns `REQUEST_CHANGES`
+  with verification not run; otherwise it runs verification from the default
+  branch on the PR head, touched features only, or records skipped when
+  `.scratch/review/verify.md` says no tool, reads the feature map from the
+  default branch as memory, and returns one combined verdict plus lessons and
+  feature-map mismatches. The review session posts that one verdict as ZuBot Jr,
+  records lessons and mismatches through map maintenance (small batched PRs
+  reviewed by a fresh `review` subagent in temporary `/tmp/opencode` worktrees;
+  no direct pushes, no lock tool), and completes the task. Never spawn a second
   reviewer for a claimed task; wait for the verdict.
   Verify the author is `zubot-jr[bot]`. If the repo has no verification tool
-  (workspace `verify.md` skip or the reviewer reports no tool), the verdict says
-  verification was skipped.
+  (`.scratch/review/verify.md` skip or the reviewer reports no tool), the
+  verdict says verification was skipped.
 - **fix**: resume the subagent that wrote the code.
 - **answer**: `github-bot-review <owner/repo> <pr> --body-file <file>`.
 - **back to review**: every push makes the approval void, also a small one. A

@@ -38,7 +38,7 @@ flowchart TD
   a review task in channel `review`, one per commit, is assigned by the Board to
   the repo's review session (`repo-reviewer`), which wakes on the assignment,
   gives the PR a fresh `review` subagent, and sends later rounds of that same PR
-  to that subagent (session id kept by hand in the session's notes; a new one
+  to that subagent (session id kept by hand in `.scratch/review/notes.md`; a new one
   only for a new PR, an unusable recorded one, or work it wrote). PR leads never
   spawn reviewers or post verdicts; look for the Board's auto-created `review`
   task and wait briefly; only if none appears, the author creates one unowned in
