@@ -116,9 +116,11 @@ New ready unowned tasks in a repo's channels (`projects/<repo>` or
 chief in between; a task already naming someone in `for` is left alone. Only
 the repo's lead session registers `owner.repos=<comma-separated owner/repo
 list>` in channel `agents`; a chief, review session or subagent does not. When
-the repo has no registered owner, the fallback notice goes to the master chief
-channel `chiefs/master` and wakes the master chief, who hands the task to a
-stack chief or a lead.
+no owner is registered for the repo (or the owner is gone), the fallback
+notice goes to `chiefs/master`, read by the single fallback router (the master
+chief), which hands the task to a stack chief or a lead. Stack chiefs do not
+follow `chiefs/master` to route unowned repo tasks; a stack chief's role
+remains for its own stack and project needs.
 
 Every change to a repo, yours or a session's, runs one loop: pick a playbook
 (@playbooks), implement, verify on the real thing, open the PR, get its verdict

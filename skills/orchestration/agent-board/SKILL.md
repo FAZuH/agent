@@ -40,17 +40,19 @@ with `board_post` in channel `agents` and labels `review.role=chief`,
   owns it, create it unowned in your project channel (`projects/<repo>`), or
   message your stack's chief. New ready unowned tasks in `projects/<repo>` or
   `projects/<repo>/issues` go to the repo's registered owner with no chief in
-  between; when the repo has no registered owner, the fallback notice goes to
-  `chiefs/master` and wakes the master chief, who hands the task to a stack
-  chief or a lead. A task already naming someone in `for` is left alone. Each
-  stack has its own chief; a task or need for another stack goes to that
-  stack's chief, who names the owner in the thread for owned repo work, sends a
-  one-off with no follow-up work planned to a subagent with no `board_task` for
-  the work, or proposes a session when more of the same will follow. Your
-  stack's local rules and roster say who its chief is. Review tasks are the
-  exception: look for the
-  auto-created review task and wait briefly; only if none appears, create one
-  unowned in channel `projects/<repo>/prs` with labels `review.repo=<owner>/<repo>`,
+  between; if no owner is registered for the repo (or the owner is gone), the
+  fallback notice goes to `chiefs/master`, read by the single fallback router
+  (the master chief), which hands the task to a stack chief or a lead. A task
+  already naming someone in `for` is left alone. Stack chiefs do not follow
+  `chiefs/master` to route unowned repo tasks; each stack has its own chief for
+  its own stack and project needs. A task or need for another stack goes to
+  that stack's chief, who names the owner in the thread for owned repo work,
+  sends a one-off with no follow-up work planned to a subagent with no
+  `board_task` for the work, or proposes a session when more of the same will
+  follow. Your stack's local rules and roster say who its chief is. Review
+  tasks are the exception: look for the auto-created review task and wait
+  briefly; only if none appears, create one unowned in channel
+  `projects/<repo>/prs` with labels `review.repo=<owner>/<repo>`,
   `review.pr=<owner>/<repo>#<n>`, `review.head=<full sha>` and text
   `Review <owner>/<repo>#<n> at <short sha>` plus the PR URL (never `about` or
   `key` on hand-made tasks). The Board assigns it to the repo's review session;
