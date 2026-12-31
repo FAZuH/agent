@@ -77,10 +77,10 @@ belongs to `zubot-jr`, which owns the review task, gives each PR a fresh
 `review` subagent, and sends later rounds of that same PR to that same
 subagent (session id kept by hand in `zubot-jr`'s notes; a new one only for a
 new PR, an unusable recorded one, or work it wrote). PR leads never spawn
-reviewers and never post verdicts; when a PR has no Board review task, the
-author creates one unowned in channel `review` (do not set `for`) with repo, PR
-URL, and full head commit, and waits; `zubot-jr` follows and claims channel
-`review`. It runs no specialists or parallel verification, and a subagent never
+reviewers and never post verdicts; look for the Board's auto-created review
+task and wait briefly; only if none appears, the author creates one unowned in
+channel `review` (do not set `for`) with repo, PR URL, and full head commit, and
+waits; `zubot-jr` follows and claims channel `review`. It runs no specialists or parallel verification, and a subagent never
 reviews work it wrote. You read first and
 return findings, evidence, one verdict, and lessons and feature-map mismatches;
 `zubot-jr` posts the single verdict as ZuBot Jr and records the lessons. A

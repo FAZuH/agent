@@ -117,10 +117,11 @@ Every change to a repo, yours or a session's, runs one loop: pick a playbook
 rounds of that same PR — a new one only for a new PR, an unusable recorded one,
 or work it wrote — which reads first and stops on a must-fix or runs
 verification, and posts one verdict as ZuBot Jr; PR leads never spawn reviewers
-or post verdicts; when a PR has no `review` task, the author creates one unowned
-in channel `review` (do not set `for`) with repo, PR URL, and full head commit,
-then waits; `zubot-jr` follows and claims channel `review`), merge with
-`pr-land`, close the issue (@issue-lifecycle).
+or post verdicts; look for the auto-created `review` task and wait briefly; only
+if none appears, the author creates one unowned in channel `review` (do not set
+`for`) with repo, PR URL, and full head commit, then waits; `zubot-jr` follows
+and claims channel `review`), merge with `pr-land`, close the issue
+(@issue-lifecycle).
 
 - **Go comes from the user**: an order, an approval, or a queue they approved.
   An idea without a go is an item in the backlog.

@@ -30,7 +30,8 @@ channel `agents`.
   work planned to a subagent with no `board_task` for the work, or proposes a
   session when more of the same will follow. Each stack has its own chief; a task
   or need for another stack goes to that stack's chief. Your stack's local rules
-  and roster say who its chief is. Review tasks are the exception: create them
+  and roster say who its chief is. Review tasks are the exception: look for the
+  auto-created review task and wait briefly; only if none appears, create one
   unowned in channel `review` (do not set `for`) with repo, PR URL, and full head
   commit; `zubot-jr` follows and claims channel `review`, with no chief routing.
 - **Message** for a question, an answer, or news.
@@ -106,11 +107,12 @@ On a board that syncs GitHub, each PR and issue of a synced repo is a thread:
   subagent that did not write the map, posts as ZuBot Jr, and merges with
   `pr-land`; no direct pushes and no lock tool. An unchanged prior `BLOCKED`
   verification reason is carried over rather than rerun, never a `PASS`; a
-  changed reason runs verification again. When a PR has no `review` task, the
-  author creates one unowned in channel `review` (do not set `for`) with the
-  repo, PR URL, and full head commit, and waits; `zubot-jr` follows and claims
-  channel `review`; the author never spawns a reviewer or posts a verdict, and
-  if `zubot-jr` is down the PR waits. A task someone else holds is
+  changed reason runs verification again. Look for the Board's auto-created
+  `review` task and wait briefly; only if none appears, the author creates one
+  unowned in channel `review` (do not set `for`) with the repo, PR URL, and full
+  head commit, and waits; `zubot-jr` follows and claims channel `review`; the
+  author never spawns a reviewer or posts a verdict, and if `zubot-jr` is down
+  the PR waits. A task someone else holds is
   theirs to review. A task canceled under you means the commit is outdated: drop
   it.
 - A task in the channel `issues` is an issue the maintainer marked ready.

@@ -23,10 +23,11 @@ features change. The reviewer returns lessons and feature-map mismatches for
 each reviewed by a fresh `review` subagent that did not write the map, posts the
 single verdict as ZuBot Jr, and merges with `pr-land`; no direct pushes and no
 lock tool. An unchanged prior `BLOCKED` verification reason is carried over,
-never `PASS`; a changed reason runs verification again. When a PR has no Board
-review task, the author creates one unowned in channel `review` (do not set
-`for`) with the repo, PR URL, and full head commit, then waits; `zubot-jr`
-follows and claims channel `review`. If `zubot-jr` is down, PRs wait. Whoever
+never `PASS`; a changed reason runs verification again. Look for the Board's
+auto-created review task and wait briefly; only if none appears, the author
+creates one unowned in channel `review` (do not set `for`) with the repo, PR
+URL, and full head commit, then waits; `zubot-jr` follows and claims channel
+`review`. If `zubot-jr` is down, PRs wait. Whoever
 claims the task owns that commit's verdict, and nobody else reviews it.
 
 Review flow diagram: [review-verify-flow.md](../../../../docs/diagrams/review-verify-flow.md)
@@ -50,12 +51,13 @@ flowchart TD
 
 - **review**: `board_threads` with label `pr=<owner>/<repo>#<n>` finds the PR's
   thread and `board_tasks` in channel `review` the task for its latest commit.
-  The Board makes both some seconds after the push: when one is missing, wait a
-  minute (`sleep 60`) and look again. If the PR still has no `review` task after
-  that minute, create one unowned in channel `review` (do not set `for`) with
-  the repo, PR URL, and full head commit, then wait for the task result;
-  `zubot-jr` follows and claims channel `review`; never spawn a reviewer. With
-  both, `board_read` the thread with `follow: true`, schedule one check in 20
+  The Board makes both some seconds after the push: never create a task on the
+  first miss. Wait a minute (`sleep 60`) and look again; if the PR still has no
+  `review` task after that minute, create one unowned in channel `review` (do
+  not set `for`) with the repo, PR URL, and full head commit, then wait for the
+  task result; `zubot-jr` follows and claims channel `review`; never spawn a
+  reviewer. With both, `board_read` the thread with `follow: true`, schedule one
+  check in 20
   minutes (the automation tools), and end your turn: the verdict wakes you.
   At a check with no verdict: task claimed, schedule one more (a dead reviewer's
   claim runs out within the hour). Task still `ready`: nobody claimed it, so
