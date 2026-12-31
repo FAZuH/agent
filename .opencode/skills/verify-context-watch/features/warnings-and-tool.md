@@ -61,7 +61,7 @@ Work in a large session; the model sees the warning and calls the tool.
   check uses a built-in catalog model (`opencode/big-pickle`, 200,000 window)
   whose provider is routed to the mock endpoint; keep its numbers proportional
   to the 200,000 window. OpenCode v2.6.7 auto-compacts at 75% of the model
-  window (150k for the 200k model) when `windowTokens` is null, which beats a
-  higher warning threshold; keep every scenario sample and threshold below
-  that 75% (for example warnPercent 0.30, windowTokens 80k) so the plugin's
-  warning and threshold assertions run first.
+  window (150k for the 200k model) regardless of the plugin's `windowTokens`,
+  which beats a higher warning threshold; keep every scenario sample and
+  threshold below that 75% (for example warnPercent 0.30, windowTokens 80k) so
+  the plugin's warning and threshold assertions run first.

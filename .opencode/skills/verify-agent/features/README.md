@@ -10,7 +10,7 @@ One file per user-facing feature. Read the matching one before driving.
 | [Prompts](prompt.md) | `plugins/prompt/`, `plugins-rune/prompt/` | yes |
 | [Offline provider](offline-provider.md) | `scripts/fake-provider`, `tests/fixtures/` | yes (fake provider) |
 | [Rune settings GUI](rune-settings-gui.md) | `plugins-rune/`, `skills/ocv2/rune-ui-verify/` | no (script server for RPC) |
-| [Status labels](status-labels.md) | `scripts/status-labels`, `scripts/status-labels-test.py`, `docs/agents/triage-labels.md`, `skills/workflow/gh-deploy/` | no |
+| [Status labels](status-labels.md) | `scripts/status-labels`, `scripts/status-labels-test.py`, `scripts/issue-create`, `scripts/issue-create-test.py`, `scripts/pr-land`, `scripts/pr-land-test.py`, `docs/agents/triage-labels.md`, `docs/agents/issue-tracker.md`, `skills/workflow/gh-deploy/`, `skills/workflow/issue-create/` | no |
 
 Not mapped: `dispatch`, `tell`, `announce`, `desktop-ask`, `instructions/`
 (the sandbox loads none); Rune panels and dialogs other than settings pages.
