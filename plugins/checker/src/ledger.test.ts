@@ -89,21 +89,12 @@ describe("ledger files", () => {
       expect(empty).toEqual(emptyLedger(projectDir, "owner/repo", 1000))
 
       const ledger = emptyLedger(projectDir, "owner/repo", 1000)
-      ledger.bases.docs = {
-        scope: "docs",
-        sessionID: "ses_base",
-        directory: projectDir,
-        agent: "review",
-        scopeSignature: "docs:[]",
-        size: 42,
-        lastUsed: 1000,
-        primedAt: 900,
-      }
-      ledger.forks["owner/repo#1"] = {
+      ledger.reviews["owner/repo#1"] = {
         key: "owner/repo#1",
         repo: "owner/repo",
         pr: 1,
-        baseScope: "docs",
+        reviewer: "docs",
+        sessionID: "ses_reviewer",
         head: "a".repeat(40),
         size: 10,
         lastUsed: 1000,
@@ -115,19 +106,19 @@ describe("ledger files", () => {
       const file = ledgerFile(projectDir, "owner/repo", env)
       expect(statSync(file).mode & 0o777).toBe(0o600)
       const read = readLedger(projectDir, "owner/repo", env, 1000)
-      expect(read.bases.docs!.sessionID).toBe("ses_base")
-      expect(read.forks["owner/repo#1"]!.head).toBe("a".repeat(40))
+      expect(read.reviews["owner/repo#1"]!.sessionID).toBe("ses_reviewer")
+      expect(read.reviews["owner/repo#1"]!.head).toBe("a".repeat(40))
 
       const warnings: string[] = []
       writeFileSync(file, "{broken")
-      expect(readLedger(projectDir, "owner/repo", env, 1000, (warning) => warnings.push(warning)).bases).toEqual({})
+      expect(readLedger(projectDir, "owner/repo", env, 1000, (warning) => warnings.push(warning)).reviews).toEqual({})
       expect(warnings).toHaveLength(1)
       expect(warnings[0]).toContain("was corrupt")
       expect(warnings[0]).toContain("preserved at")
       const backup = warnings[0]!.match(/preserved at (.+); starting empty/)![1]!
       expect(readFileSync(backup, "utf8")).toBe("{broken")
       expect(readProjectLedgers(projectDir, env, 1000)).toEqual([])
-      expect(readLedger(projectDir, "owner/repo", env, 1000, (warning) => warnings.push(warning)).bases).toEqual({})
+      expect(readLedger(projectDir, "owner/repo", env, 1000, (warning) => warnings.push(warning)).reviews).toEqual({})
       expect(warnings).toHaveLength(1)
 
       mutateLedger(projectDir, "owner/repo", env, 1000, (ledger) => {
@@ -149,13 +140,13 @@ describe("ledger files", () => {
       writeFileSync(join(file, "sentinel"), "keep")
       const warnings: string[] = []
       const ledger = readLedger(projectDir, "owner/repo", env, 1000, (warning) => warnings.push(warning))
-      expect(ledger.bases).toEqual({})
+      expect(ledger.reviews).toEqual({})
       expect(warnings).toHaveLength(1)
       expect(warnings[0]).toContain("could not be read")
       expect(warnings[0]).toContain("moved to")
       const moved = warnings[0]!.match(/moved to (.+); starting empty/)![1]!
       expect(readFileSync(join(moved, "sentinel"), "utf8")).toBe("keep")
-      expect(readLedger(projectDir, "owner/repo", env, 1000, (warning) => warnings.push(warning)).bases).toEqual({})
+      expect(readLedger(projectDir, "owner/repo", env, 1000, (warning) => warnings.push(warning)).reviews).toEqual({})
       expect(warnings).toHaveLength(1)
     } finally {
       cleanup()
@@ -166,19 +157,28 @@ describe("ledger files", () => {
     const { projectDir, env, cleanup } = tempProject()
     try {
       const repoA = emptyLedger(projectDir, "owner/a", 1)
-      repoA.bases.x = {
-        scope: "x",
+      repoA.reviews["owner/a#1"] = {
+        key: "owner/a#1",
+        repo: "owner/a",
+        pr: 1,
+        reviewer: "x",
         sessionID: "ses_a",
-        directory: projectDir,
-        agent: "review",
-        scopeSignature: "x:[]",
         size: 1,
         lastUsed: 1,
-        primedAt: 1,
+        state: "reviewed",
+        createdAt: 1,
+        updatedAt: 1,
       }
       writeLedger(projectDir, "owner/a", repoA, env, 1)
       const repoB = emptyLedger("/another/project", "owner/b", 1)
-      repoB.bases.y = { ...repoA.bases.x!, sessionID: "ses_b" }
+      repoB.reviews["owner/b#2"] = {
+        ...repoA.reviews["owner/a#1"]!,
+        key: "owner/b#2",
+        repo: "owner/b",
+        pr: 2,
+        reviewer: "y",
+        sessionID: "ses_b",
+      }
       writeLedger("/another/project", "owner/b", repoB, env, 1)
       const ledgers = readProjectLedgers(projectDir, env, 1)
       expect(ledgers.map((ledger) => ledger.repo)).toEqual(["owner/a"])
@@ -195,10 +195,10 @@ describe("round lock", () => {
       const first = acquireRoundLock(lockInput(env, projectDir, 1000, "token-a"))
       expect(first.ok).toBe(true)
       const ledger = readLedger(projectDir, "owner/repo", env, 1000)
-      expect(ledger.forks["owner/repo#7"]!.lock).toEqual({ token: "token-a", at: 1000 })
-      expect(ledger.forks["owner/repo#7"]!.state).toBe("in-progress")
-      expect(lockIsLive(ledger.forks["owner/repo#7"]!.lock, 1001)).toBe(true)
-      expect(lockIsLive(ledger.forks["owner/repo#7"]!.lock, 1000 + ROUND_LOCK_STALE_MS + 1)).toBe(false)
+      expect(ledger.reviews["owner/repo#7"]!.lock).toEqual({ token: "token-a", at: 1000 })
+      expect(ledger.reviews["owner/repo#7"]!.state).toBe("in-progress")
+      expect(lockIsLive(ledger.reviews["owner/repo#7"]!.lock, 1001)).toBe(true)
+      expect(lockIsLive(ledger.reviews["owner/repo#7"]!.lock, 1000 + ROUND_LOCK_STALE_MS + 1)).toBe(false)
 
       const second = acquireRoundLock(lockInput(env, projectDir, 1001, "token-b"))
       expect(second.ok).toBe(false)
@@ -206,7 +206,7 @@ describe("round lock", () => {
         expect(second.error).toContain("already running")
         expect(second.holder?.token).toBe("token-a")
       }
-      expect(readLedger(projectDir, "owner/repo", env, 1001).forks["owner/repo#7"]!.lock?.token).toBe("token-a")
+      expect(readLedger(projectDir, "owner/repo", env, 1001).reviews["owner/repo#7"]!.lock?.token).toBe("token-a")
     } finally {
       cleanup()
     }
@@ -226,7 +226,7 @@ describe("round lock", () => {
         token: "token-other",
       })
       expect(wrong).toBeUndefined()
-      expect(readLedger(projectDir, "owner/repo", env, 1001).forks["owner/repo#7"]!.lock?.token).toBe("token-a")
+      expect(readLedger(projectDir, "owner/repo", env, 1001).reviews["owner/repo#7"]!.lock?.token).toBe("token-a")
       releaseRoundLock({
         projectDir,
         repo: "owner/repo",
@@ -236,7 +236,7 @@ describe("round lock", () => {
         now: 1002,
         token: "token-a",
       })
-      expect(readLedger(projectDir, "owner/repo", env, 1002).forks["owner/repo#7"]!.lock).toBeUndefined()
+      expect(readLedger(projectDir, "owner/repo", env, 1002).reviews["owner/repo#7"]!.lock).toBeUndefined()
       expect(acquireRoundLock(lockInput(env, projectDir, 1003, "token-b")).ok).toBe(true)
     } finally {
       cleanup()
@@ -248,11 +248,11 @@ describe("round lock", () => {
     try {
       const file = lockFile(projectDir, "owner/repo", 7, env)
       const ledger = emptyLedger(projectDir, "owner/repo", 1000)
-      ledger.forks["owner/repo#7"] = {
+      ledger.reviews["owner/repo#7"] = {
         key: "owner/repo#7",
         repo: "owner/repo",
         pr: 7,
-        baseScope: "docs",
+        reviewer: "docs",
         size: 0,
         lastUsed: 1000,
         state: "in-progress",
@@ -266,7 +266,7 @@ describe("round lock", () => {
       const now = 1000 + ROUND_LOCK_STALE_MS + 1
       const acquired = acquireRoundLock(lockInput(env, projectDir, now, "fresh"))
       expect(acquired.ok).toBe(true)
-      expect(readLedger(projectDir, "owner/repo", env, now).forks["owner/repo#7"]!.lock).toEqual({ token: "fresh", at: now })
+      expect(readLedger(projectDir, "owner/repo", env, now).reviews["owner/repo#7"]!.lock).toEqual({ token: "fresh", at: now })
       expect(readFileSync(file, "utf8")).toContain("fresh")
     } finally {
       cleanup()
@@ -300,11 +300,11 @@ describe("ledger concurrency", () => {
           for (let i = 0; i < 10; i++) {
             const key = "owner/repo#" + (child * 100 + i)
             mutateLedger(projectDir, "owner/repo", env, Date.now(), (ledger) => {
-              ledger.forks[key] = {
+              ledger.reviews[key] = {
                 key,
                 repo: "owner/repo",
                 pr: child * 100 + i,
-                baseScope: "docs",
+                reviewer: "docs",
                 size: 0,
                 lastUsed: Date.now(),
                 state: "reviewed",
@@ -329,7 +329,7 @@ describe("ledger concurrency", () => {
           expect(run.stderr).toBe("")
         }
         const ledger = readLedger(projectDir, "owner/repo", env, Date.now())
-        expect(Object.keys(ledger.forks)).toHaveLength(60)
+        expect(Object.keys(ledger.reviews)).toHaveLength(60)
       } finally {
         cleanup()
       }
@@ -378,8 +378,8 @@ describe("ledger concurrency", () => {
         const results = runs.map((run) => JSON.parse(run.stdout.trim()).ok as boolean)
         expect(results.filter(Boolean)).toHaveLength(1)
         const ledger = readLedger(projectDir, "owner/repo", env, now)
-        expect(ledger.forks["owner/repo#7"]!.lock?.at).toBe(now)
-        expect(ledger.forks["owner/repo#7"]!.lock?.token).not.toBe("old")
+        expect(ledger.reviews["owner/repo#7"]!.lock?.at).toBe(now)
+        expect(ledger.reviews["owner/repo#7"]!.lock?.token).not.toBe("old")
         expect(readFileSync(file, "utf8")).toContain(String(now))
       } finally {
         cleanup()

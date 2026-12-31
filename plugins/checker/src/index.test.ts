@@ -46,9 +46,9 @@ async function setupHost() {
 }
 
 describe("checker plugin registration", () => {
-  test("registers the five tools with raw JSON Schema inputs and the RPC list contract", async () => {
+  test("registers the four tools with raw JSON Schema inputs and the RPC list contract", async () => {
     const { tools, contracts } = await setupHost()
-    expect([...tools.keys()].sort()).toEqual(["check_pr", "checker_close", "checker_list", "checker_retire", "checker_scope_add"])
+    expect([...tools.keys()].sort()).toEqual(["check_pr", "checker_close", "checker_list", "checker_scope_add"])
     expect(tools.get("check_pr").input).toMatchObject({
       type: "object",
       required: ["pr", "reviewer"],
@@ -92,8 +92,5 @@ describe("checker plugin registration", () => {
     const rpc = await contracts[0]!.handlers.list({})
     expect(rpc.ok).toBe(true)
     expect(rpc.reviewers).toEqual(["docs", "general"])
-
-    const retired = JSON.parse((await tools.get("checker_retire").execute({ name: "docs" }, {})).content)
-    expect(retired).toMatchObject({ ok: true, retired: false })
   })
 })

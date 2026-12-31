@@ -1,21 +1,27 @@
 # Checker
 
 Scoped, reusable reviewer/verifier sessions (`plugins/checker/`). `check_pr`
-forks a primed `review` base per scope, runs one round, parses the verdict,
-and posts it as the bot reviewer when the PR head has not moved.
+creates a fresh child `review` session of the calling lead per PR (reused on
+later rounds), runs one round, parses the verdict, and posts it as the bot
+reviewer when the PR head has not moved.
 
 ## Driving it with control-agent
 
-The proof uses the offline fake provider and a private server; it never loads a
-real model, pushes, or posts to GitHub:
+The proof uses the offline fake provider, a private server and one real bot
+review on a disposable draft PR (closed and branch-deleted afterward); it never
+uses a real model or the live service:
 
 ```sh
 plugins/checker/test/sandbox-proof.sh
 ```
 
-It runs `test/fork-proof.ts` and `test/sandbox-e2e.ts` and writes
-`fork-proof.json` and `sandbox-e2e.json` under the output directory (default
-`/tmp/opencode/checker-sandbox`). Unit tests and typecheck:
+It runs `test/sandbox-e2e.ts` and writes `sandbox-e2e.json` under the output
+directory (default `/tmp/opencode/checker-sandbox`). The proof checks the
+reviewer child's `parentID` and listing under the lead, its prompt (scope
+brief and PR data) and verdict, background-result delivery to the lead, the
+posted review author (`zubot-jr[bot]`), reviewer-session reuse on a second
+round, and reviewer child + worktree removal after close/sweep. Unit tests and
+typecheck:
 
 ```sh
 bun test plugins/checker
@@ -27,6 +33,9 @@ only for a live review; the unit suite and sandbox proof use the fake provider.
 
 ## Gotchas
 
-- The sandbox proof needs `bun`, `jq`, and `plugins/node_modules`.
-- The v2.7.0 host stores forks top-level with `fork.sessionID` linking the base;
-  bases are created as children of the lead via `parentID`.
+- The sandbox proof needs `bun`, `jq`, `gh`, `git`, `zubot-token`,
+  `plugins/node_modules` and `CHECKER_E2E_REPO=<owner>/<repo>` pointing at a
+  disposable test repository; it creates a disposable draft PR there.
+- A reviewer child inherits the lead session's location; `check_pr` fails as
+  `session-failed` if the created/existing reviewer session is outside the
+  project directory.

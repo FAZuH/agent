@@ -8,7 +8,6 @@ import { dirname, join } from "node:path"
 
 import {
   DEFAULT_GENERAL_PATHS,
-  DEFAULT_MAX_BASE_BYTES,
   GENERAL,
   parseReviewerModel,
   type ScopesConfig,
@@ -26,7 +25,7 @@ export function defaultScopes(): ScopesConfig {
   return {
     scopes: {},
     generalPaths: [...DEFAULT_GENERAL_PATHS],
-    settings: { maxBaseBytes: DEFAULT_MAX_BASE_BYTES, dryRun: false },
+    settings: { dryRun: false },
   }
 }
 
@@ -81,16 +80,6 @@ function parseScopesValue(value: unknown, source: string): ReadResult {
       const parsed = parseReviewerModel(settings.reviewerModel)
       if (!parsed.ok) return { ok: false, error: `${source}: ${parsed.error}` }
       if (parsed.model) config.settings.reviewerModel = (settings.reviewerModel as string).trim()
-    }
-    if (settings.maxBaseBytes !== undefined) {
-      if (
-        typeof settings.maxBaseBytes !== "number" ||
-        !Number.isSafeInteger(settings.maxBaseBytes) ||
-        settings.maxBaseBytes < 1
-      ) {
-        return { ok: false, error: `${source}: settings.maxBaseBytes must be a positive integer` }
-      }
-      config.settings.maxBaseBytes = settings.maxBaseBytes
     }
     if (settings.dryRun !== undefined) {
       if (typeof settings.dryRun !== "boolean") {
