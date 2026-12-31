@@ -30,6 +30,20 @@ CONFIG = """{
 """
 
 
+class EndOfTurnFooterTest(unittest.TestCase):
+    def test_global_instruction_ends_replies_with_the_three_field_footer(self):
+        instruction = (Path(__file__).parent.parent / "instructions/global-instruction.md").read_text()
+        end_of_turn = instruction.split("### End of turn (EOT)", 1)[1]
+        footer = end_of_turn.split("```", 2)[1]
+        self.assertEqual(
+            footer.strip(),
+            "---\n\n"
+            "**in progress**: <the agent's tasks in progress; omit if none>\n\n"
+            "**needs you**: <the user's tasks; omit if none>\n\n"
+            "**next**: <the agent's next tasks; none if none>",
+        )
+
+
 class JsoncTest(unittest.TestCase):
     def test_loads_jsonc_with_comments_and_trailing_commas(self):
         data = oi.loads_jsonc(CONFIG)
