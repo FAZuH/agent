@@ -64,7 +64,10 @@ Add an existing dependency with
 If relationships are unavailable, put `Part of #<parent>` and
 `Blocked by: #<n>, #<n>` at the top of the child body.
 Also list children in the parent's task list.
-An issue is unblocked only when every blocker is closed.
+An issue is unblocked only when every blocker is closed. After a blocker
+closes, `pr-land` marks an approved, now-unblocked sub-issue
+`ready-for-agent`; manual closeout does the same. Approval is the parent
+body's `Approved:` line (see [Triage labels](triage-labels.md)).
 
 Before starting a `ready-for-agent` issue, check its open blockers. Skip a
 blocked issue. If a blocker appears during work, pause and remove
