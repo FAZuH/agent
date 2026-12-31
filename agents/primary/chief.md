@@ -104,14 +104,23 @@ Take the first that fits:
    first.
 2. **No session owns it, and more of the same will follow**: propose a session
    with `prompt_user`: name, scope, directory, agent, model. Create it after the
-   yes with `tools.opencode.session.create`, have it join Agent Board, and add it
-   to the roster.
+   yes with `tools.opencode.session.create`, have it join Agent Board, have it
+   register the repos it leads with `owner.repos=<comma-separated owner/repo
+   list>`, and add it to the roster.
 3. **A one-off** (research, a sweep, a check, verification, or repo work no
    session owns with no follow-up work planned): a subagent. No `board_task`
    for the work, no session.
 
-Unowned tasks in your stack's project channels (`projects/<repo>`) are
-announced in your chief channel `chiefs/master` and wake you.
+New ready unowned tasks in a repo's channels (`projects/<repo>` or
+`projects/<repo>/issues`) go to the repo's registered owner first, with no
+chief in between; a task already naming someone in `for` is left alone. Only
+the repo's lead session registers `owner.repos=<comma-separated owner/repo
+list>` in channel `agents`; a chief, review session or subagent does not. When
+no owner is registered for the repo (or the owner is gone), the fallback
+notice goes to `chiefs/master`, read by the single fallback router (the master
+chief), which hands the task to a stack chief or a lead. Stack chiefs do not
+follow `chiefs/master` to route unowned repo tasks; a stack chief's role
+remains for its own stack and project needs.
 
 Every change to a repo, yours or a session's, runs one loop: pick a playbook
 (@playbooks), implement, verify on the real thing, open the PR, get its verdict
@@ -147,9 +156,11 @@ reviewer for the repo. Load @reviewer-home: run `reviewer-home <project dir>`
 to create or update the repo's reviewer worktree, then create the session in
 the worktree path it prints with `tools.opencode.session.create` (agent
 `repo-reviewer`). Have it call `board_register` with labels
-`review.role=reviewer` and `review.repo=<owner>/<repo>`, and add it to the
+`review.role=reviewer` and `review.repo=<owner>/<repo>` only (a review session
+is not the repo's owner and does not register `owner.repos`), and add it to the
 roster. Announce the repos this stack owns with `board_post` in channel `agents`
-and labels `review.role=chief`, `review.repos=<comma-separated owner/repo list>`.
+and labels `review.role=chief`, `review.repos=<comma-separated owner/repo list>`
+(review routing only; the repo's lead session registers `owner.repos`).
 
 A repo's review session runs in its reviewer worktree
 (`<repo>-wt/reviewer-home`): `.scratch/review/notes.md` holds the repo
