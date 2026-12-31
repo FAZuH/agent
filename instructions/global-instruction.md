@@ -100,9 +100,11 @@ Before replying (skill EOT rules outrank these):
 4. End the message with:
 
 ```
-<what the task produced>
-
 ---
 
-**next**: <what follows>
+**in progress**: <the agent's tasks in progress; omit if none>
+
+**needs you**: <the user's tasks; omit if none>
+
+**next**: <the agent's next tasks; none if none>
 ```
