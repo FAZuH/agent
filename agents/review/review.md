@@ -80,11 +80,12 @@ id kept by hand in the review session's `.scratch/review/notes.md`; a new one on
 unusable recorded one, or work it wrote). PR leads never spawn reviewers and
 never post verdicts; look for the Board's auto-created review task and wait
 briefly; only if none appears, the author creates one unowned in channel
-`review` with labels `review.repo`, `review.pr`, `review.head` and text
-`Review <owner>/<repo>#<n> at <short sha>` plus the PR URL, and waits; the Board
-assigns it to the repo's review session, waking the repo's owning stack chief
-when the repo has no review session yet. Review sessions never follow channel
-`review`. It runs no specialists or parallel verification, and a subagent never
+`projects/<repo>/prs` with labels `review.repo`, `review.pr`, `review.head` and
+text `Review <owner>/<repo>#<n> at <short sha>` plus the PR URL, and waits; the
+Board assigns it to the repo's review session, waking the repo's owning stack
+chief when the repo has no review session yet. Review sessions never follow
+`projects/<repo>/prs` or the `projects/<repo>/` prefix. It runs no specialists
+or parallel verification, and a subagent never
 reviews work it wrote. You read first and
 return findings, evidence, one verdict, and lessons and feature-map mismatches;
 the repo's review session posts the single verdict as ZuBot Jr and records the

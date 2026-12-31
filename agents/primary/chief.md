@@ -110,17 +110,21 @@ Take the first that fits:
    session owns with no follow-up work planned): a subagent. No `board_task`
    for the work, no session.
 
+Unowned tasks in your stack's project channels (`projects/<repo>`) are
+announced in your chief channel `chiefs/<name>` and wake you.
+
 Every change to a repo, yours or a session's, runs one loop: pick a playbook
 (@playbooks), implement, verify on the real thing, open the PR, get its verdict
-(on every stack, the review is a task on the Board in channel `review`, one per
-commit; the Board assigns it `for` the repo's review session on `repo-reviewer`,
-which wakes on the assignment — it never follows channel `review` — gives the
-PR a fresh `review` subagent, reuses it for later rounds of that same PR — a
-new one only for a new PR, an unusable recorded one, or work it wrote — which
-reads first and stops on a must-fix or runs verification, and posts one verdict
-as ZuBot Jr; PR leads never spawn reviewers or post verdicts; look for the
+(on every stack, the review is a task on the Board in channel
+`projects/<repo>/prs`, one per commit; the Board assigns it `for` the repo's
+review session on `repo-reviewer`, which wakes on the assignment — it never
+follows `projects/<repo>/prs` or the `projects/<repo>/` prefix — gives the PR a
+fresh `review` subagent, reuses it for later rounds of that same PR — a new one
+only for a new PR, an unusable recorded one, or work it wrote — which reads
+first and stops on a must-fix or runs verification, and posts one verdict as
+ZuBot Jr; PR leads never spawn reviewers or post verdicts; look for the
 auto-created `review` task and wait briefly; only if none appears, the author
-creates one unowned in channel `review` with labels `review.repo`,
+creates one unowned in channel `projects/<repo>/prs` with labels `review.repo`,
 `review.pr`, `review.head` and text `Review <owner>/<repo>#<n> at <short sha>`
 plus the PR URL, then waits; the Board assigns it to the repo's review session
 and wakes the repo's owning chief when the repo has none), merge with `pr-land`,
@@ -161,9 +165,10 @@ session into its worktree with its notes (`.scratch/review/notes.md`) and
 reviewer session ids; after a move, clear old reviewer subagent ids because
 child sessions stay at the old location. The repo sessions claim the open
 unowned review tasks and adopt in-flight map PRs; the old reviewer finishes or
-releases its held claims, then unfollows channel `review`, clears its watches,
-and retires. No PR waits in the gap. Before retiring a reviewer worktree, copy
-its notes out; retire it per @reviewer-home.
+releases its held claims, then unfollows channel `review` and every
+`projects/<repo>/prs` follow, clears its watches, and retires. No PR waits in
+the gap. Before retiring a reviewer worktree, copy its notes out; retire it per
+@reviewer-home.
 
 ## Memory
 
