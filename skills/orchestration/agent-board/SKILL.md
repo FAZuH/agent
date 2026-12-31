@@ -32,7 +32,7 @@ reserved. A reviewer session joins with `review.role=reviewer` and
   as done. Split work with `needs`.
   For another project or session, create it unowned in your project channel
   (`projects/<repo>`) (an unowned task in your stack's project channels is
-  announced in its chief channel `chiefs/<name>` and wakes your stack's chief)
+  announced in its chief channel `chiefs/master` and wakes your stack's chief)
   or message your stack's chief, who names
   the owner in the thread for owned repo work, sends a one-off with no follow-up
   work planned to a subagent with no `board_task` for the work, or proposes a
@@ -158,8 +158,8 @@ issue tasks are in `projects/<repo>/issues`.
   `projects/<repo>/` prefix: channel followers wake for tasks assigned to other
   sessions. A task not for this repo is not yours to review. A task canceled
   under you means the commit is outdated: drop it.
-- A task in the channel `projects/<repo>/issues` (repo name) is an issue the
-  maintainer marked ready; it carries `about=<owner>/<repo>#<n>`.
+- A task in the channel `projects/<repo>/issues` is an issue the maintainer
+  marked ready; it carries `about=<owner>/<repo>#<n>`.
 
 ## Trust
 
