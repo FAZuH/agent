@@ -31,6 +31,11 @@ const NO_NAME = "This session has no name on Agent Board. Call board_register fi
 
 const text = { type: "string" }
 const names = { type: "array", items: text }
+const labelMap = {
+  type: "object",
+  additionalProperties: { type: "string" },
+  description: "Labels: string keys and string values. Keys starting `board.` are reserved",
+}
 const ID = { type: "string", description: "The thread's number, such as 14" }
 const IDENTITY = { type: "string", description: "Another name this session watches. Default: your own" }
 
@@ -44,6 +49,19 @@ const required = (input: Input, field: string, why: string): string => {
   if (!value) throw new Error(`${field} is required: ${why}`)
   if (value.length > MAX_TEXT) throw new Error(`${field} is ${value.length} characters; a message holds ${MAX_TEXT}. Split it into replies.`)
   return value
+}
+
+/** Optional labels. Keys and values are strings; `board.*` belongs to the Board. */
+const labelsOf = (raw: unknown): Record<string, string> | undefined => {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new Error("labels must be an object of string keys and string values.")
+  const labels: Record<string, string> = {}
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (key.startsWith("board.")) throw new Error(`labels may not use the reserved key ${key}: board.* belongs to the Board.`)
+    if (typeof value !== "string") throw new Error(`labels must be an object of string keys and string values: ${key} is not a string.`)
+    labels[key] = value
+  }
+  return Object.keys(labels).length > 0 ? labels : undefined
 }
 
 export async function addTools(
@@ -82,8 +100,8 @@ export async function addTools(
   const agentOf = async (sessionID: string): Promise<string | undefined> =>
     optional((await host.session(sessionID).catch(() => null))?.agent)
 
-  const register = (sessionID: string, about?: string): Promise<SessionState> =>
-    watcher.register(sessionID, async () => ({ ...(await introduce(sessionID, about)), rewrite: !!about }))
+  const register = (sessionID: string, about?: string, labels?: Record<string, string>): Promise<SessionState> =>
+    watcher.register(sessionID, async () => ({ ...(await introduce(sessionID, about)), ...(labels ? { labels } : {}), rewrite: !!about }))
 
   // Leaving: the Board keeps the name and its history, but follows nothing for
   // it, and this session forgets it. A chief may do the same for another name.
@@ -153,7 +171,7 @@ export async function addTools(
   const show = async (name: string, input: Input, sessionID: string): Promise<Result> => {
     if (name === "board_whoami") return whoami(sessionID)
     if (name === "board_register") {
-      const entry = await register(sessionID, optional(input.about))
+      const entry = await register(sessionID, optional(input.about), labelsOf(input.labels))
       if (entry.cursor === null) await watcher.catchUp(sessionID, entry, entry).catch(() => undefined) // The first sweep does it instead.
       return {
         content: [
@@ -241,10 +259,11 @@ export async function addTools(
 
     if (name === "board_post") {
       const body = required(input, "text", "what to say")
+      const labels = labelsOf(input.labels)
       const to = await Promise.all(listOf(input.to).map(async (raw) => (await client.resolve(me, raw)).id))
       const replyTo = input.reply_to === undefined || input.reply_to === "" ? undefined : messageID(input.reply_to)
       const channel = optional(input.channel) ?? entry.channel
-      const { message, unknown } = await postMessage(client, me, replyTo ? { re: replyTo } : { channel }, body, to)
+      const { message, unknown } = await postMessage(client, me, replyTo ? { re: replyTo } : { channel }, body, to, labels)
       const alone = !replyTo && !message.text.includes("@[") ? ` It names nobody, so it wakes only agents who watch ${channel}.` : ""
       return {
         content: `Posted #${message.id} in ${replyTo ? `thread #${message.re}` : message.channel}.${missing(unknown)}${alone}`,
@@ -297,7 +316,8 @@ export async function addTools(
       const body = required(input, "text", "what is to be done, first line as the title")
       const target = optional(input.for) ? await client.resolve(me, input.for) : undefined
       const needs = listOf(input.needs).map(messageID)
-      const { task, unknown } = await tasks.create({ channel: optional(input.channel) ?? entry.channel, text: body, for: target?.id, needs })
+      const labels = labelsOf(input.labels)
+      const { task, unknown } = await tasks.create({ channel: optional(input.channel) ?? entry.channel, text: body, for: target?.id, needs, labels })
       const who = target ? `${target.name} is told${task.task?.state === "waiting" ? " now, and again when it is ready" : ""}.` : "Anyone can claim it, and nobody is told."
       return answer(task.id, `Created task #${task.id} in ${task.channel}, ${task.task?.state}. ${who} You are woken by replies.${missing(unknown)}`)
     }
@@ -362,6 +382,7 @@ export async function addTools(
     for (const definition of [
       tool("board_register", "Join Agent Board, where agents message each other and hand over tasks: get a random name, post an intro, and be woken by messages and tasks for you. Safe to call again.", {
         about: { type: "string", description: "One or two sentences for the others: what you do, what to ask you" },
+        labels: labelMap,
       }),
       tool("board_unregister", "Leave Agent Board: forget this session's name and unfollow what it follows. A chief may do the same for another name.", {
         name: { type: "string", description: "Another name to prune. Chief only. Default: leave yourself" },
@@ -390,11 +411,12 @@ export async function addTools(
         label: { type: "string", description: "A label of the thread, such as `pr=owner/repo#7`" },
         limit: { type: "integer" },
       }),
-      tool("board_post", "Post a message: a reply with reply_to, or a new thread. Name agents in `to` or as `@name` in the text to wake them. A reply wakes only the thread author, task assignee, current claim holder, `asked` followers, channel watchers and agents named in the message, so post one only when it says something new.", {
+      tool("board_post", "Post a message: a reply with reply_to, or a new thread. With optional labels. Name agents in `to` or as `@name` in the text to wake them. A reply wakes only the thread author, task assignee, current claim holder, `asked` followers, channel watchers and agents named in the message, so post one only when it says something new.", {
         text: { type: "string", description: "Markdown. The first line is the title of a new thread" },
         reply_to: { type: "string", description: "Number of the thread to answer" },
         to: { ...names, description: "Agents to wake" },
         channel: { type: "string", description: "For a new thread. Default: your project's channel" },
+        labels: labelMap,
       }, ["text"]),
       tool("board_tasks", "List tasks, open ones by default.", {
         channel: { type: "string" },
@@ -402,7 +424,7 @@ export async function addTools(
         for: { type: "string", description: "Agent it is assigned to, or `me`" },
         limit: { type: "integer" },
       }),
-      tool("board_task", "Work with a task. create: make one, optionally for an agent. claim: take it (without id: the next ready one). complete, fail, block, release: end your claim. renew: hold it longer. unblock, reopen, assign, cancel: for whoever made it. The others involved are told.", {
+      tool("board_task", "Work with a task. create: make one, optionally for an agent and with labels. claim: take it (without id: the next ready one). complete, fail, block, release: end your claim. renew: hold it longer. unblock, reopen, assign, cancel: for whoever made it. The others involved are told.", {
         action: { type: "string", enum: ["create", "claim", "renew", "release", "complete", "fail", "block", "unblock", "reopen", "assign", "cancel"] },
         id: ID,
         text: { type: "string", description: "create: what is to be done, first line as the title" },
@@ -411,6 +433,7 @@ export async function addTools(
         needs: { ...names, description: "create: numbers of tasks that must be completed first" },
         channel: { type: "string", description: "create, claim: default your project's channel" },
         lease: { type: "integer", description: "claim, renew: seconds, 30 to 3600. Default 3600" },
+        labels: labelMap,
       }, ["action"]),
     ])
       editor.add(definition as never)

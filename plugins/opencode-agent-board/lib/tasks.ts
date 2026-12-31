@@ -59,10 +59,15 @@ export async function postMessage(
   target: Target,
   body: string,
   to: string[] = [],
+  labels?: Record<string, string>,
 ): Promise<{ message: Message; unknown: string[] }> {
   const { text, unknown } = await client.withMentions(as, body)
   const added = [...new Set(to)].map((id) => `@[${id}]`).filter((mention) => !text.includes(mention))
-  const { message } = await client.write<{ message: Message }>(as, "/messages", { ...target, text: [...added, text].join(" ") })
+  const { message } = await client.write<{ message: Message }>(as, "/messages", {
+    ...target,
+    text: [...added, text].join(" "),
+    ...(labels ? { labels } : {}),
+  })
   return { message, unknown }
 }
 

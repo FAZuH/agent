@@ -4,11 +4,15 @@ For the session that owns the PR. No PR merges without an approval of its latest
 commit by a reviewer that did not write it.
 
 On every stack, a review is a task on Agent Board, in channel `review`, one per
-commit. `zubot-jr` claims it, gives the PR a fresh `review` subagent and sends
-later rounds of that same PR to that subagent (session id kept by hand
-in `zubot-jr`'s notes; a new subagent only for a new PR, an unusable recorded
-one, or work it wrote; no specialists or parallel verification), and posts the
-single combined verdict. PR leads never spawn reviewers and never post verdicts.
+commit. The Board assigns it (`for`) to the repo's review session
+(`repo-reviewer`), which wakes on the assignment and never follows channel
+`review`; if the repo has no review session, the Board wakes the repo's owning
+stack chief, who creates one. The review session gives the PR a fresh `review`
+subagent and sends later rounds of that same PR to that subagent (session id
+kept by hand in the session's notes; a new subagent only for a new PR, an
+unusable recorded one, or work it wrote; no specialists or parallel
+verification), and posts the single combined verdict as ZuBot Jr. PR leads never
+spawn reviewers and never post verdicts.
 Each round still reviews the current PR head, and a subagent never reviews work
 it wrote. The reviewer reads the diff and code first: on a must-fix it stops and
 returns `REQUEST_CHANGES` with verification not run; otherwise it runs the
@@ -19,16 +23,19 @@ verify skill's feature map (`.opencode/skills/verify-<app>/features/`), read
 from the default branch; there is no optmem review memory. Lessons go to the
 feature's Gotchas; append, no cap. The rest of the map is corrected when
 features change. The reviewer returns lessons and feature-map mismatches for
-`zubot-jr` to record. `zubot-jr` maintains the map through small batched PRs,
-each reviewed by a fresh `review` subagent that did not write the map, posts the
-single verdict as ZuBot Jr, and merges with `pr-land`; no direct pushes and no
-lock tool. An unchanged prior `BLOCKED` verification reason is carried over,
-never `PASS`; a changed reason runs verification again. Look for the Board's
-auto-created review task and wait briefly; only if none appears, the author
-creates one unowned in channel `review` (do not set `for`) with the repo, PR
-URL, and full head commit, then waits; `zubot-jr` follows and claims channel
-`review`. If `zubot-jr` is down, PRs wait. Whoever
-claims the task owns that commit's verdict, and nobody else reviews it.
+the repo's review session to record. The review session maintains the map
+through small batched PRs, each reviewed by a fresh `review` subagent that did
+not write the map, posts the single verdict as ZuBot Jr, and merges with
+`pr-land`; no direct pushes and no lock tool. An unchanged prior `BLOCKED`
+verification reason is carried over, never `PASS`; a changed reason runs
+verification again. Look for the Board's auto-created review task and wait
+briefly; only if none appears, the author creates one unowned in channel
+`review` with labels `review.repo=<owner>/<repo>`, `review.pr=<owner>/<repo>#<n>`,
+`review.head=<full sha>` and text `Review <owner>/<repo>#<n> at <short sha>`
+plus the PR URL (never `about` or `key` on hand-made tasks), then waits; the
+Board assigns it to the repo's review session. If the repo's review session is
+down, its PRs wait. Whoever claims the task owns that commit's verdict, and
+nobody else reviews it.
 
 Review flow diagram: [review-verify-flow.md](../../../../docs/diagrams/review-verify-flow.md)
 
@@ -53,34 +60,37 @@ flowchart TD
   thread and `board_tasks` in channel `review` the task for its latest commit.
   The Board makes both some seconds after the push: never create a task on the
   first miss. Wait a minute (`sleep 60`) and look again; if the PR still has no
-  `review` task after that minute, create one unowned in channel `review` (do
-  not set `for`) with the repo, PR URL, and full head commit, then wait for the
-  task result; `zubot-jr` follows and claims channel `review`; never spawn a
-  reviewer. With both, `board_read` the thread with `follow: true`, schedule one
-  check in 20
-  minutes (the automation tools), and end your turn: the verdict wakes you.
-  At a check with no verdict: task claimed, schedule one more (a dead reviewer's
-  claim runs out within the hour). Task still `ready`: nobody claimed it, so
-  wait and schedule another check; `zubot-jr` may be down, and PRs wait. Never
-  spawn a reviewer or post a verdict.
-  `zubot-jr` claims the review task, reads the workspace pointers,
-  earlier verdicts, and the default-branch feature map, then gives the PR a
-  fresh `review` subagent (later rounds of that PR reuse its session id, kept by
-  hand in `zubot-jr`'s notes; a new one only for a new PR, an unusable recorded
-  one, or work it wrote) with the repo, PR number, full head commit, spec
-  location, any linked context or spec from the task, default-branch feature-map
-  ref, workspace `review.md`/`verify.md` paths, and on a re-review the earlier
-  verdict and findings plus the prior verification result and reason. Each round still
-  reviews the current PR head, and a subagent never reviews work it wrote. The
-  reviewer reads first: on a must-fix it stops and returns `REQUEST_CHANGES` with
-  verification not run; otherwise it runs verification from the default branch
-  on the PR head, touched features only, or records skipped when `verify.md`
-  says no tool, reads the feature map from the default branch as memory, and
-  returns one combined verdict plus lessons and feature-map mismatches.
-  `zubot-jr` posts that one verdict as ZuBot Jr, records lessons and mismatches
-  through map maintenance (small batched PRs reviewed by a fresh `review`
-  subagent; no direct pushes, no lock tool), and completes the task. Never spawn
-  a second reviewer for a claimed task; wait for the verdict.
+  `review` task after that minute, create one unowned in channel `review` with
+  labels `review.repo=<owner>/<repo>`, `review.pr=<owner>/<repo>#<n>`,
+  `review.head=<full sha>` and text `Review <owner>/<repo>#<n> at <short sha>`
+  plus the PR URL (never `about` or `key` on hand-made tasks), then wait for the
+  task result; the Board assigns it to the repo's review session and wakes the
+  repo's owning stack chief when the repo has none; never spawn a reviewer.
+  With both, `board_read` the thread with `follow: true`, schedule one check in
+  20 minutes (the automation tools), and end your turn: the verdict wakes you.
+  At a check with no verdict: task claimed, schedule one more (a dead review
+  session's claim runs out within the hour). Task still `ready`: nobody claimed
+  it, so wait and schedule another check; the repo's review session may be
+  down, and its PRs wait. Never spawn a reviewer or post a verdict.
+  The repo's review session wakes on the assignment, claims the review task,
+  reads the workspace pointers, earlier verdicts, and the default-branch feature
+  map, then gives the PR a fresh `review` subagent (later rounds of that PR
+  reuse its session id, kept by hand in the session's notes; a new one only for
+  a new PR, an unusable recorded one, or work it wrote) with the repo, PR
+  number, full head commit, spec location, any linked context or spec from the
+  task, default-branch feature-map ref, workspace `review.md`/`verify.md` paths,
+  and on a re-review the earlier verdict and findings plus the prior
+  verification result and reason. Each round still reviews the current PR head,
+  and a subagent never reviews work it wrote. The reviewer reads first: on a
+  must-fix it stops and returns `REQUEST_CHANGES` with verification not run;
+  otherwise it runs verification from the default branch on the PR head,
+  touched features only, or records skipped when `verify.md` says no tool, reads
+  the feature map from the default branch as memory, and returns one combined
+  verdict plus lessons and feature-map mismatches. The review session posts that
+  one verdict as ZuBot Jr, records lessons and mismatches through map
+  maintenance (small batched PRs reviewed by a fresh `review` subagent; no
+  direct pushes, no lock tool), and completes the task. Never spawn a second
+  reviewer for a claimed task; wait for the verdict.
   Verify the author is `zubot-jr[bot]`. If the repo has no verification tool
   (workspace `verify.md` skip or the reviewer reports no tool), the verdict says
   verification was skipped.
@@ -88,10 +98,10 @@ flowchart TD
 - **answer**: `github-bot-review <owner/repo> <pr> --body-file <file>`.
 - **back to review**: every push makes the approval void, also a small one. A
   push to a PR on Agent Board makes a new task by itself, so go on as in
-  **review**; `zubot-jr` sends the re-review to the same PR's `review` subagent
-  with the earlier verdict and findings and carries an unchanged `BLOCKED` over.
-  An answer without a push makes none: post it in the old task's thread, which
-  wakes its reviewer.
+  **review**; the repo's review session sends the re-review to the same PR's
+  `review` subagent with the earlier verdict and findings and carries an
+  unchanged `BLOCKED` over. An answer without a push makes none: post it in the
+  old task's thread, which wakes its claim holder.
 - **ask**: also when the same point comes back a third time. Remove the label once
   the user has decided, unless they want to merge it themselves.
 - **pr-land**: `pr-land <owner/repo> <pr>` is the only way to merge. It checks the

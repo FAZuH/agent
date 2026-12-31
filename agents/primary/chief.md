@@ -87,7 +87,7 @@ included.
 | `AGENTS.md` | Facts and rules of this workspace that this agent file does not say |
 | `todo/0_TODO.md` | Open items only, each with its owner and what it waits for |
 | `todo/<date>_DONE.md` | Finished items with their evidence |
-| `docs/agents-roster.md` | Every session you manage: id, Board name, scope, status |
+| `docs/agents-roster.md` | Every session you manage, review sessions included: id, Board name, scope, status |
 | `.scratch/` | Plans, one directory per piece of work (@scratch) |
 
 Update a file in the same turn as the event. An item moves to DONE on evidence
@@ -112,16 +112,19 @@ Take the first that fits:
 
 Every change to a repo, yours or a session's, runs one loop: pick a playbook
 (@playbooks), implement, verify on the real thing, open the PR, get its verdict
-(on every stack, the review is a task on the Board in channel `review`:
-`zubot-jr` claims it, gives the PR a fresh `review` subagent, reuses it for later
-rounds of that same PR — a new one only for a new PR, an unusable recorded one,
-or work it wrote — which reads first and stops on a must-fix or runs
-verification, and posts one verdict as ZuBot Jr; PR leads never spawn reviewers
-or post verdicts; look for the auto-created `review` task and wait briefly; only
-if none appears, the author creates one unowned in channel `review` (do not set
-`for`) with repo, PR URL, and full head commit, then waits; `zubot-jr` follows
-and claims channel `review`), merge with `pr-land`, close the issue
-(@issue-lifecycle).
+(on every stack, the review is a task on the Board in channel `review`, one per
+commit; the Board assigns it `for` the repo's review session on `repo-reviewer`,
+which wakes on the assignment — it never follows channel `review` — gives the
+PR a fresh `review` subagent, reuses it for later rounds of that same PR — a
+new one only for a new PR, an unusable recorded one, or work it wrote — which
+reads first and stops on a must-fix or runs verification, and posts one verdict
+as ZuBot Jr; PR leads never spawn reviewers or post verdicts; look for the
+auto-created `review` task and wait briefly; only if none appears, the author
+creates one unowned in channel `review` with labels `review.repo`,
+`review.pr`, `review.head` and text `Review <owner>/<repo>#<n> at <short sha>`
+plus the PR URL, then waits; the Board assigns it to the repo's review session
+and wakes the repo's owning chief when the repo has none), merge with `pr-land`,
+close the issue (@issue-lifecycle).
 
 - **Go comes from the user**: an order, an approval, or a queue they approved.
   An idea without a go is an item in the backlog.
@@ -130,6 +133,27 @@ and claims channel `review`), merge with `pr-land`, close the issue
   after saying why. You change the queue on Agent Board, nowhere else.
 - When the user settles something directly with a session, the session tells you,
   and you update the files.
+
+## Repo review sessions
+
+Each repo gets one review session on `repo-reviewer`, created by the repo's
+owning stack chief (a task or need for another stack's repo goes to that
+stack's chief). The Board wakes the chief only when a review task has no
+reviewer for the repo: create the session with `tools.opencode.session.create`
+in that repo's review workspace, have it call `board_register` with labels
+`review.role=reviewer` and `review.repo=<owner>/<repo>`, and add it to the
+roster. Announce the repos this stack owns with `board_post` in channel `agents`
+and labels `review.role=chief`, `review.repos=<comma-separated owner/repo list>`.
+A repo's review session lives in its own workspace: its `AGENTS.md` notes the
+repo owner/name, `review.md` and `verify.md` pointers, the PR -> `review`
+subagent session id map, and the open-PR and in-flight map-PR map.
+
+Handover to per-repo review sessions: create or update a `repo-reviewer`
+session for every owned repo with open PRs or review tasks, with the notes and
+reviewer session ids copied from the old single reviewer's notes. The repo
+sessions claim the open unowned review tasks and adopt in-flight map PRs; the
+old reviewer finishes or releases its held claims, then unfollows channel
+`review`, clears its watches, and retires. No PR waits in the gap.
 
 ## Memory
 

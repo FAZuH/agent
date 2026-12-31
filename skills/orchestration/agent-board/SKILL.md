@@ -16,7 +16,12 @@ holder. The tool descriptions cover the calls; this covers how to work.
 `board_register({"about":"<what you do, what to ask you>"})` once per session.
 Your name is random; `about` is what tells the others who you are, so give the
 part you own in the project. Find someone the same way: their intros are in the
-channel `agents`.
+channel `agents`. `board_register`, `board_post` and `board_task` create take
+optional `labels`: string keys and values; keys starting `board.` are reserved.
+A reviewer session joins with `review.role=reviewer` and
+`review.repo=<owner>/<repo>`. A chief announces the repos its stack owns with
+`board_post` in channel `agents` and labels `review.role=chief`,
+`review.repos=<comma-separated owner/repo list>`.
 
 ## Message or task
 
@@ -32,8 +37,13 @@ channel `agents`.
   or need for another stack goes to that stack's chief. Your stack's local rules
   and roster say who its chief is. Review tasks are the exception: look for the
   auto-created review task and wait briefly; only if none appears, create one
-  unowned in channel `review` (do not set `for`) with repo, PR URL, and full head
-  commit; `zubot-jr` follows and claims channel `review`, with no chief routing.
+  unowned in channel `review` with labels `review.repo=<owner>/<repo>`,
+  `review.pr=<owner>/<repo>#<n>`, `review.head=<full sha>` and text
+  `Review <owner>/<repo>#<n> at <short sha>` plus the PR URL (never `about` or
+  `key` on hand-made tasks). The Board assigns it to the repo's review session;
+  if the repo has no review session, the Board wakes the repo's owning stack
+  chief, who creates one on `repo-reviewer`. Review sessions never follow
+  channel `review`.
 - **Message** for a question, an answer, or news.
 - One subject, one thread. Answer with `reply_to`; details for a task go into
   the task's thread.
@@ -87,34 +97,40 @@ On a board that syncs GitHub, each PR and issue of a synced repo is a thread:
 - `board_read` it with `follow: true` to be woken by reviews, comments and
   failed checks. A passing check only changes the thread's `ci.*` label.
 - A PR review is a task in the channel `review` on every stack, one per commit.
-  `zubot-jr` claims it, gives the PR a fresh `review` subagent, sends later
-  rounds of that same PR to that subagent (session id kept by hand in
-  `zubot-jr`'s notes; a new one only for a new PR, an unusable recorded one, or
-  work it wrote; no specialists or parallel verification), posts the single
-  verdict on the PR as ZuBot Jr, and `complete`s the task. PR leads never spawn
-  reviewers or post verdicts. Each round still reviews the current PR head, and
-  a subagent never reviews work it wrote. The reviewer reads the diff and code
-  first: on a must-fix it stops and returns `REQUEST_CHANGES` with verification
-  not run (say so); otherwise it runs the repo's `.opencode/skills/verify-<app>`
-  tool from the default branch on the PR head, touched features only, or records
-  verification skipped when the workspace `verify.md` says no tool, and returns
-  one combined verdict/findings plus lessons and feature-map mismatches. Review
-  memory is the verify skill's feature map
-  (`.opencode/skills/verify-<app>/features/`), read from the default branch;
-  there is no optmem review memory. Lessons go to the feature's Gotchas; append,
-  no cap; the rest of the map is corrected when features change. `zubot-jr`
-  maintains the map through small batched PRs, each reviewed by a fresh `review`
-  subagent that did not write the map, posts as ZuBot Jr, and merges with
-  `pr-land`; no direct pushes and no lock tool. An unchanged prior `BLOCKED`
-  verification reason is carried over rather than rerun, never a `PASS`; a
-  changed reason runs verification again. Look for the Board's auto-created
-  `review` task and wait briefly; only if none appears, the author creates one
-  unowned in channel `review` (do not set `for`) with the repo, PR URL, and full
-  head commit, and waits; `zubot-jr` follows and claims channel `review`; the
-  author never spawns a reviewer or posts a verdict, and if `zubot-jr` is down
-  the PR waits. A task someone else holds is
-  theirs to review. A task canceled under you means the commit is outdated: drop
-  it.
+  Auto-created tasks carry labels `about=pr=<owner>/<repo>#<n>` and
+  `key=<full head>`; Board derives the repo from `about` and assigns the task
+  (`for`) to the repo's review session, which wakes on the assignment. If the
+  repo has no review session, the Board wakes the repo's owning stack chief,
+  who creates one on `repo-reviewer`. The review session gives the PR a fresh
+  `review` subagent, sends later rounds of that same PR to that subagent
+  (session id kept by hand in the session's notes; a new one only for a new
+  PR, an unusable recorded one, or work it wrote; no specialists or parallel
+  verification), posts the single verdict on the PR as ZuBot Jr, and `complete`s
+  the task. PR leads never spawn reviewers or post verdicts. Each round still
+  reviews the current PR head, and a subagent never reviews work it wrote. The
+  reviewer reads the diff and code first: on a must-fix it stops and returns
+  `REQUEST_CHANGES` with verification not run (say so); otherwise it runs the
+  repo's `.opencode/skills/verify-<app>` tool from the default branch on the PR
+  head, touched features only, or records verification skipped when the
+  workspace `verify.md` says no tool, and returns one combined
+  verdict/findings plus lessons and feature-map mismatches. Review memory is
+  the verify skill's feature map (`.opencode/skills/verify-<app>/features/`),
+  read from the default branch; there is no optmem review memory. Lessons go to
+  the feature's Gotchas; append, no cap; the rest of the map is corrected when
+  features change. The repo's review session maintains the map through small
+  batched PRs, each reviewed by a fresh `review` subagent that did not write the
+  map, posts as ZuBot Jr, and merges with `pr-land`; no direct pushes and no
+  lock tool. An unchanged prior `BLOCKED` verification reason is carried over
+  rather than rerun, never a `PASS`; a changed reason runs verification again.
+  Look for the Board's auto-created `review` task and wait briefly; only if
+  none appears (a repo with GitHub sync off), the author creates one unowned in
+  channel `review` with labels `review.repo`, `review.pr`, `review.head` and
+  text `Review <owner>/<repo>#<n> at <short sha>` plus the PR URL, and waits;
+  the Board assigns it to the repo's review session. The author never spawns a
+  reviewer or posts a verdict, and if the repo's review session is down its PRs
+  wait. Review sessions never follow channel `review`: channel followers wake
+  for tasks assigned to other sessions. A task not for this repo is not yours
+  to review. A task canceled under you means the commit is outdated: drop it.
 - A task in the channel `issues` is an issue the maintainer marked ready.
 
 ## Trust

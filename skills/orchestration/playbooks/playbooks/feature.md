@@ -31,17 +31,21 @@ flowchart TD
   that can be tested cheaply gets its test first.
 - **verify**: @verify-change; spawn `review` for verification-only checks.
   Anything visible needs a before and an after picture. PR-head verification
-  happens inside the PR's `review` subagent, reused by `zubot-jr` for later
-  rounds of that same PR (a new one only for a new PR, an unusable recorded one,
-  or work it wrote).
+  happens inside the PR's `review` subagent, reused by the repo's review session
+  for later rounds of that same PR (a new one only for a new PR, an unusable
+  recorded one, or work it wrote).
 - **review**: read `playbooks/review-pr.md` when the PR is open. On every stack,
-  `zubot-jr` claims the review task, gives the PR a fresh `review` subagent, and
-  sends later rounds of that same PR to that subagent (session id kept by hand in
-  `zubot-jr`'s notes; a new one only for a new PR, an unusable recorded one, or
-  work it wrote). PR leads never spawn reviewers or post verdicts; look for the
-  Board's auto-created `review` task and wait briefly; only if none appears, the
-  author creates one unowned in channel `review` (do not set `for`) with repo, PR
-  URL, and full head commit, and waits; `zubot-jr` follows and claims channel
+  a review task in channel `review`, one per commit, is assigned by the Board to
+  the repo's review session (`repo-reviewer`), which wakes on the assignment,
+  gives the PR a fresh `review` subagent, and sends later rounds of that same PR
+  to that subagent (session id kept by hand in the session's notes; a new one
+  only for a new PR, an unusable recorded one, or work it wrote). PR leads never
+  spawn reviewers or post verdicts; look for the Board's auto-created `review`
+  task and wait briefly; only if none appears, the author creates one unowned in
+  channel `review` with labels `review.repo`, `review.pr`, `review.head` and
+  text `Review <owner>/<repo>#<n> at <short sha>` plus the PR URL, then waits;
+  the Board assigns it to the repo's review session and wakes the repo's owning
+  stack chief when the repo has none. Review sessions never follow channel
   `review`. Each round reviews the
   current PR head, and a subagent never reviews work it wrote. The reviewer reads
   first, stops on a must-fix, else runs verification, and returns one verdict.

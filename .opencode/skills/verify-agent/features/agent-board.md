@@ -119,9 +119,13 @@ session's model.
   its name: check the `agents` that `board-push` printed.
 - A notice sent without a wake to an idle session is queued, not in `messages`.
   `$C get /api/session/$S/inbox` shows it.
-- Review tasks are created unowned in channel `review` (never `for: zubot-jr`;
-  `for` takes a Board session handle, not a role name) with repo, PR URL, and
-  full head commit; `zubot-jr` follows and claims channel `review`.
+- Review tasks target the repo's review session: Board assigns an auto-created
+  task (`about=pr=<repo>#<n>`, `key=<full head>`) `for` that session and wakes
+  it; a hand-made task (GitHub sync off) is unowned in channel `review` with
+  labels `review.repo`, `review.pr`, `review.head` and text
+  `Review <repo>#<n> at <short sha>` plus the PR URL, never `about`/`key`. A repo
+  with no review session wakes its owning stack chief to create one on
+  `repo-reviewer`; review sessions never follow channel `review`.
 - A wake() on a new leader during the old leader's in-flight sweep sets a
   queued flag and waits for the timer; check handoff races in watcher changes.
 - Board reply-wake rule: a reply wakes only the thread author, task assignee,
