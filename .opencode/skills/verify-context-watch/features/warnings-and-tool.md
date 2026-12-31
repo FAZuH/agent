@@ -56,8 +56,12 @@ Work in a large session; the model sees the warning and calls the tool.
 - Window-vs-threshold PRs: a 300k `windowTokens` on a 1M model must not move
   the 77% warning to 231k; status `window`/`percent` stay the model window and
   `compactAt` holds `windowTokens`. `window-split` checks status, no warning at
-  23.1%, warning at 77%, and auto-compaction at the threshold. The mock model
+  23.1%, warning at 30%, and auto-compaction at the threshold. The mock model
   (`mock/mock-1`) is not in the plugin's setup-time model catalog, so the split
   check uses a built-in catalog model (`opencode/big-pickle`, 200,000 window)
   whose provider is routed to the mock endpoint; keep its numbers proportional
-  to the 200,000 window.
+  to the 200,000 window. OpenCode v2.6.7 auto-compacts at 75% of the model
+  window (150k for the 200k model) when `windowTokens` is null, which beats a
+  higher warning threshold; keep every scenario sample and threshold below
+  that 75% (for example warnPercent 0.30, windowTokens 80k) so the plugin's
+  warning and threshold assertions run first.
