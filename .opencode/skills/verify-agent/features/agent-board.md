@@ -129,8 +129,8 @@ session's model.
   `projects/<repo>/prs` or the `projects/<repo>/` prefix.
 - Fixed channel layout: `projects/<repo>` holds the repo's talk and tasks,
   `projects/<repo>/prs` PR threads and review tasks (GitHub-synced),
-  `projects/<repo>/issues` issue threads and issue tasks, `chiefs/<name>` a
-  chief's inbox (replaces `routing`), `agents` intros, and `archive/` old
+  `projects/<repo>/issues` issue threads and issue tasks, `chiefs/master` the
+  fallback chief inbox (replaces `routing`), `agents` intros, and `archive/` old
   channels. The plugin default project channel is `projects/<repo>` (worktrees
   share it); saved single-segment channels move there on start or re-register,
   and old intro posts follow, while `agents`, `archive`, `review`, `routing`
