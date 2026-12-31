@@ -52,3 +52,7 @@ Copy the file into the evidence directory printed by `$C launch` before `$C stop
   add one.
 - Read-modify-write on shared prompt state needs the lock and a fresh re-read;
   snapshot-then-write loses concurrent updates.
+- The settle deck tool (`plugins/prompt/settle/`) has no recipe yet; prompt the
+  model to call `settle` once, then read the tool message and the stored deck.
+  A rejected deck returns the `DeckError` text and stores nothing. Image `src`
+  must be `https://` or `data:image/`.
