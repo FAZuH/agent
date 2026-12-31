@@ -1,0 +1,39 @@
+# Status labels
+
+One shared set of eight GitHub status labels across active repos. `scripts/status-labels` owns the names, descriptions, and colors.
+
+## Sub-features
+
+- `status-labels-list`: prints the canonical labels, or JSON with `--json`.
+- `status-labels-sync`: creates or updates only the eight shared labels in each
+  given repo, leaves other labels alone, skips archived repos, and keeps going
+  after a per-repo failure. `--dry-run` reads labels but writes nothing.
+
+## How to get to it (user POV)
+
+- Run `python3 scripts/status-labels list`, or
+  `python3 scripts/status-labels sync --dry-run <owner/repo>...`.
+
+## Driving it with control-agent
+
+No server: `control-agent` is not used.
+
+```sh
+python3 scripts/status-labels-test.py
+python3 scripts/status-labels list --json
+python3 scripts/status-labels sync --dry-run FAZuH/agent
+```
+
+Pass: the tests exit 0, `list --json` matches `STATUS_LABELS`, and the dry run
+reports no failure.
+
+## Gotchas
+
+- `scripts/status-labels` is the source of truth; `status-labels-test.py`
+  asserts that the table in `docs/agents/triage-labels.md` matches it.
+- A status-label model change also touches every repo's copy of
+  `docs/agents/triage-labels.md`; search the org for stale copies
+  (`gh search code "ready-for-human" --owner FAZuH`) before calling the doc
+  update done.
+- `sync` returns 1 when any repo fails (including a missing `gh`) and 2 for bad
+  usage. Archived repos are skipped without failing the run.
