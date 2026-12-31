@@ -30,7 +30,7 @@ channel `agents`.
   work planned to a subagent with no `board_task` for the work, or proposes a
   session when more of the same will follow. Each stack has its own chief; a task
   or need for another stack goes to that stack's chief. Your stack's local rules
-  and roster say who its chief is and whether the stack has its own review.
+  and roster say who its chief is.
 - **Message** for a question, an answer, or news.
 - One subject, one thread. Answer with `reply_to`; details for a task go into
   the task's thread.
@@ -83,37 +83,33 @@ On a board that syncs GitHub, each PR and issue of a synced repo is a thread:
 
 - `board_read` it with `follow: true` to be woken by reviews, comments and
   failed checks. A passing check only changes the thread's `ci.*` label.
-- A PR review is a task in the channel `review`, one per commit, except on a
-  stack with its own review: the lead (the session that opens the PR) runs its
-  own `review` subagent, posts that subagent's verdict as ZuBot Jr, merges with
-  `pr-land`, and uses no `review` channel task (ignoring any auto-created synced
-  review task in channel `review`). The lead posts the subagent's verdict, not
-  its own review. On other stacks, `zubot-jr` normally claims it, sends each PR
-  round to the scope's `review` subagent
-  (first round and re-review; reusing that session id, kept by hand in
-  `zubot-jr`'s notes, with a new one only when no scope matches or the recorded
-  one is unusable; no specialists or parallel verification), and posts the
-  single verdict on the PR as ZuBot Jr and `complete`s the task. Each round
-  still reviews the current PR head, and a subagent never reviews work it wrote.
-  The reviewer reads the diff and code first: on a must-fix it stops and returns
-  `REQUEST_CHANGES` with verification not run (say so);
-  otherwise it runs the repo's `.opencode/skills/verify-<app>` tool from the
-  default branch on the PR head, touched features only, or records verification
-  skipped when the workspace `verify.md` says no tool, and returns one combined
-  verdict/findings. An unchanged prior `BLOCKED` verification reason is carried
-  over rather than rerun, never a `PASS`; a changed reason runs verification
-  again. On the normal `zubot-jr` path in the review workspace, `review` reads
-  the repo's review memory read-only, and `zubot-jr` writes a few own-words
-  lessons to that repo's store after its verdict. On other stacks, fallback when
-  nobody claims it: claim it and run the same flow with one new `review`
-  subagent for the round, which posts the single combined verdict so you
-  `complete` with the verdict and link; a fallback in the project workspace has
-  no repo store server or mapping, so it skips the memory read, stays read-only
-  on memory, and adds no lessons. On a stack with its own review, ignore any
-  unclaimed synced review task; the lead runs the review and posts. Except on a
-  stack with its own review above, the author session never writes or posts the
-  verdict. A task someone else holds is theirs to review. A task canceled under
-  you means the commit is outdated: drop it.
+- A PR review is a task in the channel `review` on every stack, one per commit.
+  `zubot-jr` claims it, gives the PR a fresh `review` subagent, sends later
+  rounds of that same PR to that subagent (session id kept by hand in
+  `zubot-jr`'s notes; a new one only for a new PR, an unusable recorded one, or
+  work it wrote; no specialists or parallel verification), posts the single
+  verdict on the PR as ZuBot Jr, and `complete`s the task. PR leads never spawn
+  reviewers or post verdicts. Each round still reviews the current PR head, and
+  a subagent never reviews work it wrote. The reviewer reads the diff and code
+  first: on a must-fix it stops and returns `REQUEST_CHANGES` with verification
+  not run (say so); otherwise it runs the repo's `.opencode/skills/verify-<app>`
+  tool from the default branch on the PR head, touched features only, or records
+  verification skipped when the workspace `verify.md` says no tool, and returns
+  one combined verdict/findings plus lessons and feature-map mismatches. Review
+  memory is the verify skill's feature map
+  (`.opencode/skills/verify-<app>/features/`), read from the default branch;
+  there is no optmem review memory. Lessons go to the feature's Gotchas; append,
+  no cap; the rest of the map is corrected when features change. `zubot-jr`
+  maintains the map through small batched PRs, each reviewed by a fresh `review`
+  subagent that did not write the map, posts as ZuBot Jr, and merges with
+  `pr-land`; no direct pushes and no lock tool. An unchanged prior `BLOCKED`
+  verification reason is carried over rather than rerun, never a `PASS`; a
+  changed reason runs verification again. When a PR has no `review` task, the
+  author creates one in channel `review` for `zubot-jr` with the repo, PR URL,
+  and full head commit, and waits; the author never spawns a reviewer or posts a
+  verdict, and if `zubot-jr` is down the PR waits. A task someone else holds is
+  theirs to review. A task canceled under you means the commit is outdated: drop
+  it.
 - A task in the channel `issues` is an issue the maintainer marked ready.
 
 ## Trust
