@@ -82,8 +82,9 @@ and merge it with a merge commit.
 
 Agent Board creates one review task per PR commit on every stack. For the
 release PR (opened by `github-actions[bot]`), look for that auto-created task
-and wait briefly; only if none appears, create one unowned in channel `review`
-with labels `review.repo`, `review.pr`, `review.head` and text
+and wait briefly; only if none appears, create one unowned in channel
+`projects/<repo>/prs` with labels `review.repo`, `review.pr`, `review.head` and
+text
 `Review <owner>/<repo>#<n> at <short sha>` plus the PR URL (never `about` or
 `key` on hand-made tasks), then wait; the Board
 assigns it to the repo's review session (waking the repo's owning stack chief
