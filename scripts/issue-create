@@ -19,14 +19,13 @@ Exit: 0 created (or dry run), 1 refused or command failed, 2 bad usage.
 """
 
 import argparse
-import importlib.machinery
-import importlib.util
 import json
 import re
 import shlex
 import subprocess
 import sys
 import tempfile
+import types
 from pathlib import Path
 
 
@@ -38,9 +37,13 @@ def load_status_labels():
     path = Path(__file__).with_name("status-labels")
     if not path.is_file():
         raise CommandError(f"cannot find status-labels next to {Path(__file__).name}")
-    loader = importlib.machinery.SourceFileLoader("status_labels", str(path))
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("status_labels", loader))
-    loader.exec_module(module)
+    module = types.ModuleType("status_labels")
+    module.__file__ = str(path)
+    try:
+        source = path.read_text(encoding="utf-8")
+        exec(compile(source, str(path), "exec"), module.__dict__)
+    except (OSError, SyntaxError) as error:
+        raise CommandError(f"cannot load status-labels {path}: {error}") from error
     return module
 
 
@@ -169,7 +172,9 @@ def main(argv):
     if not args.title.strip():
         parser.error("--title is empty")
     if args.parent is not None:
-        args.parent = numbers(parser, "--parent", args.parent)
+        if not args.parent.isdigit() or int(args.parent) == 0:
+            parser.error(f"--parent takes one issue number: {args.parent!r}")
+        args.parent = str(int(args.parent))
     if args.blocked_by is not None:
         args.blocked_by = numbers(parser, "--blocked-by", args.blocked_by)
     if args.blocking is not None:

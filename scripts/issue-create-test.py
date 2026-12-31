@@ -179,12 +179,12 @@ class BodyAndArgs(Command):
     def test_passes_parent_blockers_blocking_and_assignee(self):
         done, _, created = self.invoke(
             "--repo", "o/r", "--title", "T", "--body", "B",
-            "--parent", "12", "--blocked-by", "3, 4", "--blocking", "9",
+            "--parent", "5", "--blocked-by", "3, 4", "--blocking", "9",
             "--assignee", "me", "--assignee", "other",
         )
         self.assertEqual(done.returncode, 0, done.stderr)
         args = created["args"]
-        self.assertEqual(flag_values(args, "--parent"), ["12"])
+        self.assertEqual(flag_values(args, "--parent"), ["5"])
         self.assertEqual(flag_values(args, "--blocked-by"), ["3,4"])
         self.assertEqual(flag_values(args, "--blocking"), ["9"])
         self.assertEqual(flag_values(args, "--assignee"), ["me", "other"])
@@ -249,6 +249,8 @@ class DryRunAndFailures(Command):
             ["--repo", "not a repo", "--title", "T", "--body", "x"],
             ["--repo", "o/r", "--title", " ", "--body", "x"],
             ["--repo", "o/r", "--title", "T", "--body", "x", "--parent", "abc"],
+            ["--repo", "o/r", "--title", "T", "--body", "x", "--parent", "1,2"],
+            ["--repo", "o/r", "--title", "T", "--body", "x", "--parent", "0"],
             ["--repo", "o/r", "--title", "T", "--body", "x", "--blocked-by", "1,x"],
         ]:
             done = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, env={"PATH": "/nonexistent"})
