@@ -27,3 +27,14 @@ background-subagent`. By hand:
 - Every location's instance receives every session's events, but only one runs
   the `context` hook. A scenario about not compacting loads a second location.
 - `mock-ttl` (10s) and `mock-short` (4s) carry a `cache.ttl`.
+- Never sum input tokens across steps; one step's input is the whole context.
+- Timers need absolute deadlines, drift-free re-arm, bounded delay for long
+  timeouts, and re-arm on setting change.
+- Re-read settings after awaits or serialize updates; capturing settings before
+  awaits lets an older value win and fire below a raised floor.
+- Per-session overrides: `ownerOf` must walk to a confirmed root before
+  caching; a failed ancestor lookup must not cache a partial owner chain —
+  cache only complete walks and retry.
+- Rebased override PRs: check the resolution against new main's
+  `effectiveSettingsFor` in both hooks; nothing lost, tests, scenarios, and
+  override probes still pass.
