@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Shared status labels for every repo; list them or sync them.
+
+Usage:
+  status-labels list [--json]
+  status-labels sync [--dry-run] <owner/repo>...
+
+`list` prints the canonical status labels. `sync` adds or updates the eight
+shared labels in each repo, skips archived repos, and leaves every other label
+alone. A failed repo is reported and the rest continue.
+Exit: 0 ok, 1 some repo failed, 2 bad usage or a failed command.
+"""
+
+import json
+import re
+import subprocess
+import sys
+
+STATUS_LABELS = [
+    {"name": "needs-triage", "description": "Nobody has judged it", "color": "F9D0C4"},
+    {"name": "needs-info", "description": "Waiting on the reporter", "color": "0052CC"},
+    {"name": "needs-design", "description": "Wanted, but what to build is open", "color": "D4C5F9"},
+    {"name": "planned", "description": "Will do, not now; don't start", "color": "0e8a16"},
+    {"name": "ready-for-agent", "description": "Approved to build", "color": "C2E0C6"},
+    {"name": "in-progress", "description": "Someone has it", "color": "1d76db"},
+    {"name": "ready-for-human", "description": "Held for a person; no agent merges a held PR", "color": "0052CC"},
+    {"name": "wontfix", "description": "Not doing it", "color": "ffffff"},
+]
+STATUS_LABEL_NAMES = tuple(label["name"] for label in STATUS_LABELS)
+READY_FOR_AGENT = "ready-for-agent"
+IN_PROGRESS = "in-progress"
+READY_FOR_HUMAN = "ready-for-human"
+
+
+class CommandError(Exception):
+    pass
+
+
+def run(args, env=None):
+    try:
+        done = subprocess.run(args, capture_output=True, text=True, env=env, check=False)
+    except OSError as error:
+        raise CommandError(f"cannot run {args[0]}: {error}") from error
+    if done.returncode != 0:
+        raise CommandError(f"{' '.join(args[:3])} failed: {done.stderr.strip() or 'no message'}")
+    return done.stdout
+
+
+def is_archived(repo):
+    out = run(["gh", "repo", "view", repo, "--json", "isArchived", "--jq", ".isArchived"])
+    value = out.strip().lower()
+    if value not in ("true", "false"):
+        raise CommandError(f"gh repo view {repo}: unexpected isArchived {out.strip()!r}")
+    return value == "true"
+
+
+def remote_labels(repo):
+    out = run(["gh", "label", "list", "-R", repo, "--limit", "1000", "--json", "name,color,description"])
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError as error:
+        raise CommandError(f"gh label list {repo}: bad JSON: {error}") from error
+    return {label["name"]: label for label in data}
+
+
+def sync_repo(repo, dry_run=False):
+    """Ensure one repo has the shared labels. Returns (status, created, updated)."""
+    if is_archived(repo):
+        return "archived", [], []
+    existing = remote_labels(repo)
+    created, updated = [], []
+    for label in STATUS_LABELS:
+        current = existing.get(label["name"])
+        name = label["name"]
+        if current is None:
+            created.append(name)
+            if not dry_run:
+                run([
+                    "gh", "label", "create", name, "-R", repo,
+                    "--color", label["color"], "--description", label["description"],
+                ])
+        elif current["color"].lower() != label["color"].lower() or (current.get("description") or "") != label["description"]:
+            updated.append(name)
+            if not dry_run:
+                run([
+                    "gh", "label", "edit", name, "-R", repo,
+                    "--color", label["color"], "--description", label["description"],
+                ])
+    status = "changed" if created or updated else "unchanged"
+    return status, created, updated
+
+
+def do_list(args):
+    if args == ["--json"]:
+        print(json.dumps(STATUS_LABELS, indent=2))
+        return 0
+    if args:
+        return usage()
+    for label in STATUS_LABELS:
+        print(f"{label['name']}\t{label['color']}\t{label['description']}")
+    return 0
+
+
+def do_sync(args):
+    dry_run = "--dry-run" in args
+    repos = [a for a in args if a != "--dry-run"]
+    if not repos or any(not re.fullmatch(r"[\w.-]+/[\w.-]+", repo) for repo in repos):
+        return usage()
+    counts = {"repos": 0, "archived": 0, "created": 0, "updated": 0, "failed": 0}
+    for repo in repos:
+        counts["repos"] += 1
+        try:
+            status, created, updated = sync_repo(repo, dry_run)
+        except (CommandError, OSError) as error:
+            counts["failed"] += 1
+            print(f"status-labels: {repo}: failed: {error}", file=sys.stderr)
+            continue
+        if status == "archived":
+            counts["archived"] += 1
+            print(f"status-labels: {repo}: archived, skipped")
+            continue
+        counts["created"] += len(created)
+        counts["updated"] += len(updated)
+        changes = []
+        if created:
+            changes.append(f"{len(created)} created ({', '.join(created)})")
+        if updated:
+            changes.append(f"{len(updated)} updated ({', '.join(updated)})")
+        print(f"status-labels: {repo}: {', '.join(changes) if changes else 'up to date'}")
+    prefix = "dry run: " if dry_run else ""
+    print(
+        f"status-labels: {prefix}{counts['repos']} repos: "
+        f"{counts['created']} created, {counts['updated']} updated, "
+        f"{counts['archived']} archived skipped, {counts['failed']} failed"
+    )
+    return 1 if counts["failed"] else 0
+
+
+def usage():
+    print(__doc__.split("\n\n")[1], file=sys.stderr)
+    return 2
+
+
+def main(argv):
+    if not argv:
+        return usage()
+    command, args = argv[0], argv[1:]
+    if command == "list":
+        return do_list(args)
+    if command == "sync":
+        return do_sync(args)
+    return usage()
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (CommandError, OSError) as error:
+        print(f"status-labels: {error}", file=sys.stderr)
+        sys.exit(2)
