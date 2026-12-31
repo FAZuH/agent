@@ -86,10 +86,12 @@ Any check **failed**: do NOT merge. Report the failing run or check. Only the us
 
 ### 5. Close out the issues it resolved
 
-A successful merge is not done until issue closeout runs. Load @issue-lifecycle
+A successful merge is not done until issue closeout runs. `pr-land` already
+removed every status label from linked issues it closed. Load @issue-lifecycle
 and follow it on this PR: collect `Closes #N` and `Refs #N` from the PR body and
-the session, post one closeout comment per issue, and close only issues fully
-resolved by the merge. Reference-only issues get a comment, not a close.
+the session, post one closeout comment per issue, close only issues fully
+resolved by the merge, and complete the Board task the session holds.
+Reference-only issues get a comment, not a close.
 
 Record in the final report which issues were commented and which were closed.
 Never skip this step after a merge, even when the PR body names no issues:
