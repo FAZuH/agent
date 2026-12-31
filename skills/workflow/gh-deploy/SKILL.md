@@ -63,7 +63,7 @@ git push -u origin main
 
 | Expected | By | Set it with |
 | --- | --- | --- |
-| Labels such as `ready-for-human`, `in-progress`, `needs-design` | `pr-land`, @issue-create, @issue-lifecycle | `gh label clone FAZuH/agent -R <repo>`; adds missing ones, changes none |
+| Shared status labels such as `ready-for-human`, `in-progress`, `needs-design` | `pr-land`, @issue-create, @issue-lifecycle | Run `scripts/status-labels sync <repo>` from a `FAZuH/agent` checkout; adds missing ones and updates outdated ones, leaves other labels alone |
 | The review app is installed on the repo | reviews, `pr-land` | the check below; only the user can install it |
 | Merge commits are allowed | `pr-land` | `gh repo edit <repo> --enable-merge-commit` |
 | `docs/dev/commit-scopes.md` | commits, PR titles | @commit-scopes; without it, no scopes |

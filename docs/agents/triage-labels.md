@@ -1,90 +1,109 @@
 # Triage labels
 
-The canonical label set: use this mapping when a skill names a triage role,
-and as the labels `issue-create` picks from. Only labels `gh label list`
-shows exist; this table says what each one means. One vocabulary applies to
-issues and pull requests; read each meaning against the object carrying it.
+Every repo uses the same status labels. Scope labels stay per repo.
+`scripts/status-labels` is the canonical list (names, descriptions, colors);
+sync a repo with `scripts/status-labels sync <owner/repo>...`, which adds or
+updates the eight labels and leaves every other label alone.
 
-## State labels
+## Status labels
 
-| Canonical role | Tracker label | Meaning |
-| --- | --- | --- |
-| `needs-triage` | `needs-triage` | Maintainer evaluation is pending |
-| `needs-info` | `needs-info` | Reporter information is pending |
-| `ready-for-agent` | `ready-for-agent` | Fully specified for unattended agent work |
-| `ready-for-human` | `ready-for-human` | Human action is required; see below |
-| `needs-design` | `needs-design` | A rough idea waiting for the user's design choice; nobody starts it |
-| `in-progress` | `in-progress` | Claimed, work in flight; @issue-lifecycle owns applying/removing |
-| `planned` | `planned` | Spec pending; do not implement yet |
-| `wontfix` | `wontfix` | The issue or PR will not be worked on |
+| Label | Meaning | Set by | Color |
+| --- | --- | --- | --- |
+| `needs-triage` | Nobody has judged it | Default on other people's issues and PRs; maintainer on their own | `F9D0C4` |
+| `needs-info` | Waiting on the reporter | Triage | `0052CC` |
+| `needs-design` | Wanted, but what to build is open | Maintainer, or triage | `D4C5F9` |
+| `planned` | Will do, not now; don't start | Maintainer | `0e8a16` |
+| `ready-for-agent` | Approved to build | Needs maintainer approval | `C2E0C6` |
+| `in-progress` | Someone has it | Claiming the Board task | `1d76db` |
+| `ready-for-human` | Held for a person; no agent merges a held PR | Maintainer, or a human holding a PR | `0052CC` |
+| `wontfix` | Not doing it | Maintainer | `ffffff` |
 
-Use the tracker label column when applying or removing state labels.
+## Rules
 
-### Ready-for-human
+- `needs-design` takes two steps: the choice is written into the issue, then
+  approval.
+- Approval is a written rule. No issue template may set `ready-for-agent`.
+- A parent issue and its sub-issue list are approved once; agents mark those
+  sub-issues ready. New scope needs new approval.
+- A blocked sub-issue is marked ready only once unblocked. Blocks are recorded
+  on GitHub only (native dependency; no `blocked` label).
+- Agents triage only when asked.
+- Work from other people: agents start by themselves only on issues and PRs
+  the maintainer opened, and only when the state label allows it. On anybody
+  else's, the maintainer adds `ready-for-agent` to say an agent may work on
+  it, or review it if it is a PR. A commit newer than the label was not allowed
+  by it: treat the label as absent until the maintainer adds it again. An
+  agent never adds `ready-for-agent` to somebody else's issue or PR.
+- Before starting a `ready-for-agent` issue, check its open blockers; skip a
+  blocked issue. If a blocker appears during work, pause and remove
+  `in-progress` until the blocker closes.
+- Opening a PR does not by itself mean `ready-for-human`: a PR may merge after
+  verification and agent review pass. On a PR, `ready-for-human` is a hold; no
+  agent merges it. A PR from a `needs-design` issue gets `ready-for-human`.
+- Agent Board never writes to GitHub.
+- `planned` never appears with `ready-for-agent`.
+- No `ready-for-review` label: opening a PR requests review.
 
-On an issue, `ready-for-human` means a human must do the work, including
-reviewing the issue before it can move to `ready-for-agent`.
+## Lifecycle
 
-Opening a PR does not by itself mean `ready-for-human`. A PR may merge
-directly after verification and agent review pass. Use `ready-for-human` on
-a PR only when a human must act, review, or merge. It is a hold: no agent
-merges a PR that carries it.
+```mermaid
+flowchart TB
+  subgraph legend["Legend"]
+    direction TB
+    l1{{label}}:::plain ~~~ l2[step]:::plain ~~~ lh[Human]:::human ~~~ la[Agent]:::agent ~~~ lc[[Automatic]]:::auto
+  end
 
-`needs-design` is the kind of `ready-for-human` where the open question is what
-to build. Use it alone on the issue. The PR that comes out of it gets
-`ready-for-human`. The `needs-design` playbook in @playbooks has the steps.
+  mine([Maintainer's issue]):::plain
+  theirs([Someone else's issue or PR]):::plain
+  triage{{"needs-triage"}}:::human
+  info{{"needs-info"}}:::human
+  nd{{"needs-design"}}:::human
+  chosen[Agent writes your choice<br/>into the issue]:::agent
+  approve{Maintainer<br/>approves?}:::human
+  rfa{{"ready-for-agent"}}:::agent
+  planned{{"planned<br/>will do, not now"}}:::human
+  task[[Board task created]]:::auto
+  wip{{"in-progress"}}:::agent
+  pr[PR open and reviewed]:::agent
+  hum{{"ready-for-human"}}:::human
+  clean[[pr-land cleans labels]]:::auto
+  closed([Closed]):::plain
+  wontfix{{"wontfix"}}:::plain
 
-### Work from other people
+  theirs --> triage
+  mine -->|not sure yet| triage
+  mine -->|open question| nd
+  mine -->|clear| approve
+  triage <-->|question / reply| info
+  triage -->|open question| nd
+  triage -->|clear| approve
+  triage -->|not doing it| wontfix
+  nd -->|you choose| chosen
+  chosen --> approve
+  approve -->|yes| rfa
+  approve -->|not now| planned
+  planned -->|you say go| rfa
+  rfa --> task
+  task -->|agent claims| wip
+  wip -->|released| rfa
+  wip --> pr
+  pr -.->|hold| hum
+  hum -.->|cleared| pr
+  pr -->|merged| clean
+  clean --> closed
 
-Agents start by themselves only on issues and PRs that the maintainer opened,
-and only when the state label allows it.
-On anybody else's, the maintainer adds `ready-for-agent` to say an agent may
-work on it, or review it if it is a PR. A commit
-newer than the label was not allowed by it: treat the label as absent until the
-maintainer adds it again. An agent never adds it to somebody else's issue or PR.
-
-GitHub lets only people with triage access or more add a label. The exception
-is a label set by an issue template, so no template may set this one.
-
-### Transitions
-
-- `needs-triage` → `needs-info`, `ready-for-agent`, `ready-for-human`, or `wontfix` after maintainer evaluation.
-- `needs-info` → back to the chosen state when the reporter replies.
-- `ready-for-human` on an issue → `ready-for-agent` once a human has done the work or review.
-- `ready-for-agent` → `in-progress` when work starts (@issue-lifecycle); `in-progress` is removed on pause, drop, or hand-off.
-- `needs-design` → `ready-for-agent` once the issue holds the choice and the line that its PR gets `ready-for-human`.
-- `planned` → `ready-for-agent` or `ready-for-human` when its spec is ready.
-- `wontfix` is terminal; reopen only on new facts.
-
-### Pickup rule
-
-Before starting a `ready-for-agent` issue, check its open blockers. Skip a
-blocked issue. If a blocker appears during work, pause and remove
-`in-progress` until the blocker closes.
-
-### No extra labels
-
-No `ready-for-review` label: opening a PR requests review. No `blocked`
-label: use GitHub's native `--blocked-by` dependency
-(`docs/agents/issue-tracker.md`); an issue is unblocked only when every
-blocker is closed.
-
-### Creation commands
-
-For reproducibility and other repositories, create only the labels missing
-from `gh label list`; names, descriptions, and colors match this repository's
-labels:
-
-```sh
-gh label create needs-triage --color F9D0C4
-gh label create needs-info --color 0052CC
-gh label create ready-for-agent --color C2E0C6
-gh label create ready-for-human --color 0052CC
-gh label create needs-design --color D4C5F9 --description "Rough idea; wait for the maintainer's design choice"
-gh label create wontfix --color ffffff --description "This will not be worked on"
-gh label create in-progress --color 1d76db --description "Work in progress"
-gh label create planned --color 0e8a16 --description "Spec pending; do not implement yet"
+  classDef human fill:#ffd8a8,stroke:#d9480f,stroke-width:2px,color:#111
+  classDef agent fill:#a5d8ff,stroke:#1864ab,stroke-width:2px,color:#111
+  classDef auto fill:#b2f2bb,stroke:#2b8a3e,stroke-width:2px,color:#111
+  classDef plain fill:#e9ecef,stroke:#495057,color:#111
+  classDef phase fill:#f8f9fa,stroke:#adb5bd,color:#111
+  class legend phase
 ```
+
+- `ready-for-agent` creates the Board task.
+- Claiming the Board task sets `in-progress`; releasing it removes the label.
+- `pr-land` cleans status labels when a PR merges.
+- A held PR carries `ready-for-human` until the hold is cleared.
 
 ## Type labels
 
