@@ -392,8 +392,7 @@ export function formDescription(body: string | undefined): string | undefined {
 
 /**
  * The inline form fields for a prompt record: one string field per question,
- * with the recommendation as the first option and free text still allowed,
- * followed by one optional trailing note field for the whole card.
+ * with the recommendation as the first option and free text still allowed.
  */
 export function formFieldsOf(prompt: Prompt): FormField[] {
   const fields: FormField[] = (prompt.prompts?.questions ?? []).map((question, index) => {
@@ -418,16 +417,6 @@ export function formFieldsOf(prompt: Prompt): FormField[] {
         : {}),
     }
   })
-  if (fields.length === 0) return fields
-  fields.push({
-    key: "note",
-    title: "Extra note",
-    description: "Extra note",
-    type: "string",
-    custom: true,
-    required: false,
-    placeholder: "Extra note (optional)…",
-  })
   return fields
 }
 
@@ -445,10 +434,6 @@ export function answersOfForm(answer: Record<string, unknown> | undefined): Reco
   for (const [key, value] of Object.entries(answer ?? {})) {
     const name = String(key)
     const text = formAnswerText(value)
-    if (name === "note") {
-      if (text) out.note = text
-      continue
-    }
     const index = name.replace(/^q/, "")
     if (!/^\d+$/.test(index)) continue
     if (text) out[index] = text
