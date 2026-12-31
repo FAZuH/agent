@@ -44,8 +44,20 @@ def ref(number, repo="o/r"):
     return {"number": number, "repository": {"name": name, "owner": {"login": owner}}}
 
 
-def issue(state="CLOSED", labels=()):
-    return {"state": state, "labels": [{"name": name} for name in labels]}
+def issue(state="CLOSED", labels=(), **extra):
+    return {"state": state, "labels": [{"name": name} for name in labels], **extra}
+
+
+def node(number, state="OPEN", url=None):
+    return {"number": number, "state": state, "url": url or f"https://github.com/o/r/issues/{number}"}
+
+
+def nodes(*items):
+    return {"nodes": list(items), "totalCount": len(items)}
+
+
+def parent_ref(number, url=None):
+    return {"number": number, "url": url or f"https://github.com/o/r/issues/{number}"}
 
 
 FAKE_GH = r"""#!/usr/bin/env python3
@@ -84,9 +96,16 @@ elif args[:2] == ["issue", "edit"]:
         sys.stderr.write("label update refused\n")
         sys.exit(1)
     issues = load("issues.json")
-    drop = set(option("--remove-label").split(","))
     current = issues[repo][number]
-    current["labels"] = [label for label in current["labels"] if label["name"] not in drop]
+    if "--remove-label" in args:
+        drop = set(option("--remove-label").split(","))
+        current["labels"] = [label for label in current["labels"] if label["name"] not in drop]
+    if "--add-label" in args:
+        have = {label["name"] for label in current["labels"]}
+        for name in option("--add-label").split(","):
+            if name and name not in have:
+                current["labels"].append({"name": name})
+                have.add(name)
     save("issues.json", issues)
 elif any("reviews" in arg for arg in args):
     sys.stdout.write(json.dumps(load("reviews.json")))
@@ -155,6 +174,36 @@ class Rule(unittest.TestCase):
             ({"name": "T"}, "unknown"),
         ]:
             self.refused(f"check T: {word}", pull(statusCheckRollup=[check]))
+
+
+class Approved(unittest.TestCase):
+    def test_single_number(self):
+        self.assertEqual(pr_land.approved_numbers("Approved: #304"), {304})
+
+    def test_comma_list_and_leading_whitespace(self):
+        self.assertEqual(
+            pr_land.approved_numbers("intro\n  Approved: #304, #305,\t#309\n"),
+            {304, 305, 309},
+        )
+
+    def test_ranges_and_mixed_tokens(self):
+        self.assertEqual(
+            pr_land.approved_numbers("Approved: #304-#307, #309, #311"),
+            {304, 305, 306, 307, 309, 311},
+        )
+        self.assertEqual(pr_land.approved_numbers("Approved: #304 - #306"), {304, 305, 306})
+
+    def test_every_approved_line_counts(self):
+        self.assertEqual(pr_land.approved_numbers("Approved: #1\nApproved: #3-#4"), {1, 3, 4})
+
+    def test_unlisted_candidate_and_missing_line(self):
+        self.assertNotIn(310, pr_land.approved_numbers("Approved: #304-#307, #309"))
+        for body in ["", None, "No approval here", "Not Approved: #304", "Approved #304"]:
+            self.assertEqual(pr_land.approved_numbers(body), set())
+
+    def test_malformed_tokens_are_ignored(self):
+        body = "Approved: #304, 305, #306-, #-307, #abc, #309-#307, #310-#312, , #"
+        self.assertEqual(pr_land.approved_numbers(body), {304, 310, 311, 312})
 
 
 class Command(unittest.TestCase):
@@ -265,7 +314,13 @@ class Command(unittest.TestCase):
         self.assertEqual((done.returncode, "Traceback" in done.stderr), (2, False), done.stderr)
 
     def test_refusal_and_check_write_nothing(self):
-        issues = {"o/r": {"9": issue("CLOSED", ["in-progress"])}}
+        issues = {
+            "o/r": {
+                "9": issue("CLOSED", ["in-progress"], blocking=nodes(node(10))),
+                "10": issue("OPEN", blockedBy=nodes(node(9, "CLOSED")), parent=parent_ref(50)),
+                "50": {"body": "Approved: #10"},
+            }
+        }
         for flags, reviews, code in [((), [], 1), (("--check",), None, 0)]:
             done, log, final = self.land(*flags, reviews=reviews, refs=[ref(9)], issues=issues)
             self.assertEqual(done.returncode, code, done.stderr)
@@ -274,6 +329,268 @@ class Command(unittest.TestCase):
                 log,
             )
             self.assertEqual([label["name"] for label in final["o/r"]["9"]["labels"]], ["in-progress"])
+            self.assertEqual(final["o/r"]["10"]["labels"], [])
+
+    def test_approved_unblocked_subissue_becomes_ready(self):
+        issues = {
+            "o/r": {
+                "9": issue("CLOSED", ["in-progress"], blocking=nodes(node(10))),
+                "10": issue(
+                    "OPEN", ["enhancement"],
+                    blockedBy=nodes(node(9, "CLOSED")),
+                    parent=parent_ref(50),
+                ),
+                "50": {"body": "Approved: #10"},
+            }
+        }
+        done, log, final = self.land(refs=[ref(9)], issues=issues)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stderr, "")
+        self.assertEqual([label["name"] for label in final["o/r"]["10"]["labels"]], ["enhancement", "ready-for-agent"])
+        edits = [line for line in log if "issue edit" in line]
+        self.assertEqual(edits, [
+            "own issue edit 9 --repo o/r --remove-label in-progress",
+            "own issue edit 10 --repo o/r --add-label ready-for-agent",
+        ])
+
+    def test_approved_ranges_union_and_unlisted_candidates(self):
+        issues = {
+            "o/r": {
+                "9": issue("CLOSED", blocking=nodes(*(node(n) for n in range(10, 16)))),
+                "10": issue("OPEN", blockedBy=nodes(node(9, "CLOSED")), parent=parent_ref(50)),
+                "11": issue("OPEN", blockedBy=nodes(node(9, "CLOSED")), parent=parent_ref(50)),
+                "12": issue("OPEN", blockedBy=nodes(node(9, "CLOSED")), parent=parent_ref(50)),
+                "13": issue("OPEN", blockedBy=nodes(node(9, "CLOSED")), parent=parent_ref(50)),
+                "14": issue("OPEN", blockedBy=nodes(node(9, "CLOSED")), parent=parent_ref(50)),
+                "15": issue("OPEN", blockedBy=nodes(node(9, "CLOSED")), parent=parent_ref(51)),
+                "50": {"body": "Approved: #10-#11, #13\nApproved: #14"},
+                "51": {"body": "No approval line"},
+            }
+        }
+        done, log, final = self.land(refs=[ref(9)], issues=issues)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for number in ("10", "11", "13", "14"):
+            self.assertEqual(
+                [label["name"] for label in final["o/r"][number]["labels"]],
+                ["ready-for-agent"],
+                number,
+            )
+        for number in ("12", "15"):
+            self.assertEqual(final["o/r"][number]["labels"], [], number)
+
+    def test_holding_labels_skip_candidate(self):
+        cases = [[label] for label in sorted(pr_land.HOLDING_LABELS)]
+        cases.append(sorted(pr_land.HOLDING_LABELS))
+        for labels in cases:
+            issues = {
+                "o/r": {
+                    "9": issue("CLOSED", blocking=nodes(node(10))),
+                    "10": issue(
+                        "OPEN", labels,
+                        blockedBy=nodes(node(9, "CLOSED")),
+                        parent=parent_ref(50),
+                    ),
+                    "50": {"body": "Approved: #10"},
+                }
+            }
+            done, log, final = self.land(refs=[ref(9)], issues=issues)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual([label["name"] for label in final["o/r"]["10"]["labels"]], labels)
+            self.assertFalse([line for line in log if "issue edit 10" in line], (labels, log))
+
+    def test_open_blocker_skips_but_all_closed_and_absent_mark(self):
+        issues = {
+            "o/r": {
+                "9": issue("CLOSED", blocking=nodes(node(10), node(11), node(12), node(13))),
+                "10": issue(
+                    "OPEN",
+                    blockedBy=nodes(node(9, "CLOSED"), node(99, "OPEN")),
+                    parent=parent_ref(50),
+                ),
+                "11": issue(
+                    "OPEN",
+                    blockedBy=nodes(node(9, "CLOSED"), node(98, "CLOSED")),
+                    parent=parent_ref(50),
+                ),
+                "12": issue("OPEN", blockedBy=nodes(), parent=parent_ref(50)),
+                "13": issue("OPEN", parent=parent_ref(50)),
+                "50": {"body": "Approved: #10-#13"},
+            }
+        }
+        done, log, final = self.land(refs=[ref(9)], issues=issues)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(final["o/r"]["10"]["labels"], [])
+        for number in ("11", "12", "13"):
+            self.assertEqual(
+                [label["name"] for label in final["o/r"][number]["labels"]],
+                ["ready-for-agent"],
+                number,
+            )
+
+    def test_closed_candidate_is_skipped(self):
+        issues = {
+            "o/r": {
+                "9": issue("CLOSED", blocking=nodes(node(10))),
+                "10": issue(
+                    "CLOSED",
+                    blockedBy=nodes(node(9, "CLOSED")),
+                    parent=parent_ref(50),
+                ),
+                "50": {"body": "Approved: #10"},
+            }
+        }
+        done, log, final = self.land(refs=[ref(9)], issues=issues)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse([line for line in log if "issue edit" in line], log)
+        self.assertFalse([line for line in log if "issue view 50" in line], log)
+        self.assertEqual(final["o/r"]["10"]["labels"], [])
+
+    def test_already_ready_candidate_is_not_labeled_again(self):
+        issues = {
+            "o/r": {
+                "9": issue("CLOSED", blocking=nodes(node(10))),
+                "10": issue(
+                    "OPEN", ["ready-for-agent"],
+                    blockedBy=nodes(node(9, "CLOSED")),
+                    parent=parent_ref(50),
+                ),
+                "50": {"body": "Approved: #10"},
+            }
+        }
+        done, log, final = self.land(refs=[ref(9)], issues=issues)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse([line for line in log if "issue edit" in line], log)
+        self.assertFalse([line for line in log if "issue view 50" in line], log)
+        self.assertEqual([label["name"] for label in final["o/r"]["10"]["labels"]], ["ready-for-agent"])
+
+    def test_multiple_closed_issues_mark_each_candidate_once(self):
+        issues = {
+            "o/r": {
+                "9": issue("CLOSED", ["in-progress"], blocking=nodes(node(10))),
+                "20": issue("CLOSED", ["planned"], blocking=nodes(node(10), node(11))),
+                "10": issue(
+                    "OPEN",
+                    blockedBy=nodes(node(9, "CLOSED"), node(20, "CLOSED")),
+                    parent=parent_ref(50),
+                ),
+                "11": issue(
+                    "OPEN",
+                    blockedBy=nodes(node(20, "CLOSED")),
+                    parent=parent_ref(50),
+                ),
+                "50": {"body": "Approved: #10-#11"},
+            }
+        }
+        done, log, final = self.land(refs=[ref(9), ref(20)], issues=issues)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([label["name"] for label in final["o/r"]["10"]["labels"]], ["ready-for-agent"])
+        self.assertEqual([label["name"] for label in final["o/r"]["11"]["labels"]], ["ready-for-agent"])
+        adds = [line for line in log if "--add-label" in line]
+        self.assertEqual(adds, [
+            "own issue edit 10 --repo o/r --add-label ready-for-agent",
+            "own issue edit 11 --repo o/r --add-label ready-for-agent",
+        ])
+
+    def test_cross_repo_candidate_uses_its_repository(self):
+        issues = {
+            "o/r": {
+                "9": issue(
+                    "CLOSED",
+                    blocking=nodes(node(12, url="https://github.com/up/other/issues/12")),
+                ),
+            },
+            "up/other": {
+                "12": issue(
+                    "OPEN", ["scope:x"],
+                    blockedBy=nodes(node(9, "CLOSED", url="https://github.com/o/r/issues/9")),
+                    parent=parent_ref(5, "https://github.com/up/other/issues/5"),
+                ),
+                "5": {"body": "Approved: #12"},
+            },
+        }
+        done, log, final = self.land(refs=[ref(9)], issues=issues)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(
+            [label["name"] for label in final["up/other"]["12"]["labels"]],
+            ["scope:x", "ready-for-agent"],
+        )
+        self.assertIn(
+            "own issue edit 12 --repo up/other --add-label ready-for-agent",
+            log,
+        )
+
+    def test_ready_label_failure_is_reported_and_branch_deleted_last(self):
+        issues = {
+            "o/r": {
+                "9": issue("CLOSED", blocking=nodes(node(10))),
+                "10": issue(
+                    "OPEN",
+                    blockedBy=nodes(node(9, "CLOSED")),
+                    parent=parent_ref(50),
+                ),
+                "50": {"body": "Approved: #10"},
+            }
+        }
+        done, log, final = self.land(refs=[ref(9)], issues=issues, fail_issues=["o/r#10"])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("pr-land: merged o/r#7 as ccccccc", done.stdout)
+        self.assertIn("o/r#10", done.stderr)
+        self.assertIn("label update refused", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+        self.assertEqual(final["o/r"]["10"]["labels"], [])
+        self.assertTrue(log[-1].endswith("/git/refs/heads/feat/x"), log[-1])
+
+    def test_closed_label_failure_still_marks_unblocked_candidate(self):
+        issues = {
+            "o/r": {
+                "9": issue("CLOSED", ["in-progress"], blocking=nodes(node(10))),
+                "10": issue(
+                    "OPEN",
+                    blockedBy=nodes(node(9, "CLOSED")),
+                    parent=parent_ref(50),
+                ),
+                "50": {"body": "Approved: #10"},
+            }
+        }
+        done, log, final = self.land(refs=[ref(9)], issues=issues, fail_issues=["o/r#9"])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("o/r#9", done.stderr)
+        self.assertIn("label update refused", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+        self.assertEqual([label["name"] for label in final["o/r"]["9"]["labels"]], ["in-progress"])
+        self.assertEqual([label["name"] for label in final["o/r"]["10"]["labels"]], ["ready-for-agent"])
+        self.assertTrue(log[-1].endswith("/git/refs/heads/feat/x"), log[-1])
+
+    def test_malformed_blocked_and_candidate_data_does_not_crash_or_skip_branch_delete(self):
+        for blocking in [
+            None,
+            "bad",
+            {"nodes": None},
+            {"nodes": [None, {}, {"number": "x"}, node(10)]},
+        ]:
+            issues = {"o/r": {"9": issue("CLOSED", blocking=blocking)}}
+            done, log, final = self.land(refs=[ref(9)], issues=issues)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertNotIn("Traceback", done.stderr)
+            self.assertTrue(log[-1].endswith("/git/refs/heads/feat/x"), log[-1])
+        issues = {
+            "o/r": {
+                "9": issue("CLOSED", blocking=nodes(node(10), node(11), node(12), node(13))),
+                "10": issue("OPEN", blockedBy="bad", parent=None),
+                "11": issue("OPEN", blockedBy=nodes(None, {}), parent=parent_ref(50)),
+                "12": issue("OPEN", blockedBy=nodes(node(9, "CLOSED")), parent={"number": 50}),
+                "13": issue(
+                    "OPEN", labels="bad",
+                    blockedBy=nodes(node(9, "CLOSED")),
+                    parent={"number": 50},
+                ),
+                "50": {"body": None},
+            }
+        }
+        done, log, final = self.land(refs=[ref(9)], issues=issues)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+        self.assertTrue(log[-1].endswith("/git/refs/heads/feat/x"), log[-1])
 
     def test_bad_usage(self):
         for args in [[], ["repo", "7"], ["o/r", "x"], ["o/r", "7", "8"]]:
