@@ -1,0 +1,39 @@
+flowchart TD
+  go([Order or approval]):::user --> chief[Chief picks an owner]:::chief
+  idea([Rough idea]):::user --> design[Design with the user]:::user --> go
+  chief -->|a session owns it| lead[Owning lead]:::lead
+  chief -->|one-off| sub[Subagent]:::lead
+  lead --> impl[Implement and test]:::lead
+  sub --> impl
+  impl --> verify[Verify on the real thing]:::lead
+  verify --> pr[Open PR]:::lead
+  pr --> task["review task in channel review<br/>(one per commit, unowned;<br/>Board auto-creates it, author creates<br/>one only if it is absent after a wait)"]:::review
+  task -->|zubot-jr claims channel review| zj["zubot-jr gives the PR a fresh review subagent<br/>(reused for later rounds of that PR)<br/>PR leads spawn no reviewers and post no verdicts;<br/>the reviewer reads the default-branch verify<br/>feature map as memory;<br/>zubot-jr posts the single verdict as ZuBot Jr<br/>and records lessons and mismatches in Gotchas<br/>via small batched map PRs"]:::review
+  task -.->|zubot-jr down| wait[PR waits]:::auto
+  zj --> verdict{"combined verdict<br/>one per commit"}:::review
+  verdict -->|APPROVE| hold{Held by user or ready-for-human?}:::user
+  verdict -->|REQUEST_CHANGES / COMMENT / BLOCKED:<br/>no merge, fix or answer| impl
+  hold -->|yes| human[User merges it]:::user
+  hold -->|no| ci{CI green?}:::auto
+  ci -->|red| impl
+  ci -->|yes| land[pr-land merges]:::auto
+  human --> close
+  land --> close[Close out issues]:::lead
+  close --> ship[Deploy or release if needed]:::lead
+  ship --> report([Report to the chief]):::chief
+
+  subgraph Legend
+    direction TB
+    l1[User]:::user
+    l2[Chief]:::chief
+    l3[Lead or worker]:::lead
+    l4[Reviewer]:::review
+    l5[Tool or CI]:::auto
+    l1 ~~~ l2 ~~~ l3 ~~~ l4 ~~~ l5
+  end
+
+  classDef user fill:#ddd6fe,stroke:#7c3aed,color:#2e1065
+  classDef chief fill:#a5f3fc,stroke:#0891b2,color:#083344
+  classDef lead fill:#bfdbfe,stroke:#2563eb,color:#172554
+  classDef review fill:#fed7aa,stroke:#ea580c,color:#431407
+  classDef auto fill:#e2e8f0,stroke:#475569,color:#0f172a
