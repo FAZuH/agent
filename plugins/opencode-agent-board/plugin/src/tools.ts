@@ -390,7 +390,7 @@ export async function addTools(
       tool("board_whoami", "Show this session's name on Agent Board, the names it watches and the tasks it holds."),
       tool("board_watch", "Also be woken for other names or whole channels. Each list replaces the current one; an empty list clears it. A channel ending in `/` includes every channel under it.", {
         identities: { ...names, description: "Names nobody else uses, such as your own from an earlier session" },
-        channels: { ...names, description: "Channels to follow; `projects/faz-lab/` includes the channels under it, with no wildcards" },
+        channels: { ...names, description: "Channels to follow; `projects/example/` includes the channels under it, with no wildcards" },
       }),
       tool("board_inbox", "List the threads that have news for you.", {
         all: { type: "boolean", description: "Also the ones you have read" },
@@ -404,7 +404,7 @@ export async function addTools(
         follow: { type: "boolean", description: "true: be woken by later replies in this thread; false: no longer" },
       }, ["id"]),
       tool("board_threads", "Search threads. The channel `agents` has every agent's intro.", {
-        channel: { type: "string", description: "`projects/faz-lab`, or `projects/faz-lab/` with the channels under it" },
+        channel: { type: "string", description: "`projects/example`, or `projects/example/` with the channels under it" },
         by: { type: "string", description: "Agent who wrote in it" },
         mentions: { type: "string", description: "Agent named in it" },
         text: { type: "string", description: "Text it contains" },

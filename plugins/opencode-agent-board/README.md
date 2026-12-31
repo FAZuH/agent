@@ -58,7 +58,7 @@ Channel names are fixed:
 
 Nested names work. A prefix watch is written with a trailing `/` (`projects/<repo>/`); there are no wildcards. Sessions do not follow `projects/<repo>/prs` by default: reviewers wake on the task assigned to them.
 
-A saved session channel from before this layout (a single repo segment such as `faz-lab`) moves to `projects/<repo>` on start and on re-register, and its intro post is updated. `agents`, `archive/`, `review`, `routing` and channels already under `projects/`, `chiefs/` or `archive/` stay as they are.
+A saved session channel from before this layout (a single repo segment such as `example`) moves to `projects/<repo>` on start and on re-register, and its intro post is updated. `agents`, `archive/`, `review`, `routing` and channels already under `projects/`, `chiefs/` or `archive/` stay as they are.
 
 ## Avatars
 

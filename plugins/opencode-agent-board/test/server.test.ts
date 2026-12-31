@@ -139,9 +139,9 @@ test.each([
 
 const channelCases: Array<[string, string | undefined, string | undefined, string | undefined]> = [
   ["agent", undefined, undefined, "projects/agent"],
-  ["faz-lab", "/work/other", undefined, "projects/other"],
-  ["faz-lab", undefined, undefined, "projects/faz-lab"],
-  ["faz-lab", "/work/other", "projects/custom", "projects/custom"],
+  ["example", "/work/other", undefined, "projects/other"],
+  ["example", undefined, undefined, "projects/example"],
+  ["example", "/work/other", "projects/custom", "projects/custom"],
   ["agents", "/work/repo", undefined, undefined],
   ["archive", "/work/repo", undefined, undefined],
   ["archive/old", "/work/repo", undefined, undefined],
@@ -690,9 +690,9 @@ test("a saved legacy project channel moves under projects/ on start and its intr
     })
     if (!response.ok) throw new Error(await response.text())
   }
-  await postAs(`/messages/${introId}/edit`, { text: intro.text.replace("projects/repo", "faz-lab") })
+  await postAs(`/messages/${introId}/edit`, { text: intro.text.replace("projects/repo", "example") })
   await plugin.close()
-  w.stored("ses_a")!.channel = "faz-lab"
+  w.stored("ses_a")!.channel = "example"
 
   const again = await w.open()
   await until(() => w.stored("ses_a")?.channel === "projects/repo", "the saved channel to move")
@@ -705,12 +705,12 @@ test("a saved legacy project channel moves under projects/ on start and its intr
 test("a saved legacy channel with no readable session directory maps to projects/<same>", async () => {
   const { w, plugin } = await pair()
   await plugin.close()
-  w.stored("ses_a")!.channel = "faz-lab"
+  w.stored("ses_a")!.channel = "example"
   w.gone.add("ses_a")
 
   const again = await w.open()
-  await until(() => w.stored("ses_a")?.channel === "projects/faz-lab", "the saved channel to move")
-  expect((await again.call("ses_a", "board_whoami")).content).toContain("projects/faz-lab")
+  await until(() => w.stored("ses_a")?.channel === "projects/example", "the saved channel to move")
+  expect((await again.call("ses_a", "board_whoami")).content).toContain("projects/example")
 })
 
 test("a followed channel wakes for threads that name nobody, until it is dropped", async () => {
