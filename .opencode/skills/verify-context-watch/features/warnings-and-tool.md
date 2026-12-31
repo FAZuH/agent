@@ -26,3 +26,26 @@ Work in a large session; the model sees the warning and calls the tool.
 - The warning uses the previous step's usage, so it trails a step; the first
   request of a session cannot warn. It is skipped while compacting and for
   subagents unless `compactSubagents` is on.
+- The threshold warning is transient and re-appended on every above-threshold
+  request; it is not one-shot.
+- Hooks must not call `ctx.session.context` per invocation and must add no
+  runtime `@opencode/*` dependency; widen `types.ts` only from a live probe.
+- Event-loop handlers must never reject into the session; keep RPC and type
+  shapes additive and pin them in tests.
+- `thresholdCompact` PRs: check config/settings/RPC schema consistency,
+  status/snapshot null fields when off, the `compact_context` disabled
+  message, and that idle compaction is untouched.
+- A synthetic continue can enqueue an extra model step; check `events.jsonl`
+  and `model.jsonl` for extra requests (compare base vs head counts).
+- Placeholder PRs: check both warning call sites use effective per-session
+  settings and render null as off; run bun test, tsc, biome, the scenario
+  check, and a harness probe with `setSessionOverride`.
+- Multi-instance dedupe PRs: a process-wide claim registry keyed by settings
+  file, namespace, and session, with owned cleanup and one continue per
+  compaction; run bun test, tsc, biome, scenario check, and a two-location
+  probe.
+- Scenario PRs default to the pinned submodule plugin; assertions for an
+  unmerged companion PR fail on the pin until the gitlink is bumped.
+- A verify scenario must fail on the old behavior: an assertion that accepts
+  both old and new modes passes on the old pin and enforces nothing; require
+  the expected mode.

@@ -180,3 +180,17 @@ turns; use a `control-context-watch` run for data).
   raise `--at`.
 - A `control-context-watch` run's `panel` capture routes to the server's first
   session, so make only one.
+- Mark snapshot metadata/cache entries done only after success; marking before
+  the fetch leaves sessions permanently uncached after a transient failure.
+- Snapshot gate PRs: check `ownerID` fallback, complete-walk caching,
+  additive+required RPC schema, and tests pin override and reset for parent and
+  child; probe with `setSessionOverride`.
+- Rune panel PRs calling new plugin RPCs: compare the PR's pinned submodule
+  with current main's pin; a pinned server lacking the RPCs is a merge-order
+  must-fix.
+- Context Watch panel PRs reading new snapshot fields: check the pinned
+  submodule sends them; an unmerged companion server PR means undefined fields
+  and wrong next-step text.
+- Narrow Rune panel PRs: check title wrap maxLines, suffix budget inside the
+  char cap, nested inset wrapper width, and README vs code; support with node
+  --check, node --test, and revert-only-init falsifiability.
