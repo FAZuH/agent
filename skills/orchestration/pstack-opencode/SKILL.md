@@ -143,7 +143,7 @@ Never pass `model`. Ignore every `claude-*`, `gemini-*`, and
 
 | Cursor | OpenCode |
 | --- | --- |
-| `.cursor/skills/`, `~/.cursor/skills/` | `.agents/skills/` (project), `~/.config/opencode/skills/` (user/global; repo-owned: this repo's `skills/`, deployed by `sync.sh`; `~/.agents/skills/` is installed). Project `.opencode/skills/` wins over project `.agents/skills/` on a duplicate id; project roots override installed copies at that location |
+| `.cursor/skills/`, `~/.cursor/skills/` | `.agents/skills/` (project), `~/.config/opencode/skills/` (user/global; repo-owned: this repo's `skills/`, deployed by `sync.sh`; `~/.agents/skills/` is installed). Precedence: `.opencode/skills` wins over `.agents/skills`; config (`~/.config/opencode/skills`) wins over project `.agents/skills`; project `.opencode/skills` wins over config |
 | `.cursor/rules/*.mdc`, always-applied rules | `AGENTS.md` |
 | `.cursor/mcp.json`, `.cursor/hooks.json` | `opencode.json` `mcp`; hooks are plugins (`plugins/`) |
 | `~/.cursor/projects/<slug>/agent-transcripts/` | Session history via the OpenCode API (@opencode-guideline) |

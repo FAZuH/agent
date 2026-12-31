@@ -34,7 +34,7 @@ ROOTS = [
     ("repo", HOME / "Projects" / "agent" / "skills"),
 ]
 # Collisions are judged on the roots opencode actually loads (built-ins <
-# .claude < .agents < config < project .agents < project .opencode <
+# .claude/skills < .agents/skills < config < project .opencode/skills <
 # skills-config per the v2 docs); the repo root is source-only and never loaded.
 ACTIVE_ROOTS = ("agents", "config")
 ACTIVE_PRECEDENCE = ("config", "agents")

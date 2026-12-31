@@ -26,9 +26,9 @@ From each SKILL.md body it extracts:
   recorded as `routes` edges. Other backticked prose tokens are ambiguous and
   produce nothing.
 
-OpenCode v2 discovers skills in: built-ins < `.claude` < `.agents` < `config`
-(`~/.config/opencode/skills`) < project `.agents/skills` < project
-`.opencode/skills` < explicit skills-config; later locations win (see
+OpenCode v2 discovers skills in: built-ins < `.claude/skills` < `.agents/skills`
+< `config` (`~/.config/opencode/skills`) < project `.opencode/skills` <
+explicit skills-config; later locations win (see
 https://opencode.ai/docs/skills/). Among *installed*
 roots that means config shadows agents; the repo root is source-only and never
 loaded directly.
