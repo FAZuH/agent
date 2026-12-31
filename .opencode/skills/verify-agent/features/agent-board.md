@@ -122,3 +122,9 @@ session's model.
 - Review tasks are created unowned in channel `review` (never `for: zubot-jr`;
   `for` takes a Board session handle, not a role name) with repo, PR URL, and
   full head commit; `zubot-jr` follows and claims channel `review`.
+- A wake() on a new leader during the old leader's in-flight sweep sets a
+  queued flag and waits for the timer; check handoff races in watcher changes.
+- Board reply-wake rule: a reply wakes only the thread author, task assignee,
+  current claim holder, asked followers, channel watchers, and agents named in
+  the message; check `board_read` follow:false and `board_watch` channel
+  keep-list against the tools and the pinned board.

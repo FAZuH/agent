@@ -42,3 +42,22 @@ To prove a model follows a skill or agent, use `new` without `--no-model`,
 - A skill folder without `SKILL.md` is not linked.
 - A description OpenCode cannot parse shows as a missing item.
 - A real model run can edit files. Use `new --dir` with a throwaway directory.
+- Path guards and worktree checks must reject suffix matches and a worktree
+  inside a clone or HOME; test adversarial values.
+- Merging agent definitions can leave an absolute rule (never push/label)
+  contradicting a lane that allows it; qualify the rule to the PR under review.
+- When a PR deletes a subagent, item-load shows it absent and the remaining
+  agents and skills load with no error lines.
+- Skill-removal PRs: item-load shows removed skills absent, skill graph reports
+  0 broken/drift, `docs/skills.md` and `docs/skill-guide.md` match, and the
+  tree has no stale references.
+- Review-flow doc PRs: grep all agent, skill, instruction, and docs files for
+  stale wording; run the skill graph (0 broken), route tests, item-load, doctor
+  plugin list, and the instructions test; re-check every file on re-review and
+  state any runtime flow you did not verify.
+- Skill docs with `@` tokens: the skill graph parses `@word` outside code spans
+  as a reference; a bare `@name` fails Skill Graph CI. Reproduce with the CI
+  graph command, then re-run locally after rewording and separate unrelated CI
+  flakes from PR defects.
+- A routing exception needs the same carve-out in every agent definition,
+  playbook, and absolute rule; a colon session label is not a Board name.

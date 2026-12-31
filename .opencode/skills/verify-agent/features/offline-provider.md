@@ -61,3 +61,5 @@ FAKE_PROVIDER_UPSTREAM_KEY=... $F record --upstream URL --model MODEL
 - Streaming and non-streaming chat completion requests both replay the fixture.
 - `--no-model` is not needed with `fixture/fake-model`; it calls the local fake
   provider, not a real one.
+- Redact secrets by pattern on every error path, not just the configured key:
+  upstream errors can still carry sk-/Bearer tokens.

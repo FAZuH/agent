@@ -50,3 +50,7 @@ A new plan or prune path needs a smoke case that deploys twice.
   agent. Follow [sync-deploy](../../../../.agents/skills/sync-deploy/SKILL.md),
   and only when asked.
 - The plan reads content from the `deploy` ref, not the working tree.
+- New root files in plugin dirs and dropped submodules change sync.sh linking
+  and pruning; test from a deployed clone with a fresh HOME.
+- Preflight values reject leading zeros and out-of-range numbers; test
+  adversarial values.
