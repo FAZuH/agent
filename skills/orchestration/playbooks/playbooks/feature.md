@@ -38,10 +38,11 @@ flowchart TD
   `zubot-jr` claims the review task, gives the PR a fresh `review` subagent, and
   sends later rounds of that same PR to that subagent (session id kept by hand in
   `zubot-jr`'s notes; a new one only for a new PR, an unusable recorded one, or
-  work it wrote). PR leads never spawn reviewers or post verdicts; when a PR has
-  no `review` task, the author creates one unowned in channel `review` (do not
-  set `for`) with repo, PR URL, and full head commit, and waits; `zubot-jr`
-  follows and claims channel `review`. Each round reviews the
+  work it wrote). PR leads never spawn reviewers or post verdicts; look for the
+  Board's auto-created `review` task and wait briefly; only if none appears, the
+  author creates one unowned in channel `review` (do not set `for`) with repo, PR
+  URL, and full head commit, and waits; `zubot-jr` follows and claims channel
+  `review`. Each round reviews the
   current PR head, and a subagent never reviews work it wrote. The reviewer reads
   first, stops on a must-fix, else runs verification, and returns one verdict.
   Without a PR, a fresh `review` subagent gets the diff and the spec, not your
