@@ -18,7 +18,7 @@ Verify-skip flow diagram: [review-verify-flow.md](../../../docs/diagrams/review-
 1. Pick the closest way to exercise it:
    - PR-head verification: the repo's review session sends the round to the
      PR's `review` subagent; it reads the diff first, stops on a must-fix, otherwise runs the
-     repo's `.opencode/skills/verify-<app>` tool from the default branch on the
+     repo's `.agents/skills/verify-<app>` tool from the default branch on the
      PR head, touched features only, and returns `PASS | FAIL | BLOCKED` with
      evidence.
      When `.scratch/review/verify.md` says
@@ -37,7 +37,7 @@ Verify-skip flow diagram: [review-verify-flow.md](../../../docs/diagrams/review-
 3. Show the commands and their output. No output, not done. Say what you did
    not check.
 
-`review` also owns verify-tool gaps: only `.opencode/skills/verify-*` editable on
+`review` also owns verify-tool gaps: only `.agents/skills/verify-*` editable on
 its own branch from the default branch, never the PR head; a small gap is a note
 in the verdict, not a block; `BLOCKED` only when the gap stops checking a touched
 feature.

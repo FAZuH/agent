@@ -42,7 +42,7 @@ RUN_PARENT = Path(
     or (Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "delegation-eval")
 )
 RUN_BASE = RUN_PARENT
-PRIVATE_BOARD = REPO / ".opencode" / "skills" / "verify-agent" / "scripts" / "private-board.ts"
+PRIVATE_BOARD = REPO / ".agents" / "skills" / "verify-agent" / "scripts" / "private-board.ts"
 BOARD_TOKEN = "verify"
 MARKER = "## Delegation rules (always in force)"
 DEFAULT_TIMEOUT = 240

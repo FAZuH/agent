@@ -13,7 +13,7 @@ copied, and the live service is not touched.
 Run from the repo root:
 
 ```sh
-C=.opencode/skills/verify-context-watch/scripts/control-context-watch
+C=.agents/skills/verify-context-watch/scripts/control-context-watch
 ```
 
 Needs `python3`, `jq`, `curl`, and an `opencode` binary (the live service's, or

@@ -16,7 +16,7 @@ Rune plugin settings pages use the isolated offscreen capture in
 Run every command from the repo root:
 
 ```sh
-C=.opencode/skills/verify-agent/scripts/control-agent
+C=.agents/skills/verify-agent/scripts/control-agent
 ```
 
 Code under test is the **working tree**, uncommitted edits included.

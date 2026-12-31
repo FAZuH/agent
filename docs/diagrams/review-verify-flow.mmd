@@ -9,7 +9,7 @@ flowchart TD
   skip -->|yes| skipped["verification skipped<br/>NOT VERIFIED, no tool"]
   skip -->|no| carry{"re-review with prior BLOCKED,<br/>reason unchanged?"}
   carry -->|yes| carried["carry BLOCKED over,<br/>no rerun, never PASS"]
-  carry -->|no| runVerify["run default branch's<br/>.opencode/skills/verify-APP<br/>on PR head, detached worktree,<br/>touched features only"]
+  carry -->|no| runVerify["run default branch's<br/>.agents/skills/verify-APP<br/>on PR head, detached worktree,<br/>touched features only"]
   runVerify --> outcome{"verify outcome"}
   outcome -->|PASS| verdict
   outcome -->|FAIL| verdict

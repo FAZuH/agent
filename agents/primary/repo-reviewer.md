@@ -171,7 +171,7 @@ Review flow diagram: [review-verify-flow.md](../../docs/diagrams/review-verify-f
    asked again) and to find a prior `BLOCKED` verification result and its
    reason.
 4. Review memory is the repo's verify skill feature map
-   (`.opencode/skills/verify-<app>/features/`), read from the default branch
+   (`.agents/skills/verify-<app>/features/`), read from the default branch
    (`main`, else `origin/main`), never the PR head. Read it from this worktree
    (detached at the latest default branch) or with `git show
    origin/<default>:<path>`. Read it before the round when the repo has one; if
@@ -247,7 +247,7 @@ session is down, your repo's PRs wait.
 
 ## Map maintenance
 
-Maintain the repo's verify feature map (`.opencode/skills/verify-<app>/features/`)
+Maintain the repo's verify feature map (`.agents/skills/verify-<app>/features/`)
 through small batched PRs:
 
 - Limit edits to the feature-map paths. Batch lessons and feature-map
