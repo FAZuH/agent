@@ -23,10 +23,16 @@ updates the eight labels and leaves every other label alone.
 - `needs-design` takes two steps: the choice is written into the issue, then
   approval.
 - Approval is a written rule. No issue template may set `ready-for-agent`.
-- A parent issue and its sub-issue list are approved once; agents mark those
-  sub-issues ready. New scope needs new approval.
-- A blocked sub-issue is marked ready only once unblocked. Blocks are recorded
-  on GitHub only (native dependency; no `blocked` label).
+- A parent issue and its sub-issue list are approved once: a parent body line
+  starting `Approved:` lists the approved numbers (`#N` or `#N-#M`,
+  comma-separated, e.g. `Approved: #N-#M, #K`; malformed tokens and
+  tokens on no such line approve nothing; only listed sub-issues count).
+  Agents mark those sub-issues ready. New scope needs new approval.
+- A blocked sub-issue is marked ready only once every blocker is closed. On
+  merge closeout `pr-land` adds `ready-for-agent` to approved OPEN sub-issues
+  that carry no holding label (`needs-triage`, `needs-info`, `needs-design`,
+  `planned`, `ready-for-human`, `wontfix`); manual closeout does the same.
+  Blocks are recorded on GitHub only (native dependency; no `blocked` label).
 - Agents triage only when asked.
 - Work from other people: agents start by themselves only on issues and PRs
   the maintainer opened, and only when the state label allows it. On anybody
@@ -103,7 +109,9 @@ flowchart TB
 - `ready-for-agent` creates the Board task.
 - Claiming the issue's Board task sets `in-progress` with `gh` as FAZuH;
   releasing, failing, or blocking it removes the label.
-- `pr-land` removes every status label from each linked issue a merged PR closed.
+- `pr-land` removes every status label from each linked issue a merged PR
+  closed, and adds `ready-for-agent` to approved sub-issues those closes
+  unblocked.
 - A held PR carries `ready-for-human` until the hold is cleared.
 
 ## Type labels
