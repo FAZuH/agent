@@ -32,8 +32,8 @@ reports no failure.
 - `scripts/status-labels` is the source of truth; `status-labels-test.py`
   asserts that the table in `docs/agents/triage-labels.md` matches it.
 - A status-label model change also touches every repo's copy of
-  `docs/agents/triage-labels.md`; search the org for stale copies
-  (`gh search code "ready-for-human" --owner FAZuH`) before calling the doc
-  update done.
+  `docs/agents/triage-labels.md`; the follow-up list has the full set (for the
+  #304 sweep, FAZuH/agent#312), while
+  `gh search code "ready-for-human" --owner FAZuH` finds only some.
 - `sync` returns 1 when any repo fails (including a missing `gh`) and 2 for bad
   usage. Archived repos are skipped without failing the run.
