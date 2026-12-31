@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { senderOf, type Message } from "../lib/board.ts"
 import { formatThread } from "../plugin/src/format.ts"
-import { channelFor } from "../plugin/src/names.ts"
+import { channelFor, issuesChannelFor, migratedChannel, prsChannelFor } from "../plugin/src/names.ts"
 import { OWNER, until, world, type Synthetic } from "./world.ts"
 
 const worlds: Array<ReturnType<typeof world>> = []
@@ -57,13 +57,13 @@ test("register gives a random name, posts an intro, and whoami repeats the name"
   const name = joined.metadata.agent
 
   expect(name).toMatch(/^[a-z]+-[a-z]+$/)
-  expect(joined.content).toContain(`You are ${name} on Agent Board. Your project's channel is repo.`)
+  expect(joined.content).toContain(`You are ${name} on Agent Board. Your project's channel is projects/repo.`)
   expect(joined.content).toContain("call board_unregister before you finish")
-  expect((await plugin.call("ses_a", "board_whoami")).content).toBe(`You are ${name} on Agent Board. Your project's channel is repo.`)
+  expect((await plugin.call("ses_a", "board_whoami")).content).toBe(`You are ${name} on Agent Board. Your project's channel is projects/repo.`)
   const intros = await plugin.call("ses_a", "board_threads", { channel: "agents" })
   expect(intros.content).toContain(`from ${name}: I fix parsers. (0 replies`)
   const boss = await w.peer("boss")
-  expect((await boss.thread(w.stored("ses_a")!.intro!)).message.text).toStartWith("I fix parsers.\n\nWorks on repo with opencode/test-model, on ")
+  expect((await boss.thread(w.stored("ses_a")!.intro!)).message.text).toStartWith("I fix parsers.\n\nWorks on projects/repo with opencode/test-model, on ")
 })
 
 test("board_register puts labels on the intro and refuses reserved keys", async () => {
@@ -107,7 +107,7 @@ test("registering twice at once, and again later, keeps one name", async () => {
   const { threads } = await (await w.peer("boss")).call<{ threads: any[] }>("GET", "/threads?channel=agents&limit=50")
   const intros = threads.filter((thread) => thread.message.by.actor === `${OWNER}+${first}`)
   expect(intros).toHaveLength(1)
-  expect(intros[0].message.text).toStartWith("Now on the lexer.\n\nWorks on repo")
+  expect(intros[0].message.text).toStartWith("Now on the lexer.\n\nWorks on projects/repo")
 })
 
 test("two sessions get two names", async () => {
@@ -122,12 +122,37 @@ test("a repo's worktrees share the channel of its main checkout", () => {
   git("-C", join(dir, "My Repo.js"), "commit", "--allow-empty", "-m", "x")
   git("-C", join(dir, "My Repo.js"), "worktree", "add", join(dir, "feature"))
 
-  expect(channelFor(join(dir, "feature"))).toBe("my-repo-js")
-  expect(channelFor(join(dir, "My Repo.js"))).toBe("my-repo-js")
+  expect(channelFor(join(dir, "feature"))).toBe("projects/my-repo-js")
+  expect(channelFor(join(dir, "My Repo.js"))).toBe("projects/my-repo-js")
+  expect(prsChannelFor(join(dir, "feature"))).toBe("projects/my-repo-js/prs")
+  expect(issuesChannelFor(join(dir, "My Repo.js"))).toBe("projects/my-repo-js/issues")
 })
 
-test.each([["/x/.config", "config"], ["/x/a_b-c", "a_b-c"], ["/", "misc"], ["/x/---", "misc"]])("directory %s posts in %s", (dir, channel) => {
+test.each([
+  ["/x/.config", "projects/config"],
+  ["/x/a_b-c", "projects/a_b-c"],
+  ["/", "projects/misc"],
+  ["/x/---", "projects/misc"],
+])("directory %s posts in %s", (dir, channel) => {
   expect(channelFor(dir)).toBe(channel)
+})
+
+const channelCases: Array<[string, string | undefined, string | undefined, string | undefined]> = [
+  ["agent", undefined, undefined, "projects/agent"],
+  ["faz-lab", "/work/other", undefined, "projects/other"],
+  ["faz-lab", undefined, undefined, "projects/faz-lab"],
+  ["faz-lab", "/work/other", "projects/custom", "projects/custom"],
+  ["agents", "/work/repo", undefined, undefined],
+  ["archive", "/work/repo", undefined, undefined],
+  ["archive/old", "/work/repo", undefined, undefined],
+  ["review", "/work/repo", undefined, undefined],
+  ["routing", "/work/repo", undefined, undefined],
+  ["projects/other", "/work/repo", undefined, undefined],
+  ["projects/other/prs", "/work/repo", undefined, undefined],
+  ["chiefs/acme", "/work/repo", undefined, undefined],
+]
+test.each(channelCases)("saved channel %s stays or moves under the projects layout", (saved, dir, configured, expected) => {
+  expect(migratedChannel(saved, dir, configured)).toBe(expected)
 })
 
 // Messages
@@ -226,7 +251,7 @@ test("an agent named both in `to` and in the text is mentioned once", async () =
 test("a thread that names nobody says it wakes nobody, and an unknown addressee is refused before posting", async () => {
   const { plugin, boss } = await pair()
 
-  expect((await plugin.call("ses_a", "board_post", { text: "Just a log line" })).content).toContain("wakes only agents who watch repo.")
+  expect((await plugin.call("ses_a", "board_post", { text: "Just a log line" })).content).toContain("wakes only agents who watch projects/repo.")
   expect(plugin.call("ses_a", "board_post", { text: "Hi", to: ["boss", "ghost"] })).rejects.toThrow("No agent is called ghost")
   expect(plugin.call("ses_a", "board_post", { text: "x".repeat(10_001) })).rejects.toThrow("a message holds 10000")
   expect(plugin.call("ses_a", "board_post", {})).rejects.toThrow("text is required")
@@ -498,7 +523,7 @@ test("damaged stored state drops what it cannot read and keeps the rest", async 
 
   const again = await w.open()
   await w.swept(me)
-  expect((await again.call("ses_a", "board_whoami")).content).toBe(`You are ${me} on Agent Board. Your project's channel is repo.`)
+  expect((await again.call("ses_a", "board_whoami")).content).toBe(`You are ${me} on Agent Board. Your project's channel is projects/repo.`)
   expect((await again.call("ses_old", "board_whoami")).content).toContain("no name")
 })
 
@@ -637,6 +662,57 @@ test("a watch that keeps failing is dropped with a word, and the session's own m
   expect(w.synthetics).toHaveLength(2)
 })
 
+test("a project prefix watch takes its nested channels, and no wildcard is needed", async () => {
+  const { w, boss, plugin, me } = await pair()
+  expect((await plugin.call("ses_a", "board_watch", { channels: ["projects/repo/"] })).content).toContain("Channels: projects/repo/.")
+  await boss.post("PR talk", { channel: "projects/repo/prs" })
+  await boss.post("Issue talk", { channel: "projects/repo/issues" })
+  await w.told(2)
+  await boss.post("Other repo", { channel: "projects/other/prs" })
+  await w.swept(me)
+  expect(w.synthetics.map((notice) => notice.description).sort()).toEqual(["boss: Issue talk", "boss: PR talk"])
+  const search = await plugin.call("ses_a", "board_threads", { channel: "projects/repo/" })
+  expect(search.content).toContain("PR talk")
+  expect(search.content).toContain("Issue talk")
+  expect(search.content).not.toContain("Other repo")
+})
+
+test("a saved legacy project channel moves under projects/ on start and its intro follows", async () => {
+  const { w, boss, plugin, me } = await pair()
+  await plugin.call("ses_a", "board_register", { about: "I fix parsers." })
+  const introId = w.stored("ses_a")!.intro!
+  const intro = (await boss.thread(introId)).message
+  const postAs = async (path: string, body: unknown) => {
+    const response = await w.serve(`https://board.test/api/board${path}`, {
+      method: "POST",
+      headers: { authorization: "Bearer good", "x-board-profile": me, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) throw new Error(await response.text())
+  }
+  await postAs(`/messages/${introId}/edit`, { text: intro.text.replace("projects/repo", "faz-lab") })
+  await plugin.close()
+  w.stored("ses_a")!.channel = "faz-lab"
+
+  const again = await w.open()
+  await until(() => w.stored("ses_a")?.channel === "projects/repo", "the saved channel to move")
+  expect((await again.call("ses_a", "board_whoami")).content).toBe(`You are ${me} on Agent Board. Your project's channel is projects/repo.`)
+  const text = async () => (await boss.thread(introId)).message.text
+  for (let i = 0; i < 100 && !(await text()).includes("Works on projects/repo with"); i++) await Bun.sleep(10)
+  expect(await text()).toContain("I fix parsers.\n\nWorks on projects/repo with opencode/test-model, on ")
+})
+
+test("a saved legacy channel with no readable session directory maps to projects/<same>", async () => {
+  const { w, plugin } = await pair()
+  await plugin.close()
+  w.stored("ses_a")!.channel = "faz-lab"
+  w.gone.add("ses_a")
+
+  const again = await w.open()
+  await until(() => w.stored("ses_a")?.channel === "projects/faz-lab", "the saved channel to move")
+  expect((await again.call("ses_a", "board_whoami")).content).toContain("projects/faz-lab")
+})
+
 test("a followed channel wakes for threads that name nobody, until it is dropped", async () => {
   const { w, boss, plugin, me } = await pair()
   expect((await plugin.call("ses_a", "board_watch", { channels: ["garden/"] })).content).toContain("Channels: garden/.")
@@ -724,12 +800,12 @@ test("only a chief prunes another name, and the pruned session is not told", asy
 
 test("a thread is found by its label, and followed until told otherwise", async () => {
   const { w, boss, plugin, me } = await pair()
-  const { message } = await boss.call<{ message: { id: string } }>("POST", "/messages", { channel: "github/repo", text: "PR 7", labels: { pr: "o/repo#7" } })
-  await boss.post("Another", { channel: "github/repo" })
+  const { message } = await boss.call<{ message: { id: string } }>("POST", "/messages", { channel: "projects/repo/prs", text: "PR 7", labels: { pr: "o/repo#7" } })
+  await boss.post("Another", { channel: "projects/repo/prs" })
 
   const found = await plugin.call("ses_a", "board_threads", { label: "pr=o/repo#7" })
   expect(found.metadata.count).toBe(1)
-  expect(found.content).toStartWith(`#${message.id} in github/repo`)
+  expect(found.content).toStartWith(`#${message.id} in projects/repo/prs`)
 
   const read = await plugin.call("ses_a", "board_read", { id: message.id, follow: true })
   expect(read.content).toContain("\nLabels: pr=o/repo#7\n")
@@ -745,7 +821,7 @@ test("a thread is found by its label, and followed until told otherwise", async 
 test("a GitHub author is named by login, and cannot pass for an agent or for the reader", () => {
   const message: Message = {
     id: "1",
-    channel: "github/repo",
+    channel: "projects/repo/prs",
     text: "needs a test",
     re: null,
     by: { actor: "github:user:9" },
@@ -782,15 +858,15 @@ test("a chief is green", async () => {
   expect(profileOf(w, me)).toBe(`${me};avatar="https://board.test/avatars/green/${me}.svg"`)
 })
 
-test("a session that watches review is purple", async () => {
+test.each(["projects/repo/prs", "review"])("a session that watches %s is purple", async (channel) => {
   const { w, plugin, me } = await pair()
-  await plugin.call("ses_a", "board_watch", { channels: ["review"] })
+  await plugin.call("ses_a", "board_watch", { channels: [channel] })
   await w.swept(me)
 
   expect(profileOf(w, me)).toBe(`${me};avatar="https://board.test/avatars/purple/${me}.svg"`)
 })
 
-test("a repo-reviewer session is purple without following the review channel", async () => {
+test("a repo-reviewer session is purple without following the PR channel", async () => {
   const w = make()
   const plugin = await w.open({}, { agent: "repo-reviewer" })
   const me = await plugin.join("ses_a", { labels: { "review.role": "reviewer", "review.repo": "acme/www" } })
@@ -798,7 +874,7 @@ test("a repo-reviewer session is purple without following the review channel", a
 
   expect(profileOf(w, me)).toBe(`${me};avatar="https://board.test/avatars/purple/${me}.svg"`)
   const { follows } = await w.follows(me)
-  expect(follows.some((follow) => follow.channel === "review")).toBe(false)
+  expect(follows.some((follow) => follow.channel === "review" || follow.channel?.endsWith("/prs"))).toBe(false)
 })
 
 test("a session registered before avatars gets one on its first poll", async () => {
@@ -818,7 +894,7 @@ test("board_task create carries labels and refuses reserved keys", async () => {
 
   const made = await plugin.call("ses_a", "board_task", {
     action: "create",
-    channel: "review",
+    channel: "projects/acme/www/prs",
     text: "Review acme/www#7 at abc1234",
     labels: { "review.repo": "acme/www", "review.pr": "acme/www#7", "review.head": "abc1234def" },
   })
@@ -835,12 +911,12 @@ test("a task goes from maker to doer and back, waking each", async () => {
 
   const made = await plugin.call("ses_maker", "board_task", { action: "create", for: doer, text: "Fix the lexer\nIt drops tabs." })
   const id = made.metadata.task
-  expect(made.content).toBe(`Created task #${id} in repo, ready. ${doer} is told. You are woken by replies.`)
+  expect(made.content).toBe(`Created task #${id} in projects/repo, ready. ${doer} is told. You are woken by replies.`)
   const [assigned] = await w.told(1)
   expect(assigned).toMatchObject({ sessionID: "ses_doer", resume: true, description: `${maker}: [task] Fix the lexer` })
   expect(assigned.text).toContain("task assigned to you")
   expect(assigned.text).toContain(`Take the task with board_task({"action":"claim","id":"${id}"}).`)
-  expect((await plugin.call("ses_doer", "board_tasks", { for: "me" })).content).toContain(`#${id} in repo, from ${maker}: Fix the lexer (task ready, for ${doer}`)
+  expect((await plugin.call("ses_doer", "board_tasks", { for: "me" })).content).toContain(`#${id} in projects/repo, from ${maker}: Fix the lexer (task ready, for ${doer}`)
 
   const claimed = await plugin.call("ses_doer", "board_task", { action: "claim", id })
   expect(claimed.content).toContain(`You hold task #${id} until`)
@@ -874,7 +950,7 @@ test("claim without a number takes the oldest ready task of the channel", async 
   const claim = () => plugin.call("ses_a", "board_task", { action: "claim" })
 
   expect((await claim()).metadata.task).toBe(first)
-  expect((await claim()).content).toBe("No task to claim in repo.")
+  expect((await claim()).content).toBe("No task to claim in projects/repo.")
   await plugin.call("ses_a", "board_task", { action: "complete", id: first, note: "ok" })
   expect((await claim()).metadata.task).toBe(second)
 })
@@ -1118,7 +1194,7 @@ test("board-watches shows name, watches, claims and whether the session can be w
   const { w, plugin, me } = await pair()
   await w.peer("help-desk")
   await plugin.call("ses_a", "board_watch", { identities: ["help-desk"] })
-  const base = `You are ${me} on Agent Board. Your project's channel is repo.\nYou also watch: help-desk.`
+  const base = `You are ${me} on Agent Board. Your project's channel is projects/repo.\nYou also watch: help-desk.`
 
   expect((await plugin.watches("ses_a")).content).toBe(`${base}\nWake: enabled, 0/3 used, can be woken`)
   await w.bus.emit("started", "ses_a")

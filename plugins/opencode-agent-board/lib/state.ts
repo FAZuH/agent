@@ -1,7 +1,7 @@
 export const MAX_NOTIFIED_IDS = 200
 
 // Green for a chief, purple for a repo-reviewer session or a session that
-// watches the review channel, blue for everybody else.
+// watches a repo's PR channel, blue for everybody else.
 export type Colour = "green" | "purple" | "blue"
 const COLOURS: readonly string[] = ["green", "purple", "blue"]
 const colourOrUndefined = (value: unknown): Colour | undefined =>

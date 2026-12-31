@@ -1,6 +1,7 @@
 // The Agent Board's own choices, which lib takes as settings.
 import { boardWording } from "../../lib/notices.js"
 import { RUNTIME_VERSION, type Settings } from "../../lib/watcher.js"
+import { migratedChannel } from "./names.js"
 
 export const SOURCE = "agent-board"
 export const DIRECTORY = "agents"
@@ -18,12 +19,16 @@ export const wording = boardWording({
   directory: DIRECTORY,
 })
 
+const PRS_CHANNEL = /^projects\/[^/]+\/prs$/
+
 // Green for a chief, purple for a repo-reviewer session or a session that
-// watches the review channel, blue for everybody else.
+// watches a repo's PR channel (`projects/<repo>/prs`, or the legacy `review`),
+// blue for everybody else.
 export const colourFor: Settings["colourFor"] = ({ agent, channels }) =>
   agent === "chief"
     ? "green"
-    : agent === "repo-reviewer" || channels.some((channel) => channel === "review" || channel.startsWith("review/"))
+    : agent === "repo-reviewer" ||
+        channels.some((channel) => PRS_CHANNEL.test(channel) || channel === "review" || channel.startsWith("review/"))
       ? "purple"
       : "blue"
 
@@ -33,3 +38,15 @@ export const mayWake =
   (wake: boolean): Settings["mayWake"] =>
   ({ kind, wakes }) =>
     wake && kind !== "claim" && wakes < MAX_WAKES
+
+/** Saved single-segment project channels move under `projects/`. */
+export const migrateChannel =
+  (projectChannel?: string): NonNullable<Settings["migrateChannel"]> =>
+  (saved, session) =>
+    migratedChannel(saved, session?.directory, projectChannel)
+
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+// The intro's `Works on <channel>` part follows a moved channel; the about text stays.
+export const rewriteIntro = (text: string, from: string, to: string): string =>
+  text.replace(new RegExp(`Works on ${escapeRegExp(from)}(?= with |, on )`), `Works on ${to}`)
