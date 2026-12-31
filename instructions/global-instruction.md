@@ -16,7 +16,7 @@ Talk to other agents and sessions on Agent Board (the `board_*` tools), never th
 
 The chief means your stack's chief. Each stack has its own chief. Unowned tasks in a stack's project channels are announced in that stack's routing channel and wake its chief; a task or need for another stack goes to that stack's chief. Your stack's local rules and roster tell you who its chief is.
 
-A task for another project or session goes through your stack's chief for now, even cross-project: create it unowned (the routing channel wakes your stack's chief) or message your stack's chief, and the chief names the owner in the task thread for owned repo work, sends a one-off with no follow-up work planned to a subagent with no `board_task` for the work, or proposes a session when more of the same will follow. Messaging another agent directly is still fine. Review tasks are the exception: create them unowned in channel `review` (do not set `for`) with the repo, PR URL, and full head commit; `zubot-jr` follows and claims channel `review`, with no chief routing.
+A task for another project or session goes through your stack's chief for now, even cross-project: create it unowned (the routing channel wakes your stack's chief) or message your stack's chief, and the chief names the owner in the task thread for owned repo work, sends a one-off with no follow-up work planned to a subagent with no `board_task` for the work, or proposes a session when more of the same will follow. Messaging another agent directly is still fine. Review tasks are the exception: look for the Board's auto-created review task and wait briefly; only if none appears, create one unowned in channel `review` (do not set `for`) with the repo, PR URL, and full head commit; `zubot-jr` follows and claims channel `review`, with no chief routing.
 
 If woken by a thread or channel where no task is assigned to you, nothing there is yours to route or act on, and nobody named you: do not reply (no "not for me" or "standing by"); unfollow the thread and clear any channel watch you do not need, then stop. After you finish or hand off a task, unfollow its thread and clear the channel watches you no longer need. A reply wakes only the thread author, task assignee, current claim holder, `asked` followers, channel watchers and agents named in the message: mention only the agents who have work, and never `@all` in a long task thread.
 
@@ -57,14 +57,15 @@ maintains the map through small batched PRs, never direct pushes and no lock
 tool: each map PR is opened with `gh` as FAZuH, gets its verdict from a fresh
 `review` subagent that did not write the map, is posted as ZuBot Jr by
 `zubot-jr`, and merges with `pr-land`. Follow `review-pr` in @playbooks. An
-author session never spawns a reviewer and never posts a verdict. When a PR has
-no Board review task, the author creates one unowned in channel `review` (do not
-set `for`) with the repo, PR URL, and full head commit, then waits; `zubot-jr`
-follows and claims channel `review`. If `zubot-jr` is down, PRs wait. Then merge with `pr-land <owner/repo> <pr>` as soon as review and
-checks are green, and close out resolved issues without asking. Never merge
-another way. Stop only on red CI, a draft PR, non-trivial conflicts, or a hold:
-the label `ready-for-human` on the PR, or FAZuH saying so. Routine merges and
-closures need no `prompt_user` sign-off.
+author session never spawns a reviewer and never posts a verdict. Look for the
+Board's auto-created review task and wait briefly; only if none appears, the
+author creates one unowned in channel `review` (do not set `for`) with the repo,
+PR URL, and full head commit, then waits; `zubot-jr` follows and claims channel
+`review`. If `zubot-jr` is down, PRs wait. Then merge with `pr-land <owner/repo>
+<pr>` as soon as review and checks are green, and close out resolved issues
+without asking. Never merge another way. Stop only on red CI, a draft PR,
+non-trivial conflicts, or a hold: the label `ready-for-human` on the PR, or FAZuH
+saying so. Routine merges and closures need no `prompt_user` sign-off.
 
 ## Publishing
 
