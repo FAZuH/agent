@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Tests for reviewer-home: worktree creation, files, clashes, and reruns."""
 
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import os
 import subprocess
 import sys
@@ -15,6 +17,9 @@ CONFIG = Path(__file__).with_name("opencode-instructions.py")
 loader = importlib.machinery.SourceFileLoader("opencode_instructions", str(CONFIG))
 oi = importlib.util.module_from_spec(importlib.util.spec_from_loader("opencode_instructions", loader))
 loader.exec_module(oi)
+script_loader = importlib.machinery.SourceFileLoader("reviewer_home_script", str(SCRIPT))
+rh = importlib.util.module_from_spec(importlib.util.spec_from_loader("reviewer_home_script", script_loader))
+script_loader.exec_module(rh)
 
 TRACKED_OPENCODE = '{\n  "instructions": [".opencode/extra/*.md"],\n  "experimental": {\n    "subagent_depth": 2\n  }\n}\n'
 
@@ -280,6 +285,25 @@ class ReviewerHomeTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("branch", result.stderr)
         self.assertEqual(self.git(worktree, "branch", "--show-current").stdout.strip(), "other")
+
+    def test_unresolvable_exclude_path_at_write_time_exits_without_traceback(self):
+        project = self.make_project()
+        original = rh.exclude_path
+        calls = {"count": 0}
+
+        def flaky_exclude_path(path):
+            calls["count"] += 1
+            return original(path) if calls["count"] == 1 else None
+
+        rh.exclude_path = flaky_exclude_path
+        self.addCleanup(setattr, rh, "exclude_path", original)
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            code = rh.main(["reviewer-home", str(project)])
+
+        self.assertEqual(code, 2)
+        self.assertIn("info/exclude", stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
 
     def test_missing_git_stops_before_writing(self):
         project = self.make_project()

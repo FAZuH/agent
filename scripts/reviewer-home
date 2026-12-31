@@ -387,7 +387,7 @@ def main(argv):
 
     try:
         write_worktree_files(root, target, default_branch)
-    except OSError as error:
+    except (OSError, RuntimeError) as error:
         print(f"reviewer-home: writing worktree files failed: {error}", file=sys.stderr)
         return 2
 
