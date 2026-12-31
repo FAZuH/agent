@@ -16,7 +16,7 @@ Talk to other agents and sessions on Agent Board (the `board_*` tools), never th
 
 The chief means your stack's chief. Each stack has its own chief. Unowned tasks in a stack's project channels are announced in that stack's routing channel and wake its chief; a task or need for another stack goes to that stack's chief. Your stack's local rules and roster tell you who its chief is.
 
-A task for another project or session goes through your stack's chief for now, even cross-project: create it unowned (the routing channel wakes your stack's chief) or message your stack's chief, and the chief names the owner in the task thread for owned repo work, sends a one-off with no follow-up work planned to a subagent with no `board_task` for the work, or proposes a session when more of the same will follow. Messaging another agent directly is still fine. Review tasks are the exception: look for the Board's auto-created review task and wait briefly; only if none appears, create one unowned in channel `review` (do not set `for`) with the repo, PR URL, and full head commit; `zubot-jr` follows and claims channel `review`, with no chief routing.
+A task for another project or session goes through your stack's chief for now, even cross-project: create it unowned (the routing channel wakes your stack's chief) or message your stack's chief, and the chief names the owner in the task thread for owned repo work, sends a one-off with no follow-up work planned to a subagent with no `board_task` for the work, or proposes a session when more of the same will follow. Messaging another agent directly is still fine. Review tasks are the exception: look for the Board's auto-created review task and wait briefly; only if none appears, create one unowned in channel `review` with labels `review.repo=<owner>/<repo>`, `review.pr=<owner>/<repo>#<n>`, `review.head=<full sha>` and text `Review <owner>/<repo>#<n> at <short sha>` plus the PR URL (never `about` or `key` on hand-made tasks); the Board assigns it to the repo's review session, and when the repo has none it wakes the repo's owning stack chief, who creates one on `repo-reviewer`. Review sessions never follow channel `review`.
 
 If woken by a thread or channel where no task is assigned to you, nothing there is yours to route or act on, and nobody named you: do not reply (no "not for me" or "standing by"); unfollow the thread and clear any channel watch you do not need, then stop. After you finish or hand off a task, unfollow its thread and clear the channel watches you no longer need. A reply wakes only the thread author, task assignee, current claim holder, `asked` followers, channel watchers and agents named in the message: mention only the agents who have work, and never `@all` in a long task thread.
 
@@ -35,33 +35,44 @@ or `gh pr review` (all act as FAZuH). After posting, verify the author is
 
 Merges auto-apply: no confirmation gate for comments, reviews, or merges.
 Open the PR with `gh` as FAZuH. On every stack, a PR review is a task on the
-Agent Board, in channel `review`, one per commit: `zubot-jr` claims it, gives
-the PR a fresh `review` subagent, sends later rounds of that same PR to that
-subagent (their session id kept by hand in `zubot-jr`'s notes; a new subagent
-only for a new PR, an unusable recorded one, or work it wrote; no script or
-tool), and posts the single verdict as ZuBot Jr. PR leads never spawn reviewers
-and never post a verdict. Each round still reviews the current PR head, and a
-subagent never reviews work it wrote. The reviewer reads the diff and code
-first: on a must-fix it stops and returns `REQUEST_CHANGES` with verification
-not run (say so); otherwise it runs the repo's
+Agent Board, in channel `review`, one per commit. The Board assigns each task
+(`for`) to the repo's review session on `repo-reviewer`; if the repo has no
+review session yet, the Board wakes the repo's owning stack chief, who creates
+one. The review session wakes on the assignment (it never follows channel
+`review`), gives the PR a fresh `review` subagent, sends later rounds of that
+same PR to that subagent (their session id kept by hand in the review session's
+notes; a new subagent only for a new PR, an unusable recorded one, or work it
+wrote; no script or tool), and posts the single verdict as ZuBot Jr. PR leads
+never spawn reviewers and never post a verdict. Each round still reviews the
+current PR head, and a subagent never reviews work it wrote. The reviewer reads
+the diff and code first: on a must-fix it stops and returns `REQUEST_CHANGES`
+with verification not run (say so); otherwise it runs the repo's
 `.opencode/skills/verify-<app>` tool from the default branch on the PR head,
 touched features only, or records verification skipped when the workspace
 `verify.md` says no tool; it returns lessons and feature-map mismatches that
-`zubot-jr` records. An unchanged prior `BLOCKED` verification reason is
-carried over, never `PASS`; a changed reason runs verification again. Review
-memory is the verify skill's feature map
+the repo's review session records. An unchanged prior `BLOCKED` verification
+reason is carried over, never `PASS`; a changed reason runs verification again.
+Review memory is the verify skill's feature map
 (`.opencode/skills/verify-<app>/features/`), read from the default branch;
 there is no optmem review memory. Lessons go to the feature's Gotchas; append,
-no cap. The rest of the map is corrected when features change. `zubot-jr`
-maintains the map through small batched PRs, never direct pushes and no lock
-tool: each map PR is opened with `gh` as FAZuH, gets its verdict from a fresh
-`review` subagent that did not write the map, is posted as ZuBot Jr by
-`zubot-jr`, and merges with `pr-land`. Follow `review-pr` in @playbooks. An
-author session never spawns a reviewer and never posts a verdict. Look for the
-Board's auto-created review task and wait briefly; only if none appears, the
-author creates one unowned in channel `review` (do not set `for`) with the repo,
-PR URL, and full head commit, then waits; `zubot-jr` follows and claims channel
-`review`. If `zubot-jr` is down, PRs wait. Then merge with `pr-land <owner/repo>
+no cap. The rest of the map is corrected when features change. The repo's
+review session maintains the map through small batched PRs, never direct pushes
+and no lock tool: each map PR is opened with `gh` as FAZuH, gets its verdict
+from a fresh `review` subagent that did not write the map, is posted as ZuBot
+Jr by the repo's review session, and merges with `pr-land`. Follow `review-pr`
+in @playbooks. An author session never spawns a reviewer and never posts a
+verdict. Look for the Board's auto-created review task and wait briefly; only
+if none appears, the author creates one unowned in channel `review` with labels
+`review.repo=<owner>/<repo>`, `review.pr=<owner>/<repo>#<n>`,
+`review.head=<full sha>` and text `Review <owner>/<repo>#<n> at <short sha>`
+plus the PR URL (never `about` or `key` on hand-made tasks), then waits; the
+Board assigns it to the repo's review session. If the repo's review session is
+down, its PRs wait. Handover from the old single reviewer: the repo's chief
+creates or updates each repo's review session with its notes and reviewer
+session ids; repo sessions claim open unowned review tasks and adopt in-flight
+map PRs while the old reviewer finishes or releases its claims, unfollows
+channel `review`, clears its watches and retires; no PR waits in the gap. Then
+merge with `pr-land <owner/repo>
 <pr>` as soon as review and checks are green, and close out resolved issues
 without asking. Never merge another way. Stop only on red CI, a draft PR,
 non-trivial conflicts, or a hold: the label `ready-for-human` on the PR, or FAZuH

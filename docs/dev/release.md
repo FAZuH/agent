@@ -83,9 +83,11 @@ and merge it with a merge commit.
 Agent Board creates one review task per PR commit on every stack. For the
 release PR (opened by `github-actions[bot]`), look for that auto-created task
 and wait briefly; only if none appears, create one unowned in channel `review`
-(do not set `for`) with the repo, PR URL, and full head commit, then wait;
-`zubot-jr` follows and claims it. Never spawn a reviewer. `zubot-jr` posts the
-single verdict as ZuBot Jr; PR leads never post verdicts.
+with labels `review.repo`, `review.pr`, `review.head` and text
+`Review <owner>/<repo>#<n> at <short sha>` plus the PR URL, then wait; the Board
+assigns it to the repo's review session (waking the repo's owning stack chief
+when the repo has none). Never spawn a reviewer. The repo's review session posts
+the single verdict as ZuBot Jr; PR leads never post verdicts.
 
 `release-preview.cjs` without `--bump` uses `.github/.config.cjs` `whatBump`
 instead: a `chore!(minor)` commit makes a minor release, `chore!(major)` a

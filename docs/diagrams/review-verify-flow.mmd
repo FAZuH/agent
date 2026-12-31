@@ -1,5 +1,6 @@
 flowchart TD
-  start([review round starts]) --> read["zubot-jr reads workspace review.md,<br/>verify.md, earlier PR verdicts/findings,<br/>and the repo's verify feature map<br/>from the default branch"]
+  start([review round starts]) --> assign["Board assigns the review task to the repo's<br/>review session (repo-reviewer, wakes on<br/>assignment); Board wakes the repo's owning<br/>chief to create one only if the repo has none"]
+  assign --> read["repo's review session reads workspace<br/>review.md, verify.md, earlier PR verdicts/findings,<br/>and the repo's verify feature map<br/>from the default branch"]
   read --> spawn["give the PR a fresh review subagent<br/>(later rounds reuse its session id;<br/>new only for a new PR, unusable one,<br/>or work it wrote)"]
   spawn --> readFirst["review reads diff/code first<br/>(no verification before must-fix decision)"]
   readFirst --> mustfix{"must-fix?"}
@@ -18,6 +19,6 @@ flowchart TD
   carried --> verdict
   noVerify --> verdict
   verdict["one combined verdict/findings +<br/>lessons and feature-map mismatches<br/>APPROVE - no must-fix and PASS or skipped no tool<br/>REQUEST_CHANGES - must-fix or FAIL<br/>COMMENT - BLOCKED or tool fix pending or carried over"]
-  verdict --> post["zubot-jr posts the single verdict<br/>as ZuBot Jr (review never posts)"]
-  post --> record["zubot-jr records lessons/mismatches<br/>in the feature map Gotchas via small<br/>batched PRs reviewed by a fresh<br/>review subagent (no direct push, no lock tool)"]
+  verdict --> post["repo's review session posts the single<br/>verdict as ZuBot Jr (review never posts)"]
+  post --> record["repo's review session records lessons/<br/>mismatches in the feature map Gotchas via<br/>small batched PRs reviewed by a fresh<br/>review subagent (no direct push, no lock tool)"]
   record --> done([complete the Board task with verdict and link])
