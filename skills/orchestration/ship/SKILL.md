@@ -46,7 +46,8 @@ resolved set in one line before any work.
 6. **Ship** (`stop=pr|merged`):
    1. @pr-create, with `Closes #N` per resolved issue when issues are on.
    2. `review-pr` in @playbooks, up to the approval: an independent reviewer's
-      verdict on the PR.
+      verdict on the PR, posted by `zubot-jr`; the author never spawns a
+      reviewer or posts a verdict.
    3. @pr-watchmerge (watch CI, merge, closeout). `stop=pr` stops before the
       merge and keeps the worktree.
    4. `worktree=on`: @worktree close.

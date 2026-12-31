@@ -8,7 +8,6 @@ One file per user-facing feature. Read the matching one before driving.
 | [Sync deploy](sync-deploy.md) | `sync.sh`, `configs/tags.conf`, `tests/sync-smoke.sh`, `scripts/sync-services.py` | no |
 | [Skills, agents, commands](skills-agents-commands.md) | `skills/`, `agents/`, `commands/` | yes |
 | [Prompts](prompt.md) | `plugins/prompt/`, `plugins-rune/prompt/` | yes |
-| [Checker](checker.md) | `plugins/checker/` | yes (fake provider) |
 | [Offline provider](offline-provider.md) | `scripts/fake-provider`, `tests/fixtures/` | yes (fake provider) |
 | [Rune settings GUI](rune-settings-gui.md) | `plugins-rune/`, `skills/ocv2/rune-ui-verify/` | no (script server for RPC) |
 
@@ -19,3 +18,13 @@ Every `control-agent` recipe group starts with `$C launch && $C doctor` and
 ends with `$C stop`, where `C` is defined in [SKILL.md](../SKILL.md); sections
 that share one run say so. The Rune settings GUI recipe starts its own isolated
 server instead.
+
+## Review memory
+
+This feature map is the repo's review memory. The `review` subagent reads it
+from the default branch (`main`, else `origin/main`), never the PR head, so a PR
+cannot change what judges it. `Gotchas` sections hold appended review lessons;
+append, no cap. Correct the rest of the map when features change. `zubot-jr`
+maintains the map through small batched PRs, opened with `gh` as FAZuH, each
+reviewed by a fresh `review` subagent that did not write the map, posted as
+ZuBot Jr, and merged with `pr-land`; no direct pushes, no lock tool.

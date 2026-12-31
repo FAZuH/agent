@@ -80,13 +80,11 @@ gh api --method POST repos/<owner>/<repo>/actions/runs/<run-id>/approve
 PR is the UI equivalent. Wait for the required checks, then approve the PR
 and merge it with a merge commit.
 
-On other stacks, Agent Board creates one review task per PR commit; if the
-release PR (opened by `github-actions[bot]`) has no `review` task, create one by
-hand in channel `review` before merging with a merge commit. On a stack with its
-own review, the lead (the session that opens the PR) runs its own `review`
-subagent, posts that subagent's verdict as ZuBot Jr, merges with `pr-land`, and
-ignores any auto-created synced review task in channel `review`; no `review`
-channel task is used, so do not create one by hand.
+Agent Board creates one review task per PR commit on every stack; if the
+release PR (opened by `github-actions[bot]`) has no `review` task, create one
+unowned in channel `review` (do not set `for`) with the repo, PR URL, and full
+head commit, then wait; `zubot-jr` follows and claims it. Never spawn a reviewer.
+`zubot-jr` posts the single verdict as ZuBot Jr; PR leads never post verdicts.
 
 `release-preview.cjs` without `--bump` uses `.github/.config.cjs` `whatBump`
 instead: a `chore!(minor)` commit makes a minor release, `chore!(major)` a
