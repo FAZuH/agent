@@ -21,8 +21,10 @@ Never publish into the upstream skills repository.
 
 ## Operations
 
-- Create: `gh issue create --title "..." --body-file -`.
-  Supply multiline content through a heredoc.
+- Create: `scripts/issue-create --repo FAZuH/agent --title "..." --body-file <file>`
+  from a `FAZuH/agent` checkout. It applies only labels from the shared status
+  list and labels the repo has, and defaults to `needs-triage` when no status
+  label is given. Supply multiline content from a file.
 - Read: `gh issue view <number> --json number,title,body,labels,comments`.
 - List: `gh issue list --state open --json number,title,body,labels,comments`.
   Add label and state filters as needed.
@@ -50,12 +52,12 @@ It can discard the comment.
 
 ## Relationships
 
-Create a child with `gh issue create --parent <parent> ...`.
+Create a child with `scripts/issue-create --parent <parent> ...`.
 Link an existing child with
 `gh issue edit <parent> --add-sub-issue <child>`.
 
 Create dependencies with
-`gh issue create --blocked-by <blocker>,<blocker> ...`.
+`scripts/issue-create --blocked-by <blocker>,<blocker> ...`.
 Add an existing dependency with
 `gh issue edit <child> --add-blocked-by <blocker>`.
 

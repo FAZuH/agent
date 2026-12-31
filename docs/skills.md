@@ -38,7 +38,7 @@ path-derived, so the category directory never reaches the installed name.
 - **[commit](../skills/workflow/commit/SKILL.md)**: Plan commit grouping and propose conventional commit messages.
 - **[gh-deploy](../skills/workflow/gh-deploy/SKILL.md)**: Put a repo on GitHub and set it up the way the other skills expect, with a rule on `main` that lets only reviewed, green PRs in. Also for existing repos.
 - **[gh-fork-setup](../skills/workflow/gh-fork-setup/SKILL.md)**: Fork a GitHub repo from a local path or URL, keep the source as `upstream`, set the fork as `origin`, and make `origin` the default for tracking and pushes.
-- **[issue-create](../skills/workflow/issue-create/SKILL.md)**: Create a GitHub issue with a plain title and a short body, after a duplicate search.
+- **[issue-create](../skills/workflow/issue-create/SKILL.md)**: Create a GitHub issue with a plain title, a short body, and shared status labels, after a duplicate search.
 - **[issue-lifecycle](../skills/workflow/issue-lifecycle/SKILL.md)**: Own an issue's `in-progress` label and its post-merge closeout comment and close.
 - **[pr-create](../skills/workflow/pr-create/SKILL.md)**: Create a pull request using the repository's standards and template.
 - **[pr-watchmerge](../skills/workflow/pr-watchmerge/SKILL.md)**: Watch pull request checks, merge once they pass, then close out the issues the PR resolved.
