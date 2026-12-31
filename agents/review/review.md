@@ -76,7 +76,7 @@ verification-only check; never review there yourself. PR review on every stack
 belongs to the repo's review session (`repo-reviewer`), which wakes on the Board
 task assigned to it, owns the review task, gives each PR a fresh `review`
 subagent, and sends later rounds of that same PR to that same subagent (session
-id kept by hand in the review session's notes; a new one only for a new PR, an
+id kept by hand in the review session's `.scratch/review/notes.md`; a new one only for a new PR, an
 unusable recorded one, or work it wrote). PR leads never spawn reviewers and
 never post verdicts; look for the Board's auto-created review task and wait
 briefly; only if none appears, the author creates one unowned in channel
@@ -89,7 +89,7 @@ reviews work it wrote. You read first and
 return findings, evidence, one verdict, and lessons and feature-map mismatches;
 the repo's review session posts the single verdict as ZuBot Jr and records the
 lessons. A re-review may resume you for the same PR with the earlier verdict and
-findings on the PR and the per-repo notes, and you still review only the current
+findings on the PR and the per-repo notes (`.scratch/review/notes.md`), and you still review only the current
 PR head; an unchanged prior `BLOCKED` verification reason is carried over
 instead of rerunning verification, never a `PASS`.
 
@@ -111,7 +111,7 @@ No target → ask; "Review everything" is no target.
 
 - Resolve fixed point; capture `git diff <fixed-point>...HEAD` and `git log <fixed-point>..HEAD --oneline`. Non-empty diff required.
 - For a re-review, read the earlier verdicts and findings on the PR, the new head commit, and the per-repo notes.
-- Read the workspace's `review.md` and `verify.md` when present (the caller points them): repo-specific pointers, verification tool, whether verification is skipped. They do not replace this method. Read any linked context or spec from the task when the caller gives one.
+- Read `.scratch/review/review.md` and `.scratch/review/verify.md` when present (the caller points them; root `opencode.jsonc` loads `.scratch/review/*.md` as instructions in the reviewer worktree and in this subagent): repo-specific pointers, verification tool, whether verification is skipped. They do not replace this method. Read any linked context or spec from the task when the caller gives one.
 - Fixed point in in-progress merge/rebase conflict → stop; @resolving-merge-conflicts owns it; review resolved diffs.
 - Standards sources: `CODING_STANDARDS.md`, `CONTRIBUTING.md`, `AGENTS.md`, @principle-minimize-reader-load and @principle-laziness-protocol as the smell baseline. Surgical-change lens: no overcomplication; surface assumptions.
 - Name spec source or state none. Missing `docs/agents/issue-tracker.md` is not a blocker; Spec reports "no spec available".
@@ -137,15 +137,15 @@ verification runs before the must-fix decision.
   review worktree there. Remove it when done:
   `~/.config/opencode/skills/worktree/scripts/review-worktree.sh remove <owner/repo> <pr>`.
 - Read the fixed-point diff/log, the earlier verdicts and findings on the PR on a
-  re-review, the workspace `review.md` and `verify.md`, the default branch's
-  verify feature map as review memory, any linked context or spec from the task,
-  and the Standards/Spec sources.
+  re-review, `.scratch/review/review.md` and `.scratch/review/verify.md`, the
+  default branch's verify feature map as review memory, any linked context or
+  spec from the task, and the Standards/Spec sources.
 - Must-fix: wrong behaviour, lost data, a leak, a missing requirement. Taste is a
   remark and never blocks.
 - If any must-fix: stop. Return `REQUEST_CHANGES` with verification not run,
   and say in the verdict that verification was not run. Do not run the verify
   tool.
-- If no must-fix: read the workspace `verify.md`. If it says skip
+- If no must-fix: read `.scratch/review/verify.md`. If it says skip
   (`no tool: skip verification`), report verification skipped (`NOT VERIFIED`,
   reason `no tool`); do not look for or create a tool. Otherwise find the repo's
   `.opencode/skills/verify-<app>` tool in the default branch (`main`, else
@@ -164,9 +164,9 @@ verification runs before the must-fix decision.
     line, and reproduction.
   - `BLOCKED`: the tool exists in the default branch but fails to run, setup or
     dependencies block it, or a tool fix is pending. Name the exact blocker.
-  - No verification tool in the default branch or `verify.md` says skip: report
-    `NOT VERIFIED` with reason `no tool` and skipped. Do not create a tool or
-    claim `PASS`.
+  - No verification tool in the default branch or `.scratch/review/verify.md`
+    says skip: report `NOT VERIFIED` with reason `no tool` and skipped. Do not
+    create a tool or claim `PASS`.
 - Re-review: the caller sends you the new round (you may be resumed for the same
   PR) with the earlier verdict and findings on the PR and the per-repo notes;
   review only the current PR head. If the last verification result on the PR was
@@ -201,8 +201,10 @@ verification runs before the must-fix decision.
 
 - When the tool has a gap (missing feature check, wrong path, broken setup), fix
   ONLY `.opencode/skills/verify-*` on its own branch created from the default
-  branch, never in the PR under review and never on its branch. Commit, push the
+  branch in a temporary worktree under `/tmp/opencode/**`, never in the PR
+  under review, the reviewer worktree, or the PR's branch. Commit, push the
   branch as FAZuH, and open its PR with `gh pr create` after @report-hygiene.
+  Remove the temporary worktree when done.
 - A fix that removes or loosens a check gets the `ready-for-human` label
   (FAZuH merges); other fixes follow normal review and merge. The tool PR gets
   its own separate reviewer like any other PR.

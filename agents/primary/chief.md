@@ -139,21 +139,31 @@ close the issue (@issue-lifecycle).
 Each repo gets one review session on `repo-reviewer`, created by the repo's
 owning stack chief (a task or need for another stack's repo goes to that
 stack's chief). The Board wakes the chief only when a review task has no
-reviewer for the repo: create the session with `tools.opencode.session.create`
-in that repo's review workspace, have it call `board_register` with labels
+reviewer for the repo. Load @reviewer-home: run `reviewer-home <project dir>`
+to create or update the repo's reviewer worktree, then create the session in
+the worktree path it prints with `tools.opencode.session.create` (agent
+`repo-reviewer`). Have it call `board_register` with labels
 `review.role=reviewer` and `review.repo=<owner>/<repo>`, and add it to the
 roster. Announce the repos this stack owns with `board_post` in channel `agents`
 and labels `review.role=chief`, `review.repos=<comma-separated owner/repo list>`.
-A repo's review session lives in its own workspace: its `AGENTS.md` notes the
-repo owner/name, `review.md` and `verify.md` pointers, the PR -> `review`
-subagent session id map, and the open-PR and in-flight map-PR map.
 
-Handover to per-repo review sessions: create or update a `repo-reviewer`
-session for every owned repo with open PRs or review tasks, with the notes and
-reviewer session ids copied from the old single reviewer's notes. The repo
-sessions claim the open unowned review tasks and adopt in-flight map PRs; the
-old reviewer finishes or releases its held claims, then unfollows channel
-`review`, clears its watches, and retires. No PR waits in the gap.
+A repo's review session runs in its reviewer worktree
+(`<repo>-wt/reviewer-home`): `.scratch/review/notes.md` holds the repo
+owner/name, default branch, the PR -> `review` subagent session id map, and the
+open-PR and in-flight map-PR map; `.scratch/review/review.md` and
+`.scratch/review/verify.md` hold the repo pointers. Root `opencode.jsonc` loads
+`.scratch/review/*.md` as instructions. Setup is no longer a manual clone or
+copy.
+
+Handover to per-repo review sessions: run `reviewer-home` for every owned repo
+with open PRs or review tasks, then create or move each repo's `repo-reviewer`
+session into its worktree with its notes (`.scratch/review/notes.md`) and
+reviewer session ids; after a move, clear old reviewer subagent ids because
+child sessions stay at the old location. The repo sessions claim the open
+unowned review tasks and adopt in-flight map PRs; the old reviewer finishes or
+releases its held claims, then unfollows channel `review`, clears its watches,
+and retires. No PR waits in the gap. Before retiring a reviewer worktree, copy
+its notes out; retire it per @reviewer-home.
 
 ## Memory
 
