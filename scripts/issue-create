@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""File a GitHub issue with labels the repo has and the shared status rules.
+
+Usage:
+  issue-create --repo <owner/repo> --title <title>
+      (--body <text> | --body-file <file>) [--label <name>]...
+      [--parent <number>] [--blocked-by <numbers>] [--blocking <numbers>]
+      [--assignee <login>]... [--dry-run]
+
+Labels:
+  - status labels come from the shared list (scripts/status-labels)
+  - other labels must exist in the repo (`gh label list`)
+  - planned and ready-for-agent cannot both be set
+  - with no status label given, needs-triage is applied
+  - ready-for-agent is only ever added when passed explicitly
+
+--dry-run prints the gh command and creates nothing.
+Exit: 0 created (or dry run), 1 refused or command failed, 2 bad usage.
+"""
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+class CommandError(Exception):
+    pass
+
+
+def load_status_labels():
+    path = Path(__file__).with_name("status-labels")
+    if not path.is_file():
+        raise CommandError(f"cannot find status-labels next to {Path(__file__).name}")
+    loader = importlib.machinery.SourceFileLoader("status_labels", str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("status_labels", loader))
+    loader.exec_module(module)
+    return module
+
+
+def run(args):
+    try:
+        done = subprocess.run(args, capture_output=True, text=True, check=False)
+    except OSError as error:
+        raise CommandError(f"cannot run {args[0]}: {error}") from error
+    if done.returncode != 0:
+        detail = done.stderr.strip() or done.stdout.strip() or "no message"
+        raise CommandError(f"{' '.join(args[:3])} failed: {detail}")
+    return done.stdout
+
+
+def plan_labels(labels, status_names):
+    chosen = []
+    for raw in labels:
+        name = raw.strip()
+        if not name:
+            raise CommandError("empty label")
+        if "," in name:
+            raise CommandError(f"pass one label per --label, not {raw!r}")
+        if name not in chosen:
+            chosen.append(name)
+    if "planned" in chosen and "ready-for-agent" in chosen:
+        raise CommandError("planned and ready-for-agent cannot both be set: planned means not approved to build")
+    if not any(name in status_names for name in chosen):
+        chosen.insert(0, "needs-triage")
+    return chosen
+
+
+def existing_labels(repo):
+    out = run(["gh", "label", "list", "-R", repo, "--limit", "1000", "--json", "name"])
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError as error:
+        raise CommandError(f"gh label list {repo}: bad JSON: {error}") from error
+    return {entry["name"] for entry in data}
+
+
+def check_labels(repo, labels, existing, status_names):
+    problems = []
+    for name in labels:
+        if name in existing:
+            continue
+        if name in status_names:
+            problems.append(f"status label {name!r} is missing from {repo}; run scripts/status-labels sync {repo}")
+        else:
+            problems.append(
+                f"label {name!r} does not exist in {repo}; choose a status label from "
+                f"scripts/status-labels list or an existing label from gh label list -R {repo}"
+            )
+    if problems:
+        raise CommandError("; ".join(problems))
+
+
+def body_flags(body, body_file):
+    """Return the gh body flags and a temporary file to remove later."""
+    if body is not None:
+        if not body.strip():
+            raise CommandError("the body is empty")
+        return ["--body", body], None
+    if body_file == "-":
+        text = sys.stdin.read()
+        if not text.strip():
+            raise CommandError("the body is empty")
+        handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md", delete=False)
+        with handle:
+            handle.write(text)
+        return ["--body-file", handle.name], handle.name
+    path = Path(body_file)
+    if not path.is_file():
+        raise CommandError(f"body file not found: {body_file}")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise CommandError(f"cannot read body file {body_file}: {error}") from error
+    if not text.strip():
+        raise CommandError(f"body file is empty: {body_file}")
+    return ["--body-file", str(path)], None
+
+
+def build_command(args, labels, body):
+    cmd = ["gh", "issue", "create", "-R", args.repo, "--title", args.title, *body]
+    for name in labels:
+        cmd += ["--label", name]
+    if args.parent:
+        cmd += ["--parent", args.parent]
+    if args.blocked_by:
+        cmd += ["--blocked-by", args.blocked_by]
+    if args.blocking:
+        cmd += ["--blocking", args.blocking]
+    for login in args.assignee:
+        cmd += ["--assignee", login]
+    return cmd
+
+
+def numbers(parser, flag, value):
+    parts = [part.strip() for part in value.split(",")]
+    if not parts or any(not part.isdigit() for part in parts):
+        parser.error(f"{flag} takes issue numbers, comma separated: {value!r}")
+    return ",".join(parts)
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(prog="issue-create", allow_abbrev=False)
+    parser.add_argument("--repo", required=True, help="target repository, owner/repo")
+    parser.add_argument("--title", required=True)
+    body = parser.add_mutually_exclusive_group(required=True)
+    body.add_argument("--body")
+    body.add_argument("--body-file", help="file with the body; - reads standard input")
+    parser.add_argument("--label", action="append", default=[], help="repeatable")
+    parser.add_argument("--parent", help="parent issue number")
+    parser.add_argument("--blocked-by", help="blocker issue numbers, comma separated")
+    parser.add_argument("--blocking", help="issues this one blocks, comma separated")
+    parser.add_argument("--assignee", action="append", default=[], help="repeatable login")
+    parser.add_argument("--dry-run", action="store_true")
+    return parser
+
+
+def main(argv):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo):
+        parser.error(f"--repo must be owner/repo: {args.repo!r}")
+    if not args.title.strip():
+        parser.error("--title is empty")
+    if args.parent is not None:
+        args.parent = numbers(parser, "--parent", args.parent)
+    if args.blocked_by is not None:
+        args.blocked_by = numbers(parser, "--blocked-by", args.blocked_by)
+    if args.blocking is not None:
+        args.blocking = numbers(parser, "--blocking", args.blocking)
+    args.assignee = [login.strip() for login in args.assignee if login.strip()]
+
+    status = load_status_labels()
+    labels = plan_labels(args.label, status.STATUS_LABEL_NAMES)
+    body, temp_path = body_flags(args.body, args.body_file)
+    try:
+        existing = existing_labels(args.repo)
+        check_labels(args.repo, labels, existing, status.STATUS_LABEL_NAMES)
+        cmd = build_command(args, labels, body)
+        if args.dry_run:
+            print(f"issue-create: dry run: {shlex.join(cmd)}")
+            return 0
+        url = run(cmd).strip()
+        print(url)
+        return 0
+    finally:
+        if temp_path:
+            try:
+                Path(temp_path).unlink()
+            except OSError:
+                pass
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (CommandError, OSError) as error:
+        print(f"issue-create: {error}", file=sys.stderr)
+        sys.exit(1)
