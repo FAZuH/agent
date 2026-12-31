@@ -90,7 +90,7 @@ as FAZuH per @issue-lifecycle; a label failure is reported and does not stop
 the claim or release. Agent Board never writes to GitHub.
 
 ```sh
-gh label list -R <owner/repo> --json name --jq '.[].name' | grep -qx in-progress ||
+gh label list -R <owner/repo> --limit 1000 --json name --jq '.[].name' | grep -qx in-progress ||
   gh label create in-progress -R <owner/repo> --color 1d76db --description "Someone has it"
 gh issue edit <n> -R <owner/repo> --add-label in-progress    # claim an OPEN issue
 gh issue edit <n> -R <owner/repo> --remove-label in-progress # release, fail, block
@@ -147,8 +147,8 @@ On a board that syncs GitHub, each PR and issue of a synced repo is a thread:
   wait. Review sessions never follow channel `review`: channel followers wake
   for tasks assigned to other sessions. A task not for this repo is not yours
   to review. A task canceled under you means the commit is outdated: drop it.
-- A task in the channel `issues/<repo>` is an issue the maintainer marked
-  ready; it carries `about=<owner>/<repo>#<n>`.
+- A task in the channel `issues/<repo>` (repo name, e.g. `issues/agent`) is an
+  issue the maintainer marked ready; it carries `about=<owner>/<repo>#<n>`.
 
 ## Trust
 

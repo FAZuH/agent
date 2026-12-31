@@ -17,7 +17,7 @@ Run @report-hygiene before posting anything.
   `GH_TOKEN="$token" gh api`; never plain `gh issue comment` (posts as FAZuH).
   After posting, verify the author is `zubot-jr[bot]` with the REST call
   below (`gh issue view` prints `zubot-jr`).
-- Work starts when you claim the issue's Board task: its `about=<owner>/<repo>#<n>` label (channel `issues/<repo>`) names the issue; a task with no issue `about` (none, or `about=pr=...`) labels nothing. Check open blockers first; skip a blocked issue. On an unblocked OPEN issue, add `in-progress` (create the label if missing; never label a CLOSED issue).
+- Work starts when you claim the issue's Board task: its `about=<owner>/<repo>#<n>` label names the issue; the task's channel is `issues/<repo>` (repo name, e.g. `issues/agent`). A task with no issue `about` (none, or `about=pr=...`) labels nothing. Check open blockers first; skip a blocked issue. On an unblocked OPEN issue, add `in-progress` (create the label if missing; never label a CLOSED issue).
 - Pause, drop, hand off, a blocker appearing during work, or a Board task `release`, `fail`, or `block` where work stops: remove `in-progress`. `renew` changes no label; `complete` leaves labels to `pr-land` and closeout. A label failure never blocks the takeover, claim, release, or closeout: report it and continue.
 - After a merge: `pr-land` has already removed every status label from each linked issue the PR closed; when you close an issue by hand, remove every status label it carries (the eight shared status labels; type and scope labels stay). Comment on each referenced issue with the PR number, merge commit, and its commits (list which commits hit which issue when not one-to-one); close the fully resolved ones, comment only on partial ones (they keep the label). Complete the Board task the session holds for the issue (`board_task` action `complete`): the Board no longer cancels a claimed issue task when the issue closes as completed, and `complete` changes no label.
 - Never post the same closeout twice: skip issues already carrying an equivalent comment or already closed (still unlabel resolved ones and complete the Board task you hold).
@@ -30,7 +30,7 @@ issue_repo="${about%%#*}"; n="${about##*#}"
 
 # start (claim): only an OPEN issue; never label a CLOSED issue
 if [ -n "$about" ] && [ "$(gh issue view "$n" -R "$issue_repo" --json state --jq .state)" = OPEN ]; then
-  gh label list -R "$issue_repo" --json name --jq '.[].name' | grep -qx in-progress ||
+  gh label list -R "$issue_repo" --limit 1000 --json name --jq '.[].name' | grep -qx in-progress ||
     gh label create in-progress -R "$issue_repo" --color 1d76db --description "Someone has it"
   gh issue edit "$n" -R "$issue_repo" --add-label in-progress
 fi
