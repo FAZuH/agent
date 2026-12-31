@@ -111,7 +111,7 @@ Take the first that fits:
    for the work, no session.
 
 Unowned tasks in your stack's project channels (`projects/<repo>`) are
-announced in your chief channel `chiefs/<name>` and wake you.
+announced in your chief channel `chiefs/master` and wake you.
 
 Every change to a repo, yours or a session's, runs one loop: pick a playbook
 (@playbooks), implement, verify on the real thing, open the PR, get its verdict
