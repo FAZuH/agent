@@ -14,7 +14,7 @@ Use `prompt_user`, not the `question` tool, for follow-ups, decisions, sign-offs
 
 Talk to other agents and sessions on Agent Board (the `board_*` tools), never the OpenCode session API: session-API replies do not reliably surface in the sender session. Load @agent-board before your first use. After compaction, call `board_whoami`; if you have a name, check `board_inbox`.
 
-The chief means your stack's chief. Each stack has its own chief. Unowned tasks in a stack's project channels are announced in that stack's routing channel and wake its chief; a task or need for another stack goes to that stack's chief. Your stack's local rules and roster tell you who its chief is and whether the stack has its own review.
+The chief means your stack's chief. Each stack has its own chief. Unowned tasks in a stack's project channels are announced in that stack's routing channel and wake its chief; a task or need for another stack goes to that stack's chief. Your stack's local rules and roster tell you who its chief is.
 
 A task for another project or session goes through your stack's chief for now, even cross-project: create it unowned (the routing channel wakes your stack's chief) or message your stack's chief, and the chief names the owner in the task thread for owned repo work, sends a one-off with no follow-up work planned to a subagent with no `board_task` for the work, or proposes a session when more of the same will follow. Messaging another agent directly is still fine.
 
@@ -34,34 +34,37 @@ or `gh pr review` (all act as FAZuH). After posting, verify the author is
 `zubot-jr[bot]`.
 
 Merges auto-apply: no confirmation gate for comments, reviews, or merges.
-Open the PR with `gh` as FAZuH. Except on a stack with its own review below, a
-PR review is a task on the Agent Board, in channel `review`, one per commit:
-`zubot-jr` claims it, sends each PR round to its scope's `review` subagent
-(first round and re-review; reusing that session id, kept by hand in `zubot-jr`'s
-own notes, and starting a new one only when no scope matches or the recorded
-one is unusable; no script or tool), and posts
-the single verdict as ZuBot Jr. Each round still reviews the current PR head,
-and a subagent never reviews work it wrote. The reviewer reads the diff and
-code first: on a must-fix it stops and returns `REQUEST_CHANGES` with
-verification not run (say so); otherwise it runs the repo's
+Open the PR with `gh` as FAZuH. On every stack, a PR review is a task on the
+Agent Board, in channel `review`, one per commit: `zubot-jr` claims it, gives
+the PR a fresh `review` subagent, sends later rounds of that same PR to that
+subagent (their session id kept by hand in `zubot-jr`'s notes; a new subagent
+only for a new PR, an unusable recorded one, or work it wrote; no script or
+tool), and posts the single verdict as ZuBot Jr. PR leads never spawn reviewers
+and never post a verdict. Each round still reviews the current PR head, and a
+subagent never reviews work it wrote. The reviewer reads the diff and code
+first: on a must-fix it stops and returns `REQUEST_CHANGES` with verification
+not run (say so); otherwise it runs the repo's
 `.opencode/skills/verify-<app>` tool from the default branch on the PR head,
 touched features only, or records verification skipped when the workspace
-`verify.md` says no tool. An unchanged prior `BLOCKED` verification reason is
-carried over, never `PASS`; a changed reason runs verification again. `review`
-reads the repo's review memory read-only where mapped; `zubot-jr` adds a few
-own-words lessons after its verdict. Follow `review-pr` in @playbooks. When
-nobody claims the task, fall back: claim it and run the same flow with one new
-`review` subagent for the round, which posts the single combined verdict as
-ZuBot Jr, and complete the task with the link; except on a stack with its own
-review below, the author session never writes or posts the verdict itself.
-Off-Board PRs use the same fallback without a task. Then merge with
-`pr-land <owner/repo> <pr>` as soon as review and checks are green, and close
-out resolved issues without asking. Never merge another way.
-Stop only on red CI, a draft PR, non-trivial conflicts, or a hold: the label
-`ready-for-human` on the PR, or FAZuH saying so. Routine merges and closures
-need no `prompt_user` sign-off.
-
-On a stack with its own review, the lead (the session that opens the PR) runs its own `review` subagent, posts that subagent's verdict as ZuBot Jr, merges with `pr-land`, and uses no `review` channel task (ignoring any auto-created synced review task in channel `review`). The lead posts the subagent's verdict, not its own review. Other stacks keep the Board `review`-task flow above.
+`verify.md` says no tool; it returns lessons and feature-map mismatches for
+`zubot-jr` to record. An unchanged prior `BLOCKED` verification reason is
+carried over, never `PASS`; a changed reason runs verification again. Review
+memory is the verify skill's feature map
+(`.opencode/skills/verify-<app>/features/`), read from the default branch;
+there is no optmem review memory. Lessons go to the feature's Gotchas; append,
+no cap. The rest of the map is corrected when features change. `zubot-jr`
+maintains the map through small batched PRs, never direct pushes and no lock
+tool: each map PR is opened with `gh` as FAZuH, gets its verdict from a fresh
+`review` subagent that did not write the map, is posted as ZuBot Jr by
+`zubot-jr`, and merges with `pr-land`. Follow `review-pr` in @playbooks. An
+author session never spawns a reviewer and never posts a verdict. When a PR has
+no Board review task, the author creates one in channel `review` for `zubot-jr`
+with the repo, PR URL, and full head commit, then waits; if `zubot-jr` is down,
+PRs wait. Then merge with `pr-land <owner/repo> <pr>` as soon as review and
+checks are green, and close out resolved issues without asking. Never merge
+another way. Stop only on red CI, a draft PR, non-trivial conflicts, or a hold:
+the label `ready-for-human` on the PR, or FAZuH saying so. Routine merges and
+closures need no `prompt_user` sign-off.
 
 ## Publishing
 

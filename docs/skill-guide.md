@@ -129,14 +129,14 @@ Standards and spec, read side by side.
 ```mermaid
 flowchart LR
   D[Diff since a fixed point] --> S[review agent, interrogate]
-  P[PR head] --> Z["zubot-jr or own-review lead: one verdict"]
+  P[PR head] --> Z["zubot-jr: one verdict"]
   S --> A{Approved?}
   Z --> A
   A -->|no| B[Build]
   A -->|yes| S2[Ship]
 ```
 
-- **review** agent: the Standards axis and the Spec axis side by side, plus PR-head verification, in a session reused across PR rounds in a scope (new only when no scope matches or it is unusable; a subagent never reviews work it wrote). It reads the diff first, stops on a must-fix, otherwise runs the repo's `verify-<app>` tool from the default branch on the PR head, touched features only. **zubot-jr** reads the review memory where mapped, reuses the scope's `review` subagent across rounds (session ids kept by hand in its notes), posts the single combined verdict, and adds a few own-words lessons to that repo's store; on a stack with its own review, the lead (the session that opens the PR) runs its own `review` subagent, posts that subagent's verdict as ZuBot Jr, merges with `pr-land`, and ignores any auto-created synced review task in channel `review`; **playbooks** `review-pr` goes from there to the merge.
+- **review** agent: the Standards axis and the Spec axis side by side, plus PR-head verification. It is a fresh subagent for each PR, reused by **zubot-jr** for later rounds of that same PR (a new one only for a new PR, an unusable recorded one, or work it wrote; a subagent never reviews work it wrote). It reads the diff first, stops on a must-fix, otherwise runs the repo's `verify-<app>` tool from the default branch on the PR head, touched features only. Review memory is the verify feature map (`.opencode/skills/verify-<app>/features/`), read from the default branch; there is no optmem review memory. **zubot-jr** claims the review task on every stack, gives each PR a fresh `review` subagent, reuses it for later rounds (session id kept by hand in its notes), posts the single combined verdict as ZuBot Jr, and records lessons in the feature's Gotchas (append, no cap; correct the rest of the map when features change) through small batched PRs opened with `gh` as FAZuH, reviewed by a fresh `review` subagent, posted as ZuBot Jr, and merged with `pr-land`; no direct pushes, no lock tool. PR leads never spawn reviewers or post verdicts; when a PR has no `review` task, the author creates one in channel `review` for `zubot-jr` with repo, PR URL, and full head commit, and waits; if `zubot-jr` is down, PRs wait. **playbooks** `review-pr` goes from there to the merge.
 - **interrogate**, **blast-radius**: adversarial review, and what a change breaks outside the diff (pstack).
 - **report-hygiene**: check artifacts that leave the machine for provenance leaks.
 
