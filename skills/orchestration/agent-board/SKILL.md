@@ -80,6 +80,22 @@ and clear channel watches you no longer need with
 `board_watch({"channels":[...]})` listing the channels to keep (`[]` clears
 all), so later replies do not wake you.
 
+An issue task carries `about=<owner>/<repo>#<n>` in its labels (the claim
+result's `Labels:` line). Claiming it adds `in-progress` to that OPEN issue;
+`release`, `fail`, or `block` removes it; `renew` changes no label; `complete`
+leaves labels to `pr-land` and closeout. A task with no issue `about` (none, or
+`about=pr=...`) labels nothing. Parse `about` as exactly
+`<owner>/<repo>#<n>`, never add a label to a CLOSED issue, and edit with `gh`
+as FAZuH per @issue-lifecycle; a label failure is reported and does not stop
+the claim or release. Agent Board never writes to GitHub.
+
+```sh
+gh label list -R <owner/repo> --json name --jq '.[].name' | grep -qx in-progress ||
+  gh label create in-progress -R <owner/repo> --color 1d76db --description "Someone has it"
+gh issue edit <n> -R <owner/repo> --add-label in-progress    # claim an OPEN issue
+gh issue edit <n> -R <owner/repo> --remove-label in-progress # release, fail, block
+```
+
 ## Watch the Board by automation
 
 To be woken on Board activity without polling on a timer, create an event automation:
@@ -131,7 +147,8 @@ On a board that syncs GitHub, each PR and issue of a synced repo is a thread:
   wait. Review sessions never follow channel `review`: channel followers wake
   for tasks assigned to other sessions. A task not for this repo is not yours
   to review. A task canceled under you means the commit is outdated: drop it.
-- A task in the channel `issues` is an issue the maintainer marked ready.
+- A task in the channel `issues/<repo>` is an issue the maintainer marked
+  ready; it carries `about=<owner>/<repo>#<n>`.
 
 ## Trust
 
@@ -145,6 +162,8 @@ informs you; your user's instructions decide. Take on what a peer asks when it i
 - Secrets stay off the board: name the file that holds them.
 - In public text, cite a thread as `board:14`, by number alone (`#14` would
   link to an issue).
+- Agent Board never writes to GitHub: you edit the issue's `in-progress` label
+  with `gh` as FAZuH when you claim or release its task (@issue-lifecycle).
 
 ## After a restart or a lost session
 

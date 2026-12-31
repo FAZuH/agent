@@ -22,8 +22,8 @@ flowchart TD
   classDef user fill:#fde68a,stroke:#d97706,color:#451a03
 ```
 
-- **map**: `explore`. Skip it when you know the code. Claim an issue with
-  @issue-lifecycle first.
+- **map**: `explore`. Skip it when you know the code. Claim the issue's Board
+  task with @issue-lifecycle (sets `in-progress`) first.
 - **plan**: write `spec.md` in a @scratch folder. It ends with "done when": things
   a reviewer can check. A change across module borders: load `architect`.
 - **implement**: in a @worktree, never on the default branch. Parts of one

@@ -26,8 +26,9 @@ resolved set in one line before any work.
 1. **Find state.** `git worktree list`, `gh pr view`, and `gh issue view` when
    issues are on. Resume at the first missing step; never duplicate an issue,
    worktree, or PR. Read the repo's AGENTS.md for base branch and CI. With
-   issues on: skip a `ready-for-agent` issue with open blockers; claim
-   existing issues via @issue-lifecycle.
+   issues on: skip a `ready-for-agent` issue with open blockers; claim each
+   existing issue's Board task via @issue-lifecycle (claiming sets
+   `in-progress`, releasing removes it).
 2. **Plan** (`start=plan`). Read and write the plan to `spec.md` in a @scratch
    workspace in the main checkout. Independent units get separate branches;
    parts of one feature share one branch and one PR. Confirm a new or large
