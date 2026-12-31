@@ -119,3 +119,6 @@ session's model.
   its name: check the `agents` that `board-push` printed.
 - A notice sent without a wake to an idle session is queued, not in `messages`.
   `$C get /api/session/$S/inbox` shows it.
+- Review tasks are created unowned in channel `review` (never `for: zubot-jr`;
+  `for` takes a Board session handle, not a role name) with repo, PR URL, and
+  full head commit; `zubot-jr` follows and claims channel `review`.
