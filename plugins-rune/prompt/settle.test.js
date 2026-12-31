@@ -134,3 +134,28 @@ test("a dismissed deck disables its note field", () => {
     const tree = view.render({ Handler: (handler) => handler }, ridden);
     assert.equal(byKey(tree, "settle-note").disabled, true);
 });
+
+test("an image block passes a visible fallback for when the image cannot load", () => {
+    const withImage = Object.assign({}, deck, {
+        decisions: [Object.assign({}, deck.decisions[0], {
+            options: [
+                { id: "a", title: "A", blocks: [{ type: "image", src: "https://example.com/x.png", alt: "Chart" }] },
+                { id: "b", title: "B", blocks: [] },
+            ],
+        })],
+    });
+    const current = run.current(withImage, run.start(withImage));
+    const tree = view.render(
+        { Handler: (handler) => handler },
+        env({ entry: { deck: withImage, status: "open" }, now: current })
+    );
+    const image = nodes(tree).find((node) => node.kind === "image");
+    assert.ok(image, "the image block renders an image");
+    const fallback = image.args[1];
+    assert.ok(fallback, "the image has a fallback child");
+    assert.equal(fallback.kind, "box");
+    const text = nodes(fallback).find((node) => node.kind === "text");
+    assert.ok(text, "the fallback shows text");
+    assert.match(String(text.args[0]), /Image unavailable/);
+    assert.match(String(text.args[0]), /Chart/);
+});

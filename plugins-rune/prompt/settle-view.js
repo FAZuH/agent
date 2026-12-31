@@ -52,6 +52,20 @@ const EMPTY = Object.freeze({ w: "full", h: "full", center: true, gap: 8, pad: 2
 const EMPTY_TITLE = Object.freeze({ size: 14, weight: "semibold", color: "text-strong" });
 const EMPTY_TEXT = Object.freeze({ size: 12, color: "text-weak", wrap: true });
 
+function imageFallback(item, text) {
+    return ui.box({
+        w: item.width || "full",
+        h: item.height,
+        minH: 80,
+        maxH: 260,
+        center: true,
+        fill: "surface-2",
+        radius: 4,
+    }, [
+        ui.text(text, { size: 12, color: "text-weak", wrap: true }),
+    ]);
+}
+
 function block(env, item) {
     switch (item.type) {
         case "text":
@@ -68,7 +82,7 @@ function block(env, item) {
                 fit: "contain",
                 radius: 4,
                 placeholder: "surface-2",
-            });
+            }, imageFallback(item, item.alt ? "Image unavailable: " + item.alt : "Image unavailable"));
         case "html": {
             const preview = env.embed(item.html);
             if (preview.image) {
@@ -80,7 +94,7 @@ function block(env, item) {
                     radius: 4,
                     placeholder: "surface-2",
                     label: "Preview",
-                });
+                }, imageFallback({ height: item.height || 220 }, "Preview unavailable"));
             }
             if (preview.captureFailed && preview.id && preview.state && preview.state.status !== "loading") {
                 return ui.embed({ embed: preview.id, h: item.height || 220, w: "full", radius: 4, label: "Preview" });
