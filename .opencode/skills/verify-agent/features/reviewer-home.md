@@ -21,7 +21,7 @@ The first runs temp repos without a server. The second starts an isolated
 OpenCode server through `scripts/isolated-service` and `scripts/fake-provider`
 against a temp reviewer worktree, links this checkout's agents, checks
 `context/raw`, compacts the session, and creates a `review` child session. It
-skips when `opencode` or `jq`/`curl`/`ss` are missing.
+skips when `opencode`, `git`, or `jq`/`curl`/`ss` are missing.
 
 ## Gotchas
 
@@ -36,3 +36,6 @@ skips when `opencode` or `jq`/`curl`/`ss` are missing.
   git config; repo-local config does not allow the submodule clone.
 - `.scratch/review/` and `opencode.jsonc` stay ignored and untracked, so
   `git status --porcelain` stays clean for the reviewer's prepare step.
+- CI's `python-tests` job runs `scripts/reviewer-home-load-test.py` without an
+  `opencode` binary, so the load tests skip there; run them locally where
+  `opencode` is installed.
