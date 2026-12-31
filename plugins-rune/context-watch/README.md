@@ -34,13 +34,15 @@ opens the Context Watch settings page.
   a 0% ring when the window or token count is missing). A failed row shows the
   red `circle-x` icon and a normal-colour percent; a compacting row shows the
   loader. The title is cut on the string past 64 characters (110 from 800 px),
-  keeping the start and last words. The next line carries separate wrapping
+  keeping the start and last words, and wraps to at most two lines at narrow
+  widths. The next line carries separate wrapping
   pieces with no separator: the amount (`264k of 300k`,
   `212k tokens, window size unknown`, `No token count yet`), project, agent,
   `Own settings (N)` in accent text, and for duplicate rows the last reply
   (`last reply 2 min ago`, `no reply yet`). Rows that share title, project and
   agent each get the session ID's last four characters appended after the cut,
-  `(ID …7Kqd)`, and the detail page shows the suffix too. What happens next
+  `(ID …7Kqd)`, shortened to fit on the same two lines, and the detail page
+  shows the suffix too. What happens next
   is a sentence or two in words; below 800 px it sits under the title, from 800
   px it is a 280 px column on the right, and content stops growing at 880 px.
   Pressing a row opens its detail page. The tooltip keeps the full title, folder

@@ -1124,7 +1124,8 @@ const ROW = Object.freeze({
 const ROW_TITLE = Object.freeze({
     size: 13,
     weight: "medium",
-    noWrap: true,
+    wrap: true,
+    maxLines: 2,
     truncate: true,
     grow: 1,
     shrink: true,
@@ -1151,8 +1152,12 @@ const CARD_INSET = Object.freeze({
     fill: "surface-3",
     radius: 6,
     gap: 0,
-    ml: 16,
-    mr: 8,
+});
+const CARD_INSET_WRAP = Object.freeze({
+    w: "full",
+    gap: 0,
+    pl: 16,
+    pr: 8,
     mt: 4,
     mb: 2,
 });
@@ -3346,8 +3351,8 @@ module.exports = plugin.defineWindow((ctx) => {
         const showProject =
             options.showProject !== undefined ? options.showProject === true : row.standaloneSubagent === true;
         const rawTitle = titleOf(entry);
-        let titleText = cutTitle(rawTitle, wide ? 110 : 64);
-        if (row.duplicate) titleText += row.suffix || "";
+        const suffix = row.duplicate ? row.suffix || "" : "";
+        let titleText = cutTitle(rawTitle, (wide ? 110 : 64) - suffix.length) + suffix;
         const project = folders.get(entry.directory) || "";
         const pieces = [];
         if (row.isSubagent) {
@@ -3448,7 +3453,9 @@ module.exports = plugin.defineWindow((ctx) => {
                 return renderRow(subRow, Object.assign({}, ctx, { showProject: false }));
             });
             children.push(
-                ui.col(CARD_INSET, { key: "cw-subagent-inset:" + id }, withDividers(subRows, "cw-subagent-div:" + id))
+                ui.col(CARD_INSET_WRAP, { key: "cw-subagent-wrap:" + id }, [
+                    ui.col(CARD_INSET, { key: "cw-subagent-inset:" + id }, withDividers(subRows, "cw-subagent-div:" + id)),
+                ])
             );
         }
         return ui.col({ key: "cw-item:" + id, w: "full", gap: 0, pb: 6 }, children);

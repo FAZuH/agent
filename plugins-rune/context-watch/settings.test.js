@@ -5065,3 +5065,108 @@ test("pinned-server root fallback follows the global Warn and compact setting", 
     const panel = render();
     assert.ok(rowById(panel, "ses_root").sentences.includes("Full."), "global Warn and compact off");
 });
+
+test("narrow rows wrap long titles to two lines and keep the distinguishing end", async (t) => {
+    const now = 11500000;
+    const long = "Migrate the customer notification pipeline to the new queue and keep retries in order, ";
+    const { render } = await openRows(
+        t,
+        now,
+        [listedSession("ses_part1", "/repo"), listedSession("ses_part2", "/repo")],
+        {
+            "/repo": [
+                snapshotFixture({
+                    sessionID: "ses_part1",
+                    title: long + "part 1: email",
+                    state: "busy",
+                    context: full(20),
+                }),
+                snapshotFixture({
+                    sessionID: "ses_part2",
+                    title: long + "part 2: push",
+                    state: "busy",
+                    context: full(20),
+                }),
+            ],
+        }
+    );
+    const panel = render({ width: 360 });
+    const first = rowById(panel, "ses_part1");
+    const second = rowById(panel, "ses_part2");
+    assert.ok(first.title.includes("part 1: email"));
+    assert.ok(second.title.includes("part 2: push"));
+    for (const id of ["ses_part1", "ses_part2"]) {
+        const node = findNode(
+            panel,
+            (item) => item.kind === "text" && props(item).key === "cw-row-title:" + id
+        );
+        assert.equal(props(node).wrap, true, "the row title wraps instead of clipping on one line");
+        assert.equal(props(node).maxLines, 2, "the row title stops at two lines");
+        assert.equal(props(node).truncate, true);
+        assert.equal(props(node).noWrap, undefined);
+    }
+});
+
+test("nested subagent rows sit in a padded inset wrapper without full-width margins", async (t) => {
+    const now = 11600000;
+    const { render } = await openRows(
+        t,
+        now,
+        [listedSession("ses_root", "/repo")],
+        {
+            "/repo": [
+                snapshotFixture({
+                    sessionID: "ses_root",
+                    title: "Root session",
+                    state: "busy",
+                    context: full(20),
+                    subagents: [
+                        {
+                            sessionID: "ses_child",
+                            title: "Read every storage caller and list the unsafe ones",
+                            agent: "research",
+                            startedAt: now - 5000,
+                            elapsedMs: 5000,
+                            idle: { armed: false, minTokens: 0 },
+                        },
+                    ],
+                }),
+                snapshotFixture({
+                    sessionID: "ses_child",
+                    title: "Read every storage caller and list the unsafe ones",
+                    parentID: "ses_root",
+                    isSubagent: true,
+                    state: "busy",
+                    context: full(20),
+                }),
+            ],
+        }
+    );
+    let panel = render({ width: 360 });
+    button(panel, "Show 1 running subagent").onPress();
+    panel = render({ width: 360 });
+    const wrapper = findNode(
+        panel,
+        (node) => node.kind === "col" && props(node).key === "cw-subagent-wrap:ses_root"
+    );
+    assert.ok(wrapper, "the inset has a padded wrapper");
+    assert.equal(props(wrapper).w, "full");
+    assert.equal(props(wrapper).pl, 16);
+    assert.equal(props(wrapper).pr, 8);
+    assert.equal(props(wrapper).ml, undefined);
+    assert.equal(props(wrapper).mr, undefined);
+    const inset = findNode(
+        panel,
+        (node) => node.kind === "col" && props(node).key === "cw-subagent-inset:ses_root"
+    );
+    assert.ok(inset);
+    assert.equal(props(inset).w, "full");
+    assert.equal(props(inset).ml, undefined, "full width plus margins would overflow the card");
+    assert.equal(props(inset).mr, undefined);
+    const titleNode = findNode(
+        panel,
+        (item) => item.kind === "text" && props(item).key === "cw-row-title:ses_child"
+    );
+    assert.equal(props(titleNode).wrap, true);
+    assert.equal(props(titleNode).maxLines, 2);
+});
