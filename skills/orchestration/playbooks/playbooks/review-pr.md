@@ -3,12 +3,13 @@
 For the session that owns the PR. No PR merges without an approval of its latest
 commit by a reviewer that did not write it.
 
-On every stack, a review is a task on Agent Board, in channel `review`, one per
-commit. The Board assigns it (`for`) to the repo's review session
-(`repo-reviewer`), which wakes on the assignment in its reviewer worktree and
-never follows channel `review`; if the repo has no review session, the Board
-wakes the repo's owning stack chief, who creates the repo's reviewer worktree
-with `reviewer-home` and creates one. The review session prepares its worktree
+On every stack, a review is a task on Agent Board, in channel
+`projects/<repo>/prs`, one per commit. The Board assigns it (`for`) to the
+repo's review session (`repo-reviewer`), which wakes on the assignment in its
+reviewer worktree and never follows `projects/<repo>/prs` or the
+`projects/<repo>/` prefix; if the repo has no review session, the Board wakes
+the repo's owning stack chief, who creates the repo's reviewer worktree with
+`reviewer-home` and creates one. The review session prepares its worktree
 before each review, gives the PR a fresh `review` subagent and sends later
 rounds of that same PR to that subagent (session id kept by hand in
 `.scratch/review/notes.md`; a new subagent only for a new PR, an unusable
@@ -33,8 +34,9 @@ not write the map, posts the single verdict as ZuBot Jr, and merges with
 verification reason is carried over, never `PASS`; a changed reason runs
 verification again. Look for the Board's auto-created review task and wait
 briefly; only if none appears, the author creates one unowned in channel
-`review` with labels `review.repo=<owner>/<repo>`, `review.pr=<owner>/<repo>#<n>`,
-`review.head=<full sha>` and text `Review <owner>/<repo>#<n> at <short sha>`
+`projects/<repo>/prs` with labels `review.repo=<owner>/<repo>`,
+`review.pr=<owner>/<repo>#<n>`, `review.head=<full sha>` and text
+`Review <owner>/<repo>#<n> at <short sha>`
 plus the PR URL (never `about` or `key` on hand-made tasks), then waits; the
 Board assigns it to the repo's review session. If the repo's review session is
 down, its PRs wait. Whoever claims the task owns that commit's verdict, and
@@ -44,7 +46,7 @@ Review flow diagram: [review-verify-flow.md](../../../../docs/diagrams/review-ve
 
 ```mermaid
 flowchart TD
-  opened([own PR is open]) --> review["review flow<br/>Board task in channel review"]:::sub
+  opened([own PR is open]) --> review["review flow<br/>Board task in channel projects/&lt;repo&gt;/prs"]:::sub
   review -->|approved, CI green| land["pr-land<br/>then @issue-lifecycle"]:::main
   review -->|approved, CI red| fix["fix<br/>who wrote it, push once"]:::sub
   review -->|changes requested| judge["judge each point<br/>try it yourself"]:::main
@@ -60,11 +62,13 @@ flowchart TD
 ```
 
 - **review**: `board_threads` with label `pr=<owner>/<repo>#<n>` finds the PR's
-  thread and `board_tasks` in channel `review` the task for its latest commit.
+  thread and `board_tasks` in channel `projects/<repo>/prs` the task for its
+  latest commit.
   The Board makes both some seconds after the push: never create a task on the
   first miss. Wait a minute (`sleep 60`) and look again; if the PR still has no
-  `review` task after that minute, create one unowned in channel `review` with
-  labels `review.repo=<owner>/<repo>`, `review.pr=<owner>/<repo>#<n>`,
+  `review` task after that minute, create one unowned in channel
+  `projects/<repo>/prs` with labels `review.repo=<owner>/<repo>`,
+  `review.pr=<owner>/<repo>#<n>`,
   `review.head=<full sha>` and text `Review <owner>/<repo>#<n> at <short sha>`
   plus the PR URL (never `about` or `key` on hand-made tasks), then wait for the
   task result; the Board assigns it to the repo's review session and wakes the

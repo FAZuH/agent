@@ -35,18 +35,18 @@ flowchart TD
   for later rounds of that same PR (a new one only for a new PR, an unusable
   recorded one, or work it wrote).
 - **review**: read `playbooks/review-pr.md` when the PR is open. On every stack,
-  a review task in channel `review`, one per commit, is assigned by the Board to
-  the repo's review session (`repo-reviewer`), which wakes on the assignment,
-  gives the PR a fresh `review` subagent, and sends later rounds of that same PR
-  to that subagent (session id kept by hand in `.scratch/review/notes.md`; a new one
-  only for a new PR, an unusable recorded one, or work it wrote). PR leads never
-  spawn reviewers or post verdicts; look for the Board's auto-created `review`
-  task and wait briefly; only if none appears, the author creates one unowned in
-  channel `review` with labels `review.repo`, `review.pr`, `review.head` and
-  text `Review <owner>/<repo>#<n> at <short sha>` plus the PR URL, then waits;
-  the Board assigns it to the repo's review session and wakes the repo's owning
-  stack chief when the repo has none. Review sessions never follow channel
-  `review`. Each round reviews the
+  a review task in channel `projects/<repo>/prs`, one per commit, is assigned by
+  the Board to the repo's review session (`repo-reviewer`), which wakes on the
+  assignment, gives the PR a fresh `review` subagent, and sends later rounds of
+  that same PR to that subagent (session id kept by hand in `.scratch/review/notes.md`;
+  a new one only for a new PR, an unusable recorded one, or work it wrote). PR
+  leads never spawn reviewers or post verdicts; look for the Board's
+  auto-created `review` task and wait briefly; only if none appears, the author
+  creates one unowned in channel `projects/<repo>/prs` with labels `review.repo`,
+  `review.pr`, `review.head` and text `Review <owner>/<repo>#<n> at <short sha>`
+  plus the PR URL, then waits; the Board assigns it to the repo's review session
+  and wakes the repo's owning stack chief when the repo has none. Review sessions
+  never follow `projects/<repo>/prs` or the `projects/<repo>/` prefix. Each round reviews the
   current PR head, and a subagent never reviews work it wrote. The reviewer reads
   first, stops on a must-fix, else runs verification, and returns one verdict.
   Without a PR, a fresh `review` subagent gets the diff and the spec, not your
