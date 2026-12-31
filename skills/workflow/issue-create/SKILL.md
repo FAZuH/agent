@@ -2,8 +2,9 @@
 name: issue-create
 description: >-
   Create a GitHub issue: duplicate search, the repo's own template, a plain
-  title with no Conventional Commit prefix, a short body. Triggers: create,
-  file, or open an issue, make a github issue, file this bug.
+  title with no Conventional Commit prefix, a short body, and labels from the
+  shared status list. Triggers: create, file, or open an issue, make a github
+  issue, file this bug.
 license: MIT
 metadata:
   author: FAZuH
