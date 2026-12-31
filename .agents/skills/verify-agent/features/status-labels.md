@@ -60,6 +60,6 @@ reports no failure.
   failures are reported and do not skip branch deletion.
 - `gh label list` defaults to 30 labels sorted by creation date; existence
   checks need `--limit 1000` (or `--search <label> --limit 1000`).
-- `gh issue view --json blocking,blockedBy,parent` returns nodes with only
-  `number`, `state`, and `url` (no `repository`), so `pr-land` parses the repo
-  from the URL; `parent` carries `url` too.
+- `gh issue view --json blocking,blockedBy,parent` nodes carry `number`,
+  `state`, `url` (and `id`/`title`), with no `repository`, so `pr-land` parses
+  the repo from the URL; `parent` carries `url` too.

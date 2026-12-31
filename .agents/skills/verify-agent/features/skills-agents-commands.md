@@ -1,6 +1,7 @@
 # Skills, agents, commands
 
-Markdown items under `skills/`, `agents/`, and `commands/` that OpenCode loads.
+Markdown items under `skills/`, `.agents/skills/`, `agents/`, and `commands/`
+that OpenCode loads.
 
 ## Sub-features
 
