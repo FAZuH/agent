@@ -1,4 +1,4 @@
-/** Process execution shared by gh, the worktree tool, the CLI fork fallback and review posting. */
+/** Process execution shared by gh, the worktree tool and review posting. */
 
 export interface RunOptions {
   env?: Record<string, string | undefined>
@@ -37,10 +37,4 @@ export const defaultRunner: Runner = async (argv, opts) => {
     proc.exited,
   ])
   return { ok: code === 0, code, stdout, stderr }
-}
-
-export function resolveCli(which: (command: string) => string | null | undefined): string {
-  if (which("opencode2")) return "opencode2"
-  if (which("opencode")) return "opencode"
-  throw new Error("neither opencode2 nor opencode is on PATH")
 }

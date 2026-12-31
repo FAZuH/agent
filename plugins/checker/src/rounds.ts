@@ -1,13 +1,12 @@
 /**
  * Checker operations: the synchronous review round, listing, scope edits,
- * retire, close and the merged/closed sweep. The host boundary is narrow
- * (ctx.session plus a process runner and fetch) so tests and the sandbox
- * fixture can drive the real logic with fakes.
+ * close and the merged/closed sweep. The host boundary is narrow
+ * (ctx.session plus a process runner) so tests and the sandbox fixture can
+ * drive the real logic with fakes.
  */
 import { randomUUID } from "node:crypto"
 import { resolve } from "node:path"
 
-import { forkSession, type ForkResult } from "./fork.ts"
 import {
   ensureWorktree,
   gatherPr,
@@ -32,18 +31,14 @@ import {
   recordUnmatched,
   releaseRoundLock,
   tempBodyFile,
-  type BaseEntry,
-  type ForkEntry,
-  type ForkState,
   type Ledger,
   type ModelRef,
+  type ReviewEntry,
   type VerdictRecord,
 } from "./ledger.ts"
 import { defaultRunner, type Runner } from "./runner.ts"
 import { readScopes, scopeAdd, scopesFile } from "./scopes.ts"
 import {
-  buildPrimePrompt,
-  buildPrSummary,
   buildRoundPrompt,
   GENERAL,
   lastAssistantText,
@@ -56,8 +51,6 @@ import {
   parseVerdict,
   resolveReviewerPaths,
   scopeNamesMatching,
-  scopeSignature,
-  validateScopeName,
   type PrData,
   type ScopesConfig,
   type VerdictEvent,
@@ -67,11 +60,8 @@ import {
 export interface CheckerDeps {
   env?: Record<string, string | undefined>
   runner?: Runner
-  fetchImpl?: typeof fetch
-  which?: (command: string) => string | null | undefined
   now?: () => number
   token?: () => string
-  readFile?: (path: string) => string
   leadSessionID?: string
 }
 
@@ -92,8 +82,7 @@ export interface CheckResult {
   outOfScope?: string[]
   dryRun?: boolean
   posted?: boolean
-  base?: { scope: string; sessionID: string; size: number; compacted?: boolean; created?: boolean }
-  fork?: { sessionID?: string; via?: string; reused?: boolean }
+  reviewerSession?: { sessionID: string; reused: boolean }
   error?: string
   finalMessage?: string
   warnings?: string[]
@@ -165,12 +154,9 @@ function dryRunEnv(env: Record<string, string | undefined>): boolean {
 export function createChecker(ctx: any, deps: CheckerDeps = {}) {
   const env = deps.env ?? process.env
   const runner = deps.runner ?? defaultRunner
-  const fetchImpl = deps.fetchImpl ?? (globalThis.fetch ? globalThis.fetch.bind(globalThis) : undefined)
   const now = deps.now ?? (() => Date.now())
   const tokenGen = deps.token ?? (() => randomUUID())
-  const readFile = deps.readFile
   const defaultLeadSessionID = typeof deps.leadSessionID === "string" && deps.leadSessionID ? deps.leadSessionID : undefined
-  const which = deps.which ?? ((command: string) => Bun.which(command))
   const projectDir = () => (typeof ctx?.location?.directory === "string" && ctx.location.directory) || process.cwd()
 
   async function lookupSession(sessionID: string): Promise<SessionLookup> {
@@ -215,191 +201,31 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
     return promptReceiptOf(await ctx.session.prompt({ sessionID, text }))
   }
 
-  async function synthetic(sessionID: string, text: string): Promise<void> {
-    await ctx.session.synthetic({ sessionID, text, resume: false })
-  }
-
   async function removeSession(sessionID: string): Promise<void> {
     if (typeof ctx?.session?.remove !== "function") return
     await ctx.session.remove({ sessionID })
   }
 
-  async function maybeCompactBase(scope: string, repo: string, config: ScopesConfig): Promise<{ compacted: boolean; size: number; warning?: string }> {
-    const dir = projectDir()
-    const ledger = readLedger(dir, repo, env, now())
-    const base = ledger.bases[scope]
-    if (!base) return { compacted: false, size: 0 }
-    const size = await sessionSize(base.sessionID)
-    const existing = await lookupSession(base.sessionID)
-    if (existing.kind !== "found") {
-      mutateLedger(dir, repo, env, now(), (current) => {
-        const entry = current.bases[scope]
-        if (entry) {
-          entry.size = size
-          entry.lastUsed = now()
-          entry.updatedAt = now()
-        }
-        return { result: undefined }
-      })
-      if (existing.kind === "error") {
-        return { compacted: false, size, warning: `could not read base session ${base.sessionID}: ${existing.error}` }
-      }
-      return { compacted: false, size }
-    }
-    let compacted = false
-    let warning: string | undefined
-    if (size > config.settings.maxBaseBytes) {
-      if (typeof ctx?.session?.compact === "function") {
-        try {
-          await ctx.session.compact({ sessionID: base.sessionID })
-          await waitSession(base.sessionID)
-          compacted = true
-        } catch (error) {
-          warning = `base compaction failed: ${errorMessage(error)}`
-        }
-      } else {
-        warning = "base compaction unavailable: ctx.session.compact is not a function"
-      }
-    }
-    const finalSize = compacted ? await sessionSize(base.sessionID) : size
-    mutateLedger(dir, repo, env, now(), (current) => {
-      const entry = current.bases[scope]
-      if (entry) {
-        entry.size = finalSize
-        entry.lastUsed = now()
-        entry.updatedAt = now()
-        if (compacted) entry.compactedAt = now()
-      }
-      return { result: undefined }
-    })
-    return { compacted, size: finalSize, ...(warning ? { warning } : {}) }
-  }
-
-  async function ensureBase(
-    reviewer: string,
-    paths: string[],
-    config: ScopesConfig,
-    repo: string,
-    leadSessionID?: string,
-  ): Promise<{ base: BaseEntry; created: boolean; updated: boolean }> {
-    const dir = projectDir()
-    const signature = scopeSignature(reviewer, paths)
-    const current = readLedger(dir, repo, env, now())
-    const existing = current.bases[reviewer]
-
-    if (existing) {
-      const lookup = await lookupSession(existing.sessionID)
-      if (lookup.kind === "error") {
-        throw new Error(`could not read base session ${existing.sessionID}: ${lookup.error}`)
-      }
-      const migrateToLead = Boolean(leadSessionID) && existing.parentID === undefined
-      if (lookup.kind === "found" && migrateToLead) {
-        try {
-          await removeSession(existing.sessionID)
-        } catch (error) {
-          if (!isSessionNotFound(error)) {
-            throw new Error(
-              `could not migrate base session ${existing.sessionID} under lead ${leadSessionID}: removing the old base failed: ${errorMessage(error)}`,
-            )
-          }
-        }
-      }
-      if (lookup.kind === "found" && !migrateToLead) {
-        let updated = false
-        if (existing.scopeSignature !== signature) {
-          const text = [
-            `Scope '${reviewer}' paths updated:`,
-            ...paths.map((pattern) => `- ${pattern}`),
-            "Use these paths as the scope for later review rounds.",
-          ].join("\n")
-          await synthetic(existing.sessionID, text)
-          updated = true
-        }
-        const size = await sessionSize(existing.sessionID)
-        let nextEntry: BaseEntry = existing
-        mutateLedger(dir, repo, env, now(), (ledger) => {
-          const entry = ledger.bases[reviewer]
-          if (!entry) return { result: undefined }
-          entry.lastUsed = now()
-          entry.size = size
-          entry.updatedAt = now()
-          if (updated) entry.scopeSignature = signature
-          nextEntry = entry
-          return { result: undefined }
-        })
-        return { base: nextEntry, created: false, updated }
-      }
-    }
-
-    const modelParsed = parseReviewerModel(config.settings.reviewerModel)
-    if (!modelParsed.ok) throw new Error(modelParsed.error)
-    const model: ModelRef | undefined = modelParsed.model
-    const created: any = await ctx.session.create({
-      ...(leadSessionID ? { parentID: leadSessionID } : {}),
-      agent: "review",
-      title: `checker base: ${repo} ${reviewer}`,
-      location: { directory: dir },
-      ...(model ? { model } : {}),
-    })
-    const sessionID = sessionIdOf(created)
-    if (!sessionID) throw new Error("ctx.session.create returned no base session id")
-    let createdDir = sessionDirectoryOf(created)
-    if (!createdDir) {
-      const createdLookup = await lookupSession(sessionID)
-      if (createdLookup.kind === "found") createdDir = sessionDirectoryOf(createdLookup.info)
-    }
-    if (createdDir && !sameDirectory(createdDir, dir)) {
-      try {
-        await removeSession(sessionID)
-      } catch {}
-      throw new Error(
-        `base session ${sessionID} was created in ${createdDir}, not the project directory ${dir}; a base created with parentID inherits its lead session's location, so call check_pr from a lead in the project directory`,
-      )
-    }
-    const baseDirectory = createdDir ?? dir
-    const prompt = buildPrimePrompt({ repo, scope: reviewer, paths })
-    await promptSession(sessionID, prompt)
-    await waitSession(sessionID)
-    const size = await sessionSize(sessionID)
-    const entry: BaseEntry = {
-      scope: reviewer,
-      sessionID,
-      ...(leadSessionID ? { parentID: leadSessionID } : {}),
-      directory: baseDirectory,
-      agent: "review",
-      ...(model ? { model } : {}),
-      scopeSignature: signature,
-      size,
-      lastUsed: now(),
-      primedAt: now(),
-      updatedAt: now(),
-    }
-    mutateLedger(dir, repo, env, now(), (ledger) => {
-      ledger.bases[reviewer] = entry
-      return { result: undefined }
-    })
-    return { base: entry, created: true, updated: false }
-  }
-
-  async function ensureFork(input: {
+  async function ensureReviewerSession(input: {
     ref: { repo: string; number: number; key: string }
     reviewer: string
-    base: BaseEntry
+    config: ScopesConfig
     head: string
     worktree: string
-  }): Promise<{ fork: ForkEntry; reused: boolean; via?: string }> {
+    leadSessionID?: string
+  }): Promise<{ review: ReviewEntry; reused: boolean }> {
     const dir = projectDir()
     const ledger = readLedger(dir, input.ref.repo, env, now())
-    let existing: ForkEntry | undefined = ledger.forks[input.ref.key]
-    if (existing?.sessionID && existing.baseScope && existing.baseScope !== input.reviewer) {
+    let existing: ReviewEntry | undefined = ledger.reviews[input.ref.key]
+    if (existing?.sessionID && existing.reviewer !== input.reviewer) {
       if (existing.lastVerdict) {
         throw new Error(
-          `PR ${input.ref.key} already has a reviewed fork on reviewer '${existing.baseScope}'; pick '${existing.baseScope}' or close it first`,
+          `PR ${input.ref.key} already has a reviewed reviewer session for '${existing.reviewer}'; pick '${existing.reviewer}' or close it first`,
         )
       }
       const old = await lookupSession(existing.sessionID)
       if (old.kind === "error") {
-        throw new Error(`could not read fork session ${existing.sessionID}: ${old.error}`)
+        throw new Error(`could not read reviewer session ${existing.sessionID}: ${old.error}`)
       }
       if (old.kind === "found") {
         try {
@@ -407,76 +233,99 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
         } catch (error) {
           if (!isSessionNotFound(error)) {
             throw new Error(
-              `could not switch PR ${input.ref.key} from reviewer '${existing.baseScope}' to '${input.reviewer}': removing old fork session failed: ${errorMessage(error)}`,
+              `could not switch PR ${input.ref.key} from reviewer '${existing.reviewer}' to '${input.reviewer}': removing old reviewer session failed: ${errorMessage(error)}`,
             )
           }
         }
       }
       existing = mutateLedger(dir, input.ref.repo, env, now(), (current) => {
-        const fork = current.forks[input.ref.key]
-        if (!fork) return { result: undefined }
-        delete fork.sessionID
-        delete fork.lastRound
-        fork.baseScope = input.reviewer
-        fork.state = "in-progress"
-        fork.updatedAt = now()
-        return { result: fork }
+        const review = current.reviews[input.ref.key]
+        if (!review) return { result: undefined }
+        delete review.sessionID
+        delete review.lastRound
+        review.reviewer = input.reviewer
+        review.state = "in-progress"
+        review.updatedAt = now()
+        return { result: review }
       })
     }
     if (existing?.sessionID) {
       const lookup = await lookupSession(existing.sessionID)
       if (lookup.kind === "error") {
-        throw new Error(`could not read fork session ${existing.sessionID}: ${lookup.error}`)
+        throw new Error(`could not read reviewer session ${existing.sessionID}: ${lookup.error}`)
       }
       if (lookup.kind === "found") {
-        let next: ForkEntry = existing
+        const existingDir = sessionDirectoryOf(lookup.info)
+        if (existingDir && !sameDirectory(existingDir, dir)) {
+          throw new Error(
+            `reviewer session ${existing.sessionID} is in ${existingDir}, not the project directory ${dir}; call check_pr from a lead in the project directory`,
+          )
+        }
+        let next: ReviewEntry = existing
         mutateLedger(dir, input.ref.repo, env, now(), (current) => {
-          const fork = current.forks[input.ref.key]
-          if (!fork) return { result: undefined }
-          fork.head = input.head
-          fork.worktree = input.worktree
-          fork.lastUsed = now()
-          fork.updatedAt = now()
-          next = fork
+          const review = current.reviews[input.ref.key]
+          if (!review) return { result: undefined }
+          review.reviewer = input.reviewer
+          review.head = input.head
+          review.worktree = input.worktree
+          review.lastUsed = now()
+          review.updatedAt = now()
+          next = review
           return { result: undefined }
         })
-        return { fork: next, reused: true }
+        return { review: next, reused: true }
       }
     }
 
-    if (!fetchImpl && input.base.sessionID) {
-      // fetchImpl may be undefined only in an unusual host; the CLI fallback can still work.
+    if (!input.leadSessionID) {
+      throw new Error("cannot create a reviewer session without the calling lead session id")
     }
-    const forked: ForkResult = await forkSession(input.base.sessionID, {
-      env,
-      runner,
-      which,
-      ...(fetchImpl ? { fetchImpl } : {}),
-      ...(readFile ? { readFile } : {}),
+    const modelParsed = parseReviewerModel(input.config.settings.reviewerModel)
+    if (!modelParsed.ok) throw new Error(modelParsed.error)
+    const model: ModelRef | undefined = modelParsed.model
+    const created: any = await ctx.session.create({
+      parentID: input.leadSessionID,
+      agent: "review",
+      title: `checker reviewer: ${input.ref.key} ${input.reviewer}`,
+      ...(model ? { model } : {}),
     })
-    const childLookup = await lookupSession(forked.id)
-    if (childLookup.kind === "error") {
-      throw new Error(`could not read forked session ${forked.id}: ${childLookup.error}`)
+    const sessionID = sessionIdOf(created)
+    if (!sessionID) throw new Error("ctx.session.create returned no reviewer session id")
+    let createdDir = sessionDirectoryOf(created)
+    if (!createdDir) {
+      const createdLookup = await lookupSession(sessionID)
+      if (createdLookup.kind === "found") {
+        createdDir = sessionDirectoryOf(createdLookup.info)
+      } else if (createdLookup.kind === "error") {
+        try {
+          await removeSession(sessionID)
+        } catch {}
+        throw new Error(`could not read created reviewer session ${sessionID} to check its directory: ${createdLookup.error}`)
+      }
     }
-    if (childLookup.kind === "missing") {
-      throw new Error(`forked session ${forked.id} is not readable through ctx.session.get`)
+    if (!createdDir) {
+      try {
+        await removeSession(sessionID)
+      } catch {}
+      throw new Error(`created reviewer session ${sessionID} reported no directory; expected the project directory ${dir}`)
     }
-    const childInfo = childLookup.info
-    const childDir = sessionDirectoryOf(childInfo)
-    if (childDir && !sameDirectory(childDir, input.base.directory)) {
+    if (!sameDirectory(createdDir, dir)) {
+      try {
+        await removeSession(sessionID)
+      } catch {}
       throw new Error(
-        `forked session ${forked.id} is in ${childDir}, expected the base directory ${input.base.directory}; cache would break`,
+        `reviewer session ${sessionID} was created in ${createdDir}, not the project directory ${dir}; a reviewer child inherits its lead session's location, so call check_pr from a lead in the project directory`,
       )
     }
-    let next: ForkEntry | undefined
+    let next: ReviewEntry | undefined
     mutateLedger(dir, input.ref.repo, env, now(), (current) => {
-      const previous = current.forks[input.ref.key]
-      const entry: ForkEntry = {
+      const previous = current.reviews[input.ref.key]
+      const entry: ReviewEntry = {
         key: input.ref.key,
         repo: input.ref.repo,
         pr: input.ref.number,
-        baseScope: input.reviewer,
-        sessionID: forked.id,
+        reviewer: input.reviewer,
+        sessionID,
         head: input.head,
         worktree: input.worktree,
         size: 0,
@@ -486,123 +335,89 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
         updatedAt: now(),
         ...(previous?.lock ? { lock: previous.lock } : {}),
       }
-      current.forks[input.ref.key] = entry
+      current.reviews[input.ref.key] = entry
       next = entry
       return { result: undefined }
     })
-    return { fork: next!, reused: false, via: forked.via }
+    return { review: next!, reused: false }
   }
 
-  function updateFork(
+  function updateReview(
     repo: string,
     key: string,
-    patch: (fork: ForkEntry) => void,
-  ): ForkEntry | undefined {
+    patch: (review: ReviewEntry) => void,
+  ): ReviewEntry | undefined {
     return mutateLedger(projectDir(), repo, env, now(), (ledger) => {
-      const fork = ledger.forks[key]
-      if (!fork) return { result: undefined, write: false }
-      patch(fork)
-      fork.updatedAt = now()
-      return { result: fork }
+      const review = ledger.reviews[key]
+      if (!review) return { result: undefined, write: false }
+      patch(review)
+      review.updatedAt = now()
+      return { result: review }
     })
   }
 
-  async function finishFork(input: {
+  async function finishReview(input: {
     projectDir: string
     repo: string
     key: string
-    merged: boolean
-    title?: string
-    config?: ScopesConfig
     warnings: string[]
-  }): Promise<{ removed: boolean; summary: boolean }> {
-    const { projectDir: dir, repo, key, merged, warnings } = input
+  }): Promise<{ removed: boolean }> {
+    const { projectDir: dir, repo, key, warnings } = input
     const ledger = readLedger(dir, repo, env, now(), (warning) => warnings.push(warning))
-    const fork = ledger.forks[key]
-    if (!fork) return { removed: false, summary: false }
-    if (lockIsLive(fork.lock, now())) {
+    const review = ledger.reviews[key]
+    if (!review) return { removed: false }
+    if (lockIsLive(review.lock, now())) {
       warnings.push(`${key} has a review round in progress; skipped`)
-      return { removed: false, summary: false }
+      return { removed: false }
     }
-    const worktree = await removeWorktree(runner, env, dir, repo, fork.pr)
+    const worktree = await removeWorktree(runner, env, dir, repo, review.pr)
     if (!worktree.ok) {
       if (worktree.warning) warnings.push(worktree.warning)
-      updateFork(repo, key, (entry) => {
+      updateReview(repo, key, (entry) => {
         entry.state = "cleanup-pending"
         entry.pendingCleanup = { at: now(), ...(worktree.warning ? { warning: worktree.warning } : {}) }
       })
-      return { removed: false, summary: false }
+      return { removed: false }
     }
-    if (fork.sessionID) {
+    if (review.sessionID) {
       try {
-        await removeSession(fork.sessionID)
+        await removeSession(review.sessionID)
       } catch (error) {
         if (!isSessionNotFound(error)) {
-          const warning = `could not remove fork session ${fork.sessionID}: ${errorMessage(error)}`
+          const warning = `could not remove reviewer session ${review.sessionID}: ${errorMessage(error)}`
           warnings.push(warning)
-          updateFork(repo, key, (entry) => {
+          updateReview(repo, key, (entry) => {
             entry.state = "cleanup-pending"
             entry.pendingCleanup = { at: now(), warning }
           })
-          return { removed: false, summary: false }
-        }
-      }
-    }
-    let summary = false
-    if (merged) {
-      const base = ledger.bases[fork.baseScope]
-      if (base) {
-        const text = buildPrSummary({
-          repo,
-          pr: fork.pr,
-          title: input.title ?? "",
-          head: fork.head ?? "",
-          url: fork.lastVerdict?.link ?? `https://github.com/${repo}/pull/${fork.pr}`,
-          ...(fork.lastVerdict?.event ? { verdict: fork.lastVerdict.event } : {}),
-          ...(fork.lastVerdict?.verification ? { verification: fork.lastVerdict.verification } : {}),
-        })
-        try {
-          await synthetic(base.sessionID, text)
-          summary = true
-        } catch (error) {
-          const warning = `could not append summary to base ${fork.baseScope}: ${errorMessage(error)}`
-          warnings.push(warning)
-          updateFork(repo, key, (entry) => {
-            entry.state = "cleanup-pending"
-            entry.pendingCleanup = { at: now(), warning }
-          })
-          return { removed: false, summary: false }
+          return { removed: false }
         }
       }
     }
     mutateLedger(dir, repo, env, now(), (current) => {
-      delete current.forks[key]
+      delete current.reviews[key]
       return { result: undefined }
     })
-    if (merged && input.config) {
-      const compact = await maybeCompactBase(fork.baseScope, repo, input.config)
-      if (compact.warning) warnings.push(compact.warning)
-    }
-    return { removed: true, summary }
+    return { removed: true }
   }
 
-  async function sweep(dir: string, repo: string, config?: ScopesConfig): Promise<string[]> {
+  async function sweep(dir: string, repo: string): Promise<string[]> {
     const warnings: string[] = []
     const ledger = readLedger(dir, repo, env, now(), (warning) => warnings.push(warning))
-    for (const key of Object.keys(ledger.forks)) {
-      const fork = ledger.forks[key]
-      if (!fork) continue
-      if (lockIsLive(fork.lock, now())) continue
+    for (const key of Object.keys(ledger.reviews)) {
+      const review = ledger.reviews[key]
+      if (!review) continue
+      if (lockIsLive(review.lock, now())) continue
       let state
       try {
-        state = await ghPrState(runner, repo, fork.pr)
+        state = await ghPrState(runner, repo, review.pr)
       } catch {
         continue
       }
-      if (fork.state === "cleanup-pending" && state.state !== "MERGED" && state.state !== "CLOSED") {
-        const worktree = await removeWorktree(runner, env, dir, repo, fork.pr)
+      if (review.state === "cleanup-pending" && state.state !== "MERGED" && state.state !== "CLOSED") {
+        const worktree = await removeWorktree(runner, env, dir, repo, review.pr)
         if (worktree.ok) {
-          updateFork(repo, key, (entry) => {
+          updateReview(repo, key, (entry) => {
             delete entry.pendingCleanup
             entry.state = entry.lastVerdict ? "reviewed" : "active"
           })
@@ -611,10 +426,8 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
         }
         continue
       }
-      if (state.state === "MERGED") {
-        await finishFork({ projectDir: dir, repo, key, merged: true, title: state.title, config, warnings })
-      } else if (state.state === "CLOSED") {
-        await finishFork({ projectDir: dir, repo, key, merged: false, title: state.title, config, warnings })
+      if (state.state === "MERGED" || state.state === "CLOSED") {
+        await finishReview({ projectDir: dir, repo, key, warnings })
       }
     }
     return warnings
@@ -627,37 +440,23 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
     const config = scopesRes.config
     const ledgers = readProjectLedgers(dir, env, now(), (warning) => sweptWarnings.push(warning))
     const repos = ledgers.map((ledger) => ledger.repo)
-    const bases = ledgers.flatMap((ledger) =>
-      Object.values(ledger.bases).map((base) => ({
-        scope: base.scope,
-        repo: ledger.repo,
-        sessionID: base.sessionID,
-        ...(base.parentID ? { parentID: base.parentID } : {}),
-        directory: base.directory,
-        model: base.model,
-        size: base.size,
-        lastUsed: base.lastUsed,
-        primedAt: base.primedAt,
-        ...(base.compactedAt ? { compactedAt: base.compactedAt } : {}),
-      })),
-    )
-    const forks = ledgers.flatMap((ledger) =>
-      Object.values(ledger.forks).map((fork) => ({
-        key: fork.key,
-        repo: fork.repo,
-        pr: fork.pr,
-        reviewer: fork.baseScope,
-        sessionID: fork.sessionID,
-        head: fork.head,
-        worktree: fork.worktree,
-        size: fork.size,
-        lastUsed: fork.lastUsed,
-        state: fork.state,
-        locked: lockIsLive(fork.lock, now()),
-        ...(fork.lock ? { lockAt: fork.lock.at } : {}),
-        ...(fork.lastVerdict ? { lastVerdict: fork.lastVerdict } : {}),
-        ...(fork.lastRound ? { lastRound: fork.lastRound } : {}),
-        ...(fork.pendingCleanup ? { pendingCleanup: fork.pendingCleanup } : {}),
+    const reviews = ledgers.flatMap((ledger) =>
+      Object.values(ledger.reviews).map((review) => ({
+        key: review.key,
+        repo: review.repo,
+        pr: review.pr,
+        reviewer: review.reviewer,
+        sessionID: review.sessionID,
+        head: review.head,
+        worktree: review.worktree,
+        size: review.size,
+        lastUsed: review.lastUsed,
+        state: review.state,
+        locked: lockIsLive(review.lock, now()),
+        ...(review.lock ? { lockAt: review.lock.at } : {}),
+        ...(review.lastVerdict ? { lastVerdict: review.lastVerdict } : {}),
+        ...(review.lastRound ? { lastRound: review.lastRound } : {}),
+        ...(review.pendingCleanup ? { pendingCleanup: review.pendingCleanup } : {}),
       })),
     )
     const unmatched = ledgers.flatMap((ledger) =>
@@ -680,12 +479,9 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
       generalPaths: config.generalPaths,
       settings: {
         reviewerModel: config.settings.reviewerModel,
-        maxBaseBytes: config.settings.maxBaseBytes,
         dryRun: config.settings.dryRun || dryRunEnv(env),
       },
-      bases,
-      totalBaseBytes: bases.reduce((sum, base) => sum + base.size, 0),
-      forks,
+      reviews,
       unmatched,
       ...(sweptWarnings.length ? { warnings: sweptWarnings } : {}),
     }
@@ -699,8 +495,8 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
       if (scopesRes.ok) {
         const ledgers = readProjectLedgers(dir, env, now(), (warning) => warnings.push(warning))
         for (const ledger of ledgers) {
-          if (Object.keys(ledger.forks).length === 0) continue
-          warnings.push(...(await sweep(dir, ledger.repo, scopesRes.config)))
+          if (Object.keys(ledger.reviews).length === 0) continue
+          warnings.push(...(await sweep(dir, ledger.repo)))
         }
       }
     }
@@ -733,7 +529,7 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
     const ref = refRes.ref
     const warnings: string[] = []
 
-    warnings.push(...(await sweep(dir, ref.repo, config)))
+    warnings.push(...(await sweep(dir, ref.repo)))
 
     let data: PrData
     try {
@@ -792,21 +588,20 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
       const outOfScope = outOfScopePaths(data.files, pathsRes.paths)
       if (outOfScope.length) recordUnmatched(dir, ref.repo, ref.number, outOfScope, env, now())
 
-      const existingFork = readLedger(dir, ref.repo, env, now()).forks[ref.key]
+      const existingReview = readLedger(dir, ref.repo, env, now()).reviews[ref.key]
       if (
-        existingFork?.sessionID &&
-        existingFork.baseScope &&
-        existingFork.baseScope !== reviewer &&
-        existingFork.lastVerdict
+        existingReview?.sessionID &&
+        existingReview.reviewer !== reviewer &&
+        existingReview.lastVerdict
       ) {
-        const message = `PR ${ref.key} already has a reviewed fork on reviewer '${existingFork.baseScope}'; pick '${existingFork.baseScope}' or close it first`
-        updateFork(ref.repo, ref.key, (fork) => {
-          fork.state = "fork-failed"
-          fork.lastRound = { state: "fork-failed", at: now(), head: data.head, error: message }
+        const message = `PR ${ref.key} already has a reviewed reviewer session for '${existingReview.reviewer}'; pick '${existingReview.reviewer}' or close it first`
+        updateReview(ref.repo, ref.key, (review) => {
+          review.state = "session-failed"
+          review.lastRound = { state: "session-failed", at: now(), head: data.head, error: message }
         })
         return {
           ok: false,
-          roundState: "fork-failed",
+          roundState: "session-failed",
           reviewer,
           pr: ref.key,
           head: data.head,
@@ -817,8 +612,8 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
         }
       }
 
-      const beforeFork = readLedger(dir, ref.repo, env, now()).forks[ref.key]
-      if (beforeFork?.head && beforeFork.head !== data.head) {
+      const beforeReview = readLedger(dir, ref.repo, env, now()).reviews[ref.key]
+      if (beforeReview?.head && beforeReview.head !== data.head) {
         const removed = await removeWorktree(runner, env, dir, ref.repo, ref.number)
         if (!removed.ok && removed.warning) warnings.push(removed.warning)
       }
@@ -827,9 +622,9 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
       try {
         worktree = await ensureWorktree(runner, env, dir, ref.repo, ref.number, data.head)
       } catch (error) {
-        updateFork(ref.repo, ref.key, (fork) => {
-          fork.state = "worktree-failed"
-          fork.lastRound = { state: "worktree-failed", at: now(), head: data.head, error: errorMessage(error) }
+        updateReview(ref.repo, ref.key, (review) => {
+          review.state = "worktree-failed"
+          review.lastRound = { state: "worktree-failed", at: now(), head: data.head, error: errorMessage(error) }
         })
         return {
           ok: false,
@@ -844,17 +639,24 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
         }
       }
 
-      let baseInfo
+      let reviewerInfo
       try {
-        baseInfo = await ensureBase(reviewer, pathsRes.paths, config, ref.repo, leadSessionID)
+        reviewerInfo = await ensureReviewerSession({
+          ref,
+          reviewer,
+          config,
+          head: data.head,
+          worktree,
+          ...(leadSessionID ? { leadSessionID } : {}),
+        })
       } catch (error) {
-        updateFork(ref.repo, ref.key, (fork) => {
-          fork.state = "base-failed"
-          fork.lastRound = { state: "base-failed", at: now(), head: data.head, error: errorMessage(error) }
+        updateReview(ref.repo, ref.key, (review) => {
+          review.state = "session-failed"
+          review.lastRound = { state: "session-failed", at: now(), head: data.head, error: errorMessage(error) }
         })
         return {
           ok: false,
-          roundState: "base-failed",
+          roundState: "session-failed",
           reviewer,
           pr: ref.key,
           head: data.head,
@@ -864,35 +666,8 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
           warnings,
         }
       }
-
-      let forkInfo
-      try {
-        forkInfo = await ensureFork({ ref, reviewer, base: baseInfo.base, head: data.head, worktree })
-      } catch (error) {
-        updateFork(ref.repo, ref.key, (fork) => {
-          fork.state = "fork-failed"
-          fork.lastRound = { state: "fork-failed", at: now(), head: data.head, error: errorMessage(error) }
-        })
-        return {
-          ok: false,
-          roundState: "fork-failed",
-          reviewer,
-          pr: ref.key,
-          head: data.head,
-          link: data.url,
-          outOfScope,
-          base: { scope: reviewer, sessionID: baseInfo.base.sessionID, size: baseInfo.base.size, created: baseInfo.created },
-          error: errorMessage(error),
-          warnings,
-        }
-      }
-      const forkSessionID = forkInfo.fork.sessionID!
-      const base: { scope: string; sessionID: string; size: number; compacted?: boolean; created?: boolean } = {
-        scope: reviewer,
-        sessionID: baseInfo.base.sessionID,
-        size: baseInfo.base.size,
-        created: baseInfo.created,
-      }
+      const reviewerSessionID = reviewerInfo.review.sessionID!
+      const reviewerSession = { sessionID: reviewerSessionID, reused: reviewerInfo.reused }
 
       const roundPrompt = buildRoundPrompt({
         repo: ref.repo,
@@ -915,7 +690,7 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
       let beforeCount = 0
       let beforeTime: number | undefined
       try {
-        const beforeContext = await sessionContext(forkSessionID)
+        const beforeContext = await sessionContext(reviewerSessionID)
         beforeCount = messageCount(beforeContext)
         beforeTime = newestMessageTime(beforeContext)
       } catch {
@@ -923,12 +698,12 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
       }
       let receipt: { id?: string; created?: number } = {}
       try {
-        receipt = await promptSession(forkSessionID, roundPrompt)
-        await waitSession(forkSessionID)
+        receipt = await promptSession(reviewerSessionID, roundPrompt)
+        await waitSession(reviewerSessionID)
       } catch (error) {
-        updateFork(ref.repo, ref.key, (fork) => {
-          fork.state = "prompt-failed"
-          fork.lastRound = { state: "prompt-failed", at: now(), head: data.head, error: errorMessage(error) }
+        updateReview(ref.repo, ref.key, (review) => {
+          review.state = "prompt-failed"
+          review.lastRound = { state: "prompt-failed", at: now(), head: data.head, error: errorMessage(error) }
         })
         return {
           ok: false,
@@ -938,8 +713,7 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
           head: data.head,
           link: data.url,
           outOfScope,
-          base,
-          fork: { sessionID: forkSessionID, reused: forkInfo.reused, ...(forkInfo.via ? { via: forkInfo.via } : {}) },
+          reviewerSession,
           error: errorMessage(error),
           warnings,
         }
@@ -947,11 +721,11 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
 
       let finalContext: any
       try {
-        finalContext = await sessionContext(forkSessionID)
+        finalContext = await sessionContext(reviewerSessionID)
       } catch (error) {
-        updateFork(ref.repo, ref.key, (fork) => {
-          fork.state = "unparsed"
-          fork.lastRound = { state: "unparsed", at: now(), head: data.head, error: errorMessage(error) }
+        updateReview(ref.repo, ref.key, (review) => {
+          review.state = "unparsed"
+          review.lastRound = { state: "unparsed", at: now(), head: data.head, error: errorMessage(error) }
         })
         return {
           ok: false,
@@ -961,8 +735,7 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
           head: data.head,
           link: data.url,
           outOfScope,
-          base,
-          fork: { sessionID: forkSessionID, reused: forkInfo.reused, ...(forkInfo.via ? { via: forkInfo.via } : {}) },
+          reviewerSession,
           error: `could not read the reviewer's final message: ${errorMessage(error)}`,
           warnings,
         }
@@ -975,12 +748,12 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
       })
       const parsed = parseVerdict(finalText ?? "")
       if (!parsed.ok) {
-        updateFork(ref.repo, ref.key, (fork) => {
-          fork.head = data.head
-          fork.worktree = worktree
-          fork.lastUsed = now()
-          fork.state = "unparsed"
-          fork.lastRound = { state: "unparsed", at: now(), head: data.head, error: parsed.error }
+        updateReview(ref.repo, ref.key, (review) => {
+          review.head = data.head
+          review.worktree = worktree
+          review.lastUsed = now()
+          review.state = "unparsed"
+          review.lastRound = { state: "unparsed", at: now(), head: data.head, error: parsed.error }
         })
         return {
           ok: false,
@@ -990,8 +763,7 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
           head: data.head,
           link: data.url,
           outOfScope,
-          base,
-          fork: { sessionID: forkSessionID, reused: forkInfo.reused, ...(forkInfo.via ? { via: forkInfo.via } : {}) },
+          reviewerSession,
           error: parsed.error,
           ...(finalText ? { finalMessage: finalText.slice(0, 2000) } : {}),
           warnings,
@@ -1002,12 +774,12 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
       try {
         currentHead = await ghPrHead(runner, ref.repo, ref.number)
       } catch (error) {
-        updateFork(ref.repo, ref.key, (fork) => {
-          fork.head = data.head
-          fork.worktree = worktree
-          fork.lastUsed = now()
-          fork.state = "head-moved"
-          fork.lastRound = { state: "head-moved", at: now(), head: data.head, error: `head check failed: ${errorMessage(error)}` }
+        updateReview(ref.repo, ref.key, (review) => {
+          review.head = data.head
+          review.worktree = worktree
+          review.lastUsed = now()
+          review.state = "head-moved"
+          review.lastRound = { state: "head-moved", at: now(), head: data.head, error: `head check failed: ${errorMessage(error)}` }
         })
         return {
           ok: false,
@@ -1019,20 +791,19 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
           verdict: parsed.value.verdict,
           verification: parsed.value.verification,
           outOfScope,
-          base,
-          fork: { sessionID: forkSessionID, reused: forkInfo.reused, ...(forkInfo.via ? { via: forkInfo.via } : {}) },
+          reviewerSession,
           posted: false,
           error: `could not confirm PR head before posting: ${errorMessage(error)}`,
           warnings,
         }
       }
       if (currentHead !== data.head) {
-        updateFork(ref.repo, ref.key, (fork) => {
-          fork.head = data.head
-          fork.worktree = worktree
-          fork.lastUsed = now()
-          fork.state = "head-moved"
-          fork.lastRound = {
+        updateReview(ref.repo, ref.key, (review) => {
+          review.head = data.head
+          review.worktree = worktree
+          review.lastUsed = now()
+          review.state = "head-moved"
+          review.lastRound = {
             state: "head-moved",
             at: now(),
             head: data.head,
@@ -1050,8 +821,7 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
           verdict: parsed.value.verdict,
           verification: parsed.value.verification,
           outOfScope,
-          base,
-          fork: { sessionID: forkSessionID, reused: forkInfo.reused, ...(forkInfo.via ? { via: forkInfo.via } : {}) },
+          reviewerSession,
           posted: false,
           error: `PR head moved from ${data.head} to ${currentHead} while reviewing; verdict not posted`,
           warnings,
@@ -1109,19 +879,16 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
       if (!dryRun && !posted) {
         mutateLedger(dir, ref.repo, env, now(), (ledger) => {
           ledger.verdicts.push(verdictRecord)
-          const fork = ledger.forks[ref.key]
-          if (fork) {
-            fork.head = data.head
-            fork.worktree = worktree
-            fork.lastUsed = now()
-            fork.state = "post-failed"
-            fork.lastRound = { state: "post-failed", at: now(), head: data.head, error: postError }
+          const review = ledger.reviews[ref.key]
+          if (review) {
+            review.head = data.head
+            review.worktree = worktree
+            review.lastUsed = now()
+            review.state = "post-failed"
+            review.lastRound = { state: "post-failed", at: now(), head: data.head, error: postError }
           }
           return { result: undefined }
         })
-        const compact = await maybeCompactBase(reviewer, ref.repo, config)
-        if (compact.compacted) base.compacted = true
-        base.size = compact.size
         return {
           ok: false,
           roundState: "post-failed",
@@ -1132,8 +899,7 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
           verdict: event,
           verification: parsed.value.verification,
           outOfScope,
-          base,
-          fork: { sessionID: forkSessionID, reused: forkInfo.reused, ...(forkInfo.via ? { via: forkInfo.via } : {}) },
+          reviewerSession,
           posted: false,
           dryRun: false,
           argv,
@@ -1142,17 +908,17 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
         }
       }
 
-      const size = await sessionSize(forkSessionID)
+      const size = await sessionSize(reviewerSessionID)
       mutateLedger(dir, ref.repo, env, now(), (ledger) => {
         ledger.verdicts.push(verdictRecord)
-        const fork = ledger.forks[ref.key]
-        if (fork) {
-          fork.head = data.head
-          fork.worktree = worktree
-          fork.size = size
-          fork.lastUsed = now()
-          fork.state = "reviewed"
-          fork.lastVerdict = {
+        const review = ledger.reviews[ref.key]
+        if (review) {
+          review.head = data.head
+          review.worktree = worktree
+          review.size = size
+          review.lastUsed = now()
+          review.state = "reviewed"
+          review.lastVerdict = {
             event,
             verification: parsed.value.verification,
             head: data.head,
@@ -1161,14 +927,10 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
             dryRun,
             link: data.url,
           }
-          fork.lastRound = { state: "reviewed", at: now(), head: data.head }
+          review.lastRound = { state: "reviewed", at: now(), head: data.head }
         }
         return { result: undefined }
       })
-      const compact = await maybeCompactBase(reviewer, ref.repo, config)
-      if (compact.compacted) base.compacted = true
-      base.size = compact.size
-      if (compact.warning) warnings.push(compact.warning)
 
       return {
         ok: true,
@@ -1182,17 +944,16 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
         outOfScope,
         dryRun,
         posted,
-        base,
-        fork: { sessionID: forkSessionID, reused: forkInfo.reused, ...(forkInfo.via ? { via: forkInfo.via } : {}) },
+        reviewerSession,
         argv,
         ...(warnings.length ? { warnings } : {}),
       }
     } catch (error) {
       const message = errorMessage(error)
       try {
-        updateFork(ref.repo, ref.key, (fork) => {
-          fork.state = "error"
-          fork.lastRound = { state: "error", at: now(), head: data?.head, error: message }
+        updateReview(ref.repo, ref.key, (review) => {
+          review.state = "error"
+          review.lastRound = { state: "error", at: now(), head: data?.head, error: message }
         })
       } catch {}
       return {
@@ -1213,113 +974,11 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
     return scopeAdd(projectDir(), input?.name, input?.paths)
   }
 
-  async function retire(input: any): Promise<{
-    ok: boolean
-    name?: string
-    retired?: boolean
-    removedSession?: boolean
-    removedBases?: number
-    forksReset?: number
-    warnings?: string[]
-    note?: string
-    error?: string
-  }> {
-    const rawName = typeof input?.name === "string" ? input.name.trim() : input?.name
-    if (typeof rawName !== "string" || !rawName) return { ok: false, error: "name is required" }
-    if (rawName !== GENERAL) {
-      const invalid = validateScopeName(rawName)
-      if (invalid) return { ok: false, error: invalid }
-    }
-    const dir = projectDir()
-    const warnings: string[] = []
-    const ledgers = readProjectLedgers(dir, env, now(), (warning) => warnings.push(warning))
-    const activeKeys: string[] = []
-    for (const ledger of ledgers) {
-      for (const fork of Object.values(ledger.forks)) {
-        if (fork.baseScope === rawName && lockIsLive(fork.lock, now())) activeKeys.push(fork.key)
-      }
-    }
-    if (activeKeys.length) {
-      return {
-        ok: false,
-        name: rawName,
-        retired: false,
-        ...(warnings.length ? { warnings } : {}),
-        error: `a review round is running for ${activeKeys.join(", ")}; retire after it finishes`,
-      }
-    }
-    const errors: string[] = []
-    let removedBases = 0
-    let removedSessions = 0
-    let forksReset = 0
-    for (const ledger of ledgers) {
-      const base = ledger.bases[rawName]
-      if (!base) continue
-      let removedSession = false
-      try {
-        await removeSession(base.sessionID)
-        removedSession = true
-      } catch (error) {
-        if (!isSessionNotFound(error)) {
-          errors.push(`could not remove base session ${base.sessionID} in ${ledger.repo}: ${errorMessage(error)}`)
-          continue
-        }
-      }
-      if (removedSession) removedSessions++
-      mutateLedger(dir, ledger.repo, env, now(), (current) => {
-        delete current.bases[rawName]
-        return { result: undefined }
-      })
-      removedBases++
-      const refreshed = readLedger(dir, ledger.repo, env, now(), (warning) => warnings.push(warning))
-      for (const fork of Object.values(refreshed.forks)) {
-        if (!fork.sessionID) continue
-        const lookup = await lookupSession(fork.sessionID)
-        if (lookup.kind === "found") continue
-        if (lookup.kind === "error") {
-          warnings.push(`could not verify fork session ${fork.sessionID} after retiring base: ${lookup.error}`)
-          continue
-        }
-        updateFork(ledger.repo, fork.key, (entry) => {
-          delete entry.sessionID
-          delete entry.lock
-          entry.state = "active"
-          entry.lastUsed = now()
-          entry.updatedAt = now()
-        })
-        forksReset++
-      }
-    }
-    if (errors.length) {
-      return {
-        ok: false,
-        name: rawName,
-        retired: removedBases > 0,
-        removedSession: removedSessions > 0,
-        removedBases,
-        forksReset,
-        ...(warnings.length ? { warnings } : {}),
-        error: errors.join("; "),
-      }
-    }
-    return {
-      ok: true,
-      name: rawName,
-      retired: removedBases > 0,
-      removedSession: removedSessions > 0,
-      removedBases,
-      forksReset,
-      ...(warnings.length ? { warnings } : {}),
-      ...(removedBases === 0 ? { note: "no base session in the ledger" } : {}),
-    }
-  }
-
   async function close(input: any): Promise<{
     ok: boolean
     pr?: string
     closed?: boolean
     merged?: boolean
-    summary?: boolean
     error?: string
     warnings?: string[]
     note?: string
@@ -1338,9 +997,9 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
     if (!refRes.ok) return { ok: false, error: refRes.error }
     const ref = refRes.ref
     const ledger = readLedger(dir, ref.repo, env, now(), (warning) => warnings.push(warning))
-    const fork = ledger.forks[ref.key]
-    if (!fork) return { ok: true, pr: ref.key, closed: false, note: "no fork in the ledger" }
-    if (lockIsLive(fork.lock, now())) {
+    const review = ledger.reviews[ref.key]
+    if (!review) return { ok: true, pr: ref.key, closed: false, note: "no reviewer session in the ledger" }
+    if (lockIsLive(review.lock, now())) {
       return { ok: false, pr: ref.key, error: `a review round is running for ${ref.key}; close after it finishes`, warnings }
     }
     let state
@@ -1360,15 +1019,10 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
         warnings,
       }
     }
-    const scopesRes = readScopes(dir)
-    const config = scopesRes.ok ? scopesRes.config : undefined
-    const result = await finishFork({
+    const result = await finishReview({
       projectDir: dir,
       repo: ref.repo,
       key: ref.key,
-      merged: state.state === "MERGED",
-      title: state.title,
-      config,
       warnings,
     })
     return {
@@ -1376,7 +1030,6 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
       pr: ref.key,
       closed: result.removed,
       merged: state.state === "MERGED",
-      summary: result.summary,
       ...(warnings.length ? { warnings } : {}),
     }
   }
@@ -1388,7 +1041,6 @@ export function createChecker(ctx: any, deps: CheckerDeps = {}) {
     list,
     listLocal: async () => buildListState([]),
     addScope,
-    retire,
     close,
   }
 }

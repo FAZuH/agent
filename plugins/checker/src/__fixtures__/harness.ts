@@ -1,6 +1,6 @@
 /**
- * Round harness: temp project, fake ctx, a scripted gh/worktree/posting runner
- * and an HTTP fork stub that registers the forked child in the fake ctx.
+ * Round harness: temp project, fake ctx, and a scripted gh/worktree/posting
+ * runner.
  */
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -47,9 +47,6 @@ export interface HarnessState {
   worktreeCreateFails: boolean
   worktreeRemoveFails: boolean
   throwOnWorktreeRemove: boolean
-  forkDirectory?: string
-  forkFetchFails: boolean
-  forkIds: string[]
   leadSessionID: string
 }
 
@@ -102,7 +99,6 @@ export function makeHarness(options: HarnessOptions = {}) {
   const temp = makeTempProject("checker-rounds-")
   const fake: FakeCtx = makeFakeCtx({ directory: temp.projectDir })
   const calls: RunnerCall[] = []
-  const fetchCalls: { url: string; body: string }[] = []
   const postedBodies: { file: string; body: string; existsAfter?: boolean }[] = []
   const state: HarnessState = {
     prState: options.state ?? "OPEN",
@@ -119,16 +115,12 @@ export function makeHarness(options: HarnessOptions = {}) {
     worktreeCreateFails: false,
     worktreeRemoveFails: false,
     throwOnWorktreeRemove: false,
-    forkFetchFails: false,
-    forkIds: [],
     leadSessionID: "ses_lead",
   }
   fake.addSession({ id: state.leadSessionID, directory: temp.projectDir, agent: "build" })
   let clock = 1_700_000_000_000
   let tokenCounter = 0
-  let forkCounter = 0
 
-  temp.writeService()
   if (options.writeScopes !== false) {
     temp.writeScopes({
       scopes: options.scopes ?? { docs: ["docs/**", "*.md"], src: ["src/**"] },
@@ -221,40 +213,12 @@ export function makeHarness(options: HarnessOptions = {}) {
       const prArg = argv[2] ?? "12"
       return ok(`review 1 APPROVED: https://github.com/owner/repo/pull/${prArg}#pullrequestreview-1\n`)
     }
-    if (base === "opencode2" || base === "opencode") {
-      const id = state.forkIds.shift() ?? `ses_cli_fork_${++forkCounter}`
-      if (!fake.sessions.has(id)) {
-        fake.addSession({ id, directory: state.forkDirectory ?? temp.projectDir, agent: "review" })
-      }
-      return ok(JSON.stringify({ data: { id, location: { directory: state.forkDirectory ?? temp.projectDir } } }))
-    }
     return fail(1, `unexpected command: ${argv.join(" ")}`)
   }
-
-  const fetchImpl = (async (url: any, init: any) => {
-    const body = String(init?.body ?? "")
-    fetchCalls.push({ url: String(url), body })
-    if (state.forkFetchFails) throw new Error("fork HTTP failed")
-    const id = state.forkIds.shift() ?? `ses_fork_${++forkCounter}`
-    if (!fake.sessions.has(id)) {
-      fake.addSession({
-        id,
-        directory: state.forkDirectory ?? temp.projectDir,
-        agent: "review",
-      })
-    } else {
-      fake.sessions.get(id)!.location.directory = state.forkDirectory ?? temp.projectDir
-    }
-    return new Response(JSON.stringify({ data: { id, location: { directory: state.forkDirectory ?? temp.projectDir } } }), {
-      status: 200,
-    })
-  }) as any
 
   const checker = createChecker(fake.ctx, {
     env: temp.env,
     runner,
-    fetchImpl,
-    which: (command: string) => (command === "opencode2" ? "/usr/bin/opencode2" : undefined),
     now: () => clock,
     token: () => `tok_${++tokenCounter}`,
     leadSessionID: state.leadSessionID,
@@ -265,7 +229,6 @@ export function makeHarness(options: HarnessOptions = {}) {
     fake,
     state,
     calls,
-    fetchCalls,
     postedBodies,
     checker,
     tick: (ms = 1000) => {

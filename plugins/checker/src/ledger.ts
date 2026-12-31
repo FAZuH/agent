@@ -1,5 +1,5 @@
 /**
- * Local checker ledger: bases per scope, forks per PR, unmatched paths,
+ * Local checker ledger: reviewer sessions per PR, unmatched paths,
  * post/verdict records and the one-round-per-PR lock. Not committed. One JSON
  * file per project/repo under $XDG_STATE_HOME/opencode/checker, written
  * atomically with mode 0600.
@@ -29,22 +29,7 @@ export interface LockInfo {
   at: number
 }
 
-export interface BaseEntry {
-  scope: string
-  sessionID: string
-  parentID?: string
-  directory: string
-  agent: string
-  model?: ModelRef
-  scopeSignature: string
-  size: number
-  lastUsed: number
-  primedAt: number
-  compactedAt?: number
-  updatedAt?: number
-}
-
-export type ForkState =
+export type ReviewState =
   | "active"
   | "in-progress"
   | "reviewed"
@@ -53,8 +38,7 @@ export type ForkState =
   | "post-failed"
   | "prompt-failed"
   | "worktree-failed"
-  | "fork-failed"
-  | "base-failed"
+  | "session-failed"
   | "cleanup-pending"
   | "error"
 
@@ -75,17 +59,17 @@ export interface VerdictRecord {
   error?: string
 }
 
-export interface ForkEntry {
+export interface ReviewEntry {
   key: string
   repo: string
   pr: number
-  baseScope: string
+  reviewer: string
   sessionID?: string
   head?: string
   worktree?: string
   size: number
   lastUsed: number
-  state: ForkState
+  state: ReviewState
   lock?: LockInfo
   lastVerdict?: {
     event: string
@@ -97,7 +81,7 @@ export interface ForkEntry {
     link?: string
   }
   lastRound?: {
-    state: ForkState
+    state: ReviewState
     at: number
     head?: string
     error?: string
@@ -122,8 +106,7 @@ export interface Ledger {
   version: 1
   repo: string
   projectDir: string
-  bases: Record<string, BaseEntry>
-  forks: Record<string, ForkEntry>
+  reviews: Record<string, ReviewEntry>
   unmatched: Record<string, UnmatchedEntry>
   verdicts: VerdictRecord[]
   updatedAt: number
@@ -184,8 +167,7 @@ export function emptyLedger(projectDir: string, repo: string, now: number): Ledg
     version: 1,
     repo,
     projectDir: resolve(projectDir),
-    bases: {},
-    forks: {},
+    reviews: {},
     unmatched: {},
     verdicts: [],
     updatedAt: now,
@@ -198,8 +180,7 @@ function normalizeLedger(parsed: any, projectDir: string, repo: string, now: num
     version: 1,
     repo: typeof parsed.repo === "string" ? parsed.repo : repo,
     projectDir: typeof parsed.projectDir === "string" ? parsed.projectDir : resolve(projectDir),
-    bases: parsed.bases && typeof parsed.bases === "object" && !Array.isArray(parsed.bases) ? parsed.bases : {},
-    forks: parsed.forks && typeof parsed.forks === "object" && !Array.isArray(parsed.forks) ? parsed.forks : {},
+    reviews: parsed.reviews && typeof parsed.reviews === "object" && !Array.isArray(parsed.reviews) ? parsed.reviews : {},
     unmatched:
       parsed.unmatched && typeof parsed.unmatched === "object" && !Array.isArray(parsed.unmatched)
         ? parsed.unmatched
@@ -314,8 +295,7 @@ export function readProjectLedgers(
       const repo = typeof parsed?.repo === "string" ? parsed.repo : file.slice(prefix.length, -".json".length)
       const ledger = normalizeLedger(parsed, projectDir, repo, now)
       if (
-        Object.keys(ledger.bases).length ||
-        Object.keys(ledger.forks).length ||
+        Object.keys(ledger.reviews).length ||
         Object.keys(ledger.unmatched).length ||
         ledger.verdicts.length
       ) {
@@ -578,27 +558,27 @@ export function acquireRoundLock(input: AcquireInput): AcquireResult {
 
   try {
     const ledger = mutateLedger(projectDir, repo, env, now, (current) => {
-      const existing = current.forks[key]
-      const fork: ForkEntry = existing ?? {
+      const existing = current.reviews[key]
+      const review: ReviewEntry = existing ?? {
         key,
         repo,
         pr,
-        baseScope: reviewer,
+        reviewer,
         size: 0,
         lastUsed: now,
         state: "in-progress",
         createdAt: now,
         updatedAt: now,
       }
-      fork.key = key
-      fork.repo = repo
-      fork.pr = pr
-      if (!existing || !existing.sessionID) fork.baseScope = reviewer
-      fork.lock = { token, at: now }
-      fork.state = "in-progress"
-      delete fork.pendingCleanup
-      fork.updatedAt = now
-      current.forks[key] = fork
+      review.key = key
+      review.repo = repo
+      review.pr = pr
+      if (!existing || !existing.sessionID) review.reviewer = reviewer
+      review.lock = { token, at: now }
+      review.state = "in-progress"
+      delete review.pendingCleanup
+      review.updatedAt = now
+      current.reviews[key] = review
       return { result: current }
     })
     return { ok: true, ledger }
@@ -621,10 +601,10 @@ export function releaseRoundLock(input: {
   const file = lockFile(projectDir, repo, pr, env)
   removeRoundLockFile(file, token)
   mutateLedger(projectDir, repo, env, now, (ledger) => {
-    const fork = ledger.forks[key]
-    if (!fork || fork.lock?.token !== token) return { result: undefined, write: false }
-    delete fork.lock
-    fork.updatedAt = now
+    const review = ledger.reviews[key]
+    if (!review || review.lock?.token !== token) return { result: undefined, write: false }
+    delete review.lock
+    review.updatedAt = now
     return { result: undefined }
   })
 }

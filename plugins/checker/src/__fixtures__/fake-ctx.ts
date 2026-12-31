@@ -22,9 +22,7 @@ export interface FakeCtx {
   created: any[]
   prompts: { sessionID: string; text: string }[]
   waits: string[]
-  synthetics: { sessionID: string; text: string; resume: any }[]
   removals: string[]
-  compacts: string[]
   replies: string[]
   nextId: (prefix?: string) => string
   addSession: (input: {
@@ -44,9 +42,7 @@ export interface FakeCtx {
   failRemove: ((sessionID: string) => Error | undefined) | undefined
   onPrompt: ((sessionID: string, text: string) => Promise<void> | void) | undefined
   onWait: ((sessionID: string) => Promise<void> | void) | undefined
-  onCompact: ((sessionID: string) => void) | undefined
   onRemove: ((sessionID: string) => void) | undefined
-  onSynthetic: ((sessionID: string, text: string) => void) | undefined
   getCalls: string[]
   lastRoundPrompt: () => string | undefined
 }
@@ -65,9 +61,7 @@ export function makeFakeCtx(options: { directory: string; replies?: string[] } =
     created: [],
     prompts: [],
     waits: [],
-    synthetics: [],
     removals: [],
-    compacts: [],
     replies,
     contextOverrides,
     failPrompt: undefined,
@@ -76,9 +70,7 @@ export function makeFakeCtx(options: { directory: string; replies?: string[] } =
     failRemove: undefined,
     onPrompt: undefined,
     onWait: undefined,
-    onCompact: undefined,
     onRemove: undefined,
-    onSynthetic: undefined,
     getCalls: [],
     lastRoundPrompt: () => fake.prompts.length ? fake.prompts[fake.prompts.length - 1]!.text : undefined,
     nextId: (prefix = "s") => `ses_${prefix}_${String(++counter).padStart(4, "0")}`,
@@ -112,7 +104,7 @@ export function makeFakeCtx(options: { directory: string; replies?: string[] } =
     create: async (input: any) => {
       if (fake.failCreate) throw fake.failCreate
       fake.created.push(input)
-      const id = fake.nextId(input?.agent === "review" ? "base" : "ses")
+      const id = fake.nextId(input?.agent === "review" ? "reviewer" : "ses")
       const parent =
         typeof input?.parentID === "string" && input.parentID ? fake.sessions.get(input.parentID) : undefined
       const info = fake.addSession({
@@ -163,7 +155,7 @@ export function makeFakeCtx(options: { directory: string; replies?: string[] } =
       const created = ++messageClock
       const messageID = `msg_user_${++messageCounter}`
       info.messages.push({ id: messageID, type: "user", text, time: { created } })
-      const reply = text.startsWith("You are the checker reviewer") ? "primed" : replies.length ? replies.shift()! : "pong"
+      const reply = replies.length ? replies.shift()! : "pong"
       if (reply !== undefined) {
         info.messages.push({
           id: `msg_assistant_${++messageCounter}`,
@@ -188,25 +180,6 @@ export function makeFakeCtx(options: { directory: string; replies?: string[] } =
       }
       const info = requireSession(id)
       return { data: info.messages.map((message) => ({ ...message })) }
-    },
-    synthetic: async (input: any) => {
-      const id = String(input?.sessionID ?? "")
-      const text = String(input?.text ?? "")
-      await fake.onSynthetic?.(id, text)
-      fake.synthetics.push({ sessionID: id, text, resume: input?.resume })
-      const info = sessions.get(id)
-      if (info) info.messages.push({ type: "synthetic", text })
-      return { data: { type: "synthetic" } }
-    },
-    compact: async (input: any) => {
-      const id = String(input?.sessionID ?? "")
-      fake.compacts.push(id)
-      if (fake.onCompact) fake.onCompact(id)
-      else {
-        const info = requireSession(id)
-        info.messages = [{ type: "assistant", content: [{ type: "text", text: "compacted" }] }]
-      }
-      return { data: { type: "compaction" } }
     },
     remove: async (input: any) => {
       const id = String(input?.sessionID ?? "")

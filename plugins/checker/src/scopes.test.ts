@@ -26,7 +26,7 @@ describe("readScopes", () => {
         expect(result.config).toEqual({
           scopes: {},
           generalPaths: ["**"],
-          settings: { maxBaseBytes: 400_000, dryRun: false },
+          settings: { dryRun: false },
         })
       }
     } finally {
@@ -40,14 +40,14 @@ describe("readScopes", () => {
       putScopes(dir, {
         scopes: { docs: ["docs/**", "*.md"], src: ["src/**"] },
         generalPaths: ["src/**", "docs/**"],
-        settings: { reviewerModel: "provider/model#high", maxBaseBytes: 12000, dryRun: true },
+        settings: { reviewerModel: "provider/model#high", dryRun: true },
       })
       const result = readScopes(dir)
       expect(result.ok).toBe(true)
       if (result.ok) {
         expect(result.config.scopes).toEqual({ docs: ["docs/**", "*.md"], src: ["src/**"] })
         expect(result.config.generalPaths).toEqual(["src/**", "docs/**"])
-        expect(result.config.settings).toEqual({ reviewerModel: "provider/model#high", maxBaseBytes: 12000, dryRun: true })
+        expect(result.config.settings).toEqual({ reviewerModel: "provider/model#high", dryRun: true })
         expect(reviewerNames(result.config)).toEqual(["docs", "general", "src"])
       }
     } finally {
@@ -65,8 +65,6 @@ describe("readScopes", () => {
       expect(reserved.ok).toBe(false)
       if (!reserved.ok) expect(reserved.error).toContain("reserved")
       putScopes(dir, ({ scopes: { docs: ["../x"] } }))
-      expect(readScopes(dir).ok).toBe(false)
-      putScopes(dir, ({ settings: { maxBaseBytes: 0 } }))
       expect(readScopes(dir).ok).toBe(false)
       putScopes(dir, ({ settings: { dryRun: "yes" } }))
       expect(readScopes(dir).ok).toBe(false)
