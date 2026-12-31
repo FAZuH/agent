@@ -110,14 +110,20 @@ def reference_repo(reference):
 def clean_closed_issue_labels(repo, number):
     """Remove status labels from linked issues the PR closed; report failures."""
     try:
-        refs = json.loads(run([
+        data = json.loads(run([
             "gh", "pr", "view", number, "--repo", repo,
             "--json", "closingIssuesReferences",
-        ])).get("closingIssuesReferences") or []
+        ]))
     except (CommandError, OSError, json.JSONDecodeError) as error:
         print(f"pr-land: could not read linked issues of {repo}#{number}: {error}", file=sys.stderr)
         return
+    refs = data.get("closingIssuesReferences") if isinstance(data, dict) else None
+    if not isinstance(refs, list):
+        refs = []
     for reference in refs:
+        if not isinstance(reference, dict):
+            print(f"pr-land: linked issue of {repo}#{number} is not an object: {reference}", file=sys.stderr)
+            continue
         issue_number = reference.get("number")
         issue_repo = reference_repo(reference)
         if issue_number is None or issue_repo is None:
@@ -131,11 +137,12 @@ def clean_closed_issue_labels(repo, number):
         except (CommandError, OSError, json.JSONDecodeError) as error:
             print(f"pr-land: cannot check {issue_repo}#{issue_number}: {error}", file=sys.stderr)
             continue
-        if issue.get("state") != "CLOSED":
+        if not isinstance(issue, dict) or issue.get("state") != "CLOSED":
             continue
+        labels = issue.get("labels") if isinstance(issue.get("labels"), list) else []
         carried = [
-            label["name"] for label in issue.get("labels") or []
-            if label["name"] in STATUS_LABEL_NAMES
+            label.get("name") for label in labels
+            if isinstance(label, dict) and label.get("name") in STATUS_LABEL_NAMES
         ]
         if not carried:
             continue
@@ -185,7 +192,10 @@ def main(argv):
     ], env))
     print(f"pr-land: merged {repo}#{number} as {merged['sha'][:7]}")
 
-    clean_closed_issue_labels(repo, number)
+    try:
+        clean_closed_issue_labels(repo, number)
+    except Exception as error:
+        print(f"pr-land: label cleanup failed: {error}", file=sys.stderr)
 
     if not pr["isCrossRepository"]:
         ref = f"repos/{repo}/git/refs/heads/{urllib.parse.quote(pr['headRefName'])}"

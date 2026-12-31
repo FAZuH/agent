@@ -164,7 +164,8 @@ class Command(unittest.TestCase):
             (root / "pr.json").write_text(json.dumps(pull(headRefName=branch)))
             (root / "reviews.json").write_text(json.dumps([reviews if reviews is not None else [review()]]))
             (root / "suites.json").write_text(json.dumps([{"check_suites": [suite()]}]))
-            (root / "refs.json").write_text(json.dumps({"closingIssuesReferences": list(refs)}))
+            refs_value = None if refs is None else list(refs)
+            (root / "refs.json").write_text(json.dumps({"closingIssuesReferences": refs_value}))
             (root / "issues.json").write_text(json.dumps(issues if issues is not None else {}))
             (root / "fail.json").write_text(json.dumps(list(fail_issues)))
             fake = root / "gh"
@@ -246,6 +247,18 @@ class Command(unittest.TestCase):
         self.assertIn("pr-land: merged o/r#7 as ccccccc", done.stdout)
         self.assertTrue(any("closingIssuesReferences" in line for line in log), log)
         self.assertFalse([line for line in log if "issue " in line], log)
+
+    def test_null_or_malformed_closing_refs_still_delete_branch(self):
+        for refs, issues in [
+            (None, {}),
+            ([{"number": 9, "repository": None}], {}),
+            ([ref(9)], {"o/r": {"9": {}}}),
+        ]:
+            done, log, _ = self.land(refs=refs, issues=issues)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("pr-land: merged o/r#7 as ccccccc", done.stdout)
+            self.assertNotIn("Traceback", done.stderr)
+            self.assertTrue(log[-1].endswith("/git/refs/heads/feat/x"), log[-1])
 
     def test_missing_program_is_not_a_refusal(self):
         done = subprocess.run([sys.executable, str(SCRIPT), "o/r", "7"], env={"PATH": "/nonexistent"}, capture_output=True, text=True)
