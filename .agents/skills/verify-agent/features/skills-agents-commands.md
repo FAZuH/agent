@@ -42,6 +42,7 @@ To prove a model follows a skill or agent, use `new` without `--no-model`,
 - A skill folder without `SKILL.md` is not linked.
 - A description OpenCode cannot parse shows as a missing item.
 - A real model run can edit files. Use `new --dir` with a throwaway directory.
+- Project skills load in a worktree from `<repo>/.agents/skills/<name>/SKILL.md`, including uncommitted files; they override global/ancestor `.agents/skills`, while `~/.config/opencode/skills` and project `.opencode/skills` load later and win on duplicate ids (project `.opencode/skills` wins over `.agents/skills`).
 - Path guards and worktree checks must reject suffix matches and a worktree
   inside a clone or HOME; test adversarial values.
 - Merging agent definitions can leave an absolute rule (never push/label)

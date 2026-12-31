@@ -26,9 +26,10 @@ From each SKILL.md body it extracts:
   recorded as `routes` edges. Other backticked prose tokens are ambiguous and
   produce nothing.
 
-OpenCode v2 discovers skills in: built-ins < `.claude` < `.agents` < `config`
-(`~/.config/opencode/skills`) < project `.opencode` < explicit skills-config;
-later locations win (see https://opencode.ai/docs/skills/). Among *installed*
+OpenCode v2 discovers skills in: built-ins < `.claude/skills` < `.agents/skills`
+< `config` (`~/.config/opencode/skills`) < project `.opencode/skills` <
+explicit skills-config; later locations win (see
+https://opencode.ai/docs/skills/). Among *installed*
 roots that means config shadows agents; the repo root is source-only and never
 loaded directly.
 
@@ -117,4 +118,4 @@ cd ~/Projects/agent && ./sync.sh deploy
 - Every run appends history: `findings.jsonl` is append-only, never truncate.
 - @-mentions are canonical: an unresolvable @-mention is a real finding. Fix
   the reference or install the target; never re-add a suppression file.
-- Never widen scope to project repos' `.opencode/` dirs unless asked.
+- Never widen scope to project repos' `.opencode/` or `.agents/` dirs unless asked.

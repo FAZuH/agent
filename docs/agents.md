@@ -18,7 +18,7 @@ orchestrator routes work to.
 
 ## Review
 
-- ⭐ **[review](../agents/review/review.md)**: combined reviewer and verifier. Standards/Spec review with the method inline, done on both axes by the reviewer itself, plus PR-head verification and verification-only checks. Reads the diff/code first, returns one verdict: stops with `REQUEST_CHANGES` on a must-fix with verification not run; otherwise reads `.scratch/review/verify.md` and runs the repo's `.opencode/skills/verify-<app>` tool from the default branch on the PR head, touched features only, returning PASS/FAIL/BLOCKED with evidence or `NOT VERIFIED` when no tool exists. Reads the verify feature map from the default branch as review memory (no optmem), returns lessons and feature-map mismatches that the repo's review session records, and fixes verify-tool gaps on its own verify-* branch/PR. Returns findings and the single combined verdict to the repo's review session, which posts it as ZuBot Jr; never posts a verdict, never edits the PR under review, pushes its branch, or merges.
+- ⭐ **[review](../agents/review/review.md)**: combined reviewer and verifier. Standards/Spec review with the method inline, done on both axes by the reviewer itself, plus PR-head verification and verification-only checks. Reads the diff/code first, returns one verdict: stops with `REQUEST_CHANGES` on a must-fix with verification not run; otherwise reads `.scratch/review/verify.md` and runs the repo's `.agents/skills/verify-<app>` tool from the default branch on the PR head, touched features only, returning PASS/FAIL/BLOCKED with evidence or `NOT VERIFIED` when no tool exists. Reads the verify feature map from the default branch as review memory (no optmem), returns lessons and feature-map mismatches that the repo's review session records, and fixes verify-tool gaps on its own verify-* branch/PR. Returns findings and the single combined verdict to the repo's review session, which posts it as ZuBot Jr; never posts a verdict, never edits the PR under review, pushes its branch, or merges.
 - **[malware-check](../agents/review/malware-check.md)**: scans repositories for malware and malicious code patterns.
 - **[pii-check](../agents/review/pii-check.md)**: scans repositories for PII, leaked secrets, and provenance leaks.
 - **[advisor](../agents/review/advisor.md)**: strong-model design advisor for direction, ideas, and UI prototypes. Direction, not a plan; never edits repo files. Its model comes from the `advisor` entry in live `opencode.json`, not from frontmatter.
@@ -27,7 +27,7 @@ orchestrator routes work to.
 ## Review memory
 
 A repo's review memory is its verify skill's feature map:
-`.opencode/skills/verify-<app>/features/`, one file per user-facing feature (see
+`.agents/skills/verify-<app>/features/`, one file per user-facing feature (see
 the feature-map README in each verify skill). `review` reads the feature map
 from the default branch (`main`, else `origin/main`), never the PR head, so a PR
 cannot change what judges it; there is no optmem review memory.

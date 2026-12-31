@@ -19,11 +19,11 @@ and never post verdicts.
 Each round still reviews the current PR head, and a subagent never reviews work
 it wrote. The reviewer reads the diff and code first: on a must-fix it stops and
 returns `REQUEST_CHANGES` with verification not run; otherwise it runs the
-repo's `.opencode/skills/verify-<app>` tool from the default branch on the PR
+repo's `.agents/skills/verify-<app>` tool from the default branch on the PR
 head, touched features only (or records verification skipped when
 `.scratch/review/verify.md` says no tool), and returns one combined
 verdict/findings. Review memory is the
-verify skill's feature map (`.opencode/skills/verify-<app>/features/`), read
+verify skill's feature map (`.agents/skills/verify-<app>/features/`), read
 from the default branch; there is no optmem review memory. Lessons go to the
 feature's Gotchas; append, no cap. The rest of the map is corrected when
 features change. The reviewer returns lessons and feature-map mismatches for

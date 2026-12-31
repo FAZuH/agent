@@ -51,13 +51,13 @@ spawn reviewers and never post a verdict. Each round still reviews the current
 PR head, and a subagent never reviews work it wrote. The reviewer reads the
 diff and code first: on a must-fix it stops and returns `REQUEST_CHANGES` with
 verification not run (say so); otherwise it runs the repo's
-`.opencode/skills/verify-<app>` tool from the default branch on the PR head,
+`.agents/skills/verify-<app>` tool from the default branch on the PR head,
 touched features only, or records verification skipped when
 `.scratch/review/verify.md` says no tool; it returns lessons and feature-map
 mismatches that the repo's review session records. An unchanged prior `BLOCKED` verification
 reason is carried over, never `PASS`; a changed reason runs verification again.
 Review memory is the verify skill's feature map
-(`.opencode/skills/verify-<app>/features/`), read from the default branch;
+(`.agents/skills/verify-<app>/features/`), read from the default branch;
 there is no optmem review memory. Lessons go to the feature's Gotchas; append,
 no cap. The rest of the map is corrected when features change. The repo's
 review session maintains the map through small batched PRs, never direct pushes

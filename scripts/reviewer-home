@@ -267,7 +267,7 @@ Read by the `review` subagent: run the default branch's verify tool on the PR
 head, touched features only. A small tool gap is a note; `BLOCKED` only when
 the gap stops checking a touched feature.
 
-- Tool: `.opencode/skills/verify-<app>` (or `no tool: skip verification`)
+- Tool: `.agents/skills/verify-<app>` (or `no tool: skip verification`)
 - Setup:
 - Features and feature map:
 - Safe test data and limits:

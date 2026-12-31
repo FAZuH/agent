@@ -72,7 +72,7 @@ Against a `control-context-watch` run, so the session has a snapshot and
 overrides:
 
 ```sh
-C=.opencode/skills/verify-context-watch/scripts/control-context-watch
+C=.agents/skills/verify-context-watch/scripts/control-context-watch
 $C launch
 S=$($C new)
 $C prompt $S "panel tokens=250000"
