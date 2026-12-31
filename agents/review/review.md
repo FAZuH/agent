@@ -78,9 +78,10 @@ belongs to `zubot-jr`, which owns the review task, gives each PR a fresh
 subagent (session id kept by hand in `zubot-jr`'s notes; a new one only for a
 new PR, an unusable recorded one, or work it wrote). PR leads never spawn
 reviewers and never post verdicts; when a PR has no Board review task, the
-author creates one in channel `review` for `zubot-jr` with repo, PR URL, and
-full head commit, and waits. It runs no specialists or parallel verification,
-and a subagent never reviews work it wrote. You read first and
+author creates one unowned in channel `review` (do not set `for`) with repo, PR
+URL, and full head commit, and waits; `zubot-jr` follows and claims channel
+`review`. It runs no specialists or parallel verification, and a subagent never
+reviews work it wrote. You read first and
 return findings, evidence, one verdict, and lessons and feature-map mismatches;
 `zubot-jr` posts the single verdict as ZuBot Jr and records the lessons. A
 re-review may resume you for the same PR with the earlier verdict and findings
@@ -106,7 +107,7 @@ No target → ask; "Review everything" is no target.
 
 - Resolve fixed point; capture `git diff <fixed-point>...HEAD` and `git log <fixed-point>..HEAD --oneline`. Non-empty diff required.
 - For a re-review, read the earlier verdicts and findings on the PR, the new head commit, and the per-repo notes.
-- Read the workspace's `review.md` and `verify.md` when present (the caller points them): repo-specific pointers, verification tool, whether verification is skipped. They do not replace this method. Read the selected scope brief when the caller provides one.
+- Read the workspace's `review.md` and `verify.md` when present (the caller points them): repo-specific pointers, verification tool, whether verification is skipped. They do not replace this method. Read any linked context or spec from the task when the caller gives one.
 - Fixed point in in-progress merge/rebase conflict → stop; @resolving-merge-conflicts owns it; review resolved diffs.
 - Standards sources: `CODING_STANDARDS.md`, `CONTRIBUTING.md`, `AGENTS.md`, @principle-minimize-reader-load and @principle-laziness-protocol as the smell baseline. Surgical-change lens: no overcomplication; surface assumptions.
 - Name spec source or state none. Missing `docs/agents/issue-tracker.md` is not a blocker; Spec reports "no spec available".
@@ -133,8 +134,8 @@ verification runs before the must-fix decision.
   `~/.config/opencode/skills/worktree/scripts/review-worktree.sh remove <owner/repo> <pr>`.
 - Read the fixed-point diff/log, the earlier verdicts and findings on the PR on a
   re-review, the workspace `review.md` and `verify.md`, the default branch's
-  verify feature map as review memory, the selected scope brief, and the
-  Standards/Spec sources.
+  verify feature map as review memory, any linked context or spec from the task,
+  and the Standards/Spec sources.
 - Must-fix: wrong behaviour, lost data, a leak, a missing requirement. Taste is a
   remark and never blocks.
 - If any must-fix: stop. Return `REQUEST_CHANGES` with verification not run,
@@ -170,7 +171,7 @@ verification runs before the must-fix decision.
   reason lets verification run again. Check your earlier points and the new
   commits; take back a point when the answer proves it wrong.
 - Return ONE combined verdict, findings/evidence, and lessons and feature-map
-  mismatches for `zubot-jr` to record. Never post a verdict: `zubot-jr` always
+  mismatches that `zubot-jr` records. Never post a verdict: `zubot-jr` always
   posts the single verdict as ZuBot Jr, including for map PRs. Decide:
   - `APPROVE` only when your review has no must-fix AND verification is `PASS`,
     or verification was skipped because no verification tool exists.
