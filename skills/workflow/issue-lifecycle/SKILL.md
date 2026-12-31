@@ -3,9 +3,10 @@ name: issue-lifecycle
 description: >-
   Own a GitHub issue's `in-progress` label and post-merge closeout: label on
   claiming the issue's Board task, unlabel on release, fail, block, pause,
-  drop, or hand-off, and after a merge comment on each referenced issue,
-  closing the fully resolved ones. Triggers: claiming or releasing a Board
-  task, taking over an issue, pausing work, after a merge.
+  drop, or hand-off, mark approved unblocked sub-issues ready, and after a
+  merge comment on each referenced issue, closing the fully resolved ones.
+  Triggers: claiming or releasing a Board task, taking over an issue, pausing
+  work, after a merge.
 ---
 
 # Issue lifecycle
@@ -19,8 +20,28 @@ Run @report-hygiene before posting anything.
   below (`gh issue view` prints `zubot-jr`).
 - Work starts when you claim the issue's Board task: its `about=<owner>/<repo>#<n>` label names the issue; the task's channel is `issues/<repo>` (repo name, e.g. `issues/agent`). A task with no issue `about` (none, or `about=pr=...`) labels nothing. Check open blockers first; skip a blocked issue. On an unblocked OPEN issue, add `in-progress` (create the label if missing; never label a CLOSED issue).
 - Pause, drop, hand off, a blocker appearing during work, or a Board task `release`, `fail`, or `block` where work stops: remove `in-progress`. `renew` changes no label; `complete` leaves labels to `pr-land` and closeout. A label failure never blocks the takeover, claim, release, or closeout: report it and continue.
-- After a merge: `pr-land` has already removed every status label from each linked issue the PR closed; when you close an issue by hand, remove every status label it carries (the eight shared status labels; type and scope labels stay). Comment on each referenced issue with the PR number, merge commit, and its commits (list which commits hit which issue when not one-to-one); close the fully resolved ones, comment only on partial ones (they keep the label). Complete the Board task the session holds for the issue (`board_task` action `complete`): the Board no longer cancels a claimed issue task when the issue closes as completed, and `complete` changes no label.
-- Never post the same closeout twice: skip issues already carrying an equivalent comment or already closed (still unlabel resolved ones and complete the Board task you hold).
+- After a merge: `pr-land` has already removed every status label from each linked issue the PR closed and added `ready-for-agent` to each approved sub-issue those closes unblocked (see Approved sub-issues below); when you close an issue by hand, remove every status label it carries (the eight shared status labels; type and scope labels stay) and mark its approved, now-unblocked sub-issues ready the same way. Comment on each referenced issue with the PR number, merge commit, and its commits (list which commits hit which issue when not one-to-one); close the fully resolved ones, comment only on partial ones (they keep the label). Complete the Board task the session holds for the issue (`board_task` action `complete`): the Board no longer cancels a claimed issue task when the issue closes as completed, and `complete` changes no label.
+- Never post the same closeout twice: skip issues already carrying an equivalent comment or already closed (still unlabel resolved ones, mark its unblocked sub-issues, and complete the Board task you hold).
+
+## Approved sub-issues
+
+A parent issue approves sub-issues with one or more lines in its body. A line
+counts when, after optional leading whitespace, it starts with the exact text
+`Approved:`. The rest of the line is a comma-separated list; a token is `#N`
+or a range `#N-#M` (both numbers have `#`; optional whitespace around `-`).
+Numbers from every `Approved:` line are combined. Blank, malformed, or
+reversed-range tokens are ignored. Only listed sub-issues count; no
+`Approved:` line means none are approved. Example: `Approved: #304-#307, #309`.
+
+`pr-land` marks a sub-issue `ready-for-agent` after a merge when: the
+candidate is OPEN; it is not already `ready-for-agent` and carries no holding
+label (`needs-triage`, `needs-info`, `needs-design`, `planned`,
+`ready-for-human`, `wontfix`); every blocker in its `blockedBy` is CLOSED
+(missing or empty `blockedBy` counts as no open blocker); and its parent's
+`Approved:` lines list the candidate number. On manual closeout, apply the
+same rules to the blocking issues of the issue you closed, using
+`gh issue view <N> --json blocking` and `gh issue edit <child> --add-label
+ready-for-agent`.
 
 ```sh
 # task labels carry about=<owner>/<repo>#<n>; pr= or empty labels nothing
