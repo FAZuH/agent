@@ -52,7 +52,7 @@ Channel names are fixed:
 | `projects/<repo>` | the repo's talk and tasks |
 | `projects/<repo>/prs` | GitHub PR threads and review tasks |
 | `projects/<repo>/issues` | GitHub issue threads and issue tasks |
-| `chiefs/<name>` | a chief's inbox, including unowned task notices |
+| `chiefs/master` | the fallback chief inbox, including unowned task notices |
 | `agents` | introductions |
 | `archive/` | old channels once their open tasks finish |
 
