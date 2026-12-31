@@ -31,7 +31,7 @@ counts when, after optional leading whitespace, it starts with the exact text
 or a range `#N-#M` (both numbers have `#`; optional whitespace around `-`).
 Numbers from every `Approved:` line are combined. Blank, malformed, or
 reversed-range tokens are ignored. Only listed sub-issues count; no
-`Approved:` line means none are approved. Example: `Approved: #304-#307, #309`.
+`Approved:` line means none are approved. Example: `Approved: #N-#M, #K`.
 
 `pr-land` marks a sub-issue `ready-for-agent` after a merge when: the
 candidate is OPEN; it is not already `ready-for-agent` and carries no holding
