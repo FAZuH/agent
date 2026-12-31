@@ -790,6 +790,17 @@ test("a session that watches review is purple", async () => {
   expect(profileOf(w, me)).toBe(`${me};avatar="https://board.test/avatars/purple/${me}.svg"`)
 })
 
+test("a repo-reviewer session is purple without following the review channel", async () => {
+  const w = make()
+  const plugin = await w.open({}, { agent: "repo-reviewer" })
+  const me = await plugin.join("ses_a", { labels: { "review.role": "reviewer", "review.repo": "acme/www" } })
+  await w.swept(me)
+
+  expect(profileOf(w, me)).toBe(`${me};avatar="https://board.test/avatars/purple/${me}.svg"`)
+  const { follows } = await w.follows(me)
+  expect(follows.some((follow) => follow.channel === "review")).toBe(false)
+})
+
 test("a session registered before avatars gets one on its first poll", async () => {
   const { w, plugin, me } = await pair()
   await plugin.close()

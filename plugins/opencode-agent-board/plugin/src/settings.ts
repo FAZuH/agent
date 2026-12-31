@@ -18,10 +18,14 @@ export const wording = boardWording({
   directory: DIRECTORY,
 })
 
-// Green for a chief, purple for a session that watches the review channel,
-// blue for everybody else.
+// Green for a chief, purple for a repo-reviewer session or a session that
+// watches the review channel, blue for everybody else.
 export const colourFor: Settings["colourFor"] = ({ agent, channels }) =>
-  agent === "chief" ? "green" : channels.some((channel) => channel === "review" || channel.startsWith("review/")) ? "purple" : "blue"
+  agent === "chief"
+    ? "green"
+    : agent === "repo-reviewer" || channels.some((channel) => channel === "review" || channel.startsWith("review/"))
+      ? "purple"
+      : "blue"
 
 // A claim warning is read at the next turn. News may resume an idle session,
 // at most MAX_WAKES times until it finishes a run.

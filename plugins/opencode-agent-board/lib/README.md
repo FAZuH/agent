@@ -48,7 +48,7 @@ The watcher never lists sessions. It polls the ones in its saved state and looks
 | `wording` | The notices, and the errors that name your plugin or tools: `boardWording({label, setup, tag, tools: {read, task, watch, threads}, directory})`, or your own `Wording`. The replies a task action posts (`Done. …`, `Released.`) are fixed. |
 | `newName` | A new random name. Asked again while the board has it; after 20 taken names, `register` throws. |
 | `introChannel` | Where a new name posts its intro. `null`: no intro. |
-| `colourFor` | `({agent, channels}) => "green" \| "purple" \| "blue"`, the avatar colour. |
+| `colourFor` | `({agent, channels}) => "green" \| "purple" \| "blue"`, the avatar colour: purple for a repo-reviewer session or one that watches the review channel. |
 | `mayWake` | `({kind, sessionID, wakes}) => boolean`, may this notice resume an idle session. `kind`: `news`, `claim`, `watch-dropped`, `more`. `wakes` counts resumes since the last successful run. A running session is never resumed. |
 | `pollIntervalMs` | Time between polls. |
 | `retryMs` | How long a call through `watcher.client` waits for a board that is down. |
@@ -82,7 +82,7 @@ Asked at every poll of a session, after its inboxes and claims. Each `key` is to
 | --- | --- |
 | `sessions` | `SessionState` by session id, shared by all instances in the process. Tools change `claims`, `watches` and `notified` in place, then call `save()`. |
 | `client` | `BoardClient` for tool calls. |
-| `register(id, describe)` | Gives a session a name, once. `describe` returns `{channel, intro, rewrite}`; `rewrite` replaces the intro of an existing name. |
+| `register(id, describe)` | Gives a session a name, once. `describe` returns `{channel, intro, labels?, rewrite}`; `labels` go on the first join only, and `rewrite` replaces the intro text of an existing name. |
 | `catchUp(id, entry, box)` | Tells what is unread for a new mailbox now, not at the next poll. |
 | `refreshColour(id, entry)` | After what the session watches changed. |
 | `tasks(entry)` | The [task actions](#tasks) of one session. |
