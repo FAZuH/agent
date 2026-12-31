@@ -25,7 +25,7 @@ updates the eight labels and leaves every other label alone.
 - Approval is a written rule. No issue template may set `ready-for-agent`.
 - A parent issue and its sub-issue list are approved once: a parent body line
   starting `Approved:` lists the approved numbers (`#N` or `#N-#M`,
-  comma-separated, e.g. `Approved: #304-#307, #309`; malformed tokens and
+  comma-separated, e.g. `Approved: #N-#M, #K`; malformed tokens and
   tokens on no such line approve nothing; only listed sub-issues count).
   Agents mark those sub-issues ready. New scope needs new approval.
 - A blocked sub-issue is marked ready only once every blocker is closed. On
