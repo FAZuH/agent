@@ -8,7 +8,7 @@ Usage:
 `list` prints the canonical status labels. `sync` adds or updates the eight
 shared labels in each repo, skips archived repos, and leaves every other label
 alone. A failed repo is reported and the rest continue.
-Exit: 0 ok, 1 some repo failed, 2 bad usage or a failed command.
+Exit: 0 ok, 1 some repo failed, 2 bad usage.
 """
 
 import json
