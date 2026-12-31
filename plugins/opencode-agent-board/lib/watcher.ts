@@ -58,6 +58,8 @@ export interface Joining {
   channel: string
   /** The text of its intro post. */
   intro: string
+  /** Labels of its intro post. Never `board.*`. */
+  labels?: Record<string, string>
   /** A session that already has a name gets its intro replaced. */
   rewrite: boolean
 }
@@ -524,7 +526,7 @@ export async function startWatcher(host: Host, settings: Settings) {
   }
 
   const join = async (sessionID: string, describe: () => Promise<Joining>): Promise<SessionState> => {
-    const { channel, intro, rewrite } = await describe()
+    const { channel, intro, labels, rewrite } = await describe()
     const existing = sessions[sessionID]
     if (existing) {
       if (rewrite && existing.intro) await calls.post(existing.name, `/messages/${existing.intro}/edit`, { text: intro })
@@ -546,7 +548,11 @@ export async function startWatcher(host: Host, settings: Settings) {
       await refreshColour(sessionID, entry).catch(() => undefined)
       if (settings.introChannel !== null) {
         // The first post makes the name real: until then nobody can mention it.
-        const { message } = await calls.write<{ message: Message }>(name, "/messages", { channel: settings.introChannel, text: intro })
+        const { message } = await calls.write<{ message: Message }>(name, "/messages", {
+          channel: settings.introChannel,
+          text: intro,
+          ...(labels ? { labels } : {}),
+        })
         entry.intro = message.id
       }
     } catch (error) {

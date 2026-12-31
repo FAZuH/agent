@@ -107,6 +107,8 @@ The tools, their names and output text, reading the url and token, and the intro
 
 `renew`, `release`, `complete` and `fail` need a claim and throw `wording.notHeld` without one. A board that says the claim is over makes the action drop it and throw `wording.claimOver`. Other board errors are thrown as `BoardError`.
 
+`postMessage(client, as, target, body, to?, labels?)` writes a message with optional labels, and `Joining.labels` puts them on the session's intro. lib passes labels through; refusing `board.*` keys belongs to the front layer.
+
 ### A caller's own task id
 
 `id` is the board's idempotency key, at most 200 characters; not a UUIDv8, a `sync:` id, or a `key:` id of another principal. Without it, a random one is sent. A request with an id is retried while the board is down. What `@vercel/board` 0.87.1 answers when the id was used before:

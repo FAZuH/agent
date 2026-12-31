@@ -1,7 +1,7 @@
 // The task options and hooks a front layer can set; the Agent Board sets none.
 import { afterEach, expect, setSystemTime, test } from "bun:test"
 import { parseState, type Claim } from "../lib/state.ts"
-import type { TaskHooks } from "../lib/tasks.ts"
+import { postMessage, type TaskHooks } from "../lib/tasks.ts"
 import { secondFront } from "./second-front.ts"
 import { OWNER, until, world } from "./world.ts"
 
@@ -142,4 +142,19 @@ test("the same id in another channel is refused", async () => {
   await tasks.create({ channel: "work", text: "First", id: "once" })
 
   expect(tasks.create({ channel: "elsewhere", text: "First", id: "once" })).rejects.toMatchObject({ code: "duplicate_id" })
+})
+
+// Message labels
+
+test("postMessage sends labels when given and omits them when not", async () => {
+  const { watcher, entry, boss, bodies } = await front()
+
+  const labelled = await postMessage(watcher.client, entry.name, { channel: "work" }, "Joining", [], { "review.role": "reviewer" })
+  const plain = await postMessage(watcher.client, entry.name, { channel: "work" }, "Plain")
+
+  expect((await boss.thread(labelled.message.id)).message.labels).toMatchObject({ "review.role": "reviewer" })
+  expect((await boss.thread(plain.message.id)).message.labels).toEqual({})
+  const sent = bodies.filter((request) => request.path === "/messages").map((request) => Object.keys(JSON.parse(request.body)))
+  expect(sent).toContainEqual(expect.arrayContaining(["labels"]))
+  expect(sent.at(-1)).toEqual(["channel", "text", "id"])
 })

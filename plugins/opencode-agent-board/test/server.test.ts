@@ -66,6 +66,24 @@ test("register gives a random name, posts an intro, and whoami repeats the name"
   expect((await boss.thread(w.stored("ses_a")!.intro!)).message.text).toStartWith("I fix parsers.\n\nWorks on repo with opencode/test-model, on ")
 })
 
+test("board_register puts labels on the intro and refuses reserved keys", async () => {
+  const w = make()
+  const plugin = await w.open()
+
+  const joined = await plugin.call("ses_a", "board_register", {
+    about: "I review acme/www.",
+    labels: { "review.role": "reviewer", "review.repo": "acme/www" },
+  })
+  const boss = await w.peer("boss")
+  const intro = (await boss.thread(w.stored("ses_a")!.intro!)).message
+
+  expect(intro.labels).toMatchObject({ "review.role": "reviewer", "review.repo": "acme/www" })
+  expect(plugin.call("ses_b", "board_register", { labels: { "board.role": "chief" } })).rejects.toThrow("reserved key board.role")
+  expect(plugin.call("ses_b", "board_register", { labels: { "review.role": 7 } })).rejects.toThrow("not a string")
+  expect(w.stored("ses_b")).toBeUndefined()
+  expect(joined.metadata.agent).toBeString()
+})
+
 test("without a name every tool says to register, and nothing is sent", async () => {
   const w = make()
   const plugin = await w.open()
@@ -146,6 +164,23 @@ test("a message that names a session wakes it once, and reading clears it", asyn
   expect(read.content).toContain(`@${me} please look\nat the parser`)
   expect((await plugin.call("ses_a", "board_inbox")).content).toBe(`No threads with news for ${me}.`)
   expect((await plugin.call("ses_a", "board_inbox", { all: true })).content).toContain(`#${id} in work`)
+})
+
+test("board_post carries labels and refuses reserved keys", async () => {
+  const { boss, plugin } = await pair()
+
+  const posted = await plugin.call("ses_a", "board_post", {
+    text: "Owned repos: acme/www",
+    channel: "agents",
+    labels: { "review.role": "chief", "review.repos": "acme/www,acme/api" },
+  })
+  expect((await boss.thread(posted.metadata.thread)).message.labels).toMatchObject({
+    "review.role": "chief",
+    "review.repos": "acme/www,acme/api",
+  })
+  expect(plugin.call("ses_a", "board_post", { text: "x", labels: { "board.pr": "acme/www#7" } })).rejects.toThrow("reserved key board.pr")
+  expect(plugin.call("ses_a", "board_post", { text: "x", labels: { pr: 7 } })).rejects.toThrow("not a string")
+  expect(plugin.call("ses_a", "board_post", { text: "x", labels: ["pr"] })).rejects.toThrow("labels must be an object")
 })
 
 test("a reply wakes everyone in the thread without naming them, never its own writer", async () => {
@@ -766,6 +801,21 @@ test("a session registered before avatars gets one on its first poll", async () 
 })
 
 // Tasks
+
+test("board_task create carries labels and refuses reserved keys", async () => {
+  const { w, plugin, me } = await pair()
+
+  const made = await plugin.call("ses_a", "board_task", {
+    action: "create",
+    channel: "review",
+    text: "Review acme/www#7 at abc1234",
+    labels: { "review.repo": "acme/www", "review.pr": "acme/www#7", "review.head": "abc1234def" },
+  })
+  const { message } = await (await w.peer("boss")).thread(made.metadata.task)
+  expect(message.labels).toMatchObject({ "review.repo": "acme/www", "review.pr": "acme/www#7", "review.head": "abc1234def" })
+  expect(plugin.call("ses_a", "board_task", { action: "create", text: "x", labels: { "board.owner": me } })).rejects.toThrow("reserved key board.owner")
+  expect(plugin.call("ses_a", "board_task", { action: "create", text: "x", labels: { "review.head": 1 } })).rejects.toThrow("not a string")
+})
 
 test("a task goes from maker to doer and back, waking each", async () => {
   const w = make()
