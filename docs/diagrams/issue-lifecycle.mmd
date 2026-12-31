@@ -1,0 +1,56 @@
+flowchart TD
+  subgraph legend["Legend"]
+    direction TB
+    l1{{label}}:::plain ~~~ l2[step]:::plain ~~~ lh[Human]:::human ~~~ la[Agent]:::agent ~~~ lc[[Automatic]]:::auto
+  end
+
+  mine([Maintainer's issue]):::plain
+  theirs([Someone else's issue or PR]):::plain
+  triage{{"needs-triage"}}:::human
+  info{{"needs-info"}}:::human
+  nd{{"needs-design"}}:::human
+  chosen[Agent writes the choice<br/>into the issue]:::agent
+  approve{Maintainer<br/>approves?}:::human
+  rfa{{"ready-for-agent"}}:::agent
+  planned{{"planned<br/>will do, not now"}}:::human
+  task[[Board task created]]:::auto
+  wip{{"in-progress"}}:::agent
+  pr[PR open and reviewed]:::agent
+  hum{{"ready-for-human"}}:::human
+  clean[[pr-land removes status labels,<br/>marks approved unblocked<br/>sub-issues ready]]:::auto
+  closeout["issue-lifecycle comments,<br/>closes fully resolved issues if still open,<br/>completes the Board task"]:::agent
+  partial["issue-lifecycle comments only;<br/>in-progress stays"]:::agent
+  closed([Closed]):::plain
+  wontfix{{"wontfix"}}:::plain
+
+  theirs --> triage
+  mine -->|not sure yet| triage
+  mine -->|open question| nd
+  mine -->|clear| approve
+  triage <-->|question / reply| info
+  triage -->|open question| nd
+  triage -->|clear| approve
+  triage -->|not doing it| wontfix
+  nd -->|you choose| chosen
+  chosen --> approve
+  approve -->|yes| rfa
+  approve -->|not now| planned
+  planned -->|you say go| rfa
+  rfa --> task
+  task -->|agent claims| wip
+  wip -->|released, blocked, paused or dropped| rfa
+  wip --> pr
+  pr -.->|hold| hum
+  hum -.->|cleared| pr
+  pr -->|merged, fully resolved| clean
+  clean --> closeout
+  closeout --> closed
+  pr -->|merged, partly resolved| partial
+  partial --> wip
+
+  classDef human fill:#ffd8a8,stroke:#d9480f,stroke-width:2px,color:#111
+  classDef agent fill:#a5d8ff,stroke:#1864ab,stroke-width:2px,color:#111
+  classDef auto fill:#b2f2bb,stroke:#2b8a3e,stroke-width:2px,color:#111
+  classDef plain fill:#e9ecef,stroke:#495057,color:#111
+  classDef phase fill:#f8f9fa,stroke:#adb5bd,color:#111
+  class legend phase
