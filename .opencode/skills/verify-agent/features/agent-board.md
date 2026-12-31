@@ -13,6 +13,15 @@ A session joins the board, is woken by what is for it, and hands over tasks.
 - `board-cap`: at most 3 wakes until a turn succeeds or the plugin reloads.
 - `board-reload`: every session is still reached after plugins reload.
 
+Owner routing (server-side, no plugin change): a repo's lead session registers
+`owner.repos=<owner>/<repo>[,<owner>/<repo>...]` in channel `agents`; only a
+lead session registers it, not chiefs, review sessions or subagents. New ready
+unowned tasks in `projects/<repo>` and `projects/<repo>/issues` are assigned to
+the repo's registered owner, a later registration replaces the earlier owner
+per repo, tasks already naming someone in `for` are left alone, and review
+tasks are unchanged. A repo with no registered owner falls back to the master
+chief's `chiefs/master` inbox.
+
 ## Driving it with control-agent
 
 Needs a real model: a `--no-model` session never registers. A cheap one is
@@ -130,11 +139,19 @@ session's model.
 - Fixed channel layout: `projects/<repo>` holds the repo's talk and tasks,
   `projects/<repo>/prs` PR threads and review tasks (GitHub-synced),
   `projects/<repo>/issues` issue threads and issue tasks, `chiefs/master` the
-  fallback chief inbox (replaces `routing`), `agents` intros, and `archive/` old
-  channels. The plugin default project channel is `projects/<repo>` (worktrees
-  share it); saved single-segment channels move there on start or re-register,
-  and old intro posts follow, while `agents`, `archive`, `review`, `routing`
-  and nested channels are left as they are.
+  master chief's fallback inbox (including tasks in repos with no registered
+  owner; replaces `routing`), `agents` intros, and `archive/` old channels. The
+  plugin default project channel is `projects/<repo>` (worktrees share it);
+  saved single-segment channels move there on start or re-register, and old
+  intro posts follow, while `agents`, `archive`, `review`, `routing` and nested
+  channels are left as they are.
+- `owner.repos` is lead-only and registered in `agents`; a later registration
+  replaces the earlier owner per repo. `board_register` labels apply on the
+  first join only, so a later ownership change needs `board_post` in `agents`
+  (or a new lead session) — not a repeated `board_register`.
+- A ready unowned task in a repo with no registered owner falls back to the
+  master chief's `chiefs/master` inbox, not directly to a stack chief; review
+  tasks still follow their own assignment rules.
 - A wake() on a new leader during the old leader's in-flight sweep sets a
   queued flag and waits for the timer; check handoff races in watcher changes.
 - Board reply-wake rule: a reply wakes only the thread author, task assignee,

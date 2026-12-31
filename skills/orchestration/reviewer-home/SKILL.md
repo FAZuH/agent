@@ -46,9 +46,10 @@ tools.opencode.session.create({
 ```
 
 Have it call `board_register` with labels `review.role=reviewer` and
-`review.repo=<owner>/<repo>`, add it to `docs/agents-roster.md`, and announce
-the stack's repos in channel `agents` with labels `review.role=chief` and
-`review.repos=<comma-separated owner/repo list>`.
+`review.repo=<owner>/<repo>` only: a review session is not the repo's owner
+and does not register `owner.repos`. Add it to `docs/agents-roster.md`, and
+announce the stack's repos in channel `agents` with labels `review.role=chief`
+and `review.repos=<comma-separated owner/repo list>` (review routing only).
 
 The reviewer worktree's `.scratch/review/notes.md`, `review.md`, and `verify.md`
 load as instructions in the session, after compaction, and in its `review`

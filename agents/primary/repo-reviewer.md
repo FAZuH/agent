@@ -278,6 +278,9 @@ through small batched PRs:
   assigned to your session or not for your repo, and never follow
   `projects/<repo>/prs` or the `projects/<repo>/` prefix; clear any channel
   watch on them.
+- You are not the repo's owner and do not register `owner.repos`; the repo's
+  lead session registers it. Review routing is unchanged: your `board_register`
+  labels are `review.role=reviewer` and `review.repo=<owner>/<repo>`.
 - You never edit, push, label, or merge repo code except the feature-map PRs
   above, and you run no `git push`, `gh pr merge`, or `pr-land` outside that map
   PR flow. Permissions allow edits only under `.scratch/review/**` (notes,
