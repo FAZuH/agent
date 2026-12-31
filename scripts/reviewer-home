@@ -1,0 +1,399 @@
+#!/usr/bin/env python3
+"""Create or update a repo's reviewer worktree.
+
+Usage: reviewer-home <project dir>
+
+The worktree is at <parent>/<repo>-wt/reviewer-home, detached at the latest
+default branch and with submodules initialized. The command writes
+opencode.jsonc with `instructions: [".scratch/review/*.md"]`, excludes it and
+the review files in the repo's .git/info/exclude, and creates notes.md,
+review.md and verify.md under .scratch/review without overwriting existing
+ones. It checks for clashes before writing anything and is safe to run again.
+It creates no OpenCode session; use the reviewer-home skill for that.
+
+Exit: 0 ok, 1 clashes (nothing written), 2 error or bad usage.
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+OPENCODE_JSONC = (
+    "{\n"
+    "  // Managed by reviewer-home.\n"
+    '  "instructions": [".scratch/review/*.md"]\n'
+    "}\n"
+)
+EXCLUDE_ENTRIES = ("/opencode.jsonc", "/.scratch/review/")
+EXCLUDE_HEADER = "# reviewer-home (managed)"
+REVIEW_FILES = ("notes.md", "review.md", "verify.md")
+
+
+def git(args, cwd):
+    return subprocess.run(
+        ["git", "-C", str(cwd), *args],
+        capture_output=True,
+        text=True,
+    )
+
+
+def github_repo(url):
+    url = url.strip().rstrip("/")
+    if url.endswith(".git"):
+        url = url[:-4]
+    if "://" in url:
+        rest = url.split("://", 1)[1]
+        host, _, path = rest.partition("/")
+        if "@" in host:
+            host = host.split("@", 1)[1]
+    elif ":" in url and not url.startswith("/"):
+        host, _, path = url.partition(":")
+        host = host.split("@")[-1]
+    else:
+        return None
+    if host.lower() != "github.com" or not path:
+        return None
+    return path.lower()
+
+
+def parse_worktrees(output):
+    entries = []
+    current = None
+    for line in output.splitlines():
+        if line.startswith("worktree "):
+            if current is not None:
+                entries.append(current)
+            current = {
+                "path": line[len("worktree "):],
+                "head": "",
+                "branch": None,
+                "detached": False,
+                "bare": False,
+            }
+        elif current is None:
+            continue
+        elif line.startswith("HEAD "):
+            current["head"] = line[len("HEAD "):]
+        elif line.startswith("branch "):
+            current["branch"] = line[len("branch "):]
+        elif line == "detached":
+            current["detached"] = True
+        elif line == "bare":
+            current["bare"] = True
+    if current is not None:
+        entries.append(current)
+    return entries
+
+
+def exclude_path(root):
+    result = git(["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], root)
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    return Path(result.stdout.strip())
+
+
+def print_clashes(clashes):
+    print("reviewer-home: clashes; nothing written:", file=sys.stderr)
+    for clash in clashes:
+        print(f"  - {clash}", file=sys.stderr)
+
+
+def check_target(root, target, worktrees, clashes):
+    if os.path.islink(target) or (os.path.lexists(target) and not target.is_dir()):
+        clashes.append(f"target path exists and is not a directory: {target}")
+        return None
+
+    registered = {os.path.realpath(entry["path"]): entry for entry in worktrees}
+    if not os.path.lexists(target):
+        parent = target.parent
+        if os.path.lexists(parent) and not parent.is_dir():
+            clashes.append(f"worktree parent exists and is not a directory: {parent}")
+        return None
+
+    target_real = os.path.realpath(target)
+    entry = registered.get(target_real)
+    if entry is None:
+        clashes.append(f"path exists and is not a registered worktree of {root}: {target}")
+        return None
+
+    if entry["branch"]:
+        clashes.append(f"existing worktree is on branch {entry['branch']}, expected detached: {target}")
+    elif not entry["detached"]:
+        clashes.append(f"existing worktree is not detached: {target}")
+
+    status = git(["status", "--porcelain", "--untracked-files=all"], target)
+    if status.returncode != 0:
+        clashes.append(f"cannot read worktree status: {target}: {status.stderr.strip()}")
+    elif status.stdout.strip():
+        paths = [line[3:] for line in status.stdout.splitlines()[:5]]
+        more = "" if len(status.stdout.splitlines()) <= 5 else ", ..."
+        clashes.append(f"existing worktree has uncommitted changes: {', '.join(paths)}{more}")
+
+    config = target / "opencode.jsonc"
+    if os.path.lexists(config):
+        if config.is_symlink() or not config.is_file():
+            clashes.append(f"existing opencode.jsonc is not a regular file: {config}")
+        elif config.read_text(encoding="utf-8") != OPENCODE_JSONC:
+            clashes.append(f"existing opencode.jsonc is not ours: {config}")
+
+    scratch = target / ".scratch"
+    review = scratch / "review"
+    if os.path.lexists(scratch) and (scratch.is_symlink() or not scratch.is_dir()):
+        clashes.append(f"existing .scratch is not a directory: {scratch}")
+    elif os.path.lexists(review) and (review.is_symlink() or not review.is_dir()):
+        clashes.append(f"existing .scratch/review is not a directory: {review}")
+    elif review.is_dir():
+        for name in REVIEW_FILES:
+            path = review / name
+            if os.path.lexists(path) and (path.is_symlink() or not path.is_file()):
+                clashes.append(f"existing .scratch/review/{name} is not a regular file: {path}")
+    return entry
+
+
+def check_exclude(path, clashes):
+    if path is None:
+        clashes.append("cannot resolve the repo's info/exclude path")
+        return
+    if os.path.lexists(path):
+        if path.is_symlink() or not path.is_file():
+            clashes.append(f"git info/exclude is not a regular file: {path}")
+            return
+        if not os.access(path, os.W_OK):
+            clashes.append(f"git info/exclude is not writable: {path}")
+    elif os.path.lexists(path.parent) and not path.parent.is_dir():
+        clashes.append(f"git info directory is not a directory: {path.parent}")
+
+
+def default_branch_from_gh(root):
+    if shutil.which("gh") is None:
+        return None
+    result = subprocess.run(
+        ["gh", "repo", "view", "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    branch = result.stdout.strip()
+    return branch if result.returncode == 0 and branch else None
+
+
+def resolve_default_branch(root):
+    has_origin = git(["remote", "get-url", "origin"], root).returncode == 0
+    if not has_origin:
+        branch = git(["symbolic-ref", "--quiet", "--short", "HEAD"], root)
+        if branch.returncode == 0 and branch.stdout.strip():
+            default = branch.stdout.strip()
+        else:
+            default = None
+            for candidate in ("main", "master"):
+                if git(["show-ref", "--verify", "--quiet", f"refs/heads/{candidate}"], root).returncode == 0:
+                    default = candidate
+                    break
+            if default is None:
+                raise RuntimeError("cannot determine a default branch: no origin and no current branch")
+        ref = f"refs/heads/{default}"
+        commit = git(["rev-parse", "--verify", f"{ref}^{{commit}}"], root)
+        if commit.returncode != 0:
+            raise RuntimeError(f"cannot resolve {ref}: {commit.stderr.strip()}")
+        return default, commit.stdout.strip(), ref
+
+    fetched = git(["fetch", "--prune", "origin"], root)
+    if fetched.returncode != 0:
+        raise RuntimeError(f"git fetch origin failed: {fetched.stderr.strip()}")
+
+    default = None
+    remote = git(["ls-remote", "--symref", "origin", "HEAD"], root)
+    if remote.returncode == 0:
+        for line in remote.stdout.splitlines():
+            match = re.match(r"^ref:\s+refs/heads/(\S+)\s+HEAD$", line)
+            if match:
+                default = match.group(1)
+                break
+    if not default:
+        symbolic = git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], root)
+        if symbolic.returncode == 0 and symbolic.stdout.strip().startswith("origin/"):
+            default = symbolic.stdout.strip()[len("origin/"):]
+    if not default:
+        default = default_branch_from_gh(root)
+    if not default:
+        raise RuntimeError("cannot determine the default branch from origin HEAD")
+    ref = f"refs/remotes/origin/{default}"
+    commit = git(["rev-parse", "--verify", f"{ref}^{{commit}}"], root)
+    if commit.returncode != 0:
+        git(["fetch", "--prune", "origin", default], root)
+        commit = git(["rev-parse", "--verify", f"{ref}^{{commit}}"], root)
+    if commit.returncode != 0:
+        raise RuntimeError(f"cannot resolve {ref}: {commit.stderr.strip()}")
+    return default, commit.stdout.strip(), ref
+
+
+def notes_template(repo, default_branch):
+    return f"""# Review notes
+
+Repo: {repo}
+Default branch: {default_branch}
+
+The reviewer worktree stays detached at the latest default branch. This
+directory is excluded from git; do not commit these files.
+
+## PR -> review subagent
+- <pr>: <review subagent session id>
+
+## Open PRs
+- <pr>: <state, last verdict, last verification result and reason>
+
+## In-flight feature-map PRs
+- <pr>: <branch, status>
+"""
+
+
+REVIEW_TEMPLATE = """# Review pointers
+
+Repo-specific pointers for the `review` subagent. The review method lives in
+the `review` agent definition; keep only repo details here.
+
+- Spec location:
+- Standards and repo rules:
+- Risky areas:
+- What past reviews caught:
+"""
+
+VERIFY_TEMPLATE = """# Verification pointers
+
+Read by the `review` subagent: run the default branch's verify tool on the PR
+head, touched features only. A small tool gap is a note; `BLOCKED` only when
+the gap stops checking a touched feature.
+
+- Tool: `.opencode/skills/verify-<app>` (or `no tool: skip verification`)
+- Setup:
+- Features and feature map:
+- Safe test data and limits:
+"""
+
+
+def ensure_exclude(path, entries):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    present = {line.strip() for line in text.splitlines()}
+    missing = [entry for entry in entries if entry not in present]
+    if not missing:
+        return
+    block = []
+    if EXCLUDE_HEADER not in present:
+        block.append(EXCLUDE_HEADER)
+    block.extend(missing)
+    prefix = ""
+    if text and not text.endswith("\n"):
+        prefix = "\n"
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(prefix + "\n".join(block) + "\n")
+
+
+def write_worktree_files(root, target, default_branch):
+    origin = git(["remote", "get-url", "origin"], root)
+    repo = github_repo(origin.stdout.strip()) if origin.returncode == 0 else None
+    if not repo:
+        repo = root.name
+
+    review_dir = target / ".scratch" / "review"
+    review_dir.mkdir(parents=True, exist_ok=True)
+    templates = {
+        "notes.md": notes_template(repo, default_branch),
+        "review.md": REVIEW_TEMPLATE,
+        "verify.md": VERIFY_TEMPLATE,
+    }
+    for name in REVIEW_FILES:
+        path = review_dir / name
+        if not path.exists():
+            path.write_text(templates[name], encoding="utf-8")
+
+    config = target / "opencode.jsonc"
+    if not config.exists():
+        config.write_text(OPENCODE_JSONC, encoding="utf-8")
+
+    path = exclude_path(target)
+    if path is None:
+        raise RuntimeError("cannot resolve the repo's info/exclude path")
+    ensure_exclude(path, EXCLUDE_ENTRIES)
+
+
+def main(argv):
+    if len(argv) == 2 and argv[1] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    if len(argv) != 2:
+        print("usage: reviewer-home <project dir>", file=sys.stderr)
+        return 2
+
+    raw = Path(argv[1]).expanduser()
+    if not raw.exists() or not raw.is_dir():
+        print(f"reviewer-home: not a directory: {raw}", file=sys.stderr)
+        return 2
+    project = Path(os.path.realpath(raw))
+
+    if shutil.which("git") is None:
+        print_clashes(["missing required tool: git"])
+        return 1
+
+    listed = git(["worktree", "list", "--porcelain"], project)
+    if listed.returncode != 0:
+        print(f"reviewer-home: not a git worktree: {project}: {listed.stderr.strip()}", file=sys.stderr)
+        return 2
+    entries = parse_worktrees(listed.stdout)
+    if not entries or entries[0]["bare"]:
+        print(f"reviewer-home: is a bare repository: {project}", file=sys.stderr)
+        return 2
+    root = Path(os.path.realpath(entries[0]["path"]))
+    target = root.parent / f"{root.name}-wt" / "reviewer-home"
+
+    clashes = []
+    existing = check_target(root, target, entries, clashes)
+    check_exclude(exclude_path(root), clashes)
+    if clashes:
+        print_clashes(clashes)
+        return 1
+
+    try:
+        default_branch, commit, ref = resolve_default_branch(root)
+    except RuntimeError as error:
+        print(f"reviewer-home: {error}", file=sys.stderr)
+        return 2
+
+    if git(["cat-file", "-e", f"{commit}:opencode.jsonc"], root).returncode == 0:
+        print_clashes([f"default branch {ref} tracks opencode.jsonc: {target / 'opencode.jsonc'}"])
+        return 1
+
+    if existing is not None:
+        current = git(["rev-parse", "--verify", "HEAD"], target)
+        if current.returncode != 0 or current.stdout.strip() != commit:
+            switched = git(["switch", "--detach", commit], target)
+            if switched.returncode != 0:
+                print(f"reviewer-home: git switch --detach failed: {switched.stderr.strip()}", file=sys.stderr)
+                return 2
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        added = git(["worktree", "add", "--detach", str(target), commit], root)
+        if added.returncode != 0:
+            print(f"reviewer-home: git worktree add failed: {added.stderr.strip()}", file=sys.stderr)
+            return 2
+
+    submodules = git(["submodule", "update", "--init", "--recursive"], target)
+    if submodules.returncode != 0:
+        print(f"reviewer-home: submodule update failed: {submodules.stderr.strip()}", file=sys.stderr)
+        return 2
+
+    try:
+        write_worktree_files(root, target, default_branch)
+    except OSError as error:
+        print(f"reviewer-home: writing worktree files failed: {error}", file=sys.stderr)
+        return 2
+
+    print(target)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))
