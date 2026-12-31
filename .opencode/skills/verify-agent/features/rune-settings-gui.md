@@ -79,3 +79,23 @@ real server latency (a local isolated server waited with `--realtime`).
   plugin-loading reply.
 - A narrow page taller than the frame needs a taller `--height` or a scroll
   event; outputs are never cropped.
+- Provider Stats caches must drop IDs absent from the server and refresh on
+  session switch; union-only merges retain deleted or reverted data.
+- Verify host field names (e.g. session `messagesVersion`) against the host
+  record, not fixtures that fake them; cache keys on a field the host never
+  sets (undefined === undefined) never refetch.
+- Non-settings Rune panels have no feature recipe: capture via
+  `isolated-settings-screenshot.sh --scene session`, tap `side-toggle` and
+  `side-launch-<plugin>-<panel>` with `--app`/`--opencode`; plugin-local
+  `icons/` resolve in the capture.
+- For chart layout fixes, render base and head offscreen and compare column
+  widths; also run the new tests against base to confirm they fail without the
+  fix.
+- Rune settings reorder PRs: settings search entry order must match render
+  order; README row order and toggle rows must not drift.
+- Rune toggle PRs: check `settingOn` default matches the plugin default,
+  settings entry order, the README settings list, and that the pinned submodule
+  accepts the new key (merge order).
+- Non-settings Rune panel PRs (e.g. Provider Stats) have no verify feature: run
+  `node --test plugins-rune`, `node --check`, prove the new test fails on main,
+  capture base vs head offscreen, and state verification skipped.

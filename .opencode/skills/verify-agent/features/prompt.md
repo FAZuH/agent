@@ -50,3 +50,5 @@ Copy the file into the evidence directory printed by `$C launch` before `$C stop
   before the prompt, then `get /api/session/$S/form --dir "$LOC"`.
 - The sandbox has its own state home, so no Discord webhook is configured. Never
   add one.
+- Read-modify-write on shared prompt state needs the lock and a fresh re-read;
+  snapshot-then-write loses concurrent updates.
