@@ -1,15 +1,19 @@
 # Warnings and compact_context
 
 ## Sub-features
-Above either threshold (`warnPercent` default 77%, `warnTokens` default 150000)
-a model request carries the warning for the previous step's cached usage;
-`compact_context` compacts and resumes with one hidden synthetic `continue`.
+Above either threshold (`warnPercent` default 77% of the model context window,
+`warnTokens` default 150000) a model request carries the warning for the
+previous step's cached usage; `compact_context` compacts and resumes with one
+hidden synthetic `continue`. `windowTokens` overrides only the auto-compaction
+threshold (blank uses the model window); it does not change the warning percent
+or the status percent. Status and snapshot carry `compactAt` as well as the
+model `window`.
 
 ## How to get to it (user POV)
 Work in a large session; the model sees the warning and calls the tool.
 
 ## Driving it with control-context-watch
-`$C check threshold-warning compact-tool window-compact-hidden compact-model-hidden`.
+`$C check threshold-warning compact-tool window-compact-hidden compact-model-hidden window-split`.
 
 ## Gotchas
 - The continuation is either a hidden `type: "synthetic"` message with text
@@ -49,3 +53,15 @@ Work in a large session; the model sees the warning and calls the tool.
 - A verify scenario must fail on the old behavior: an assertion that accepts
   both old and new modes passes on the old pin and enforces nothing; require
   the expected mode.
+- Window-vs-threshold PRs: a 300k `windowTokens` on a 1M model must not move
+  the 77% warning to 231k; status `window`/`percent` stay the model window and
+  `compactAt` holds `windowTokens`. `window-split` checks status, no warning at
+  23.1%, warning at 30%, and auto-compaction at the threshold. The mock model
+  (`mock/mock-1`) is not in the plugin's setup-time model catalog, so the split
+  check uses a built-in catalog model (`opencode/big-pickle`, 200,000 window)
+  whose provider is routed to the mock endpoint; keep its numbers proportional
+  to the 200,000 window. OpenCode v2.6.7 auto-compacts at 75% of the model
+  window (150k for the 200k model) when `windowTokens` is null, which beats a
+  higher warning threshold; keep every scenario sample and threshold below
+  that 75% (for example warnPercent 0.30, windowTokens 80k) so the plugin's
+  warning and threshold assertions run first.

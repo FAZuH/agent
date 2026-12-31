@@ -63,7 +63,9 @@ opens the Context Watch settings page.
   effective settings from `getSettings`/`getSessionSettings` (global plus
   session override). A full idle timer says **Full. Compacts in 4 min unless you use
   it.**; working past warning says **Past its 150k-token warning.** and, when it
-  will compact, **Compacts at 300k tokens.**; working below warning says **Next:
+  will compact, **Compacts at 300k tokens.** (the snapshot's `compactAt`, or
+  `window` when an older server omits it; percent and warnings use `window`,
+  the model's context window); working below warning says **Next:
   a warning at 150k tokens.** or **Next: a warning at 77%.**, or **Warnings are
   off.**; retrying says **Retrying after an error.**; compacting says
   **Compacting now, 40 s so far.**; compact starting says **Compact is
@@ -186,9 +188,14 @@ session the controls are disabled.
     picker column grows with the row and left-aligns the picker, and its Remove
     column is 88 pt. The Message editor stays full-width multiline.
 - **As it fills up**: `warnPercent`, `warnTokens`, `windowTokens`,
-  `rearmPercent`, and `rearmTokens`. Blank `warnPercent`, `warnTokens`,
-  or `windowTokens` stores `null` (disabled band or model window); rearm
-  fields require positive numbers.
+  `rearmPercent`, and `rearmTokens`. Blank `warnPercent` or `warnTokens`
+  stores `null` (that warning band off); blank `windowTokens` stores `null`
+  and compacts at the model context window. `windowTokens` is the
+  auto-compaction threshold only; warning percent and the status percent use
+  the model's context window. Rearm fields require positive numbers.
+  - `windowTokens` (**Compact at tokens**), described as **Auto-compaction
+    threshold; blank uses the model context window**. It does not change the
+    window used for `warnPercent` or the status percentage.
   - `thresholdCompact` (**Warn and compact**), a switch (default on). Off:
     threshold warnings and threshold compaction are skipped.
   - `compactSubagents` (**Include subagents**), a switch
@@ -196,7 +203,8 @@ session the controls are disabled.
     `compact_context` is disabled for them; on: subagent sessions behave like
     root sessions. Host OpenCode auto-compaction is outside plugin control.
 - **Message**: the warning template, with `{usage}`, `{percent}`,
-  `{tokens}`, and `{window}` placeholders.
+  `{tokens}`, `{window}`, and `{compactAt}` placeholders. `{window}` is the
+  model's context window; `{compactAt}` is the auto-compaction threshold.
 
 `compactModel` applies to the manual `compact_context` flow, threshold
 compaction, and idle compaction; host OpenCode auto-compaction stays outside

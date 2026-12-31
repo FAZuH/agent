@@ -49,7 +49,7 @@ const GLOBAL_SETTING_LABELS = Object.freeze({
     idleCompactByModel: "Idle Compact by model",
     warnPercent: "Warn percent",
     warnTokens: "Warn tokens",
-    windowTokens: "Window tokens",
+    windowTokens: "Compact at tokens",
     rearmPercent: "Rearm percent",
     rearmTokens: "Rearm tokens",
     compactSubagents: "Include subagents",
@@ -313,6 +313,12 @@ function contextWindow(entry) {
     return finiteNumber(entry && entry.context && entry.context.window);
 }
 
+function contextCompactAt(entry) {
+    const compactAt = finiteNumber(entry && entry.context && entry.context.compactAt);
+    if (compactAt !== null && compactAt > 0) return compactAt;
+    return contextWindow(entry);
+}
+
 function amountText(entry, detail) {
     const tokens = contextTokens(entry);
     const window = contextWindow(entry);
@@ -328,8 +334,8 @@ function percentText(percent) {
 
 function isFull(entry) {
     const tokens = contextTokens(entry);
-    const window = contextWindow(entry);
-    return tokens !== null && window !== null && window > 0 && tokens >= window;
+    const compactAt = contextCompactAt(entry);
+    return tokens !== null && compactAt !== null && compactAt > 0 && tokens >= compactAt;
 }
 
 function isWorkingState(entry) {
@@ -425,7 +431,7 @@ function entryNextSentences(entry, now, options) {
     const detail = !!(options && options.detail);
     const context = entry.context || {};
     const tokens = finiteNumber(context.tokens);
-    const window = finiteNumber(context.window);
+    const compactAt = contextCompactAt(entry);
     const over = context.over === true;
     const idle = entry.idle || {};
     const armed = idle.armed === true;
@@ -476,8 +482,8 @@ function entryNextSentences(entry, now, options) {
             if (armed) sentences.push(timerSentence(remaining, detail));
             return sentences;
         }
-        if (window !== null && willCompact(entry)) {
-            sentences.push("Compacts at " + tokensShort(window) + " tokens.");
+        if (compactAt !== null && willCompact(entry)) {
+            sentences.push("Compacts at " + tokensShort(compactAt) + " tokens.");
         }
         return sentences;
     }
@@ -543,7 +549,7 @@ function detailSentences(entry, now) {
     const sentences = entryNextSentences(entry, now, { detail: true }).slice();
     const context = entry.context || {};
     const tokens = finiteNumber(context.tokens);
-    const window = finiteNumber(context.window);
+    const compactAt = contextCompactAt(entry);
     const over = context.over === true;
     const working = isWorkingState(entry);
     const full = isFull(entry);
@@ -557,8 +563,8 @@ function detailSentences(entry, now) {
     if (over && warning && !full && !working) {
         sentences.unshift("Past its " + warning + " warning.");
     }
-    if (working && !full && window !== null && tokens !== null && willCompact(entry)) {
-        const line = "Compacts at " + tokensShort(window) + " tokens.";
+    if (working && !full && compactAt !== null && tokens !== null && willCompact(entry)) {
+        const line = "Compacts at " + tokensShort(compactAt) + " tokens.";
         if (!sentences.includes(line)) sentences.push(line);
     }
     return sentences;
@@ -1251,9 +1257,9 @@ module.exports = plugin.defineWindow((ctx) => {
         },
         {
             key: "windowTokens",
-            title: "Window tokens",
-            note: "Override context window; blank uses default",
-            placeholder: "Model default",
+            title: "Compact at tokens",
+            note: "Auto-compaction threshold; blank uses the model context window",
+            placeholder: "Model window",
             nullable: true,
             editor: windowTokensEditor,
         },
@@ -1323,7 +1329,7 @@ module.exports = plugin.defineWindow((ctx) => {
         key: "message",
         title: "Message",
         note: "Warning template",
-        placeholder: "Warning text using {usage}, {percent}, {tokens}, {window}",
+        placeholder: "Warning text using {usage}, {percent}, {tokens}, {window}, {compactAt}",
         editor: messageEditor,
     };
 
@@ -4089,7 +4095,7 @@ module.exports = plugin.defineWindow((ctx) => {
             { id: "context-watch-setting-idleCompactByModel", title: "Idle Compact by model" },
             { id: "context-watch-setting-warnPercent", title: "Warn percent" },
             { id: "context-watch-setting-warnTokens", title: "Warn tokens" },
-            { id: "context-watch-setting-windowTokens", title: "Window tokens" },
+            { id: "context-watch-setting-windowTokens", title: "Compact at tokens" },
             { id: "context-watch-setting-rearmPercent", title: "Rearm percent" },
             { id: "context-watch-setting-rearmTokens", title: "Rearm tokens" },
             { id: "context-watch-setting-compactSubagents", title: "Include subagents" },

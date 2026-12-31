@@ -679,13 +679,13 @@ test("loads getSettings values and shows them in switches and fields", async () 
     assert.equal(idleRows(panel).length, 0, "idle compact by model starts with no rows");
     assert.equal(fieldNode(panel, "Warn percent").editor.Text(), "0.77");
     assert.equal(fieldNode(panel, "Warn tokens").editor.Text(), "150000");
-    assert.equal(fieldNode(panel, "Window tokens").editor.Text(), "");
+    assert.equal(fieldNode(panel, "Compact at tokens").editor.Text(), "");
     assert.equal(fieldNode(panel, "Rearm percent").editor.Text(), "5");
     assert.equal(fieldNode(panel, "Rearm tokens").editor.Text(), "5000");
     assert.equal(fieldNode(panel, "Message").editor.Text(), DEFAULT_SETTINGS.message);
     assert.equal(fieldNode(panel, "Message").multiline, true, "the message field is multiline");
     const placeholder = fieldNode(panel, "Message").placeholder;
-    for (const token of ["{usage}", "{percent}", "{tokens}", "{window}"]) {
+    for (const token of ["{usage}", "{percent}", "{tokens}", "{window}", "{compactAt}"]) {
         assert.ok(placeholder.includes(token), "the message placeholder mentions " + token);
     }
 });
@@ -1303,7 +1303,7 @@ test("page and row descriptions are short and have no trailing period", async ()
         "context-watch-setting-idleCompactSubagents": "Allow Idle Compact on subagents",
         "context-watch-setting-warnPercent": "Context window fraction that warns; blank disables",
         "context-watch-setting-warnTokens": "Token count that warns; blank disables",
-        "context-watch-setting-windowTokens": "Override context window; blank uses default",
+        "context-watch-setting-windowTokens": "Auto-compaction threshold; blank uses the model context window",
         "context-watch-setting-rearmPercent": "Percentage rise before warning again",
         "context-watch-setting-rearmTokens": "Token rise before warning again",
         "context-watch-setting-compactSubagents": "Allow threshold warnings and compaction on subagents",
@@ -1693,7 +1693,7 @@ test("blank nullable thresholds send null", async () => {
     loadPlugin().setup(host.ctx);
     const { view, panel } = await openSettingsPage(host);
     fieldNode(panel, "Warn tokens").editor.SetText("");
-    fieldNode(panel, "Window tokens").editor.SetText("");
+    fieldNode(panel, "Compact at tokens").editor.SetText("");
     button(host.ctx.settingsPage.render(view, {}), "Save").onPress();
     await settle();
     const writes = rpcCalls(host.calls, "setSetting");
@@ -4588,6 +4588,71 @@ test("an idle session past its warning stays out of Needs attention but its deta
     row.press();
     panel = render();
     assert.ok(texts(panel).join("\n").includes("Past its 150k-token warning."));
+});
+
+test("compactAt drives full and the compaction line while percent and warnings use the model window", async (t) => {
+    const now = 10250000;
+    const { render } = await openRows(t, now, [], {
+        "/repo": [
+            snapshotFixture({
+                sessionID: "ses_under",
+                title: "Under threshold",
+                state: "busy",
+                context: {
+                    tokens: 231000,
+                    window: 1000000,
+                    percent: 23.1,
+                    compactAt: 300000,
+                    warnPercent: 0.77,
+                    warnTokens: null,
+                    over: false,
+                },
+            }),
+            snapshotFixture({
+                sessionID: "ses_over_warn",
+                title: "Over warning",
+                state: "busy",
+                context: {
+                    tokens: 240000,
+                    window: 1000000,
+                    percent: 24,
+                    compactAt: 300000,
+                    warnPercent: 0.77,
+                    warnTokens: null,
+                    over: true,
+                },
+            }),
+            snapshotFixture({
+                sessionID: "ses_at_threshold",
+                title: "At threshold",
+                state: "busy",
+                context: {
+                    tokens: 300000,
+                    window: 1000000,
+                    percent: 30,
+                    compactAt: 300000,
+                    warnPercent: 0.77,
+                    warnTokens: null,
+                    over: true,
+                },
+            }),
+        ],
+    });
+    const panel = render();
+    const under = rowById(panel, "ses_under");
+    assert.equal(under.percent, "23%");
+    assert.ok(under.facts.includes("231k of 1M"));
+    assert.deepEqual(under.sentences, ["Next: a warning at 770k tokens."], "the warning band uses the model window");
+    const overWarn = rowById(panel, "ses_over_warn");
+    assert.deepEqual(overWarn.sentences, [
+        "Past its 770k-token warning.",
+        "Compacts at 300k tokens.",
+    ]);
+    const atThreshold = rowById(panel, "ses_at_threshold");
+    assert.equal(atThreshold.percent, "30%");
+    assert.equal(atThreshold.percentColor, "status-danger", "reaching compactAt is full even below 100%");
+    assert.deepEqual(atThreshold.sentences, ["Full. Compacts when this turn ends."]);
+    assert.ok(texts(panel).join("\n").includes("Needs attention (2)"));
 });
 
 test("a full session needs attention unless it is compacting", async (t) => {
