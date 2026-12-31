@@ -124,15 +124,16 @@ class LabelList(unittest.TestCase):
 
 
 class ClaimReleaseDocs(unittest.TestCase):
-    def test_issue_lifecycle_creates_in_progress_with_canonical_color_and_description(self):
+    def test_skills_create_in_progress_with_canonical_color_and_description(self):
         canonical = next(label for label in status_labels.STATUS_LABELS if label["name"] == "in-progress")
-        match = re.search(
-            r"gh label create in-progress -R \S+ --color (\S+) --description \"([^\"]+)\"",
-            ISSUE_LIFECYCLE_SKILL.read_text(),
-        )
-        self.assertIsNotNone(match, "issue-lifecycle must create in-progress canonically")
-        self.assertEqual(match.group(1), canonical["color"])
-        self.assertEqual(match.group(2), canonical["description"])
+        for path in (AGENT_BOARD_SKILL, ISSUE_LIFECYCLE_SKILL):
+            match = re.search(
+                r"gh label create in-progress -R \S+ --color (\S+) --description \"([^\"]+)\"",
+                path.read_text(),
+            )
+            self.assertIsNotNone(match, f"{path} must create in-progress canonically")
+            self.assertEqual(match.group(1), canonical["color"], path)
+            self.assertEqual(match.group(2), canonical["description"], path)
 
     def test_claim_and_release_edit_the_issue_label(self):
         for path in (AGENT_BOARD_SKILL, ISSUE_LIFECYCLE_SKILL):
@@ -140,6 +141,10 @@ class ClaimReleaseDocs(unittest.TestCase):
             self.assertIn("about=<owner>/<repo>#<n>", text, path)
             self.assertIn("--add-label in-progress", text, path)
             self.assertIn("--remove-label in-progress", text, path)
+
+    def test_skills_find_labels_above_the_gh_default_limit(self):
+        for path in (AGENT_BOARD_SKILL, ISSUE_LIFECYCLE_SKILL):
+            self.assertRegex(path.read_text(), r"gh label list[^\n]*(--limit 1000|--search)", path)
 
     def test_board_skill_names_the_issue_task_channel(self):
         self.assertIn("issues/<repo>", AGENT_BOARD_SKILL.read_text())
