@@ -161,6 +161,7 @@ jobs:
       - name: Run Python tests
         run: |
           python3 scripts/route_test.py
+          python3 scripts/status-labels-test.py
           python3 scripts/github-bot-mcp-test.py
           python3 scripts/opencode-instructions-test.py
           python3 scripts/pr-land-test.py
