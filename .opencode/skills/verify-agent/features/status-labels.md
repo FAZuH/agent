@@ -8,6 +8,12 @@ One shared set of eight GitHub status labels across active repos. `scripts/statu
 - `status-labels-sync`: creates or updates only the eight shared labels in each
   given repo, leaves other labels alone, skips archived repos, and keeps going
   after a per-repo failure. `--dry-run` reads labels but writes nothing.
+- `issue-create`: files an issue through `scripts/issue-create`, defaulting to
+  `needs-triage`, never adding `ready-for-agent` implicitly, refusing
+  `planned` + `ready-for-agent`, and validating labels against the repo.
+- `pr-land-cleanup`: after a merge, `scripts/pr-land` removes all shared status
+  labels from linked issues in `CLOSED` state and leaves type/scope labels
+  alone; cleanup is best-effort and branch deletion still runs.
 
 ## How to get to it (user POV)
 
@@ -20,6 +26,8 @@ No server: `control-agent` is not used.
 
 ```sh
 python3 scripts/status-labels-test.py
+python3 scripts/issue-create-test.py
+python3 scripts/pr-land-test.py
 python3 scripts/status-labels list --json
 python3 scripts/status-labels sync --dry-run FAZuH/agent
 ```
@@ -37,3 +45,12 @@ reports no failure.
   `gh search code "ready-for-human" --owner FAZuH` finds only some.
 - `sync` returns 1 when any repo fails (including a missing `gh`) and 2 for bad
   usage. Archived repos are skipped without failing the run.
+- `scripts/issue-create` and `scripts/pr-land` load `scripts/status-labels` as a
+  sibling; keep them together on flat deploy. `issue-create` rejects labels
+  missing from the repo and points missing status labels at
+  `scripts/status-labels sync <repo>`.
+- `pr-land` cleans only issues in `CLOSED` state from
+  `closingIssuesReferences`; open linked issues keep their labels. Read/edit
+  failures are reported and do not skip branch deletion.
+- `gh label list` defaults to 30 labels sorted by creation date; existence
+  checks need `--limit 1000` (or `--search <label> --limit 1000`).
