@@ -24,9 +24,10 @@ each reviewed by a fresh `review` subagent that did not write the map, posts the
 single verdict as ZuBot Jr, and merges with `pr-land`; no direct pushes and no
 lock tool. An unchanged prior `BLOCKED` verification reason is carried over,
 never `PASS`; a changed reason runs verification again. When a PR has no Board
-review task, the author creates one in channel `review` for `zubot-jr` with the
-repo, PR URL, and full head commit, then waits; if `zubot-jr` is down, PRs wait.
-Whoever claims the task owns that commit's verdict, and nobody else reviews it.
+review task, the author creates one unowned in channel `review` (do not set
+`for`) with the repo, PR URL, and full head commit, then waits; `zubot-jr`
+follows and claims channel `review`. If `zubot-jr` is down, PRs wait. Whoever
+claims the task owns that commit's verdict, and nobody else reviews it.
 
 Review flow diagram: [review-verify-flow.md](../../../../docs/diagrams/review-verify-flow.md)
 
@@ -51,11 +52,11 @@ flowchart TD
   thread and `board_tasks` in channel `review` the task for its latest commit.
   The Board makes both some seconds after the push: when one is missing, wait a
   minute (`sleep 60`) and look again. If the PR still has no `review` task after
-  that minute, create one in channel `review` for `zubot-jr` with the repo, PR
-  URL, and full head commit, then wait for the task result; never spawn a
-  reviewer. With both, `board_read` the thread with `follow: true`, schedule one
-  check in 20 minutes (the automation tools), and end your turn: the verdict
-  wakes you.
+  that minute, create one unowned in channel `review` (do not set `for`) with
+  the repo, PR URL, and full head commit, then wait for the task result;
+  `zubot-jr` follows and claims channel `review`; never spawn a reviewer. With
+  both, `board_read` the thread with `follow: true`, schedule one check in 20
+  minutes (the automation tools), and end your turn: the verdict wakes you.
   At a check with no verdict: task claimed, schedule one more (a dead reviewer's
   claim runs out within the hour). Task still `ready`: nobody claimed it, so
   wait and schedule another check; `zubot-jr` may be down, and PRs wait. Never
@@ -65,9 +66,9 @@ flowchart TD
   fresh `review` subagent (later rounds of that PR reuse its session id, kept by
   hand in `zubot-jr`'s notes; a new one only for a new PR, an unusable recorded
   one, or work it wrote) with the repo, PR number, full head commit, spec
-  location, selected scope brief, default-branch feature-map ref, workspace
-  `review.md`/`verify.md` paths, and on a re-review the earlier verdict and
-  findings plus the prior verification result and reason. Each round still
+  location, any linked context or spec from the task, default-branch feature-map
+  ref, workspace `review.md`/`verify.md` paths, and on a re-review the earlier
+  verdict and findings plus the prior verification result and reason. Each round still
   reviews the current PR head, and a subagent never reviews work it wrote. The
   reviewer reads first: on a must-fix it stops and returns `REQUEST_CHANGES` with
   verification not run; otherwise it runs verification from the default branch
@@ -78,8 +79,7 @@ flowchart TD
   through map maintenance (small batched PRs reviewed by a fresh `review`
   subagent; no direct pushes, no lock tool), and completes the task. Never spawn
   a second reviewer for a claimed task; wait for the verdict.
-  `zubot-jr` posts that one verdict as ZuBot Jr; never post a verdict yourself,
-  and verify the author is `zubot-jr[bot]`. If the repo has no verification tool
+  Verify the author is `zubot-jr[bot]`. If the repo has no verification tool
   (workspace `verify.md` skip or the reviewer reports no tool), the verdict says
   verification was skipped.
 - **fix**: resume the subagent that wrote the code.
