@@ -101,7 +101,8 @@ flowchart TB
 ```
 
 - `ready-for-agent` creates the Board task.
-- Claiming the Board task sets `in-progress`; releasing it removes the label.
+- Claiming the issue's Board task sets `in-progress` with `gh` as FAZuH;
+  releasing, failing, or blocking it removes the label.
 - `pr-land` removes every status label from each linked issue a merged PR closed.
 - A held PR carries `ready-for-human` until the hold is cleared.
 

@@ -5,6 +5,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,8 @@ status_labels = importlib.util.module_from_spec(importlib.util.spec_from_loader(
 loader.exec_module(status_labels)
 
 DOC = Path(__file__).parent.parent / "docs/agents/triage-labels.md"
+AGENT_BOARD_SKILL = Path(__file__).parent.parent / "skills/orchestration/agent-board/SKILL.md"
+ISSUE_LIFECYCLE_SKILL = Path(__file__).parent.parent / "skills/workflow/issue-lifecycle/SKILL.md"
 
 FAKE_GH = """#!/usr/bin/env python3
 import json, os, sys
@@ -118,6 +121,28 @@ class LabelList(unittest.TestCase):
         for args in [[], ["bogus"], ["list", "extra"], ["sync"], ["sync", "not-a-repo"]]:
             done = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True)
             self.assertEqual(done.returncode, 2, args)
+
+
+class ClaimReleaseDocs(unittest.TestCase):
+    def test_issue_lifecycle_creates_in_progress_with_canonical_color_and_description(self):
+        canonical = next(label for label in status_labels.STATUS_LABELS if label["name"] == "in-progress")
+        match = re.search(
+            r"gh label create in-progress -R \S+ --color (\S+) --description \"([^\"]+)\"",
+            ISSUE_LIFECYCLE_SKILL.read_text(),
+        )
+        self.assertIsNotNone(match, "issue-lifecycle must create in-progress canonically")
+        self.assertEqual(match.group(1), canonical["color"])
+        self.assertEqual(match.group(2), canonical["description"])
+
+    def test_claim_and_release_edit_the_issue_label(self):
+        for path in (AGENT_BOARD_SKILL, ISSUE_LIFECYCLE_SKILL):
+            text = path.read_text()
+            self.assertIn("about=<owner>/<repo>#<n>", text, path)
+            self.assertIn("--add-label in-progress", text, path)
+            self.assertIn("--remove-label in-progress", text, path)
+
+    def test_board_skill_names_the_issue_task_channel(self):
+        self.assertIn("issues/<repo>", AGENT_BOARD_SKILL.read_text())
 
 
 class Sync(unittest.TestCase):
