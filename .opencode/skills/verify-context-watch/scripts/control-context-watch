@@ -31,6 +31,11 @@ STATE = RUN / "run.json"
 SERVER = RUN / "server"
 EVIDENCE_BASE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "verify-context-watch"
 MODEL = {"providerID": "mock", "id": "mock-1"}
+# A built-in provider model (context window 200,000) whose window the plugin
+# knows from its setup-time catalog, routed to the mock endpoint for checks
+# that need the model context window rather than windowTokens.
+WINDOW_MODEL = {"providerID": "opencode", "id": "big-pickle"}
+WINDOW_LIMIT = 200_000
 # Mock models with a prompt-cache lifetime, for the "auto" idle timeout.
 CACHE_TTL = {"mock-ttl": 10, "mock-short": 4}
 COMPACT_MODEL = "mock-compact"
@@ -287,7 +292,20 @@ def start(plugin):
                             }
                             for name in (MODEL["id"], *CACHE_TTL, COMPACT_MODEL)
                         },
-                    }
+                    },
+                    "opencode": {
+                        "name": "Mock OpenCode",
+                        "package": "@opencode/ai/providers/openai-compatible",
+                        "settings": {"baseURL": f"http://127.0.0.1:{mock_port}/v1", "apiKey": "mock"},
+                        "models": {
+                            "big-pickle": {
+                                "name": "big-pickle",
+                                "modelID": "big-pickle",
+                                "limit": {"context": WINDOW_LIMIT, "output": 32_000},
+                                "capabilities": {"tools": True, "input": ["text"], "output": ["text"]},
+                            }
+                        },
+                    },
                 }
             }
         )
@@ -358,8 +376,8 @@ def loaded(directory):
     return until(ready, 60)
 
 
-def new_session(directory, model=MODEL["id"]):
-    ref = {**MODEL, "id": model}
+def new_session(directory, model=MODEL):
+    ref = dict(model) if isinstance(model, dict) else {**MODEL, "id": model}
     return request("POST", "/api/session", {"location": {"directory": directory}, "model": ref})["id"]
 
 
@@ -590,6 +608,55 @@ def scenario_window_compact_hidden(where):
         return mode
     finally:
         set_setting("windowTokens", None, where)
+
+
+def scenario_window_split(where):
+    """warnPercent uses the model window; windowTokens only sets the auto-compaction threshold."""
+    set_setting("warnPercent", 0.77, where)
+    set_setting("warnTokens", None, where)
+    set_setting("windowTokens", 60_000, where)
+    try:
+        session = new_session(where, WINDOW_MODEL)
+        # `tokens=` is the prompt size; the mock adds 10 output tokens.
+        turn(session, "window-split-46200 tokens=46190")
+        status = rpc("status", {"sessionID": session}, where)["status"]
+        assert status.get("tokens") == 46_200, f"tokens {status.get('tokens')}"
+        assert status.get("window") == WINDOW_LIMIT, f"window {status.get('window')}"
+        assert abs(status.get("percent", 0) - 23.1) < 0.05, f"percent {status.get('percent')}"
+        assert status.get("compactAt") == 60_000, f"compactAt {status.get('compactAt')}"
+        assert status.get("over") is False, "status reports a warning at 23.1% of the model window"
+        turn(session, "window-split-46200-next tokens=46190")
+        last = requests_for("window-split-46200-next", "turn")[-1]
+        assert not any("[context-watch]" in m["text"] for m in last["messages"]), "warned at 23.1% of the model window"
+        assert compacted("window-split-46200") == 0, "compacted below the 60k threshold"
+
+        # Fill a fresh session while the threshold is clear so the 154k turn
+        # does not compact, then set windowTokens before the next request:
+        # the warning shows the 200,000 model window and compactAt 60,000.
+        set_setting("windowTokens", None, where)
+        warn_session = new_session(where, WINDOW_MODEL)
+        turn(warn_session, "window-split-154000 tokens=153990")
+        assert compacted("window-split-154000") == 0, "compacted below the model window"
+        set_setting("windowTokens", 60_000, where)
+        turn(warn_session, "window-split-154000-next tokens=1000")
+        last = requests_for("window-split-154000-next", "turn")[-1]
+        warning = "\n".join(m["text"] for m in last["messages"] if "[context-watch]" in m["text"])
+        assert warning, "no warning at 77% of the model window"
+        assert "77% (154,000/200,000 tokens)" in warning, warning[:300]
+        assert "warning at 77% of the 200,000-token window" in warning, warning[:300]
+        assert "automatic compaction at 60,000 tokens" in warning, warning[:300]
+
+        # windowTokens still auto-compacts at its threshold (on the mock model,
+        # whose compaction resumes cleanly).
+        before = model_log_size()
+        compact_session = new_session(where)
+        turn(compact_session, "window-split-60000 tokens=59990")
+        assert until(lambda: compacted("window-split-60000"), 20), "no compaction at the 60k threshold"
+        return assert_one_continuation(compact_session, before)
+    finally:
+        set_setting("windowTokens", None, where)
+        set_setting("warnPercent", 0.77, where)
+        set_setting("warnTokens", 150_000, where)
 
 
 def scenario_compact_model_hidden(where):

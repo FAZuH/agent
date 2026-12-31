@@ -62,8 +62,9 @@ OUT=${EVIDENCE:-/tmp/opencode}/context-watch
 Check: the title **Context Watch** with its description; the Settings rail
 with the page selected in the wide capture, the page menu in the narrow one;
 rows with loaded values (Sidebar on, Idle Compact minutes `auto`, Idle Compact
-min tokens `200000`, Warn tokens `150000`, Compact model **Same as session
-model**); controls enabled, not placeholders or error text.
+min tokens `200000`, Warn tokens `150000`, Compact at tokens blank, Compact
+model **Same as session model**); controls enabled, not placeholders or error
+text.
 
 ### Side panel, Session and All sessions pages
 
@@ -87,7 +88,10 @@ Check the Session page: the panel title **Context Watch**, the **Session** and
 state, the context fill and Idle Compact line, **Settings for this session**
 with **1 override. It applies to this session and its subagents.**, **Compact
 after** showing `10 min` and `This session · Global: 5 min`, **Reset**, **Show
-all settings**, **Reset all**, **Refresh**, and **Global settings**. Without
+all settings**, **Reset all**, **Refresh**, and **Global settings**. A working
+session past warning and with compaction allowed says **Compacts at N tokens**
+using the snapshot's `compactAt` (falling back to `window` on older servers);
+percent and warnings use the model `window`. Without
 the override it shows **Uses global settings.** and **Change** instead. Check
 the All sessions page: All sessions selected, one row per active session or
 armed timer, **No active sessions.** when none.
@@ -194,3 +198,7 @@ turns; use a `control-context-watch` run for data).
 - Narrow Rune panel PRs: check title wrap maxLines, suffix budget inside the
   char cap, nested inset wrapper width, and README vs code; support with node
   --check, node --test, and revert-only-init falsifiability.
+- `windowTokens` is labelled **Compact at tokens** and is the auto-compaction
+  threshold only; `window` in the snapshot is the model context window. The
+  panel's **Full** state and **Compacts at** line read `compactAt`, falling back
+  to `window` when an older server omits it.
