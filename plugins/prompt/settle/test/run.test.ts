@@ -142,6 +142,51 @@ describe("parseDeck", () => {
     ).toThrow("decisions[0].options: needs at least 2")
   })
 
+  const withImage = (src: string) => ({
+    id: "t",
+    title: "T",
+    axes: [{ id: "a", title: "A" }],
+    decisions: [
+      {
+        id: "d",
+        axis: "a",
+        question: "?",
+        options: [
+          { id: "o", title: "O", blocks: [{ type: "image", src, alt: "Picture" }] },
+          { id: "p", title: "P" },
+        ],
+      },
+    ],
+  })
+
+  test("rejects image src that is not an https URL or a data:image/ URL", () => {
+    for (const src of [
+      "http://127.0.0.1:8765/x.png",
+      "http://example.com/x.png",
+      "/tmp/x.png",
+      "file:///tmp/x.png",
+      "data:text/html,hi",
+    ]) {
+      expect(() => parseDeck(withImage(src))).toThrow(
+        "decisions[0].options[0].blocks[0].src: must be an https:// URL or a data:image/ URL",
+      )
+    }
+    expect(() => parseDeck(withImage("http://127.0.0.1:8765/x.png"))).toThrow(
+      "local, loopback and http URLs are not shown in the panel",
+    )
+  })
+
+  test("accepts https and data:image image srcs", () => {
+    for (const src of [
+      "https://example.com/x.png",
+      "data:image/png;base64,AAAA",
+      "data:image/svg+xml,%3Csvg%3E",
+    ]) {
+      const parsed = parseDeck(withImage(src))
+      expect(parsed.decisions[0]!.options[0]!.blocks[0]).toMatchObject({ type: "image", src, alt: "Picture" })
+    }
+  })
+
   test("rejects an unknown axis", () => {
     expect(() =>
       parseDeck({
