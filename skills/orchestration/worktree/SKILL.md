@@ -87,13 +87,15 @@ move` across devices fails.
 4. **Identify the worktree and PR.** Read-only checks for the current worktree, branch, remote, and PR:
 
    ```bash
+   branch="$(git branch --show-current)"
    git worktree list
    git branch --show-current
-   gh-agent pr view --json
+   gh-agent pr list --head "$branch" --json | jq '.data.prs[] | {number,title,state,url}'
+   gh-agent pr view <pr> --json | jq '.data | {number,url,state,baseRefName,headRefName,mergeable}'
    ```
 
    If no PR exists, complete the applicable @pr-create steps first. If the current directory is the main tree rather than the feature worktree, locate the feature worktree from `git worktree list` and run worktree commands there.
-5. **Check mergeability.** Inspect the PR's mergeability and compare the feature branch with its current base branch. Refresh the base branch first when the repo's normal workflow permits it. Use the repo's standard PR or CI checks per @pr-create.
+5. **Check mergeability.** Read `mergeable` (`gh-agent pr view <pr> --json | jq -r '.data.mergeable'`) and compare the feature branch with its current base branch. Refresh the base branch first when the repo's normal workflow permits it. Use the repo's standard PR or CI checks per @pr-create.
 
    Treat these as conflict signals:
 

@@ -71,8 +71,9 @@ gh-agent --repo <owner/repo> pr checks <pr>
 
 ### 3. Resolve conflicts (if any)
 
-Check whether the PR can be merged: `gh-agent --repo <owner/repo> pr view <pr>`
-(`mergeable` is MERGEABLE / CONFLICTING / UNKNOWN; use raw
+Check whether the PR can be merged:
+`gh-agent --repo <owner/repo> pr view <pr> --json | jq -r '.data.mergeable'`
+(`MERGEABLE` / `CONFLICTING` / `UNKNOWN`; use raw
 `gh pr view --json mergeStateStatus` only if you need a field the wrapper lacks).
 If it's **CONFLICTING**:
 

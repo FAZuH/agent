@@ -52,7 +52,7 @@ flowchart TD
   the spec, not your opinion of them.
 - **needs fix**: resume the subagent that wrote the code; the next review round
   reviews and verifies the new head.
-- **land**: `gh-agent pr merge` after an approved PR. A FAZuH direct-to-main request in
+- **land**: `gh-agent pr merge <pr>` after an approved PR. A FAZuH direct-to-main request in
   @ship (`direct`, "push to main", "no PR") instead skips PR, review, and
   verify, checks the commits hold only the asked change, pushes/merges to the
   default branch without force-push, reports the commit hashes, and runs

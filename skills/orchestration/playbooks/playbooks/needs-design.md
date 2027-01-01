@@ -24,8 +24,8 @@ flowchart TD
 - **open an issue**: only when the user asks for one; an idea in chat is not a
   request. @issue-create, with the note in the user's own words. Fix what makes
   it unreadable, add no ideas of your own. On a public repo, show the user the
-  text and wait for a yes. Create it with `gh-agent issue create --state
-  needs-design` (or `--state ready-for-human` when held from the start); if a
+  text and wait for a yes. Create it via @issue-create with `--state needs-design` (or
+  `--state ready-for-human` when held from the start); if a
   canonical label is missing run `gh-agent labels sync <repo>`. Never create
   or edit a status label by hand.
 - **rests**: the label means nobody starts. Only the user's word moves it, in
