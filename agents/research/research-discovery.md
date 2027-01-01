@@ -62,7 +62,6 @@ In this mode: do NOT report in chat. Investigate **primary sources** (official d
 
 Write **exactly one** Markdown file. Before writing, load @report-hygiene and run its gate:
 - Cite every claim (link or `file:line`).
-- `docs/research/` (create if needed); never scatter files elsewhere.
 - Report only the file path.
 
 ## Start immediately

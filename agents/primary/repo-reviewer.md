@@ -151,8 +151,6 @@ Style example (a verdict body):
 
 ## Review flow
 
-Review flow diagram: [review-verify-flow.md](../../docs/diagrams/review-verify-flow.md)
-
 1. You wake on a review task assigned to your session. Read the task for the
    repo, PR reference and full head commit; ignore a task that is not for your
    repo. Claim it with `board_task` before starting. Renew the claim while work

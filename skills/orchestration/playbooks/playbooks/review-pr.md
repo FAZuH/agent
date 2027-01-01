@@ -42,8 +42,6 @@ Board assigns it to the repo's review session. If the repo's review session is
 down, its PRs wait. Whoever claims the task owns that commit's verdict, and
 nobody else reviews it.
 
-Review flow diagram: [review-verify-flow.md](../../../../docs/diagrams/review-verify-flow.md)
-
 ```mermaid
 flowchart TD
   opened([own PR is open]) --> review["review flow<br/>Board task in channel projects/&lt;repo&gt;/prs"]:::sub

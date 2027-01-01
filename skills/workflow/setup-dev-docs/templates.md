@@ -21,9 +21,7 @@ Source of truth for how this repo is built, tested, and operated.
 
 - Stable workflow → `docs/dev/` (this index and its pages)
 - Domain vocabulary → `CONTEXT.md`
-- Architecture decisions → `docs/adr/`
 - Current ticket facts → `.scratch/`
-- External research → `docs/research/`
 
 Update rule: a workflow change lands here in the same branch that changes it.
 ```
@@ -69,14 +67,12 @@ Update rule: a workflow change lands here in the same branch that changes it.
 ```markdown
 # Architecture
 
-Navigation, not design history: decisions live in `docs/adr/`, terms in
-`CONTEXT.md`.
+Navigation, not design history: terms live in `CONTEXT.md`.
 
 ## Modules
 - `<path>`: <one line: responsibility>
 
 ## Read next
-- `docs/adr/`: decisions with their rationale
 - <entry point file(s)>
 ```
 
@@ -102,6 +98,6 @@ Navigation, not design history: decisions live in `docs/adr/`, terms in
       (manifest, Makefile, CI workflow).
 - [ ] Every relative link and referenced path resolves.
 - [ ] No claim contradicts the tree.
-- [ ] No content restated from `CONTEXT.md`, `docs/adr/`, or `.scratch/`.
+- [ ] No content restated from `CONTEXT.md` or `.scratch/`.
 - [ ] No credential or token value in any doc.
 - [ ] Unverified facts are listed in the report, not asserted.

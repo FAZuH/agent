@@ -94,8 +94,6 @@ findings on the PR and the per-repo notes (`.scratch/review/notes.md`), and you 
 PR head; an unchanged prior `BLOCKED` verification reason is carried over
 instead of rerunning verification, never a `PASS`.
 
-Verify-skip flow diagram: [review-verify-flow.md](../../docs/diagrams/review-verify-flow.md)
-
 ## Targets
 
 | Target | Pinned by | Spec source |

@@ -35,7 +35,7 @@ Implement spec/ticket/plan from the brief. Failing test first via @tdd when the 
 - Before code: target, requested change, constraints, editable files, evidence
   of done from the brief. Ask orchestrator about missing
   scope/acceptance criteria. Report checks/results; distinguish unrun from passing.
-- Read `GLOSSARY.md` (or `CONTEXT.md`) when present; use domain terms in code and commit-level naming. Respect `docs/adr/` in touched area.
+- Read `GLOSSARY.md` (or `CONTEXT.md`) when present; use domain terms in code and commit-level naming.
 - Small testable increments; typecheck and single test files often.
 - Lint/format by auto-fix (`eslint --fix`, `prettier --write`, `cargo fmt`, `ruff check --fix`, `biome check --write`, `npm run lint -- --fix`); hand-fix only what auto-fix cannot.
 - Name the data shape before code (@principle-model-the-domain); a change across a function boundary → @architect for types and signatures first.
