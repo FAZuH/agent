@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Merge a reviewed pull request as ZuBot Jr, or say why it may not merge.
+"""Compatibility alias for pr-land: delegates to `gh-agent pr merge`.
 
 Usage: pr-land <owner/repo> <pr-number> [--check]
 
@@ -21,380 +21,79 @@ Needs gh, and zubot-token on PATH or in ZUBOT_TOKEN_HELPER; the helper gives a
 token with merge rights for `--merge` only.
 """
 
-import importlib.machinery
-import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
-import urllib.parse
 from pathlib import Path
 
-
-def load_status_labels():
-    path = Path(__file__).resolve().with_name("status-labels")
-    loader = importlib.machinery.SourceFileLoader("status_labels", str(path))
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("status_labels", loader))
-    loader.exec_module(module)
-    return module
-
-
-status_labels = load_status_labels()
-REVIEWER_ID = 370127271  # zubot-jr[bot]
-HOLD_LABEL = status_labels.READY_FOR_HUMAN
-STATUS_LABEL_NAMES = status_labels.STATUS_LABEL_NAMES
-READY_FOR_AGENT = status_labels.READY_FOR_AGENT
-NEEDS_TRIAGE = "needs-triage"
-VERDICTS = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}
-PASSED = {"SUCCESS", "NEUTRAL", "SKIPPED"}
-FIELDS = "state,isDraft,mergeable,labels,headRefOid,headRefName,isCrossRepository,statusCheckRollup"
-
-
-class CommandError(Exception):
-    pass
-
-
-def has_checks(pr, suites):
-    if pr.get("statusCheckRollup"):
-        return True
-    return any(suite.get("latest_check_runs_count") for suite in suites)
-
-
-def reasons(pr, reviews, suites):
-    """Why this PR may not merge. Empty when it may."""
-    if pr["state"] != "OPEN":
-        return [f"the PR is {pr['state'].lower()}"]
-    found = []
-    head = pr["headRefOid"]
-    if pr["isDraft"]:
-        found.append("it is a draft")
-    if HOLD_LABEL in [label["name"] for label in pr["labels"]]:
-        found.append(f"label {HOLD_LABEL}: the user merges this one")
-    if pr["mergeable"] != "MERGEABLE":
-        again = ", run this again in a moment" if pr["mergeable"] == "UNKNOWN" else ""
-        found.append(f"GitHub says it is {pr['mergeable'].lower()}{again}")
-
-    # GitHub returns reviews oldest first. Plain comments are not a verdict.
-    verdicts = [
-        r for r in reviews
-        if (r.get("user") or {}).get("id") == REVIEWER_ID and r["state"] in VERDICTS
-    ]
-    last = verdicts[-1] if verdicts else None
-    if last is None:
-        found.append("no review by ZuBot Jr")
-    elif last["state"] != "APPROVED":
-        found.append(f"ZuBot Jr's last verdict is {last['state'].lower().replace('_', ' ')}")
-    elif last["commit_id"] != head:
-        found.append(f"the approval is for {(last['commit_id'] or 'no commit')[:7]}, the PR is at {head[:7]}")
-
-    for check in pr["statusCheckRollup"] or []:
-        name = check.get("name") or check.get("context")
-        # A check run has status and conclusion, a commit status only state.
-        result = check.get("conclusion") or check.get("state") or check.get("status")
-        if result not in PASSED:
-            found.append(f"check {name}: {(result or 'unknown').lower()}")
-
-    # A workflow that fails to start has no check runs, so it is not in the list
-    # above. Other apps leave empty suites on healthy PRs; only Actions counts.
-    for suite in suites:
-        result = suite["conclusion"] or suite["status"] or "unknown"
-        if suite["app"]["slug"] == "github-actions" and not suite["latest_check_runs_count"] and result.upper() not in PASSED:
-            found.append(f"a workflow without any check: {result}")
-    return found
-
-
-def run(args, env=None, stdin=None):
-    done = subprocess.run(args, capture_output=True, text=True, env=env, input=stdin, check=False)
-    if done.returncode != 0:
-        raise CommandError(f"{args[0]} {args[1]} failed: {done.stderr.strip() or 'no message'}")
-    return done.stdout
-
-
-def repository_name(repository):
-    if not isinstance(repository, dict):
-        return None
-    if isinstance(repository.get("nameWithOwner"), str):
-        return repository["nameWithOwner"]
-    owner = (repository.get("owner") or {}).get("login")
-    name = repository.get("name")
-    return f"{owner}/{name}" if owner and name else None
-
-
-def object_repo(obj, fallback=None):
-    if not isinstance(obj, dict):
-        return fallback
-    repo = repository_name(obj.get("repository"))
-    if repo:
-        return repo
-    url = obj.get("url")
-    if isinstance(url, str):
-        match = re.match(r"https?://(?:www\.)?github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/\d+", url)
-        if match:
-            return match.group(1)
-    return fallback
-
-
-def reference_repo(reference):
-    return object_repo(reference)
-
-
-def label_names(issue):
-    labels = issue.get("labels") if isinstance(issue, dict) else None
-    if not isinstance(labels, list):
-        return set()
-    return {
-        label.get("name") for label in labels
-        if isinstance(label, dict) and isinstance(label.get("name"), str)
-    }
-
-
-def non_status_label_names(issue):
-    labels = issue.get("labels") if isinstance(issue, dict) else None
-    if not isinstance(labels, list):
-        return []
-    names = []
-    for label in labels:
-        if not isinstance(label, dict):
-            continue
-        name = label.get("name")
-        if not isinstance(name, str) or name in STATUS_LABEL_NAMES or name in names:
-            continue
-        names.append(name)
-    return names
-
-
-def approved_numbers(body):
-    """Issue numbers on any Approved: line of a parent body."""
-    numbers = set()
-    if not isinstance(body, str):
-        return numbers
-    for line in body.splitlines():
-        stripped = line.strip()
-        if not stripped.startswith("Approved:"):
-            continue
-        for token in stripped[len("Approved:"):].split(","):
-            match = re.fullmatch(r"#([0-9]+)(?:\s*-\s*#([0-9]+))?", token.strip())
-            if not match:
-                continue
-            start = int(match.group(1))
-            end = int(match.group(2)) if match.group(2) is not None else start
-            if end >= start:
-                numbers.update(range(start, end + 1))
-    return numbers
-
-
-def has_open_blocker(blocked_by):
-    if not isinstance(blocked_by, dict):
-        return False
-    nodes = blocked_by.get("nodes")
-    if not isinstance(nodes, list):
-        return False
-    for node in nodes:
-        if not isinstance(node, dict) or node.get("state") != "CLOSED":
-            return True
-    return False
-
-
-def parent_body(parent_repo, parent_number, cache):
-    key = (parent_repo, parent_number)
-    if key in cache:
-        return cache[key]
-    try:
-        data = json.loads(run([
-            "gh", "issue", "view", str(parent_number), "--repo", parent_repo,
-            "--json", "body",
-        ]))
-    except (CommandError, OSError, json.JSONDecodeError) as error:
-        print(f"pr-land: cannot read parent {parent_repo}#{parent_number}: {error}", file=sys.stderr)
-        cache[key] = None
-        return None
-    body = data.get("body") if isinstance(data, dict) else None
-    cache[key] = body
-    return body
-
-
-def mark_unblocked_subissues(repo, closed_number, marked, parent_bodies):
-    """Add ready-for-agent to approved sub-issues this closed issue unblocked."""
-    try:
-        data = json.loads(run([
-            "gh", "issue", "view", str(closed_number), "--repo", repo,
-            "--json", "blocking",
-        ]))
-    except (CommandError, OSError, json.JSONDecodeError) as error:
-        print(f"pr-land: could not read issues blocked by {repo}#{closed_number}: {error}", file=sys.stderr)
-        return
-    blocking = data.get("blocking") if isinstance(data, dict) else None
-    nodes = blocking.get("nodes") if isinstance(blocking, dict) else None
-    if not isinstance(nodes, list):
-        return
-    for node in nodes:
-        if not isinstance(node, dict):
-            print(f"pr-land: blocked issue of {repo}#{closed_number} is not an object: {node}", file=sys.stderr)
-            continue
-        issue_number = node.get("number")
-        if not isinstance(issue_number, int) or isinstance(issue_number, bool):
-            print(f"pr-land: blocked issue of {repo}#{closed_number} has no number: {node}", file=sys.stderr)
-            continue
-        issue_repo = object_repo(node, repo)
-        key = (issue_repo, issue_number)
-        if key in marked:
-            continue
-        try:
-            candidate = json.loads(run([
-                "gh", "issue", "view", str(issue_number), "--repo", issue_repo,
-                "--json", "state,labels,blockedBy,parent",
-            ]))
-        except (CommandError, OSError, json.JSONDecodeError) as error:
-            print(f"pr-land: cannot check blocked issue {issue_repo}#{issue_number}: {error}", file=sys.stderr)
-            continue
-        if not isinstance(candidate, dict) or candidate.get("state") != "OPEN":
-            continue
-        labels = label_names(candidate)
-        if labels & set(STATUS_LABEL_NAMES) != {NEEDS_TRIAGE}:
-            continue
-        if has_open_blocker(candidate.get("blockedBy")):
-            continue
-        parent = candidate.get("parent")
-        if not isinstance(parent, dict):
-            continue
-        parent_number = parent.get("number")
-        if not isinstance(parent_number, int) or isinstance(parent_number, bool):
-            continue
-        parent_repo = object_repo(parent, issue_repo)
-        body = parent_body(parent_repo, parent_number, parent_bodies)
-        if issue_number not in approved_numbers(body):
-            continue
-        new_labels = non_status_label_names(candidate) + [READY_FOR_AGENT]
-        try:
-            run(
-                [
-                    "gh", "api", "--method", "PUT",
-                    f"repos/{issue_repo}/issues/{issue_number}/labels",
-                    "--input", "-",
-                ],
-                stdin=json.dumps({"labels": new_labels}),
-            )
-        except (CommandError, OSError) as error:
-            print(
-                f"pr-land: could not set {READY_FOR_AGENT} on {issue_repo}#{issue_number}: {error}",
-                file=sys.stderr,
-            )
-            continue
-        marked.add(key)
-
-
-def clean_closed_issue_labels(repo, number):
-    """Clean linked issues the PR closed and mark approved unblocked sub-issues."""
-    try:
-        data = json.loads(run([
-            "gh", "pr", "view", number, "--repo", repo,
-            "--json", "closingIssuesReferences",
-        ]))
-    except (CommandError, OSError, json.JSONDecodeError) as error:
-        print(f"pr-land: could not read linked issues of {repo}#{number}: {error}", file=sys.stderr)
-        return
-    refs = data.get("closingIssuesReferences") if isinstance(data, dict) else None
-    if not isinstance(refs, list):
-        refs = []
-    marked = set()
-    parent_bodies = {}
-    for reference in refs:
-        if not isinstance(reference, dict):
-            print(f"pr-land: linked issue of {repo}#{number} is not an object: {reference}", file=sys.stderr)
-            continue
-        issue_number = reference.get("number")
-        issue_repo = reference_repo(reference)
-        if issue_number is None or issue_repo is None:
-            print(f"pr-land: linked issue of {repo}#{number} has no repository: {reference}", file=sys.stderr)
-            continue
-        try:
-            issue = json.loads(run([
-                "gh", "issue", "view", str(issue_number), "--repo", issue_repo,
-                "--json", "state,labels",
-            ]))
-        except (CommandError, OSError, json.JSONDecodeError) as error:
-            print(f"pr-land: cannot check {issue_repo}#{issue_number}: {error}", file=sys.stderr)
-            continue
-        if not isinstance(issue, dict) or issue.get("state") != "CLOSED":
-            continue
-        labels = issue.get("labels") if isinstance(issue.get("labels"), list) else []
-        carried = [
-            label.get("name") for label in labels
-            if isinstance(label, dict) and label.get("name") in STATUS_LABEL_NAMES
-        ]
-        if carried:
-            try:
-                run([
-                    "gh", "issue", "edit", str(issue_number), "--repo", issue_repo,
-                    "--remove-label", ",".join(carried),
-                ])
-            except (CommandError, OSError) as error:
-                print(
-                    f"pr-land: could not remove status labels {', '.join(carried)} from {issue_repo}#{issue_number}: {error}",
-                    file=sys.stderr,
-                )
-        try:
-            mark_unblocked_subissues(issue_repo, issue_number, marked, parent_bodies)
-        except Exception as error:
-            print(f"pr-land: could not mark unblocked sub-issues of {issue_repo}#{issue_number}: {error}", file=sys.stderr)
+USAGE = __doc__.split("\n\n")[1].strip()
 
 
 def main(argv):
-    args = [a for a in argv if a != "--check"]
-    if len(args) != 2 or not re.fullmatch(r"[\w.-]+/[\w.-]+", args[0]) or not args[1].isdigit():
-        print(__doc__.split("\n\n")[1], file=sys.stderr)
+    args = [arg for arg in argv if arg != "--check"]
+    if (
+        len(args) != 2
+        or not re.fullmatch(r"[\w.-]+/[\w.-]+", args[0])
+        or not args[1].isdigit()
+    ):
+        sys.stderr.write(USAGE + "\n")
         return 2
     repo, number = args
-
-    pr = json.loads(run(["gh", "pr", "view", number, "-R", repo, "--json", FIELDS]))
-    pages = json.loads(run(["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews?per_page=100"]))
-    suites = json.loads(run(["gh", "api", "--paginate", "--slurp", f"repos/{repo}/commits/{pr['headRefOid']}/check-suites?per_page=100"]))
-    check_suites = [suite for page in suites for suite in page["check_suites"]]
-    found = reasons(
-        pr,
-        [review for page in pages for review in page],
-        check_suites,
-    )
-    if found:
-        print(f"pr-land: {repo}#{number} may not merge:")
-        for reason in found:
-            print(f"  - {reason}")
-        return 1
-    head = pr["headRefOid"]
-    if not has_checks(pr, check_suites):
-        print(
-            f"pr-land: no PR checks on {head[:7]}; scheduled-only CI requires local CI evidence in the review",
-            file=sys.stderr,
-        )
-    if "--check" in argv:
-        print(f"pr-land: {repo}#{number} may merge at {head[:7]}")
-        return 0
-
-    helper = os.environ.get("ZUBOT_TOKEN_HELPER") or "zubot-token"
-    env = {**os.environ, "GH_TOKEN": run([helper, "--merge"]).strip()}
-    # `sha` makes GitHub refuse when somebody pushed since the check above.
-    merged = json.loads(run([
-        "gh", "api", "--method", "PUT", f"repos/{repo}/pulls/{number}/merge",
-        "-f", "merge_method=merge", "-f", f"sha={head}",
-    ], env))
-    print(f"pr-land: merged {repo}#{number} as {merged['sha'][:7]}")
-
+    check = "--check" in argv
+    command = [
+        sys.executable,
+        str(Path(__file__).resolve().with_name("gh-agent")),
+        "--json",
+        "--repo", repo,
+        "pr", "merge", number,
+    ]
+    if check:
+        command.append("--check")
+    env = {key: value for key, value in os.environ.items() if key not in ("GH_TOKEN", "GITHUB_TOKEN")}
+    done = subprocess.run(command, capture_output=True, text=True, env=env, check=False)
     try:
-        clean_closed_issue_labels(repo, number)
-    except Exception as error:
-        print(f"pr-land: label cleanup failed: {error}", file=sys.stderr)
-
-    if not pr["isCrossRepository"]:
-        ref = f"repos/{repo}/git/refs/heads/{urllib.parse.quote(pr['headRefName'])}"
-        gone = subprocess.run(["gh", "api", "--method", "DELETE", ref], capture_output=True, text=True, check=False)
-        print(f"pr-land: remote branch {pr['headRefName']} " + ("deleted" if gone.returncode == 0 else "was already gone or could not be deleted"))
-    return 0
+        payload = json.loads(done.stdout)
+    except json.JSONDecodeError:
+        message = done.stderr.strip() or "gh-agent failed"
+        sys.stderr.write(f"pr-land: {message}\n")
+        return 2
+    for warning in payload.get("warnings") or []:
+        sys.stderr.write(f"pr-land: {warning}\n")
+    if done.returncode == 0:
+        data = payload.get("data") or {}
+        if check:
+            head = data.get("head") or ""
+            sys.stdout.write(f"pr-land: {repo}#{number} may merge at {head[:7]}\n")
+            return 0
+        merged = data.get("merged_sha") or ""
+        sys.stdout.write(f"pr-land: merged {repo}#{number} as {merged[:7]}\n")
+        if data.get("branch_attempted"):
+            branch = data.get("branch")
+            if data.get("branch_deleted"):
+                sys.stdout.write(f"pr-land: remote branch {branch} deleted\n")
+            else:
+                sys.stdout.write(
+                    f"pr-land: remote branch {branch} was already gone or could not be deleted\n"
+                )
+        return 0
+    error = payload.get("error") or {}
+    reasons = error.get("reasons") or []
+    if done.returncode == 1 and error.get("code") == "merge_refused":
+        sys.stdout.write(f"pr-land: {repo}#{number} may not merge:\n")
+        for reason in reasons:
+            sys.stdout.write(f"  - {reason}\n")
+        return 1
+    message = error.get("message") or done.stderr.strip() or "failed"
+    sys.stderr.write(f"pr-land: {message}\n")
+    for extra in reasons:
+        if extra and extra != message:
+            sys.stderr.write(f"pr-land: {extra}\n")
+    if done.returncode in (1, 2):
+        return done.returncode
+    return 2
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main(sys.argv[1:]))
-    except (CommandError, OSError) as error:
-        print(f"pr-land: {error}", file=sys.stderr)
-        sys.exit(2)
+    sys.exit(main(sys.argv[1:]))

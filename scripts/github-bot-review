@@ -1,66 +1,134 @@
-#!/usr/bin/env bash
-# Post a pull request review as ZuBot Jr, minting a fresh installation token
-# per call, so it never depends on an MCP server's hour-old token.
-#
-# Usage: see usage() below, or --help.
-# Needs gh on PATH and a token mint: ZUBOT_TOKEN_HELPER or zubot-token on PATH.
-set -euo pipefail
+#!/usr/bin/env python3
+"""Compatibility alias for github-bot-review: delegates to `gh-agent pr review`.
 
-usage() {
-  cat <<'EOF'
 Usage: github-bot-review <owner/repo> <pr-number> [--event EVENT] [--commit SHA]
                          [--comments FILE] (--body TEXT | --body-file FILE)
   EVENT: COMMENT (default), APPROVE or REQUEST_CHANGES
   SHA:   the full commit that was reviewed; needed for APPROVE and REQUEST_CHANGES
   FILE:  JSON list of inline comments: [{"path", "line", "body"}], optionally
          "start_line". A ```suggestion block in a body is a suggested edit.
-EOF
-}
+"""
 
-repo="" pr="" event="COMMENT" body="" body_file="" commit="" comments="/dev/null"
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --event) event="${2:?}"; shift 2 ;;
-    --body) body="${2:?}"; shift 2 ;;
-    --body-file) body_file="${2:?}"; shift 2 ;;
-    --commit) commit="${2:?}"; shift 2 ;;
-    --comments) comments="${2:?}"; shift 2 ;;
-    -h|--help) usage; exit 0 ;;
-    *)
-      if [[ -z "$repo" ]]; then repo="$1"
-      elif [[ -z "$pr" ]]; then pr="$1"
-      else usage >&2; exit 2; fi
-      shift ;;
-  esac
-done
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
 
-[[ "$repo" == */* ]] || { usage >&2; exit 2; }
-[[ "$pr" =~ ^[0-9]+$ ]] || { usage >&2; exit 2; }
-[[ -z "$body_file" ]] || body="$(cat "$body_file")"
-[[ -n "$body" ]] || { usage >&2; exit 2; }
-case "$event" in COMMENT|APPROVE|REQUEST_CHANGES) ;; *) usage >&2; exit 2 ;; esac
+USAGE = __doc__.split("\n\n")[1].strip()
 
-# A verdict without a commit would count for whatever was pushed last.
-[[ "$event" == COMMENT || -n "$commit" ]] || { echo "github-bot-review: $event needs --commit" >&2; exit 2; }
-[[ -z "$commit" || "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "github-bot-review: --commit needs the full SHA" >&2; exit 2; }
 
-mint="${ZUBOT_TOKEN_HELPER:-$(command -v zubot-token 2>/dev/null || true)}"
-if [ -z "$mint" ] || [ ! -x "$mint" ]; then
-  echo "github-bot-review: set ZUBOT_TOKEN_HELPER or put zubot-token on PATH" >&2
-  exit 1
-fi
+def main(argv):
+    if any(arg in ("-h", "--help") for arg in argv):
+        sys.stdout.write(USAGE + "\n")
+        return 0
+    repo = ""
+    pr = ""
+    event = "COMMENT"
+    body = ""
+    body_file = ""
+    commit = ""
+    comments = None
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg in ("--event", "--body", "--body-file", "--commit", "--comments"):
+            if index + 1 >= len(argv):
+                sys.stderr.write(USAGE + "\n")
+                return 2
+            value = argv[index + 1]
+            if arg == "--event":
+                event = value
+            elif arg == "--body":
+                body = value
+            elif arg == "--body-file":
+                body_file = value
+            elif arg == "--commit":
+                commit = value
+            else:
+                comments = value
+            index += 2
+            continue
+        if arg.startswith("-"):
+            sys.stderr.write(USAGE + "\n")
+            return 2
+        if not repo:
+            repo = arg
+        elif not pr:
+            pr = arg
+        else:
+            sys.stderr.write(USAGE + "\n")
+            return 2
+        index += 1
+    if "/" not in repo or not re.fullmatch(r"[0-9]+", pr):
+        sys.stderr.write(USAGE + "\n")
+        return 2
+    if event not in ("COMMENT", "APPROVE", "REQUEST_CHANGES"):
+        sys.stderr.write(USAGE + "\n")
+        return 2
+    if body_file:
+        try:
+            body = Path(body_file).read_text(encoding="utf-8").rstrip("\n")
+        except OSError:
+            sys.stderr.write(USAGE + "\n")
+            return 2
+    if not body:
+        sys.stderr.write(USAGE + "\n")
+        return 2
+    if event != "COMMENT" and not commit:
+        sys.stderr.write(f"github-bot-review: {event} needs --commit\n")
+        return 2
+    if commit and not re.fullmatch(r"[0-9a-f]{40}", commit):
+        sys.stderr.write("github-bot-review: --commit needs the full SHA\n")
+        return 2
+    command = [
+        sys.executable,
+        str(Path(__file__).resolve().with_name("gh-agent")),
+        "--json",
+        "--repo", repo,
+        "pr", "review", pr,
+        "--event", event,
+        "--body-file", "-",
+    ]
+    if commit:
+        command += ["--commit", commit]
+    if comments is not None:
+        command += ["--comments", comments]
+    env = {key: value for key, value in os.environ.items() if key not in ("GH_TOKEN", "GITHUB_TOKEN")}
+    done = subprocess.run(
+        command,
+        input=body,
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    try:
+        payload = json.loads(done.stdout)
+    except json.JSONDecodeError:
+        payload = None
+    if done.returncode == 0 and isinstance(payload, dict) and payload.get("ok"):
+        data = payload.get("data") or {}
+        sys.stdout.write(f"review {data.get('id')} {data.get('state')}: {data.get('url')}\n")
+        return 0
+    if isinstance(payload, dict):
+        error = payload.get("error") or {}
+        message = error.get("message") or done.stderr.strip() or "failed"
+    else:
+        message = done.stderr.strip() or "gh-agent failed"
+    if done.returncode == 1:
+        sys.stderr.write(USAGE + "\n")
+        return 2
+    if done.returncode == 2:
+        sys.stderr.write(f"github-bot-review: {message}\n")
+        return 2
+    if done.returncode == 5:
+        sys.stderr.write(f"github-bot-review: {message}\n")
+        return 5
+    sys.stderr.write(f"github-bot-review: {message}\n")
+    return 1
 
-payload="$(BODY="$body" EVENT="$event" COMMIT="$commit" python3 - "$comments" <<'EOF'
-import json, os, sys
 
-review = {"body": os.environ["BODY"], "event": os.environ["EVENT"]}
-if os.environ["COMMIT"]:
-    review["commit_id"] = os.environ["COMMIT"]
-with open(sys.argv[1], encoding="utf-8") as file:
-    review["comments"] = json.loads(file.read() or "[]")
-print(json.dumps(review))
-EOF
-)"
-token="$("$mint")"
-response="$(printf '%s' "$payload" | GH_TOKEN="$token" gh api --method POST "repos/$repo/pulls/$pr/reviews" --input -)"
-printf '%s\n' "$response" | python3 -c 'import json, sys; r = json.load(sys.stdin); print("review {} {}: {}".format(r["id"], r["state"], r["html_url"]))'
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
