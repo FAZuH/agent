@@ -31,9 +31,9 @@ background-shell background-subagent`. By hand:
   the scenario asserts one compaction started before the first
   `session.execution.succeeded`, one execution end, and no continuation. The
   base plugin (turn-end arming only) fails with `compaction ran only after the
-  execution ended`; the step-boundary build passes. The mock anchors the step
-  to its request time through the event `created` timestamp, because the next
-  step's request hook can reset the latest request time before the event
+  execution ended`; the step-boundary build passes. The plugin anchors the
+  step to its request time through the event `created` timestamp, because the
+  next step's request hook can reset the latest request time before the event
   arrives.
 - Plugins load per location; a new location needs a request before it exists.
 - Every location's instance receives every session's events, but only one runs
