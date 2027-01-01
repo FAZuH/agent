@@ -11,9 +11,8 @@ This configuration overrides older local-tracker instructions.
 `.scratch/` holds working records, not tracker issues.
 `scripts/issue-create`, `scripts/pr-land`, `scripts/github-bot-review`, and
 `scripts/pr-watch` are compatibility aliases during migration; prefer
-`gh-agent`. The `github-ro` and `github-bot` MCP servers are replaced by
-`gh-agent` and removed in migration step 5; do not use them for operations
-`gh-agent` covers.
+`gh-agent`. The `github-ro` and `github-bot` MCP servers are removed; use
+`gh-agent` instead.
 
 ## Target
 
