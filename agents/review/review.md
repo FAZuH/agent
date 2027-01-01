@@ -88,10 +88,10 @@ Board assigns it to the repo's review session, waking the repo's owning stack
 chief when the repo has no review session yet. Review sessions never follow
 `projects/<repo>/prs` or the `projects/<repo>/` prefix. It runs no specialists
 or parallel verification, and a subagent never
-reviews work it wrote. You read first and
-return findings, evidence, one verdict, and lessons and feature-map mismatches;
-the repo's review session posts the single verdict as ZuBot Jr and records the
-lessons. A re-review may resume you for the same PR with the earlier verdict and
+reviews work it wrote. You read the diff and code and run verification in the
+same pass, returning findings, evidence, one combined verdict, and lessons and
+feature-map mismatches; the repo's review session posts the single verdict as
+ZuBot Jr and records the lessons. A re-review may resume you for the same PR with the earlier verdict and
 findings on the PR and the per-repo notes (`.scratch/review/notes.md`), and you still review only the current
 PR head; an unchanged prior `BLOCKED` verification reason is carried over
 instead of rerunning verification, never a `PASS`.
