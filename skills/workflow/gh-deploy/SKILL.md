@@ -2,10 +2,10 @@
 name: gh-deploy
 description: >-
   Put a repo on GitHub and set it up the way the other skills expect: leak
-  check, first push, labels, app access, and a rule that lets only reviewed,
-  green PRs into `main`. Works on an existing repo too, whole or only the rule.
-  Triggers: deploy, publish or upload a repo to GitHub, set up a repo, protect
-  main, enforce reviews.
+  check, first push, labels, app access, and a rule that lets only reviewed
+  PRs into `main` (status checks only where PRs run them). Works on an existing
+  repo too, whole or only the rule. Triggers: deploy, publish or upload a repo
+  to GitHub, set up a repo, protect main, enforce reviews.
 disable-model-invocation: true
 ---
 
@@ -30,10 +30,12 @@ of the job: say what you push, do not ask for each one.
 
 ## 2. CI
 
-`pr-land` waits for checks and step 6 can require them, so the repo needs at
-least one workflow on `pull_request`. If this machine has a skill for syncing
-shared workflows, load it: it owns those files. Otherwise write the smallest
-workflow that builds and tests.
+Some repos run CI on a schedule, not on pull requests:
+`ci-scheduled.yml` calls `ci.yml` hourly on `main` when there is a new commit,
+and `./dev.sh ci` runs the same checks locally. PRs have no checks; `pr-land`
+rejects only checks that exist. If this machine has a skill for syncing shared
+workflows, load it: it owns those files. Otherwise add a scheduled workflow
+whose steps match the repo's local CI command.
 
 Done when every `uses: ./` in `.github/workflows` points to a file that exists
 and accepts every `with:` key it is sent. GitHub checks both before any job
@@ -96,9 +98,11 @@ change follows the PR flow, except a FAZuH direct-to-main request in @ship
    scripts/protect-main <repo> --dry-run
    ```
 
-3. Choose the checks to require: those that ran on **every** PR. One that is
-   skipped by a path filter would block each PR it skips, forever. A new repo has
-   no PR yet: apply the rule without checks, and again after the first PR.
+3. Choose the checks to require: those that ran on **every** PR. Under
+   scheduled-only CI no PR checks run, so require none. One that is skipped by a
+   path filter would block each PR it skips, forever. A new repo has no PR yet:
+   apply the rule without checks, and again after the first PR only if the repo
+   runs PR checks.
 4. **Does a workflow push to `main`**, such as a release that commits the
    changelog? `rg -n 'git push' .github/workflows`, then see whose token it uses:
    - A GitHub App's (`create-github-app-token`): add `--bypass-app <app id>`. The
@@ -115,9 +119,11 @@ change follows the PR flow, except a FAZuH direct-to-main request in @ship
    the checks and every bypass you want to keep.
 
    ```sh
-   scripts/protect-main <repo> --check "Tests" --check "Lint" --bypass-user FAZuH
+   scripts/protect-main <repo> --bypass-user FAZuH
    ```
-   Add `--bypass-app <app id>` when a workflow pushes with an app token.
+   Add `--check <name>` only for a check the repo runs on every PR; a check that
+   never runs blocks every PR forever. Add `--bypass-app <app id>` when a
+   workflow pushes with an app token.
 
 Exit 3 means GitHub enforces no rules on this repo: a private one on a free plan.
 Tell the user that `pr-land` is then the only gate for PRs; a FAZuH `direct`
@@ -142,5 +148,6 @@ gh api --method DELETE repos/<repo>/rulesets/<id>
   `gh secret list -R <repo>`. `GITHUB_TOKEN` is always there and never listed. Give the user a `gh secret set <NAME> -R <repo>` for each missing one, with
   what stops working without it. Values never go on the command line
   (@secrets-argv).
-- `gh run list -R <repo>`: nothing ran for the first push.
+- `gh run list -R <repo>`: nothing ran for the first push; scheduled CI waits
+  for its schedule and runs only when `main` has a new commit.
 - Report the URL, what was set, and what the user still has to do.

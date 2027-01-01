@@ -100,7 +100,7 @@ move` across devices fails.
    - `mergeable` is `CONFLICTING`.
    - `mergeStateStatus` reports conflicts or a blocked merge caused by divergence.
    - Git reports conflicts during a merge or rebase against the PR base.
-   - Required checks reveal a conflict-resolution regression.
+   - PR checks, when the repo runs them, reveal a conflict-resolution regression.
 6. **Resolve only simple conflicts.** When conflicts are limited, mechanical, and behavior-preserving, resolve them in the worktree. Examples: importing both independent additions, keeping compatible formatting changes, choosing the version matching the already-agreed implementation without changing its behavior.
 
    After each resolution:
