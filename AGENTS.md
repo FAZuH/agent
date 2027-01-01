@@ -8,10 +8,11 @@ Personal OpenCode setup. This repo is the source of truth. Install, deploy, and 
 - Router tests: `python3 scripts/route_test.py`.
 - PR watch tests: `python3 scripts/pr-watch-test.py`.
 - Skill reference graph: `cd skills/meta/skill-doctor && python3 scripts/build_graph.py`.
-- `./dev.sh docs` compiles Mermaid diagrams and may `npm install -g @mermaid-js/mermaid-cli` when `mmdc` is missing.
+- `./dev.sh docs` renders `docs/diagrams/*.mmd` to PNG with `scripts/opencode-diagram.sh`.
 
 ## Rules
 
+- Render Mermaid diagrams with `scripts/opencode-diagram.sh` (installed as `opencode-diagram.sh`), not `mmdc` or another renderer.
 - A symlink in a managed config dir is repo-managed; a real file is machine-private. Never hand-edit repo-managed items or their links under `~/.config/opencode/` and `~/.local/bin/`. Fix the repo, then deploy.
 - External skills in `~/.agents/skills/` are upstream-owned. Never edit them in place. Change upstream or reinstall. This repo's `skills/` are the only skills to edit.
 - Before any `sync.sh deploy` or `remove`, load the `sync-deploy` skill. Deploy with the `deploy` branch checked out and `git status` clean.

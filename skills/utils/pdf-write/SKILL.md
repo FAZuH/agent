@@ -59,4 +59,4 @@ problem to the user and stop.
 ## Related
 
 - `pdf-read` for extracting text, tables, and figures back out of a PDF.
-- `mmdc` to render and validate diagram syntax before compiling.
+- `opencode-diagram.sh` to render and validate diagram syntax before compiling.

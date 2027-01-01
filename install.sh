@@ -152,21 +152,8 @@ ensure_extra_instructions() { # [list-file]
   info "$linked extra instruction link(s) from $list"
 }
 
-# mermaid-cli v12 dropped -w/--width for --size, and pdf-build passes --size,
-# so v11 dies on the first diagram. Soft tier: a
-# note, like a missing mmdc, because a skill degrades rather than breaking.
-check_mmdc() {
-  local version
-  command -v mmdc >/dev/null 2>&1 || return 0
-  version="$(mmdc -V 2>&1)" || version=""
-  case "$version" in
-  12.*) ;;
-  *) info "note: mmdc ${version:-unknown} — v12 is required, it replaced -w/--width with --size" ;;
-  esac
-}
-
 # Soft note only: an older binary still runs, but ./install.sh would
-# replace it with the pin. Mirrors check_mmdc.
+# replace it with the pin.
 check_release_versions() {
   local name version installed
   while IFS=: read -r name version; do
@@ -300,7 +287,6 @@ optional_packages() {
   cat <<'PACKAGES'
 ffmpeg:pacman -S ffmpeg:the ffmpeg-skill
 opencode2::the OpenCode v2 API skills
-mmdc:pacman -S mermaid-cli:pdf-write
 pandoc:pacman -S pandoc-cli:pdf-write
 pdflatex:pacman -S texlive-latex-recommended:pdf-write
 xelatex:pacman -S texlive-xetex:pdf-write
@@ -380,7 +366,6 @@ checklist() {
     fi
   done < <(optional_packages)
 
-  check_mmdc
   check_release_versions
 
   printf '\nHost configuration\n'
@@ -456,7 +441,6 @@ while IFS=: read -r tool package skill; do
   [[ -n "$tool" ]] || continue
   command -v "$tool" >/dev/null 2>&1 || info "note: $tool missing — $package"
 done < <(optional_packages)
-check_mmdc
 
 step "Installing required tools"
 install_release_binary bgrun "$BGRUN_VERSION" "$BGRUN_SHA256"

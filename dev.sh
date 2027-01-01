@@ -54,44 +54,21 @@ dev_desc() {
 # --- Core commands ---
 
 cmd_docs() {
-    inf "Compiling Mermaid diagrams..."
+    inf "Rendering Mermaid diagrams..."
 
-    # Check if mmdc (Mermaid CLI) is installed
-    if ! command -v mmdc &> /dev/null; then
-        wrn "Mermaid CLI not found. Installing..."
-        npm install -g @mermaid-js/mermaid-cli
-    fi
+    mkdir -p "$SCRIPT_DIR/docs/diagrams"
 
-    # mermaid-cli 12 uses puppeteer, whose bundled chrome-headless-shell is
-    # often missing or the wrong version; prefer an installed system browser.
-    local browser candidate
-    for candidate in chromium chromium-browser google-chrome google-chrome-stable; do
-        if command -v "$candidate" &> /dev/null; then
-            browser="$(command -v "$candidate")"
-            break
-        fi
+    shopt -s nullglob
+    local file
+    for file in "$SCRIPT_DIR"/docs/diagrams/*.mmd; do
+        inf "Rendering $(basename "$file")..."
+        "$SCRIPT_DIR/scripts/opencode-diagram.sh" "$file"
     done
-    if [ -n "$browser" ]; then
-        export PUPPETEER_EXECUTABLE_PATH="$browser"
-    fi
+    shopt -u nullglob
 
-    # Create output directory
-    mkdir -p docs/diagrams
-
-    # Compile each .mmd file to PNG
-    inf "Processing .mmd diagram files..."
-
-    for file in docs/diagrams/*.mmd; do
-        if [ -f "$file" ]; then
-            filename=$(basename "$file" .mmd)
-            inf "Compiling $filename.mmd..."
-            mmdc -i "$file" -o "docs/diagrams/${filename}.png" -b transparent -s 4 --size 3840
-        fi
-    done
-
-    scs "Mermaid diagrams compiled to docs/diagrams/"
+    scs "Mermaid diagrams rendered to docs/diagrams/"
 }
-dev_desc docs "Compile Mermaid diagrams to images"
+dev_desc docs "Render Mermaid diagrams to PNG"
 
 # --- Module discovery ---
 # Source order is precedence: last-loaded wins. The synced baseline
@@ -140,7 +117,7 @@ EOF
 Multiple commands can be specified and will execute sequentially from left to right.
 
 Examples:
-  ./dev.sh docs                    # Compile Mermaid diagrams
+  ./dev.sh docs                    # Render Mermaid diagrams
 
 EOF
 }

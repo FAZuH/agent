@@ -9,7 +9,7 @@
 
 `install.sh` checks these commands. It never installs operating-system packages and never calls `sudo`. Install anything missing first and rerun it.
 
-It also reports tools that skills call on some paths only (`mmdc`, `pandoc`, `pdflatex`, `xelatex`, `pdftotext`, `pdftoppm`, `pdfinfo`, `rga`, `uv`, `clamscan`, `opencode2`), with the package that provides each. Those are notes, not failures, so the install continues. Every skill that uses one has a documented fallback except for `opencode2`; the OpenCode v2 scripts call it directly and fail without it.
+It also reports tools that skills call on some paths only (`pandoc`, `pdflatex`, `xelatex`, `pdftotext`, `pdftoppm`, `pdfinfo`, `rga`, `uv`, `clamscan`, `opencode2`), with the package that provides each. Those are notes, not failures, so the install continues. Every skill that uses one has a documented fallback except for `opencode2`; the OpenCode v2 scripts call it directly and fail without it.
 
 The OpenCode v2 installer writes `~/.opencode/bin/opencode` and the `opencode2` shim `~/.opencode/bin/opencode2` (a wrapper that runs `opencode`). The background service `PATH` contains `~/.local/bin` but not `~/.opencode/bin`. `scripts/route.py` and the `opencode-guideline` scripts (`skills/ocv2/opencode-guideline/scripts/`) call `opencode2` directly; `plugins/announce` uses `resolveCli`, which tries `opencode2` and falls back to `opencode`. The shim execs `opencode` from its own directory, so both links must sit in `~/.local/bin`:
 

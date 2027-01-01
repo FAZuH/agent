@@ -10,12 +10,12 @@ pdf-build path/to    # main.md inside that directory
 pdf-build paper.md   # that specific file
 ```
 
-`pdf-build` renders `.mmd` to `.png` (`mmdc`), builds Markdown to `.pdf`
-(Pandoc), records hashes in `pdf-build.lock`, and skips unchanged work. Delete
-the lock to force a rebuild.
+`pdf-build` renders `.mmd` to `.png` (`opencode-diagram.sh --light`), builds
+Markdown to `.pdf` (Pandoc), records hashes in `pdf-build.lock`, and skips
+unchanged work. Delete the lock to force a rebuild.
 
 ```bash
-mmdc -i diagram.mmd -o diagram.png -b white --size 1600
+opencode-diagram.sh --light diagram.mmd
 pandoc -i main.md -o main.pdf
 ```
 
@@ -124,5 +124,5 @@ If `latexmk` is absent (`exit 127`), do not install it. Run the configured
 engine twice instead (`pdflatex` twice resolves contents and cross-references),
 then verify with `pdfinfo` and `pdftotext`.
 
-Check before assuming: `command -v pandoc mmdc`, and read the actual error
-text. Never install TeX packages for an undiagnosed build.
+Check before assuming: `command -v pandoc opencode-diagram.sh`, and read the
+actual error text. Never install TeX packages for an undiagnosed build.
