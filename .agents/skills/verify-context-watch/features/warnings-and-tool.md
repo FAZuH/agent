@@ -7,13 +7,17 @@ previous step's cached usage; `compact_context` compacts and resumes with one
 hidden synthetic `continue`. `windowTokens` overrides only the auto-compaction
 threshold (blank uses the model window); it does not change the warning percent
 or the status percent. Status and snapshot carry `compactAt` as well as the
-model `window`.
+model `window`. Window threshold auto-compaction checks at the `session.step.ended`
+boundary, so a long single execution compacts mid-turn at the next step boundary
+without waiting for turn end; the execution terminal event is the fallback.
 
 ## How to get to it (user POV)
-Work in a large session; the model sees the warning and calls the tool.
+Work in a large session; the model sees the warning and calls the tool, or stays
+above the threshold through a long multi-step execution and the plugin compacts
+while the execution is still running.
 
 ## Driving it with control-context-watch
-`$C check threshold-warning compact-tool window-compact-hidden compact-model-hidden window-split`.
+`$C check threshold-warning compact-tool window-compact-hidden window-compact-long-turn compact-model-hidden window-split`.
 
 ## Gotchas
 - The continuation is either a hidden `type: "synthetic"` message with text
@@ -48,6 +52,14 @@ Work in a large session; the model sees the warning and calls the tool.
   file, namespace, and session, with owned cleanup and one continue per
   compaction; run bun test, tsc, biome, scenario check, and a two-location
   probe.
+- `window-compact-long-turn` drives one execution with `tokens=250000 loop=8`
+  and `windowTokens` 100000. It asserts one compaction request, exactly one
+  `session.compaction.started` before the first `session.execution.succeeded`,
+  one execution end, and one hidden `continue`. The base plugin (execution-end
+  trigger only) fails with `compaction ran only after the execution ended`; the
+  mid-turn build passes with one execution. The mock's `loop` directive counts
+  `tool` role messages, so `tokens=` persists across tool-result steps, and the
+  post-compaction summary loses the directive so the loop stops.
 - Scenario PRs default to the pinned submodule plugin; assertions for an
   unmerged companion PR fail on the pin until the gitlink is bumped.
 - A verify scenario must fail on the old behavior: an assertion that accepts

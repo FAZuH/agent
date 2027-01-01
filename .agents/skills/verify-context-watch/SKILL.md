@@ -61,6 +61,8 @@ The mock reads directives in the latest user message:
 | --- | --- |
 | `tokens=250000` | The reply reports that context size (default 1000). |
 | `call=compact_context` | The reply calls that tool. |
+| `loop=8` | The reply keeps calling a harmless `shell` tool until 8 tool results exist, so one execution has several steps; `tokens=` applies to every step. |
+| `sleep=7` | With `loop`, the first tool call runs `sleep 7` instead of `true`, so one step outlasts a short idle timeout. |
 | `wait=4` | The reply arrives after 4 seconds. |
 | `background=shell`, `background=subagent` | The reply starts that background work. |
 

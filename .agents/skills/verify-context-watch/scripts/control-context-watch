@@ -78,12 +78,26 @@ def answer(body):
         summary = "## Objective\nMock summary\n\n## Next Move\n- Nothing"
         return "compaction", {"content": summary}, "stop", 500
     # The plugin's own warning is a user message too; the directives are not in it.
-    asked = next((u for u in reversed(users) if any(d in u for d in ("tokens=", "call=", "wait="))), "")
+    asked = next((u for u in reversed(users) if any(d in u for d in ("tokens=", "call=", "wait=", "loop="))), "")
     tokens = re.search(r"tokens=(\d+)", asked)
     size = int(tokens.group(1)) if tokens else LOW
     call = re.search(r"call=(\w+)", asked)
     background = re.search(r"background=(\w+)", asked)
+    loop = re.search(r"loop=(\d+)", asked)
+    sleep = re.search(r"sleep=(\d+)", asked)
     name = call[1] if call else background[1] if background else None
+    if loop:
+        steps = sum(1 for m in messages if m.get("role") == "tool")
+        if steps < int(loop[1]):
+            command = f"sleep {sleep[1]}" if sleep and steps == 0 else "true"
+            tool = {
+                "index": 0,
+                "id": f"call_mock_{steps}",
+                "type": "function",
+                "function": {"name": "shell", "arguments": json.dumps({"command": command})},
+            }
+            return "tool-call", {"tool_calls": [tool]}, "tool_calls", size
+        return "turn", {"content": "Mock reply"}, "stop", size
     if name and last.get("role") == "user":
         arguments = BACKGROUND[name] if background else {}
         tool = {"index": 0, "id": "call_mock", "type": "function", "function": {"name": name, "arguments": json.dumps(arguments)}}
@@ -237,6 +251,16 @@ def events(kind, session):
         if row.get("type") == kind and data.get("sessionID") == session:
             found.append(data)
     return found
+
+
+def event_indices(kind, session):
+    """Positions of a session's events in the recorded stream, in arrival order."""
+    rows = jsonl(Path(load()["evidence"]) / "events.jsonl")
+    return [
+        index
+        for index, row in enumerate(rows)
+        if row.get("type") == kind and (row.get("data") or {}).get("sessionID") == session
+    ]
 
 
 def detach(*argv, log):
@@ -530,6 +554,22 @@ def scenario_idle_compacts(where):
     assert continuation_mode(messages(session)) is None, "idle compaction posted a continuation"
 
 
+def scenario_idle_long_turn(where):
+    """A long single execution past the idle timeout compacts at a step boundary mid-turn, with no continuation."""
+    session = new_session(where)
+    turn(session, f"idle-long tokens={HIGH} loop=8 sleep={IDLE_SECONDS + 1}")
+    assert until(lambda: compacted("idle-long"), 20), "no compaction request"
+    pause(2)
+    assert compacted("idle-long") == 1, f"{compacted('idle-long')} compaction requests, expected 1"
+    assert continuation_mode(messages(session)) is None, "idle compaction posted a continuation"
+    compactions = event_indices("session.compaction.started", session)
+    executions = event_indices("session.execution.succeeded", session)
+    assert compactions, "no compaction started"
+    assert executions, "no execution ended"
+    assert compactions[0] < executions[0], "compaction ran only after the execution ended"
+    assert len(executions) == 1, f"{len(executions)} executions ran, expected one"
+
+
 def scenario_small_context(where):
     """A turn below the default 200k min-token floor is never compacted."""
     session = new_session(where)
@@ -605,6 +645,27 @@ def scenario_window_compact_hidden(where):
         turn(session, f"window-hidden tokens={HIGH}")
         mode = assert_one_continuation(session, before)
         assert compacted("window-hidden") == 1
+        return mode
+    finally:
+        set_setting("windowTokens", None, where)
+
+
+def scenario_window_compact_long_turn(where):
+    """A long single execution above the threshold compacts mid-turn, once, with one hidden continue."""
+    before = model_log_size()
+    session = new_session(where)
+    set_setting("windowTokens", 100_000, where)
+    try:
+        turn(session, f"window-long tokens={HIGH} loop=8")
+        assert until(lambda: compacted("window-long"), 20), "no compaction request"
+        mode = assert_one_continuation(session, before)
+        assert compacted("window-long") == 1, f"{compacted('window-long')} compaction requests, expected 1"
+        compactions = event_indices("session.compaction.started", session)
+        executions = event_indices("session.execution.succeeded", session)
+        assert compactions, "no compaction started"
+        assert executions, "no execution ended"
+        assert compactions[0] < executions[0], "compaction ran only after the execution ended"
+        assert len(executions) == 1, f"{len(executions)} executions ran, expected one"
         return mode
     finally:
         set_setting("windowTokens", None, where)
@@ -712,7 +773,7 @@ def scenario_counts_from_request(where):
 
 
 def scenario_overdue_turn(where):
-    """A turn that outlasts the timeout, not the cache, is compacted as it ends."""
+    """A turn that outlasts the timeout, not the cache, compacts at its step boundary."""
     session = new_session(where)
     turn(session, f"overdue-turn wait=8 tokens={HIGH}")
     delay = compaction_delay("overdue-turn")
