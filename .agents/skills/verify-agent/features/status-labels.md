@@ -69,3 +69,7 @@ reports no failure.
 - When a doc adds a ruleset bypass (in gh-deploy, release, or github-bot-mcp),
   check `skills/workflow/gh-deploy/scripts/protect-main` actually writes and
   preserves that bypass actor; a rerun replaces the bypass list.
+- A closeout or approvals implementation marks ready only issues whose parent
+  matches (repo and number), and skips candidates already carrying
+  `ready-for-agent` or a holding label, matching `docs/agents/triage-labels.md`
+  and `scripts/pr-land`.
