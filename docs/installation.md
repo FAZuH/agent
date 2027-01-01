@@ -5,7 +5,7 @@
 - OpenCode v2 on your `PATH`.
 - `git`, `curl`, `npx`, `python3`, `jq`, `gh`, `zele`, and `bun`. The `jq` scripts back the OpenCode v2 skills; `gh-agent` (Python 3, wrapping `gh` and `zubot-token`) backs issue, PR, CI, and release skills; `zele` backs the email skill; `bun` installs the plugin dependencies, so a deploy stops without it.
 - `ffmpeg` only for the bonus install.
-- `zubot-token` backs ZuBot Jr comments, reviews, and merges through `gh-agent`. Docker is only for the `github-bot` MCP server, which `gh-agent` replaces and migration step 5 removes. See [GitHub Bot MCP](github-bot-mcp.md).
+- `zubot-token` backs ZuBot Jr comments, reviews, and merges through `gh-agent`.
 
 `install.sh` checks these commands. It never installs operating-system packages and never calls `sudo`. Install anything missing first and rerun it.
 
