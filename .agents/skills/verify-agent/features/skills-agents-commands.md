@@ -63,3 +63,5 @@ To prove a model follows a skill or agent, use `new` without `--no-model`,
   flakes from PR defects.
 - A routing exception needs the same carve-out in every agent definition,
   playbook, and absolute rule; a colon session label is not a Board name.
+- When a directory is removed, check subagents whose output location was that
+  directory; redirect the write path instead of only deleting the line.
