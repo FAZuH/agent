@@ -13,6 +13,7 @@ One file per user-facing feature. Read the matching one before driving.
 | [Rune settings GUI](rune-settings-gui.md) | `plugins-rune/`, `skills/ocv2/rune-ui-verify/` | no (script server for RPC) |
 | [Status labels](status-labels.md) | `scripts/status-labels`, `scripts/status-labels-test.py`, `scripts/gh-agent`, `scripts/gh-agent-test.py`, `scripts/gh-agent-model-test.py`, `scripts/issue-create`, `scripts/issue-create-test.py`, `scripts/pr-land`, `scripts/pr-land-test.py`, `scripts/pr-watch`, `scripts/pr-watch-test.py`, `scripts/github-bot-review`, `scripts/github-bot-review-test.py`, `docs/agents/triage-labels.md`, `docs/agents/issue-tracker.md`, `docs/diagrams/issue-lifecycle.mmd`, `docs/skills.md`, `docs/agents.md`, `docs/skill-guide.md`, `instructions/global-instruction.md`, `AGENTS.md`, `skills/workflow/gh-deploy/`, `skills/workflow/issue-create/`, `skills/workflow/issue-lifecycle/`, `skills/workflow/pr-watchmerge/`, `skills/orchestration/agent-board/` | no |
 | [Local CI](local-ci.md) | `.github/workflows/ci.yml`, `.github/workflows/ci-scheduled.yml`, `dev.sh` | no |
+| [Worktree cleanup](worktree-cleanup.md) | `scripts/gh-agent`, `scripts/gh-agent-test.py`, `scripts/gh-agent-worktree-test.py`, `scripts/pr-land`, `dev.sh`, `skills/orchestration/worktree/`, `skills/orchestration/ship/`, `skills/workflow/pr-watchmerge/` | no |
 
 Not mapped: `dispatch`, `tell`, `announce`, `desktop-ask`, `instructions/`
 (the sandbox loads none); Rune panels and dialogs other than settings pages.
