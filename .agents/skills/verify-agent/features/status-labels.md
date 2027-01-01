@@ -8,10 +8,11 @@ One shared set of eight GitHub status labels across active repos. `scripts/statu
 - `status-labels-sync`: creates or updates only the eight shared labels in each
   given repo, leaves other labels alone, skips archived repos, and keeps going
   after a per-repo failure. `--dry-run` reads labels but writes nothing.
-- `issue-create`: files an issue through `scripts/issue-create` with an
-  explicit `--state` (no default), never adding `ready-for-agent` implicitly,
-  refusing more than one status label (including `planned` with
-  `ready-for-agent`), and validating labels against the repo.
+- `issue-create`: `scripts/issue-create` is an alias over `gh-agent issue
+  create`; it requires an explicit `--state` (no default; a single status
+  `--label` becomes `--state`), never adds `ready-for-agent` implicitly,
+  refuses more than one status label (including `planned` with
+  `ready-for-agent`), and validates labels against the repo.
 - `pr-land-cleanup`: after a merge, `scripts/pr-land` removes all shared status
   labels from linked issues in `CLOSED` state, leaves type/scope labels alone,
   and replaces labels with `ready-for-agent` (plus non-state labels) on open
@@ -33,8 +34,11 @@ One shared set of eight GitHub status labels across active repos. `scripts/statu
 No server: `control-agent` is not used.
 
 ```sh
+./dev.sh ci-python
 python3 scripts/status-labels-test.py
 python3 scripts/issue-create-test.py
+python3 scripts/gh-agent-test.py
+python3 scripts/gh-agent-model-test.py
 python3 scripts/pr-land-test.py
 python3 scripts/status-labels list --json
 python3 scripts/status-labels sync --dry-run FAZuH/agent
@@ -53,10 +57,10 @@ reports no failure.
   `gh search code "ready-for-human" --owner FAZuH` finds only some.
 - `sync` returns 1 when any repo fails (including a missing `gh`) and 2 for bad
   usage. Archived repos are skipped without failing the run.
-- `scripts/issue-create` and `scripts/pr-land` load `scripts/status-labels` as a
-  sibling; keep them together on flat deploy. `issue-create` rejects labels
-  missing from the repo and points missing status labels at
-  `scripts/status-labels sync <repo>`.
+- `scripts/issue-create`, `scripts/gh-agent`, and `scripts/pr-land` load
+  `scripts/status-labels` as a sibling; keep them together on flat deploy.
+  Missing status labels are refused with a pointer to
+  `gh-agent labels sync <repo>`.
 - `pr-land` cleans only issues in `CLOSED` state from
   `closingIssuesReferences`; open linked issues keep their labels. Read/edit
   failures are reported and do not skip branch deletion.
@@ -73,8 +77,11 @@ reports no failure.
   preserves that bypass actor; a rerun replaces the bypass list.
 - A closeout or approvals implementation marks ready only issues whose parent
   matches (repo and number), and releases only open approved sub-issues whose
-  only status label is `needs-triage` with all blockers closed, matching
-  `docs/agents/triage-labels.md` and `scripts/pr-land`.
+  only status label is `needs-triage` with all blockers closed: it replaces
+  their labels with `ready-for-agent` plus any non-state labels in one write,
+  and skips unlabeled, other-status, already-ready, or blocked sub-issues,
+  matching `docs/agents/triage-labels.md`, `scripts/pr-land`, and
+  `gh-agent issue closeout`.
 - `pr-land` requires a ZuBot Jr approval at the head commit and every existing
   check passed. A PR with no rollup checks and no suite check runs passes and
   prints the no-checks note on stderr for merge and `--check`; failed or

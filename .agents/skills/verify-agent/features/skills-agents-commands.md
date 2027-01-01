@@ -69,5 +69,6 @@ To prove a model follows a skill or agent, use `new` without `--no-model`,
   `commands/*.md`, so `.agents/skills/` project skills do not appear in
   `/api/skill` there; item-load covers only the linked set.
 - A direct-to-main rule change needs the closeout wording updated together in
-  the ship skill, the global instruction, the agent defs, the issue-lifecycle
-  skill, and the playbooks; a missing spot leaves the flow ending at the push.
+  the ship skill, the pr-watchmerge skill, the global instruction, the agent
+  defs, the issue-lifecycle skill, and the playbooks; a missing spot leaves
+  the flow ending at the push.
