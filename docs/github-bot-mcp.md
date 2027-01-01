@@ -66,8 +66,8 @@ without `--merge`: merges go through [`pr-land`](../scripts/pr-land), except an
 explicit direct-to-main request from FAZuH in @ship. `issue_write` stays
 listed by `tools/list` because updates and closes remain allowed.
 
-In this repository a ruleset on `main`, when present (set with @gh-deploy),
-wants one approval of the latest code and cancels the approval on a push; under
+In this repository a ruleset on `main`, when present, wants one approval of
+the latest code and cancels the approval on a push; under
 scheduled-only CI it requires no status checks. ZuBot Jr's approval counts.
 ZuBot Jr and other non-admin tokens cannot bypass the ruleset; FAZuH's account
 can, so agents pushing as that account merge directly to `main` only when

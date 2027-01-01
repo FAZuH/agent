@@ -37,7 +37,7 @@ path-derived, so the category directory never reaches the installed name.
 - **[changelog](../skills/workflow/changelog/SKILL.md)**: Create or update the changelog for the next version.
 - **[codebase-audit](../skills/workflow/codebase-audit/SKILL.md)**: Sweep a repository for broken, inconsistent, inefficient, or dead material and report findings by severity.
 - **[commit](../skills/workflow/commit/SKILL.md)**: Plan commit grouping and propose conventional commit messages.
-- **[gh-deploy](../skills/workflow/gh-deploy/SKILL.md)**: Put a repo on GitHub and set it up the way the other skills expect, with a rule on `main` that lets only reviewed PRs in (status checks only where PRs run them). Also for existing repos.
+- **[gh-deploy](../skills/workflow/gh-deploy/SKILL.md)**: Put a repo on GitHub and set it up the way the other skills expect: leak check, first push, labels, and app access. Also for existing repos; does not create or manage branch rulesets.
 - **[gh-fork-setup](../skills/workflow/gh-fork-setup/SKILL.md)**: Fork a GitHub repo from a local path or URL, keep the source as `upstream`, set the fork as `origin`, and make `origin` the default for tracking and pushes.
 - **[issue-create](../skills/workflow/issue-create/SKILL.md)**: Create a GitHub issue with a plain title, a short body, and shared status labels, after a duplicate search.
 - **[issue-lifecycle](../skills/workflow/issue-lifecycle/SKILL.md)**: Own an issue's `in-progress` label and its post-merge closeout comment and close.
