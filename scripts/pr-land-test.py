@@ -12,9 +12,11 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("pr-land")
-loader = importlib.machinery.SourceFileLoader("pr_land", str(SCRIPT))
-pr_land = importlib.util.module_from_spec(importlib.util.spec_from_loader("pr_land", loader))
-loader.exec_module(pr_land)
+loader = importlib.machinery.SourceFileLoader("gh_agent", str(Path(__file__).with_name("gh-agent")))
+gh_agent = importlib.util.module_from_spec(importlib.util.spec_from_loader("gh_agent", loader))
+loader.exec_module(gh_agent)
+REVIEWER_ID = gh_agent.REVIEWER_ID
+STATUS_LABEL_NAMES = gh_agent.STATUS_LABEL_NAMES
 
 HEAD, OLD = "a" * 40, "b" * 40
 
@@ -31,7 +33,7 @@ def pull(**changes):
     }
 
 
-def review(state="APPROVED", commit=HEAD, user=pr_land.REVIEWER_ID):
+def review(state="APPROVED", commit=HEAD, user=REVIEWER_ID):
     return {"state": state, "commit_id": commit, "user": {"id": user}}
 
 
@@ -78,13 +80,16 @@ def save(name, value):
 def option(name):
     return args[args.index(name) + 1]
 
-if args[:2] == ["pr", "view"]:
+if args[:2] == ["api", "user"]:
+    print("FAZuH")
+elif args[:2] == ["pr", "view"]:
     if "closingIssuesReferences" in args:
         sys.stdout.write(json.dumps(load("refs.json")))
     else:
         sys.stdout.write(json.dumps(load("pr.json")))
 elif args[:2] == ["issue", "view"]:
-    number, repo = args[2], option("--repo")
+    number = args[2]
+    repo = option("--repo") if "--repo" in args else option("-R")
     issues = load("issues.json")
     if repo not in issues or number not in issues[repo]:
         sys.stderr.write("issue not found\n")
@@ -113,8 +118,12 @@ elif any("check-suites" in arg for arg in args):
     sys.stdout.write(json.dumps(load("suites.json")))
 elif any("/merge" in arg for arg in args):
     sys.stdout.write(json.dumps({"sha": "c" * 40}))
+elif len(args) == 2 and re.fullmatch(r"repos/[\w.-]+/[\w.-]+/pulls/[0-9]+", args[1]):
+    sys.stdout.write(json.dumps({"merged_by": {"login": "zubot-jr[bot]", "type": "Bot"}}))
 elif args[:1] == ["api"]:
-    if "--method" in args and args[args.index("--method") + 1] == "PUT" and any(arg.endswith("/labels") for arg in args):
+    if "--method" in args and args[args.index("--method") + 1] == "DELETE":
+        sys.stdout.write("{}")
+    elif "--method" in args and args[args.index("--method") + 1] == "PUT" and any(arg.endswith("/labels") for arg in args):
         path = next(arg for arg in args if arg.endswith("/labels"))
         match = re.fullmatch(r"repos/([\w.-]+/[\w.-]+)/issues/([0-9]+)/labels", path)
         if not match:
@@ -136,15 +145,15 @@ else:
 
 class Rule(unittest.TestCase):
     def refused(self, text, pr=None, reviews=None, suites=()):
-        found = pr_land.reasons(pr or pull(), [review()] if reviews is None else reviews, suites)
+        found = gh_agent.pr_merge_reasons(pr or pull(), [review()] if reviews is None else reviews, suites)
         self.assertEqual(len(found), 1, found)
         self.assertIn(text, found[0])
 
     def test_reviewed_and_green_may_merge(self):
-        self.assertEqual(pr_land.reasons(pull(), [review()], [suite()]), [])
+        self.assertEqual(gh_agent.pr_merge_reasons(pull(), [review()], [suite()]), [])
 
     def test_repo_without_checks_may_merge(self):
-        self.assertEqual(pr_land.reasons(pull(statusCheckRollup=[]), [review()], []), [])
+        self.assertEqual(gh_agent.pr_merge_reasons(pull(statusCheckRollup=[]), [review()], []), [])
 
     def test_no_review(self):
         self.refused("no review", reviews=[])
@@ -161,7 +170,7 @@ class Rule(unittest.TestCase):
     def test_last_verdict_counts(self):
         self.refused("changes requested", reviews=[review(), review("CHANGES_REQUESTED")])
         self.refused("dismissed", reviews=[review("DISMISSED")])
-        self.assertEqual(pr_land.reasons(pull(), [review("CHANGES_REQUESTED", OLD), review(), review("COMMENTED")], []), [])
+        self.assertEqual(gh_agent.pr_merge_reasons(pull(), [review("CHANGES_REQUESTED", OLD), review(), review("COMMENTED")], []), [])
 
     def test_hold_label(self):
         self.refused("ready-for-human", pull(labels=[{"name": "ready-for-human"}]))
@@ -177,7 +186,7 @@ class Rule(unittest.TestCase):
         self.refused("startup_failure", nothing, suites=[suite("startup_failure", 0), suite()])
         self.refused("queued", nothing, suites=[suite(None, 0, status="queued")])
         healthy = [suite("skipped", 0), suite(None, 0, app="other", status="queued")]
-        self.assertEqual(pr_land.reasons(nothing, [review()], healthy), [])
+        self.assertEqual(gh_agent.pr_merge_reasons(nothing, [review()], healthy), [])
 
     def test_checks(self):
         for check, word in [
@@ -191,32 +200,32 @@ class Rule(unittest.TestCase):
 
 class Approved(unittest.TestCase):
     def test_single_number(self):
-        self.assertEqual(pr_land.approved_numbers("Approved: #304"), {304})
+        self.assertEqual(gh_agent.parent_approved_numbers("Approved: #304"), {304})
 
     def test_comma_list_and_leading_whitespace(self):
         self.assertEqual(
-            pr_land.approved_numbers("intro\n  Approved: #304, #305,\t#309\n"),
+            gh_agent.parent_approved_numbers("intro\n  Approved: #304, #305,\t#309\n"),
             {304, 305, 309},
         )
 
     def test_ranges_and_mixed_tokens(self):
         self.assertEqual(
-            pr_land.approved_numbers("Approved: #304-#307, #309, #311"),
+            gh_agent.parent_approved_numbers("Approved: #304-#307, #309, #311"),
             {304, 305, 306, 307, 309, 311},
         )
-        self.assertEqual(pr_land.approved_numbers("Approved: #304 - #306"), {304, 305, 306})
+        self.assertEqual(gh_agent.parent_approved_numbers("Approved: #304 - #306"), {304, 305, 306})
 
     def test_every_approved_line_counts(self):
-        self.assertEqual(pr_land.approved_numbers("Approved: #1\nApproved: #3-#4"), {1, 3, 4})
+        self.assertEqual(gh_agent.parent_approved_numbers("Approved: #1\nApproved: #3-#4"), {1, 3, 4})
 
     def test_unlisted_candidate_and_missing_line(self):
-        self.assertNotIn(310, pr_land.approved_numbers("Approved: #304-#307, #309"))
+        self.assertNotIn(310, gh_agent.parent_approved_numbers("Approved: #304-#307, #309"))
         for body in ["", None, "No approval here", "Not Approved: #304", "Approved #304"]:
-            self.assertEqual(pr_land.approved_numbers(body), set())
+            self.assertEqual(gh_agent.parent_approved_numbers(body), set())
 
     def test_malformed_tokens_are_ignored(self):
         body = "Approved: #304, 305, #306-, #-307, #abc, #309-#307, #310-#312, , #"
-        self.assertEqual(pr_land.approved_numbers(body), {304, 310, 311, 312})
+        self.assertEqual(gh_agent.parent_approved_numbers(body), {304, 310, 311, 312})
 
 
 class Command(unittest.TestCase):
@@ -270,18 +279,17 @@ class Command(unittest.TestCase):
         self.assertTrue(log[-1].endswith("/git/refs/heads/feat/x%232"), log[-1])
 
     def test_closed_linked_issue_loses_all_status_labels_and_keeps_others(self):
-        labels = list(pr_land.STATUS_LABEL_NAMES) + ["enhancement", "scope:zubot"]
+        labels = list(STATUS_LABEL_NAMES) + ["enhancement", "scope:zubot"]
         issues = {"o/r": {"9": issue("CLOSED", labels)}}
         done, log, final = self.land(refs=[ref(9)], issues=issues)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("pr-land: merged o/r#7 as ccccccc", done.stdout)
-        self.assertTrue(any("pr view 7 --repo o/r --json closingIssuesReferences" in line for line in log), log)
+        self.assertTrue(any("pr view 7 -R o/r --json closingIssuesReferences" in line for line in log), log)
         self.assertEqual([label["name"] for label in final["o/r"]["9"]["labels"]], ["enhancement", "scope:zubot"])
         edits = [line for line in log if "issue edit" in line]
-        self.assertEqual(
-            edits,
-            ["own issue edit 9 --repo o/r --remove-label " + ",".join(pr_land.STATUS_LABEL_NAMES)],
-        )
+        self.assertEqual(edits, [])
+        writes = [line for line in log if "--method PUT" in line and "/labels" in line]
+        self.assertEqual(writes, ["own api --method PUT repos/o/r/issues/9/labels --input -"])
 
     def test_open_linked_issue_is_untouched(self):
         issues = {"o/r": {"9": issue("OPEN", ["in-progress", "enhancement"])}}
@@ -304,9 +312,11 @@ class Command(unittest.TestCase):
         self.assertEqual([label["name"] for label in final["o/r"]["20"]["labels"]], ["bug"])
         self.assertEqual([label["name"] for label in final["up/other"]["12"]["labels"]], ["scope:x"])
         edits = [line for line in log if "issue edit" in line]
-        self.assertEqual(edits, [
-            "own issue edit 9 --repo o/r --remove-label in-progress",
-            "own issue edit 12 --repo up/other --remove-label ready-for-agent",
+        self.assertEqual(edits, [])
+        writes = [line for line in log if "--method PUT" in line and "/labels" in line]
+        self.assertEqual(writes, [
+            "own api --method PUT repos/o/r/issues/9/labels --input -",
+            "own api --method PUT repos/up/other/issues/12/labels --input -",
         ])
 
     def test_label_removal_failure_is_reported_and_merge_still_succeeds(self):
@@ -377,9 +387,9 @@ class Command(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stderr, "")
         self.assertEqual([label["name"] for label in final["o/r"]["10"]["labels"]], ["enhancement", "ready-for-agent"])
-        self.assertIn("own issue edit 9 --repo o/r --remove-label in-progress", log)
+        self.assertIn("own api --method PUT repos/o/r/issues/9/labels --input -", log)
         self.assertIn("own api --method PUT repos/o/r/issues/10/labels --input -", log)
-        self.assertFalse([line for line in log if "issue edit 10" in line], log)
+        self.assertFalse([line for line in log if "issue edit" in line], log)
 
     def test_approved_ranges_union_and_unlisted_candidates(self):
         issues = {
@@ -532,7 +542,9 @@ class Command(unittest.TestCase):
         self.assertEqual([label["name"] for label in final["o/r"]["11"]["labels"]], ["ready-for-agent"])
         writes = [line for line in log if "issues/" in line and line.endswith("/labels --input -")]
         self.assertEqual(writes, [
+            "own api --method PUT repos/o/r/issues/9/labels --input -",
             "own api --method PUT repos/o/r/issues/10/labels --input -",
+            "own api --method PUT repos/o/r/issues/20/labels --input -",
             "own api --method PUT repos/o/r/issues/11/labels --input -",
         ])
 

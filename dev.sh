@@ -129,6 +129,7 @@ cmd_ci_python() {
     python3 scripts/reviewer-home-load-test.py
     python3 scripts/pr-land-test.py
     python3 scripts/pr-watch-test.py
+    python3 scripts/github-bot-review-test.py
     python3 skills/orchestration/chief-blueprint/scripts/blueprint-test.py
 }
 

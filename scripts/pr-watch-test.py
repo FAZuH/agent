@@ -381,34 +381,34 @@ class Watch(unittest.TestCase):
         self.assertEqual(len(self.listener_calls()), 1)
         self.assert_listener_gone()
 
-    def test_listener_error_is_prefixed_and_exits_two(self):
+    def test_listener_error_is_prefixed_and_exits_four(self):
         done = self.run_watch(
             "42", views=[pull()],
             listen={"attach": False, "stderr": "subscription denied", "exit": 1},
         )
-        self.assertEqual(done.returncode, 2)
+        self.assertEqual(done.returncode, 4)
         self.assertIn("pr-watch: gh event listen failed: subscription denied", done.stderr)
         self.assertNotIn("Traceback", done.stderr)
 
-    def test_gh_pr_view_failure_is_prefixed_and_exits_two(self):
+    def test_gh_pr_view_failure_is_prefixed_and_exits_four(self):
         (self.root / "view-fail").write_text("")
         done = self.run_watch("42", views=[pull()], listen={"attach": True, "exit": 8})
-        self.assertEqual(done.returncode, 2)
+        self.assertEqual(done.returncode, 4)
         self.assertTrue(done.stderr.startswith("pr-watch: gh pr view failed:"), done.stderr)
         self.assertNotIn("Traceback", done.stderr)
         self.assertEqual(self.listener_calls(), [])
 
-    def test_gh_reviews_failure_is_prefixed_and_exits_two(self):
+    def test_gh_reviews_failure_is_prefixed_and_exits_four(self):
         (self.root / "reviews-fail").write_text("")
         done = self.run_watch("42", views=[pull()], listen={"attach": True, "exit": 8})
-        self.assertEqual(done.returncode, 2)
+        self.assertEqual(done.returncode, 4)
         self.assertTrue(done.stderr.startswith("pr-watch: gh api reviews failed:"), done.stderr)
         self.assertNotIn("Traceback", done.stderr)
         self.assertEqual(self.listener_calls(), [])
 
-    def test_missing_gh_is_prefixed_and_exits_two(self):
+    def test_missing_gh_is_prefixed_and_exits_four(self):
         done = self.run_watch("42", views=[pull()], use_python=True, path="/nonexistent")
-        self.assertEqual(done.returncode, 2)
+        self.assertEqual(done.returncode, 4)
         self.assertTrue(done.stderr.startswith("pr-watch:"), done.stderr)
         self.assertNotIn("Traceback", done.stderr)
 
