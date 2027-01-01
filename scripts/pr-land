@@ -13,9 +13,9 @@ Merges only when all of these hold:
 
 --check prints the answer and merges nothing.
 After a merge it deletes the PR branch, removes every status label from each
-linked issue the PR closed, and adds ready-for-agent to approved sub-issues
-that only those closed issues blocked; a cleanup failure is reported without
-undoing the merge.
+linked issue the PR closed, and replaces needs-triage with ready-for-agent on
+approved sub-issues that only those closed issues blocked; a cleanup failure is
+reported without undoing the merge.
 Exit: 0 merged (or may merge), 1 refused, 2 bad usage or a failed command.
 Needs gh, and zubot-token on PATH or in ZUBOT_TOKEN_HELPER; the helper gives a
 token with merge rights for `--merge` only.
@@ -45,9 +45,7 @@ REVIEWER_ID = 370127271  # zubot-jr[bot]
 HOLD_LABEL = status_labels.READY_FOR_HUMAN
 STATUS_LABEL_NAMES = status_labels.STATUS_LABEL_NAMES
 READY_FOR_AGENT = status_labels.READY_FOR_AGENT
-HOLDING_LABELS = frozenset({
-    "needs-triage", "needs-info", "needs-design", "planned", "ready-for-human", "wontfix",
-})
+NEEDS_TRIAGE = "needs-triage"
 VERDICTS = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}
 PASSED = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 FIELDS = "state,isDraft,mergeable,labels,headRefOid,headRefName,isCrossRepository,statusCheckRollup"
@@ -106,8 +104,8 @@ def reasons(pr, reviews, suites):
     return found
 
 
-def run(args, env=None):
-    done = subprocess.run(args, capture_output=True, text=True, env=env, check=False)
+def run(args, env=None, stdin=None):
+    done = subprocess.run(args, capture_output=True, text=True, env=env, input=stdin, check=False)
     if done.returncode != 0:
         raise CommandError(f"{args[0]} {args[1]} failed: {done.stderr.strip() or 'no message'}")
     return done.stdout
@@ -149,6 +147,21 @@ def label_names(issue):
         label.get("name") for label in labels
         if isinstance(label, dict) and isinstance(label.get("name"), str)
     }
+
+
+def non_status_label_names(issue):
+    labels = issue.get("labels") if isinstance(issue, dict) else None
+    if not isinstance(labels, list):
+        return []
+    names = []
+    for label in labels:
+        if not isinstance(label, dict):
+            continue
+        name = label.get("name")
+        if not isinstance(name, str) or name in STATUS_LABEL_NAMES or name in names:
+            continue
+        names.append(name)
+    return names
 
 
 def approved_numbers(body):
@@ -238,7 +251,7 @@ def mark_unblocked_subissues(repo, closed_number, marked, parent_bodies):
         if not isinstance(candidate, dict) or candidate.get("state") != "OPEN":
             continue
         labels = label_names(candidate)
-        if READY_FOR_AGENT in labels or labels & HOLDING_LABELS:
+        if labels & set(STATUS_LABEL_NAMES) != {NEEDS_TRIAGE}:
             continue
         if has_open_blocker(candidate.get("blockedBy")):
             continue
@@ -252,14 +265,19 @@ def mark_unblocked_subissues(repo, closed_number, marked, parent_bodies):
         body = parent_body(parent_repo, parent_number, parent_bodies)
         if issue_number not in approved_numbers(body):
             continue
+        new_labels = non_status_label_names(candidate) + [READY_FOR_AGENT]
         try:
-            run([
-                "gh", "issue", "edit", str(issue_number), "--repo", issue_repo,
-                "--add-label", READY_FOR_AGENT,
-            ])
+            run(
+                [
+                    "gh", "api", "--method", "PUT",
+                    f"repos/{issue_repo}/issues/{issue_number}/labels",
+                    "--input", "-",
+                ],
+                stdin=json.dumps({"labels": new_labels}),
+            )
         except (CommandError, OSError) as error:
             print(
-                f"pr-land: could not add {READY_FOR_AGENT} to {issue_repo}#{issue_number}: {error}",
+                f"pr-land: could not set {READY_FOR_AGENT} on {issue_repo}#{issue_number}: {error}",
                 file=sys.stderr,
             )
             continue
