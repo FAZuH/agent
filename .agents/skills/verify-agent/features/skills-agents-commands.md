@@ -65,3 +65,6 @@ To prove a model follows a skill or agent, use `new` without `--no-model`,
   playbook, and absolute rule; a colon session label is not a Board name.
 - When a directory is removed, check subagents whose output location was that
   directory; redirect the write path instead of only deleting the line.
+- The throwaway `--dir` links only `skills/*/*`, `agents/*/*.md`, and
+  `commands/*.md`, so `.agents/skills/` project skills do not appear in
+  `/api/skill` there; item-load covers only the linked set.
