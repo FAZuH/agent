@@ -130,7 +130,7 @@ Only when branch work is done (merged, or the user wants the worktree gone).
 1. **Skip what a merge already satisfied.** The docs update and commit proposal above are no-ops for merged work: re-running them invites "updating" docs for merged work. Left: the summary.
 2. **Let the merge or sweep clean merged work.** Merged local worktrees and branches are cleaned automatically; no hand `git branch -D` is needed.
    - `gh-agent pr merge` removes the PR head branch's local worktree and branch after a confirmed merge when the command runs inside a checkout whose `origin` matches the PR repo and:
-     - merged proof: the local branch tip equals the merged PR head sha, or is an ancestor of the merge commit or `origin/<default>`;
+     - merged proof: the local branch tip equals the merged PR head sha, or is an ancestor of a locally present merge commit or local `origin/<default>` ref;
      - the worktree is clean (`git status` empty, submodules clean) and every ignored entry is a rebuildable cache in the allowlist (`__pycache__`, `node_modules`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`);
      - the branch is not protected: never `main`, `master`, `deploy` or the repo default branch, the current branch, a branch checked out by another worktree, a detached worktree (`reviewer-home`), a locked worktree, or a worktree containing the cwd.
      It keeps and reports anything it cannot prove or clean; `--no-worktree-cleanup` opts out, and `pr-land` inherits this.

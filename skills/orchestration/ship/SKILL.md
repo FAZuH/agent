@@ -76,7 +76,9 @@ resolved set in one line before any work.
         merged worktree and branch when its guards pass (origin match, merged
         proof, clean worktree with only allowlisted ignored caches, not
         protected) and warns when it keeps them. `stop=pr` skips this.
-     5. For leftovers (or `worktree=off` merged branches), run
+     5. `worktree=off`: switch back to the base branch first (`git switch
+        <base>`); the sweep keeps a checked-out branch. Then for leftovers (or
+        switched `worktree=off` merged branches), run
         `gh-agent worktree cleanup` from the main checkout (dry-run, then
         `--apply`). @worktree close only for what the sweep keeps; never delete
         the default branch or an unmerged branch.
