@@ -263,7 +263,7 @@ through small batched PRs:
   Fetch the default branch and read the feature map with
   `git show origin/<default>:<path>`. The clean merged temporary worktree is
   removed automatically by `gh-agent pr merge` after the merge; if cleanup
-  keeps it (dirty, protected, or merged with `--no-worktree-cleanup`), remove
+  keeps it (dirty, protected, in use, or merged with `--no-worktree-cleanup`), remove
   it with `git worktree remove` and run `git worktree prune` after a failed
   removal.
 - Use a fresh `review` subagent that did not write the map for the verdict;
