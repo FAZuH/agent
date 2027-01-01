@@ -202,3 +202,6 @@ turns; use a `control-context-watch` run for data).
   threshold only; `window` in the snapshot is the model context window. The
   panel's **Full** state and **Compacts at** line read `compactAt`, falling back
   to `window` when an older server omits it.
+- The panel's "What happens next" sentences are quoted verbatim in
+  `plugins-rune/context-watch/README.md`; a server compaction-timing change
+  must update `init.js`, the README, and `settings.test.js` together.
