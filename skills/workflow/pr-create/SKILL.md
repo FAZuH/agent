@@ -27,7 +27,7 @@ Detect the default branch first, never hardcode `main`:
 
 ```bash
 # Primary: ask GitHub directly, authoritative for PR base and merge behavior
-gh repo view --json defaultBranchRef --jq .defaultBranchRef.name
+gh-agent --json repo view | jq -r .data.defaultBranch
 # Fallback A: resolve the remote's HEAD ref, e.g. "refs/remotes/origin/main"
 git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null
 # Fallback B: the remote's advertised HEAD
@@ -151,7 +151,7 @@ git push -u origin HEAD
 
 ### 8. Create PR
 
-`gh` CLI, description via temp file (never inline Markdown through the shell):
+`gh-agent pr create` as FAZuH, description via temp file (never inline Markdown through the shell):
 
 ```bash
 # 1. Write the drafted description to a FRESH temp file, never a fixed path
@@ -159,13 +159,14 @@ body=$(mktemp -t pr-body-XXXXXX.md)
 # 2. Assert the file has content before handing it to a flag that replaces the body
 test -s "$body" || { echo "PR body file is empty: $body" >&2; exit 1; }
 # 3. Create the PR using the --body-file flag
-gh pr create --title "type(scope): succinct description" --body-file "$body"
+gh-agent --repo <owner/repo> pr create --title "type(scope): succinct description" --body-file "$body"
 # 4. Remove the temporary file
 rm "$body"
 ```
 
-- **Never pass an unverified path to `--body-file`.** The flag replaces the body with the file's contents, so a missing or empty file silently wipes it. `mktemp` in the same command, `test -s` before the call, never `>>` onto a path that may not exist (it recreates the file as empty). Cross-session drafts go under `/tmp/opencode/`, not bare `/tmp/`. Same guard for `gh issue edit --body-file`.
+- **Never pass an unverified path to `--body-file`.** The flag replaces the body with the file's contents, so a missing or empty file silently wipes it. `mktemp` in the same command, `test -s` before the call, never `>>` onto a path that may not exist (it recreates the file as empty). Cross-session drafts go under `/tmp/opencode/`, not bare `/tmp/`. Same guard for `gh-agent issue edit --body-file`.
 - **Title**: [Conventional Commits](https://www.conventionalcommits.org/) if the repo uses it (match recent commits when in doubt).
+- **Labels**: `--label` takes non-status labels the repo has; a status label there is refused. `pr create` adds the `ready-for-human` hold automatically when a linked issue is `needs-design`; add a hold with `gh-agent pr hold <pr>` otherwise. Use `--draft` for a draft PR.
 
 ## Dependency graph
 

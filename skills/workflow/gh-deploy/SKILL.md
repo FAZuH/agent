@@ -31,7 +31,7 @@ create or manage branch rulesets or branch protection.
 
 Some repos run CI on a schedule, not on pull requests:
 `ci-scheduled.yml` calls `ci.yml` hourly on `main` when there is a new commit,
-and `./dev.sh ci` runs the same checks locally. PRs have no checks; `pr-land`
+and `./dev.sh ci` runs the same checks locally. PRs have no checks; `gh-agent pr merge`
 rejects only checks that exist. If this machine has a skill for syncing shared
 workflows, load it: it owns those files. Otherwise add a scheduled workflow
 whose steps match the repo's local CI command.
@@ -64,9 +64,9 @@ git push -u origin main
 
 | Expected | By | Set it with |
 | --- | --- | --- |
-| Shared status labels such as `ready-for-human`, `in-progress`, `needs-design` | `pr-land`, @issue-create, @issue-lifecycle | Run `scripts/status-labels sync <repo>` from a `FAZuH/agent` checkout; adds missing ones and updates outdated ones, leaves other labels alone |
-| The review app is installed on the repo | reviews, `pr-land` | the check below; only the user can install it |
-| Merge commits are allowed | `pr-land` | `gh repo edit <repo> --enable-merge-commit` |
+| Shared status labels such as `ready-for-human`, `in-progress`, `needs-design` | `gh-agent pr merge`, @issue-create, @issue-lifecycle | Run `gh-agent labels sync <repo>` from a `FAZuH/agent` checkout; adds missing ones and updates outdated ones, leaves other labels alone |
+| The review app is installed on the repo | reviews, `gh-agent pr merge` | the check below; only the user can install it |
+| Merge commits are allowed | `gh-agent pr merge` | `gh repo edit <repo> --enable-merge-commit` |
 | `docs/dev/commit-scopes.md` | commits, PR titles | @commit-scopes; without it, no scopes |
 | `docs/dev/changelog.md` | @changelog | only for a hand-written changelog |
 

@@ -89,7 +89,7 @@ move` across devices fails.
    ```bash
    git worktree list
    git branch --show-current
-   gh pr view --json number,url,state,baseRefName,headRefName,mergeable,mergeStateStatus
+   gh-agent pr view --json
    ```
 
    If no PR exists, complete the applicable @pr-create steps first. If the current directory is the main tree rather than the feature worktree, locate the feature worktree from `git worktree list` and run worktree commands there.
@@ -98,7 +98,7 @@ move` across devices fails.
    Treat these as conflict signals:
 
    - `mergeable` is `CONFLICTING`.
-   - `mergeStateStatus` reports conflicts or a blocked merge caused by divergence.
+   - `mergeStateStatus` reports conflicts or a blocked merge caused by divergence (use raw `gh pr view --json mergeStateStatus` when the wrapper lacks that field).
    - Git reports conflicts during a merge or rebase against the PR base.
    - PR checks, when the repo runs them, reveal a conflict-resolution regression.
 6. **Resolve only simple conflicts.** When conflicts are limited, mechanical, and behavior-preserving, resolve them in the worktree. Examples: importing both independent additions, keeping compatible formatting changes, choosing the version matching the already-agreed implementation without changing its behavior.

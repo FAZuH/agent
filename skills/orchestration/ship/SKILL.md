@@ -27,8 +27,8 @@ resolved set in one line before any work.
 
 ## Steps
 
-1. **Find state.** `git worktree list`, `gh pr view`, and `gh issue view` when
-   issues are on. Resume at the first missing step; never duplicate an issue,
+1. **Find state.** `git worktree list`, `gh-agent pr view`, and `gh-agent issue
+   view` when issues are on. Resume at the first missing step; never duplicate an issue,
    worktree, or PR. Read the repo's AGENTS.md for base branch and CI. With
    issues on: skip a `ready-for-agent` issue with open blockers; claim each
    existing issue's Board task via @issue-lifecycle (claiming sets
