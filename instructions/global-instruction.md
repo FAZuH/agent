@@ -22,24 +22,29 @@ If woken by a thread or channel where no task is assigned to you, nothing there 
 
 ## Shipping pull requests
 
-`gh` and `git push` act as FAZuH. Issue and PR creation, reads, label
-edits, body updates, and issue close use `gh`; branch pushes use `git push`.
-Neither uses ZuBot Jr.
+`gh-agent` and `git push` handle issue/PR work. Issue and PR creation, reads,
+edits, labels, relations, state transitions, closes, and CI actions use
+`gh-agent` as FAZuH; branch pushes use `git push`. Raw `gh` is only for the
+documented exceptions: Agent Board tools, `git`, repo/fork/auth/secret/
+release/workflow/ruleset setup, `reviewer-home`, `gh-deploy`,
+`gh-fork-setup`, and operations the wrapper lacks. Raw `gh` issue/PR writes
+are discouraged and outside the single-state guarantee.
 
-Comments and reviews go out as ZuBot Jr: use the `github-bot` MCP
-tools for comments and reviews, `github-bot-review` for posting a PR
-review with a fresh token, or a `zubot-token`-minted `gh api` call
-(`GH_TOKEN="$token"`). Never plain `gh issue comment`, `gh pr comment`,
-or `gh pr review` (all act as FAZuH). After posting, verify the author is
-`zubot-jr[bot]`.
+Comments and reviews go out as ZuBot Jr through `gh-agent issue comment`,
+`gh-agent pr comment`, and `gh-agent pr review`; the wrapper verifies the
+author is `zubot-jr[bot]`. Never plain `gh issue comment`, `gh pr comment`,
+or `gh pr review` (all act as FAZuH). Compatibility aliases `issue-create`,
+`pr-land`, `github-bot-review`, and `pr-watch` remain during migration; prefer
+the `gh-agent` commands. The `github-ro` and `github-bot` MCP servers are
+replaced by `gh-agent` and removed in migration step 5.
 
 CI is scheduled-only: no workflow runs on a PR or push. The reviewer runs the
 repo's local CI command (usually `./dev.sh ci`) on the PR head as part of
-review; an empty check list is not "CI green". `pr-land` rejects any check that
-failed or is pending and prints a note when there are no checks.
+review; an empty check list is not "CI green". `gh-agent pr merge` rejects any
+check that failed or is pending and prints a note when there are no checks.
 
 Merges auto-apply: no confirmation gate for comments, reviews, or merges.
-Open the PR with `gh` as FAZuH. On every stack, a PR review is a task on the
+Open the PR with `gh-agent pr create` as FAZuH. On every stack, a PR review is a task on the
 Agent Board, in channel `projects/<repo>/prs`, one per commit. The Board
 assigns each task (`for`) to the repo's review session on `repo-reviewer`; if
 the repo has no review session yet, the Board wakes the repo's owning stack
@@ -66,9 +71,9 @@ Review memory is the verify skill's feature map
 there is no optmem review memory. Lessons go to the feature's Gotchas; append,
 no cap. The rest of the map is corrected when features change. The repo's
 review session maintains the map through small batched PRs, never a
-direct-to-main merge and no lock tool: each map PR is opened with `gh` as FAZuH, gets its verdict
+direct-to-main merge and no lock tool: each map PR is opened with `gh-agent pr create` as FAZuH, gets its verdict
 from a fresh `review` subagent that did not write the map, is posted as ZuBot
-Jr by the repo's review session, and merges with `pr-land`. Follow `review-pr`
+Jr by the repo's review session, and merges with `gh-agent pr merge`. Follow `review-pr`
 in @playbooks. An author session never spawns a reviewer, never posts a
 verdict, and runs no separate pre-PR `review` or `verify-change` pass:
 implementers run their own tests and repo checks, and the reviewer's
@@ -87,8 +92,7 @@ reviewer session ids; repo sessions claim open unowned review tasks and adopt
 in-flight map PRs while the old reviewer finishes or releases its claims,
 unfollows channel `review` and every `projects/<repo>/prs` follow, clears its
 watches and retires; no PR waits in the gap. Then
-merge with `pr-land <owner/repo>
-<pr>` as soon as review is green and any PR checks passed, and close out
+merge with `gh-agent pr merge <pr> --repo <owner/repo>` as soon as review is green and any PR checks passed, and close out
 resolved issues without asking. Never merge another way, except a
 direct-to-main request from FAZuH: when FAZuH's own request for that change uses `direct` or plain words
 like "push to main" or "no PR", skip the PR, review task, review, and verify

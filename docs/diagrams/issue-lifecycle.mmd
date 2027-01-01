@@ -1,52 +1,63 @@
 flowchart TD
   subgraph legend["Legend"]
     direction TB
-    l1{{label}}:::plain ~~~ l2[step]:::plain ~~~ lh[Human]:::human ~~~ la[Agent]:::agent ~~~ lc[[Automatic]]:::auto
+    l1{{label}}:::plain ~~~ lh[Maintainer]:::human ~~~ la[Agent]:::agent ~~~ lc[[Automatic]]:::auto ~~~ lg[GitHub or out-of-band]:::plain
   end
 
-  mine([Maintainer's issue]):::plain
-  theirs([Someone else's issue or PR]):::plain
+  new(["(new)"]):::plain
   triage{{"needs-triage"}}:::human
   info{{"needs-info"}}:::human
   nd{{"needs-design"}}:::human
-  chosen[Agent writes the choice<br/>into the issue]:::agent
-  approve{Maintainer<br/>approves?}:::human
+  planned{{"planned"}}:::human
   rfa{{"ready-for-agent"}}:::agent
-  planned{{"planned<br/>will do, not now"}}:::human
-  task[[Board task created]]:::auto
   wip{{"in-progress"}}:::agent
-  pr[PR open and reviewed]:::agent
   hum{{"ready-for-human"}}:::human
-  clean[[pr-land removes status labels,<br/>marks approved unblocked<br/>sub-issues ready]]:::auto
-  closeout["issue-lifecycle comments,<br/>closes fully resolved issues if still open,<br/>completes the Board task"]:::agent
-  partial["issue-lifecycle comments only;<br/>in-progress stays"]:::agent
-  closed([Closed]):::plain
-  wontfix{{"wontfix"}}:::plain
+  wont{{"wontfix"}}:::human
+  closed([closed: zero status labels]):::plain
+  invalid_open["open: no_state or multiple_state<br/>(open:no_state / open:any)"]:::plain
+  invalid_closed["closed: state_on_closed<br/>(closed:invalid)"]:::plain
+  task[[Board task: wanted for OPEN ready-for-agent or in-progress;<br/>kept active on claim; cancel only exact known-other state or not-planned;<br/>zero or multiple status labels leave the task]]:::auto
+  oob["Out-of-band: raw gh, GitHub UI, issue template,<br/>GitHub auto-close/reopen; repair only:<br/>issue status validate / normalize"]:::plain
+  statusnote["issue status set: any of the 7 non-in-progress states<br/>to any other non-in-progress state"]:::plain
+  close_sink["issue close / issue close --not-planned /<br/>issue closeout --resolved: any open state -> closed<br/>(state labels removed in the same update)"]:::auto
+  prmarks["PR markers (not issue states):<br/>pr hold / pr hold --clear on ready-for-human;<br/>pr allow / pr allow --revoke on ready-for-agent;<br/>pr create adds a hold when a linked issue is needs-design"]:::plain
 
-  theirs --> triage
-  mine -->|not sure yet| triage
-  mine -->|open question| nd
-  mine -->|clear| approve
-  triage <-->|question / reply| info
-  triage -->|open question| nd
-  triage -->|clear| approve
-  triage -->|not doing it| wontfix
-  nd -->|you choose| chosen
-  chosen --> approve
-  approve -->|yes| rfa
-  approve -->|not now| planned
-  planned -->|you say go| rfa
+  new -->|"issue create --state<br/>one of 7, never in-progress<br/>(needs-triage shown)"| triage
+  triage -->|"question<br/>status set needs-info<br/>(triage agent)"| info
+  info -->|"reply / re-triage<br/>status set needs-triage<br/>(triage agent)"| triage
+  triage -->|"open question<br/>status set needs-design"| nd
+  nd -->|"approval<br/>status set ready-for-agent"| rfa
+  triage -->|"approve<br/>status set ready-for-agent"| rfa
+  triage -->|"defer<br/>status set planned"| planned
+  planned -->|"say go<br/>status set ready-for-agent"| rfa
+  triage -->|"reject<br/>status set wontfix"| wont
+  rfa <-->|"hold / clear hold<br/>status set ready-for-human / status set to state"| hum
+  statusnote -.- triage
+
   rfa --> task
-  task -->|agent claims| wip
-  wip -->|released, blocked, paused or dropped| rfa
-  wip --> pr
-  pr -.->|hold| hum
-  hum -.->|cleared| pr
-  pr -->|merged, fully resolved| clean
-  clean --> closeout
-  closeout --> closed
-  pr -->|merged, partly resolved| partial
-  partial --> wip
+  task -->|"claim task, then issue claim<br/>(agent; Board keeps task)"| wip
+  wip -->|"release / fail / block / pause / drop<br/>issue release (default ready-for-agent)"| rfa
+  wip -->|"handoff<br/>issue release --to ready-for-human"| hum
+  triage -.->|"approved sub-issue unblocked<br/>(auto cleanup: pr merge / issue close /<br/>issue approvals sync --parent)"| rfa
+
+  triage -.-> close_sink
+  info -.-> close_sink
+  nd -.-> close_sink
+  planned -.-> close_sink
+  rfa -.-> close_sink
+  wip -.-> close_sink
+  hum -.-> close_sink
+  wont -.-> close_sink
+  close_sink --> closed
+
+  closed -->|"issue open<br/>default needs-triage; explicit --state for others"| triage
+  invalid_open -->|"issue status normalize<br/>zero -> needs-triage; multi needs --state"| triage
+  invalid_open -->|"issue status normalize --state in-progress<br/>(repair only)"| wip
+  invalid_closed -->|"issue status normalize /<br/>closed cleanup"| closed
+  oob -.- invalid_open
+  oob -.- invalid_closed
+  prmarks -.- hum
+  prmarks -.- rfa
 
   classDef human fill:#ffd8a8,stroke:#d9480f,stroke-width:2px,color:#111
   classDef agent fill:#a5d8ff,stroke:#1864ab,stroke-width:2px,color:#111

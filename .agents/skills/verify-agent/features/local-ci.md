@@ -28,12 +28,11 @@ Pass: exit 0 and every part passes. Run it on the PR head, not the base.
 ## Gotchas
 
 - A PR has no checks under scheduled-only CI; an empty check list is never CI
-  green. When a PR has no rollup checks and no suite check runs, `pr-land`
-  passes it and prints `pr-land: no PR checks on <sha7>; scheduled-only CI
-  requires local CI evidence in the review` on stderr for merge and `--check`.
-  Failed or pending checks, and an Actions suite that never started (0 check
-  runs with a failing or pending result), still refuse; a skipped or neutral
-  0-run suite passes.
+  green. When a PR has no rollup checks and no suite check runs,
+  `gh-agent pr merge` (and its `pr-land` compatibility alias) passes it and
+  prints a no-checks note on stderr for merge and `--check`. Failed or pending
+  checks, and an Actions suite that never started (0 check runs with a failing
+  or pending result), still refuse; a skipped or neutral 0-run suite passes.
 - The scheduled `check` job compares `main` with the last completed successful
   or failed run; cancelled, timed-out, and startup-failure runs are ignored, so
   a failed run on `main`'s head makes later hourly runs skip until a new

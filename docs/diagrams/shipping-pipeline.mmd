@@ -19,7 +19,7 @@ flowchart TD
   hold -->|yes| human[User merges it]:::user
   hold -->|no| ci{"PR checks green<br/>or none?"}:::auto
   ci -->|failed| impl
-  ci -->|yes| land[pr-land merges]:::auto
+  ci -->|yes| land[gh-agent pr merge]:::auto
   human --> close
   land --> close[Close out issues]:::lead
   close --> ship[Deploy or release if needed]:::lead

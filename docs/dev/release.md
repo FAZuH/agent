@@ -73,13 +73,13 @@ created with `GITHUB_TOKEN` wait for a write-access user to approve). Find
 the run and approve it:
 
 ```sh
-gh run list --repo <owner>/<repo> --branch chore/release-vX.Y.Z --event pull_request --status action_required --json databaseId
-gh api --method POST repos/<owner>/<repo>/actions/runs/<run-id>/approve
+gh-agent --repo <owner>/<repo> ci runs list --branch chore/release-vX.Y.Z --event pull_request --status action_required
+gh-agent --repo <owner>/<repo> ci run approve <run-id>
 ```
 
-`gh run approve` does not exist; pressing **Approve workflows to run** on the
-PR is the UI equivalent. Wait for the required checks, then approve the PR
-and merge it with a merge commit.
+`gh run approve` does not exist; `gh-agent ci run approve` posts the approval
+and pressing **Approve workflows to run** on the PR is the UI equivalent. Wait
+for the required checks, then approve the PR and merge it with a merge commit.
 
 Agent Board creates one review task per PR commit on every stack. For the
 release PR (opened by `github-actions[bot]`), look for that auto-created task

@@ -72,3 +72,6 @@ To prove a model follows a skill or agent, use `new` without `--no-model`,
   the ship skill, the pr-watchmerge skill, the global instruction, the agent
   defs, the issue-lifecycle skill, and the playbooks; a missing spot leaves
   the flow ending at the push.
+- `gh-agent` wording in agents, skills, instructions, and docs must match the
+  command surface and transition table in `scripts/gh-agent`; a stale `gh
+  issue`/`gh pr`/`gh label` write example is a docs bug.

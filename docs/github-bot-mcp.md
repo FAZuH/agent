@@ -1,11 +1,19 @@
 # GitHub Bot MCP
 
+> Migration status: `gh-agent` replaces this server and `github-ro` for agent
+> issue/PR work. Comments, reviews, and merges go through `gh-agent issue
+> comment`, `gh-agent pr comment`, `gh-agent pr review`, and `gh-agent pr
+> merge`; issue/PR reads, edits, labels, relations, and CI go through
+> `gh-agent`. This server, its config, and its container are still present
+> until migration step 5 removes them. Do not use it for operations
+> `gh-agent` covers.
+
 `github-bot-mcp` bridges an MCP client's stdio transport to one shared GitHub
 MCP server container, authenticating every request as ZuBot Jr.
 
 ZuBot Jr is only for issue and pull request messages (comments, reviews,
-verification notes) and merges. Issue and PR creation goes through `gh` as
-FAZuH.
+verification notes) and merges. Issue and PR creation goes through `gh-agent`
+as FAZuH.
 
 ## Architecture
 
@@ -47,9 +55,9 @@ stdio bridge before token mint or container POST:
   also denied). The v2.3.0 `issue_write` schema defines only `create` and
   `update`.
 - Denied calls return an MCP result with `isError: true` and text naming the
-  blocked tool: ZuBot Jr must not create issues or PRs; create them with `gh`
-  as FAZuH, then use ZuBot Jr for messages (comments/reviews) and merges. No
-  token is minted and no request reaches the shared container.
+  blocked tool: ZuBot Jr must not create issues or PRs; create them with
+  `gh-agent` as FAZuH, then use ZuBot Jr for messages (comments/reviews) and
+  merges. No token is minted and no request reaches the shared container.
 - A JSON-RPC batch containing any denied call is rejected whole: denied request
   ids receive the policy `isError` result, other request ids receive a
   `-32603` policy error naming the blocked tool, and notifications stay
@@ -62,8 +70,9 @@ labels), `add_issue_comment`, `update_issue_comment`,
 tools, `sub_issue_write`, `get_label`, `update_pull_request`,
 `update_pull_request_branch`, and `merge_pull_request`. Merging still fails when
 `zubot-token` gives a token without `contents: write`, which is what it should do
-without `--merge`: merges go through [`pr-land`](../scripts/pr-land), except an
-explicit direct-to-main request from FAZuH in @ship. `issue_write` stays
+without `--merge`: merges go through `gh-agent pr merge` (compatibility alias `pr-land` remains
+during migration), except an explicit direct-to-main request from FAZuH in
+@ship. `issue_write` stays
 listed by `tools/list` because updates and closes remain allowed.
 
 In this repository a ruleset on `main`, when present, wants one approval of
@@ -72,7 +81,8 @@ scheduled-only CI it requires no status checks. ZuBot Jr's approval counts.
 ZuBot Jr and other non-admin tokens cannot bypass the ruleset; FAZuH's account
 can, so agents pushing as that account merge directly to `main` only when
 FAZuH's own request uses the `direct` keyword ("push to main", "no PR"). When
-no ruleset is present, `pr-land` is the merge gate.
+no ruleset is present, `gh-agent pr merge` is the merge gate (the `pr-land`
+alias remains during migration).
 
 ## Prerequisites
 
