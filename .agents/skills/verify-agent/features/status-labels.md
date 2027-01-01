@@ -40,6 +40,8 @@ python3 scripts/issue-create-test.py
 python3 scripts/gh-agent-test.py
 python3 scripts/gh-agent-model-test.py
 python3 scripts/pr-land-test.py
+python3 scripts/pr-watch-test.py
+python3 scripts/github-bot-review-test.py
 python3 scripts/status-labels list --json
 python3 scripts/status-labels sync --dry-run FAZuH/agent
 ```
