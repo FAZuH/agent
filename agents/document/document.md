@@ -51,6 +51,9 @@ permissions:
     resource: "gh *"
     effect: allow
   - action: shell
+    resource: "gh-agent *"
+    effect: allow
+  - action: shell
     resource: "git *"
     effect: allow
   - action: shell
