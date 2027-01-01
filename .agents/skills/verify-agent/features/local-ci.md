@@ -27,9 +27,12 @@ Pass: exit 0 and every part passes. Run it on the PR head, not the base.
 ## Gotchas
 
 - A PR has no checks under scheduled-only CI; an empty check list is never CI
-  green. `pr-land` prints `pr-land: no PR checks on <sha7>; scheduled-only CI
-  requires local CI evidence in the review` on merge and `--check`; failed or
-  pending checks, and Actions suites with 0 runs, still refuse.
+  green. When a PR has no rollup checks and no suite check runs, `pr-land`
+  passes it and prints `pr-land: no PR checks on <sha7>; scheduled-only CI
+  requires local CI evidence in the review` on stderr for merge and `--check`.
+  Failed or pending checks, and an Actions suite that never started (0 check
+  runs with a failing or pending result), still refuse; a skipped or neutral
+  0-run suite passes.
 - The scheduled `check` job compares `main` with the last completed run,
   including failed or cancelled ones, so a failed run on `main`'s head makes
   later hourly runs skip until a new commit; `workflow_dispatch` retries.
