@@ -5,7 +5,6 @@ import importlib.machinery
 import importlib.util
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -124,31 +123,34 @@ class LabelList(unittest.TestCase):
 
 
 class ClaimReleaseDocs(unittest.TestCase):
-    def test_skills_create_in_progress_with_canonical_color_and_description(self):
-        canonical = next(label for label in status_labels.STATUS_LABELS if label["name"] == "in-progress")
-        for path in (AGENT_BOARD_SKILL, ISSUE_LIFECYCLE_SKILL):
-            match = re.search(
-                r"gh label create in-progress -R \S+ --color (\S+) --description \"([^\"]+)\"",
-                path.read_text(),
-            )
-            self.assertIsNotNone(match, f"{path} must create in-progress canonically")
-            self.assertEqual(match.group(1), canonical["color"], path)
-            self.assertEqual(match.group(2), canonical["description"], path)
+    SKILLS = (AGENT_BOARD_SKILL, ISSUE_LIFECYCLE_SKILL)
 
-    def test_claim_and_release_edit_the_issue_label(self):
-        for path in (AGENT_BOARD_SKILL, ISSUE_LIFECYCLE_SKILL):
-            text = path.read_text()
-            self.assertIn("about=<owner>/<repo>#<n>", text, path)
-            self.assertIn("--add-label in-progress", text, path)
-            self.assertIn("--remove-label in-progress", text, path)
+    def test_claim_and_release_use_gh_agent_issue_transitions(self):
+        for path in self.SKILLS:
+            with self.subTest(path=path):
+                text = path.read_text()
+                self.assertIn("about=<owner>/<repo>#<n>", text)
+                self.assertIn("gh-agent", text)
+                self.assertIn("issue claim", text)
+                self.assertIn("issue release", text)
 
-    def test_skills_find_labels_above_the_gh_default_limit(self):
-        for path in (AGENT_BOARD_SKILL, ISSUE_LIFECYCLE_SKILL):
-            self.assertRegex(path.read_text(), r"gh label list[^\n]*(--limit 1000|--search)", path)
+    def test_skills_do_not_edit_status_labels_by_hand(self):
+        for path in self.SKILLS:
+            with self.subTest(path=path):
+                text = path.read_text()
+                self.assertNotIn("--add-label in-progress", text)
+                self.assertNotIn("--remove-label in-progress", text)
+                self.assertNotIn("gh label create in-progress", text)
 
     def test_board_skill_names_the_issue_task_channel(self):
-        for path in (AGENT_BOARD_SKILL, ISSUE_LIFECYCLE_SKILL):
-            self.assertIn("projects/<repo>/issues", path.read_text(), path)
+        for path in self.SKILLS:
+            with self.subTest(path=path):
+                self.assertIn("projects/<repo>/issues", path.read_text())
+
+    def test_issue_lifecycle_uses_gh_agent_closeout_and_approvals(self):
+        text = ISSUE_LIFECYCLE_SKILL.read_text()
+        self.assertIn("issue closeout", text)
+        self.assertIn("issue approvals sync", text)
 
 
 class Sync(unittest.TestCase):
