@@ -391,7 +391,7 @@ def check_normalize_plans():
                     plan = gh_agent.normalize_plan(issue_state, labels, target)
                     outcome = plan["outcome"]
                     if outcome == "refuse":
-                        allowed = {"state_on_closed", "invalid_state", "ambiguous_multi"}
+                        allowed = {"state_on_closed", "invalid_state", "ambiguous_multi", "not_invalid_state"}
                         if plan.get("code") not in allowed or "labels_after" in plan:
                             bad.append(("refuse-shape", issue_state, mask, target, plan))
                         if issue_state == "closed" and target is not None and plan.get("code") != "state_on_closed":
@@ -400,6 +400,17 @@ def check_normalize_plans():
                             bad.append(("open-refuse", mask, plan))
                         if issue_state == "open" and target is None and popcount(mask) > 1 and plan.get("code") != "ambiguous_multi":
                             bad.append(("ambiguous", mask, plan))
+                        if (
+                            issue_state == "open" and target == "in-progress"
+                            and (popcount(mask) != 1 or mask == BIT["in-progress"])
+                        ):
+                            bad.append(("in-progress-refusal", mask, target, plan))
+                        if (
+                            issue_state == "open" and target == "in-progress"
+                            and popcount(mask) == 1 and mask != BIT["in-progress"]
+                            and plan.get("code") != "not_invalid_state"
+                        ):
+                            bad.append(("canonical-in-progress-refusal", mask, target, plan))
                         continue
                     after = plan_names(plan)
                     # non-state preservation
@@ -491,6 +502,7 @@ def check_transition_table():
         "unchecked_criteria", "criteria_not_verified", "author_mismatch",
         "state_on_closed", "ambiguous_multi", "already_open", "self_link",
         "readback_mismatch", "validation_failed", "labels_sync_failed", "invalid_state",
+        "not_invalid_state", "approvals_sync_failed",
     ):
         if code not in allowed_claim:
             bad.append(("missing-refusal", code))
@@ -1646,6 +1658,44 @@ def check_directed_host():
         bad.append(("sweep-repair", rc, host.issues[2]["labels"]))
     if host.invariant_violations:
         bad.append(("sweep-invariants", host.invariant_violations[-1]))
+
+    # 4b. approvals sync requires candidate.parent to match --parent (repo and number).
+    host = new_host()
+    host.issues[1]["labels"] = ["planned"]
+    host.issues[1]["body"] = "Approved: #2, #3, #4, #5"
+    host.issues[2] = {
+        "number": 2, "state": "OPEN", "stateReason": None, "title": "Child", "body": "",
+        "labels": ["needs-triage", "bug"], "assignees": [],
+        "parent": {"number": 1, "state": "OPEN"}, "blockedBy": {"nodes": []},
+        "blocking": {"nodes": []}, "comments": [],
+    }
+    host.issues[3] = {
+        "number": 3, "state": "OPEN", "stateReason": None, "title": "Stray", "body": "",
+        "labels": ["needs-triage"], "assignees": [],
+        "parent": None, "blockedBy": {"nodes": []},
+        "blocking": {"nodes": []}, "comments": [],
+    }
+    host.issues[4] = {
+        "number": 4, "state": "OPEN", "stateReason": None, "title": "Wrong parent", "body": "",
+        "labels": ["needs-triage"], "assignees": [],
+        "parent": {"number": 2, "state": "OPEN"}, "blockedBy": {"nodes": []},
+        "blocking": {"nodes": []}, "comments": [],
+    }
+    host.issues[5] = {
+        "number": 5, "state": "OPEN", "stateReason": None, "title": "Wrong repo", "body": "",
+        "labels": ["needs-triage"], "assignees": [],
+        "parent": {"number": 1, "url": "https://github.com/x/y/issues/1"},
+        "blockedBy": {"nodes": []}, "blocking": {"nodes": []}, "comments": [],
+    }
+    with _PatchContext(None):
+        rc = host.run_wrapper(["--repo", REPO, "--json", "issue", "approvals", "sync", "--parent", "1"])
+    if rc != 0 or host.issues[2]["labels"] != ["ready-for-agent", "bug"]:
+        bad.append(("approvals-parent-match", rc, host.issues[2]["labels"]))
+    for number in (3, 4, 5):
+        if host.issues[number]["labels"] != ["needs-triage"]:
+            bad.append(("approvals-parent-skip", number, host.issues[number]["labels"]))
+    if host.invariant_violations:
+        bad.append(("approvals-parent-invariants", host.invariant_violations[-1]))
 
     # 5. concurrent rounds over the real wrapper: stale write, claim/claim, claim/release.
     # stale label write: interleaved canonical label change before claim write is last-write-wins.

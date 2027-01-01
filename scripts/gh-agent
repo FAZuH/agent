@@ -11,7 +11,7 @@ Global flags:
   --dry-run              read and plan without writing
 
 Exit: 0 ok/no-op, 1 policy refusal or validation, 2 usage, 3 auth/helper,
-      4 external failure or readback mismatch, 5 author mismatch, 8 timeout.
+      4 external failure or readback mismatch, 5 author mismatch.
 """
 
 import importlib.machinery
@@ -162,7 +162,7 @@ TRANSITION_TABLE = (
         "command": "issue status normalize --state",
         "from": ["open:any"],
         "to": list(ALL_STATES),
-        "refusals": ["state_on_closed", "ambiguous_multi"],
+        "refusals": ["state_on_closed", "ambiguous_multi", "not_invalid_state"],
     },
     {
         "id": "cleanup_closed",
@@ -198,6 +198,8 @@ REFUSAL_CODES = (
     "validation_failed",
     "labels_sync_failed",
     "invalid_state",
+    "not_invalid_state",
+    "approvals_sync_failed",
 )
 
 REPO_RE = re.compile(r"^[\w.-]+/[\w.-]+$")
@@ -641,6 +643,8 @@ def normalize_plan(issue_state, labels, target=None):
                 return {"outcome": "refuse", "code": "invalid_state"}
             if len(statuses) == 1 and statuses[0] == target:
                 return {"outcome": "noop", "labels_after": label_names(labels), "state_after": target}
+            if target == IN_PROGRESS and len(statuses) == 1:
+                return {"outcome": "refuse", "code": "not_invalid_state"}
             return {
                 "outcome": "ok",
                 "labels_after": target_labels_for(target, labels),
@@ -911,13 +915,6 @@ def default_repo(ctx):
     return name
 
 
-def resolve_repo(ctx, *selectors):
-    for repo in [ctx.repo, *selectors]:
-        if repo and not REPO_RE.fullmatch(repo):
-            usage(f"repo must be owner/repo: {repo!r}")
-    return ctx.repo
-
-
 def read_body(ctx, body, body_file, required=True):
     if body is not None and body_file is not None:
         usage("pass only one of --body or --body-file")
@@ -1151,7 +1148,6 @@ def verify_readback(repo, number, labels_before, expected_labels, expected_state
     state_mismatch = expected_state is not None and observed_state != expected_state
     reason_mismatch = (
         expected_reason is not None
-        and observed_reason
         and observed_reason != expected_reason.lower()
     )
     if labels_mismatch or state_mismatch or reason_mismatch:
@@ -1328,11 +1324,14 @@ def cmd_repo_view(ctx, tokens):
     _, positionals = parse_flags(tokens, {})
     if len(positionals) > 1:
         usage("repo view takes at most one owner/repo argument")
-    repo = None
+    repo = ctx.repo
     if positionals:
-        repo = positionals[0]
-        if not REPO_RE.fullmatch(repo):
-            usage(f"repo must be owner/repo: {repo!r}")
+        positional = positionals[0]
+        if not REPO_RE.fullmatch(positional):
+            usage(f"repo must be owner/repo: {positional!r}")
+        if repo is not None and repo != positional:
+            usage(f"repo {positional} does not match --repo {repo}")
+        repo = positional
     args = ["repo", "view"]
     if repo:
         args.append(repo)
@@ -1352,10 +1351,7 @@ def cmd_repo_view(ctx, tokens):
         "isArchived": data.get("isArchived"),
     }
     name = result["nameWithOwner"] if isinstance(result["nameWithOwner"], str) else repo
-    text = "\n".join(
-        f"{result['nameWithOwner']}\t{result['url']}\t{result['defaultBranch']}\tarchived={bool(result['isArchived'])}"
-        for _ in [0]
-    )
+    text = f"{result['nameWithOwner']}\t{result['url']}\t{result['defaultBranch']}\tarchived={bool(result['isArchived'])}"
     return Result(ctx.action, repo=name, number=None, url=result["url"], data=result, text=text)
 
 
@@ -1380,7 +1376,15 @@ def cmd_search(ctx, tokens):
         "code": "repository,path,url",
         "commits": "sha,message,url,repository",
     }
+    repo = None
+    if kind == "repos":
+        if ctx.repo is not None:
+            usage("search repos does not accept --repo or -R")
+    else:
+        repo = ctx.repo or default_repo(ctx)
     args = ["search", kind, query, "--json", fields_by_kind[kind]]
+    if repo is not None:
+        args += ["--repo", repo]
     if limit is not None:
         args += ["--limit", str(limit)]
     data = gh_json(args, what=f"search {kind}")
@@ -2355,25 +2359,26 @@ def cmd_issue_approvals(ctx, verb, tokens):
         body = parent_body(repo, parent_number, parent_bodies)
         approved = parent_approved_numbers(body)
         for number in sorted(approved):
-            if number in seen:
+            seen_key = (parent_number, number)
+            if seen_key in seen:
                 continue
-            seen.add(number)
+            seen.add(seen_key)
             try:
-                candidate = read_issue(repo, number, "state,labels,blockedBy")
+                candidate = read_issue(repo, number, "state,labels,blockedBy,parent")
             except CliError as error:
                 errors.append({"number": number, "message": error.message})
                 continue
-            reason = skip_reason(candidate)
+            reason = skip_reason(candidate, repo, parent_number)
             if reason is not None:
                 skipped.append({"number": number, "reason": reason})
                 continue
             if not ctx.dry_run:
                 try:
-                    reread = read_issue(repo, number, "state,labels,blockedBy")
+                    reread = read_issue(repo, number, "state,labels,blockedBy,parent")
                 except CliError as error:
                     errors.append({"number": number, "message": error.message})
                     continue
-                reason = skip_reason(reread)
+                reason = skip_reason(reread, repo, parent_number)
                 if reason is not None:
                     skipped.append({"number": number, "reason": f"changed before write: {reason}"})
                     continue
@@ -2424,9 +2429,21 @@ def cmd_issue_approvals(ctx, verb, tokens):
     )
 
 
-def skip_reason(issue):
+def parent_matches(issue, parent_repo, parent_number):
+    parent = issue.get("parent")
+    if not isinstance(parent, dict):
+        return False
+    number = parent.get("number")
+    if not isinstance(number, int) or isinstance(number, bool) or number != parent_number:
+        return False
+    return repo_of_node(parent, parent_repo) == parent_repo
+
+
+def skip_reason(issue, parent_repo, parent_number):
     if issue_state_name(issue) != "open":
         return "closed"
+    if not parent_matches(issue, parent_repo, parent_number):
+        return f"not a sub-issue of {parent_repo}#{parent_number}"
     labels = label_names(issue.get("labels"))
     statuses = status_labels_in(labels)
     if not (len(statuses) == 1 and statuses[0] == NEEDS_TRIAGE):

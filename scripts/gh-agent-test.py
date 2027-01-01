@@ -81,7 +81,7 @@ def label_names(value):
 def issue_obj(repo, number):
     return state.setdefault("issues", {}).setdefault(repo, {}).get(str(number))
 
-def issue_view_obj(repo, number):
+def issue_view_obj(repo, number, consume_readback=True):
     data = issue_obj(repo, number)
     if data is None:
         fail("issue not found")
@@ -109,7 +109,7 @@ def issue_view_obj(repo, number):
             for node in value["nodes"]:
                 if isinstance(node, dict) and "state" not in node:
                     node["state"] = "OPEN"
-    if state.get("pending_readback") is not None:
+    if consume_readback and state.get("pending_readback") is not None:
         override = state.pop("pending_readback")
         if isinstance(override, dict):
             out.update(override)
@@ -433,7 +433,7 @@ if args[:1] == ["api"]:
         check_write_fault_before()
         apply_issue_fields(repo, number, payload)
         finish_write()
-        print(json.dumps(issue_view_obj(repo, number)))
+        print(json.dumps(issue_view_obj(repo, number, False)))
         sys.exit(0)
     if method == "POST" and comments_match:
         if state.get("fail_write"):
@@ -772,6 +772,24 @@ class Reads(Harness):
         self.assertEqual(self.json_of(done)["data"]["nameWithOwner"], "o/r")
         self.assertEqual(log[0]["args"][:2], ["repo", "view"])
 
+    def test_repo_view_honors_global_repo_and_rejects_mismatch(self):
+        fixture = base_state()
+        fixture["repos"]["x/y"] = {"labels": repo_labels(), "archived": False}
+        done, log, _ = self.invoke("--json", "--repo", "x/y", "repo", "view", fixture=fixture)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)
+        self.assertEqual(payload["data"]["nameWithOwner"], "x/y")
+        self.assertEqual(payload["repo"], "x/y")
+        self.assertEqual(log[0]["args"][:3], ["repo", "view", "x/y"])
+        done, log, _ = self.invoke("--json", "-R", "x/y", "repo", "view", "x/y", fixture=fixture)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.json_of(done)["data"]["nameWithOwner"], "x/y")
+        self.assertEqual(log[0]["args"][:3], ["repo", "view", "x/y"])
+        done, log, _ = self.invoke("--json", "--repo", "o/r", "repo", "view", "x/y", fixture=fixture)
+        self.assertEqual(done.returncode, 2)
+        self.assertEqual(self.json_of(done)["error"]["code"], "usage")
+        self.assertEqual(log, [])
+
     def test_search_kinds_and_limit(self):
         fixture = base_state(search={
             "issues": [{"number": 3, "title": "T", "url": "u", "state": "OPEN"}],
@@ -781,8 +799,10 @@ class Reads(Harness):
         self.assertEqual(done.returncode, 0, done.stderr)
         payload = self.json_of(done)
         self.assertEqual(payload["data"]["results"][0]["number"], 3)
-        args = log[0]["args"]
+        search = next(entry for entry in log if entry["args"][:1] == ["search"])
+        args = search["args"]
         self.assertEqual(args[:2], ["search", "issues"])
+        self.assertEqual(args[args.index("--repo") + 1], "o/r")
         self.assertIn("--limit", args)
         self.assertEqual(args[args.index("--limit") + 1], "5")
         done, _, _ = self.invoke("--json", "search", "repos", "agent", fixture=fixture)
@@ -791,6 +811,20 @@ class Reads(Harness):
         self.assertEqual(done.returncode, 2)
         done, _, _ = self.invoke("search", "issues", "q", "--limit", "0")
         self.assertEqual(done.returncode, 2)
+
+    def test_search_honors_global_repo_and_rejects_repos_scope(self):
+        fixture = base_state(search={"issues": [], "prs": [], "code": [], "commits": []})
+        fixture["repos"]["x/y"] = {"labels": repo_labels(), "archived": False}
+        for kind in ("issues", "prs", "code", "commits"):
+            done, log, _ = self.invoke("--json", "-R", "x/y", "search", kind, "q", fixture=fixture)
+            self.assertEqual(done.returncode, 0, (kind, done.stderr))
+            search = next(entry for entry in log if entry["args"][:1] == ["search"])
+            self.assertEqual(search["args"][:2], ["search", kind])
+            self.assertEqual(search["args"][search["args"].index("--repo") + 1], "x/y")
+        done, log, _ = self.invoke("--json", "-R", "o/r", "search", "repos", "q", fixture=fixture)
+        self.assertEqual(done.returncode, 2)
+        self.assertEqual(self.json_of(done)["error"]["code"], "usage")
+        self.assertFalse([entry for entry in log if entry["args"][:1] == ["search"]], log)
 
     def test_issue_view_fields_and_comments(self):
         comments = [{"body": "a comment", "user": {"login": "someone", "type": "User"}}]
@@ -1156,7 +1190,7 @@ class StatusTransitions(Harness):
     def test_status_normalize_repairs_and_is_idempotent(self):
         fixture = base_state(issues={
             1: issue(1, [], body="open with no state"),
-            2: issue(2, ["planned", "bug", "scope:x"]),
+            2: issue(2, ["planned", "ready-for-agent", "bug", "scope:x"]),
         })
         done, log, final = self.invoke("--json", "issue", "status", "normalize", "1", fixture=fixture)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -1206,6 +1240,37 @@ class StatusTransitions(Harness):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.json_of(done)["labels_after"], ["planned", "bug"])
         self.assertEqual(final["issues"]["o/r"]["1"]["labels"], ["planned", "ready-for-agent", "bug"])
+
+    def test_status_normalize_in_progress_only_repairs_invalid_state(self):
+        fixture = base_state(issues={
+            1: issue(1, ["ready-for-agent", "bug"]),
+            2: issue(2, ["in-progress", "planned", "bug"]),
+            3: issue(3, ["in-progress", "bug"]),
+            4: issue(4, ["bug"]),
+        })
+        done, log, _ = self.invoke(
+            "--json", "issue", "status", "normalize", "1", "--state", "in-progress", fixture=fixture
+        )
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(self.json_of(done)["error"]["code"], "not_invalid_state")
+        self.assertEqual(write_calls(log), [])
+        done, log, final = self.invoke(
+            "--json", "issue", "status", "normalize", "2", "--state", "in-progress", fixture=fixture
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.json_of(done)["labels_after"], ["in-progress", "bug"])
+        self.assertEqual(final["issues"]["o/r"]["2"]["labels"], ["in-progress", "bug"])
+        done, log, _ = self.invoke(
+            "--json", "issue", "status", "normalize", "3", "--state", "in-progress", fixture=fixture
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(self.json_of(done)["changed"])
+        self.assertEqual(write_calls(log), [])
+        done, log, final = self.invoke(
+            "--json", "issue", "status", "normalize", "4", "--state", "in-progress", fixture=fixture
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(final["issues"]["o/r"]["4"]["labels"], ["in-progress", "bug"])
 
 
 class ClaimReleaseApprovals(Harness):
@@ -1283,14 +1348,18 @@ class ClaimReleaseApprovals(Harness):
         self.assertEqual(write_calls(log), [])
 
     def test_approvals_sync_marks_only_eligible_approved_children(self):
-        parent_body = "## Sub-issues\n\nApproved: #2, #3, #4, #5, #6\n"
+        parent_body = "## Sub-issues\n\nApproved: #2, #3, #4, #5, #6, #7, #8, #9\n"
+        child = {"number": 10, "url": "https://github.com/o/r/issues/10"}
         fixture = base_state(issues={
             10: issue(10, ["planned"], body=parent_body),
-            2: issue(2, ["needs-triage", "bug"]),
-            3: issue(3, ["planned"]),
-            4: issue(4, ["needs-triage"], blockedBy=self.blockers({"number": 9, "state": "OPEN"})),
-            5: issue(5, ["needs-triage"], state="CLOSED"),
-            6: issue(6, ["needs-triage", "scope:x", "bug"]),
+            2: issue(2, ["needs-triage", "bug"], parent=child),
+            3: issue(3, ["planned"], parent=child),
+            4: issue(4, ["needs-triage"], parent=child, blockedBy=self.blockers({"number": 9, "state": "OPEN"})),
+            5: issue(5, ["needs-triage"], parent=child, state="CLOSED"),
+            6: issue(6, ["needs-triage", "scope:x", "bug"], parent=child),
+            7: issue(7, ["needs-triage"]),
+            8: issue(8, ["needs-triage"], parent={"number": 11, "url": "https://github.com/o/r/issues/11"}),
+            9: issue(9, ["needs-triage"], parent={"number": 10, "url": "https://github.com/x/y/issues/10"}),
         })
         done, log, final = self.invoke("--json", "issue", "approvals", "sync", "--parent", "10", fixture=fixture)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -1300,6 +1369,9 @@ class ClaimReleaseApprovals(Harness):
         self.assertEqual(skipped[3], "state is not needs-triage (currently planned)")
         self.assertEqual(skipped[4], "open blocker")
         self.assertEqual(skipped[5], "closed")
+        for number in (7, 8, 9):
+            self.assertEqual(skipped[number], "not a sub-issue of o/r#10")
+            self.assertEqual(final["issues"]["o/r"][str(number)]["labels"], ["needs-triage"])
         self.assertEqual(final["issues"]["o/r"]["2"]["labels"], ["ready-for-agent", "bug"])
         self.assertEqual(final["issues"]["o/r"]["6"]["labels"], ["ready-for-agent", "scope:x", "bug"])
         self.assertEqual(final["issues"]["o/r"]["3"]["labels"], ["planned"])
@@ -1310,11 +1382,12 @@ class ClaimReleaseApprovals(Harness):
 
     def test_approvals_sync_reports_partial_failure_and_usage(self):
         parent_body = "Approved: #2, #3\n"
+        child = {"number": 10}
         fixture = base_state(
             issues={
                 10: issue(10, ["planned"], body=parent_body),
-                2: issue(2, ["needs-triage"]),
-                3: issue(3, ["needs-triage"]),
+                2: issue(2, ["needs-triage"], parent=child),
+                3: issue(3, ["needs-triage"], parent=child),
             },
             fault="fail_before",
         )
@@ -1387,6 +1460,18 @@ class CommentCloseCloseoutOpen(Harness):
         done, _, _ = self.invoke("issue", "close", "1", "--not-planned", "--tick-criteria", fixture=fixture)
         self.assertEqual(done.returncode, 2)
 
+    def test_close_readback_missing_state_reason_exits_4(self):
+        fixture = base_state(
+            issues={1: issue(1, ["ready-for-agent"])},
+            readback_on_write={"stateReason": None},
+        )
+        done, log, _ = self.invoke("--json", "issue", "close", "1", fixture=fixture)
+        self.assertEqual(done.returncode, 4)
+        payload = self.json_of(done)
+        self.assertEqual(payload["error"]["code"], "readback_mismatch")
+        self.assertTrue(any("state_reason" in reason for reason in payload["error"]["reasons"]), payload)
+        self.assertEqual(len(write_calls(log)), 1)
+
     def test_close_sweeps_approved_blocked_children(self):
         fixture = base_state(issues={
             1: issue(1, ["ready-for-agent"], body="Approved: #2", blocking={"nodes": [{"number": 2, "state": "OPEN"}]}),
@@ -1432,6 +1517,24 @@ class CommentCloseCloseoutOpen(Harness):
         self.assertEqual(final["issues"]["o/r"]["1"]["state"], "OPEN")
         self.assertEqual(final["issues"]["o/r"]["1"]["labels"], ["ready-for-agent", "bug"])
         self.assertEqual(write_calls(log), [])
+
+    def test_closeout_default_is_partial(self):
+        fixture = base_state(issues={
+            1: issue(1, ["in-progress", "bug"], body="- [ ] task"),
+        })
+        done, log, final = self.invoke(
+            "--json", "issue", "closeout", "1", "--pr", "7", "--merge-commit", self.SHA,
+            fixture=fixture,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)
+        self.assertEqual(payload["data"]["comment"], "posted")
+        self.assertFalse(payload["data"]["closed"])
+        self.assertEqual(payload["data"]["labels_after"], ["in-progress", "bug"])
+        self.assertEqual(final["issues"]["o/r"]["1"]["state"], "OPEN")
+        self.assertEqual(final["issues"]["o/r"]["1"]["labels"], ["in-progress", "bug"])
+        self.assertEqual(final["issues"]["o/r"]["1"]["body"], "- [ ] task")
+        self.assertFalse([call for call in write_calls(log) if "--method" in call and "PATCH" in call], log)
 
     def test_closeout_wrong_author_marker_exits_5_before_any_write(self):
         fixture = base_state(issues={

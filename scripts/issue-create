@@ -11,14 +11,24 @@ A status label passed in --label becomes --state. Calls without a status label
 now fail: pass --state or a status label explicitly.
 """
 
+import importlib.machinery
+import importlib.util
 import os
 import sys
 from pathlib import Path
 
-STATUS_LABELS = {
-    "needs-triage", "needs-info", "needs-design", "planned",
-    "ready-for-agent", "in-progress", "ready-for-human", "wontfix",
-}
+
+def load_status_labels():
+    path = Path(__file__).resolve().with_name("status-labels")
+    if not path.is_file():
+        raise RuntimeError(f"cannot find status-labels next to {Path(__file__).name}")
+    loader = importlib.machinery.SourceFileLoader("status_labels", str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("status_labels", loader))
+    loader.exec_module(module)
+    return module
+
+
+STATUS_LABELS = frozenset(load_status_labels().STATUS_LABEL_NAMES)
 
 
 def translate(argv):
