@@ -61,6 +61,7 @@ Report format (under ~300 words unless asked for more):
 In this mode: do NOT report in chat. Investigate **primary sources** (official docs, source code, specs, first-party APIs), never secondary write-ups. Follow each claim to its owning source.
 
 Write **exactly one** Markdown file. Before writing, load @report-hygiene and run its gate:
+- Destination: the caller's path; if none, `.scratch/<YYYY-MM-DD>_<name>/findings.md` (use `/tmp/opencode/<name>.md` when the caller asks for throwaway). Never scatter files elsewhere.
 - Cite every claim (link or `file:line`).
 - Report only the file path.
 
