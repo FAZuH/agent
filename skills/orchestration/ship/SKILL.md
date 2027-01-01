@@ -61,8 +61,10 @@ resolved set in one line before any work.
      then run @issue-lifecycle closeout by commit hash for referenced issues
      (comment each with the commit hashes, close fully resolved ones, mark
      approved unblocked sub-issues ready; `issues=off` creates no new issues or
-     Board task, but closeout still runs for referenced issues). Then @worktree
-     close and delete the branch. Stop at merged.
+     Board task, but closeout still runs for referenced issues). Then run
+     `gh-agent worktree cleanup` for the repo (dry-run, then `--apply`) from
+     the main checkout to remove the merged worktree and branch; @worktree
+     close only for what the sweep keeps. Stop at merged.
    - Otherwise:
      1. @pr-create, with `Closes #N` per resolved issue when issues are on.
      2. `review-pr` in @playbooks, up to the approval: an independent reviewer's
@@ -70,10 +72,14 @@ resolved set in one line before any work.
         author never spawns a reviewer or posts a verdict.
      3. @pr-watchmerge (watch CI, merge, closeout). `stop=pr` stops before the
         merge and keeps the worktree.
-     4. `worktree=on`: @worktree close.
-     5. `git branch -d <branch>` from the main tree (`worktree=off`: switch to
-        the base branch first). Delete the remote branch only if it still
-        exists. Never delete the default branch or an unmerged branch.
+     4. Local cleanup is automatic: `gh-agent pr merge` removes the local
+        merged worktree and branch when its guards pass (origin match, merged
+        proof, clean worktree with only allowlisted ignored caches, not
+        protected) and warns when it keeps them. `stop=pr` skips this.
+     5. For leftovers (or `worktree=off` merged branches), run
+        `gh-agent worktree cleanup` from the main checkout (dry-run, then
+        `--apply`). @worktree close only for what the sweep keeps; never delete
+        the default branch or an unmerged branch.
 
 ## Rules
 

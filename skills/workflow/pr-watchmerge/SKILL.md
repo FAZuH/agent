@@ -87,7 +87,9 @@ If it's **CONFLICTING**:
 gh-agent --repo <owner/repo> pr merge <pr>
 ```
 
-It merges as ZuBot Jr with a merge commit pinned to the head SHA and deletes the remote branch as FAZuH. No user confirmation is needed. It refuses, and says why, unless the PR is open, not draft, mergeable, has no `ready-for-human` hold, the latest commit has ZuBot Jr's approval, and every check that exists on it passed (under scheduled-only CI there are no PR checks; `gh-agent pr merge` prints a note and relies on the approval). `--check` only reports preconditions without merging. The `pr-land <owner/repo> <pr>` compatibility alias remains during migration; use `gh-agent pr merge`.
+It merges as ZuBot Jr with a merge commit pinned to the head SHA and deletes the remote branch as FAZuH. No user confirmation is needed. It refuses, and says why, unless the PR is open, not draft, mergeable, has no `ready-for-human` hold, the latest commit has ZuBot Jr's approval, and every check that exists on it passed (under scheduled-only CI there are no PR checks; `gh-agent pr merge` prints a note and relies on the approval). `--check` only reports preconditions without merging. The `pr-land <owner/repo> <pr>` compatibility alias remains during migration and inherits the local cleanup; use `gh-agent pr merge`.
+
+After the confirmed merge it cleans the local PR head worktree and branch automatically when the command runs inside a checkout whose `origin` matches the PR repo, the local branch is proven merged (tip equals the merged PR head sha, or is an ancestor of the merge commit or `origin/<default>`), the worktree is clean with only rebuildable ignored caches, and the branch is not protected (`main`, `master`, `deploy`, repo default, current branch, other worktree, detached/`reviewer-home`, locked, or containing the cwd). Dirty, untracked, non-rebuildable ignored files (`.scratch`, `.env`, notes, evals output, unknown paths), unmerged, protected, or mismatch cases are kept and reported; failures warn and never fail the merge. `--no-worktree-cleanup` opts out. Leftovers can be swept with `gh-agent worktree cleanup` (dry-run by default, then `--apply`).
 
 - No approval, or one for an older commit: follow `review-pr` in @playbooks.
 - `ready-for-human`: report the PR ready and leave the merge to the user. Clear a hold with `gh-agent pr hold <pr> --clear` only when the holder asks.
@@ -98,7 +100,7 @@ It merges as ZuBot Jr with a merge commit pinned to the head SHA and deletes the
   commit hashes, and runs @issue-lifecycle closeout by commit hash. Never infer
   it or carry it on as standing permission.
 
-Local branch deletion belongs to @ship's cleanup once its worktree is gone.
+Local cleanup after a merge is automatic via `gh-agent pr merge`; use the `gh-agent worktree cleanup` sweep for leftovers instead of deferred hand deletion.
 
 Any check **failed**: do NOT merge. Report the failing run or check. Only the user merges on a red check.
 
@@ -130,6 +132,7 @@ report "no issues to close" explicitly instead.
 
 - Merge a PR only through `gh-agent pr merge` (compatibility alias `pr-land` during migration). Its refusal is final until the reason is gone. A FAZuH direct-to-main request (`direct`, "push to main", "no PR") skips the PR, review, and verify and pushes/merges to the default branch without force-push; check the commits hold only the asked change, report the commit hashes, and run @issue-lifecycle closeout by commit hash.
 - No confirmation gate: merging a reviewed PR with checks green or absent needs no user confirmation and no `prompt_user` sign-off. Stop only on a failed check, a draft PR, a non-trivial conflict, a hold (label `ready-for-human`, or the user said so), or unmet branch-protection/admin conditions.
+- Local cleanup never removes dirty/untracked work, non-rebuildable ignored files, unmerged branches, detached/locked worktrees, or protected branches (`main`, `master`, `deploy`, repo default); it keeps them with a warning. Never bypass those guards.
 - Draft PR: stop and surface the blocker, never force-merge.
 - Conflicts: resolve only simple, behavior-preserving ones. Non-trivial or ambiguous: report and wait, never guess.
 - Respect branch protection and merge-queue semantics. Admin requirements or unmet conditions: surface them instead of `--admin`, unless explicitly authorized.

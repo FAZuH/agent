@@ -121,29 +121,36 @@ move` across devices fails.
    code, tests, issue, or PR description, is the user's call, not yours.
 
    Explain choices, likely behavior or compatibility impact, and files involved. Never commit, push, or discard either choice until the user answers.
-8. **Finish the worktree.** When the PR is reviewed and verified by the repo's review session, conflict-free, and checks pass, report the PR URL, branch, checks, and what changed, and whether the worktree is safe to remove. If the user wants it removed, follow the removal section below to finish and clean up.
+8. **Finish the worktree.** When the PR is reviewed and verified by the repo's review session, conflict-free, and checks pass, report the PR URL, branch, checks, and what changed, and whether the worktree is safe to remove. Merged work is cleaned automatically by `gh-agent pr merge` (or the sweep below for leftovers); follow the removal section only for what it keeps.
 
 ## Removing the worktree
 
 Only when branch work is done (merged, or the user wants the worktree gone).
 
 1. **Skip what a merge already satisfied.** The docs update and commit proposal above are no-ops for merged work: re-running them invites "updating" docs for merged work. Left: the summary.
-2. **Clean up the worktree.** Verify the branch is merged, remove the worktree from the **main** tree, delete the branch, then verify with `git worktree list` that the worktree is gone and that the untracked main-tree items survived:
-   1. **Ensure merged** (if keeping the work):
-      ```
-      git branch --merged <main-branch>
-      ```
-      Removing an unmerged worktree loses the branch's commits.
-   2. **Remove the worktree** from the main tree:
+2. **Let the merge or sweep clean merged work.** Merged local worktrees and branches are cleaned automatically; no hand `git branch -D` is needed.
+   - `gh-agent pr merge` removes the PR head branch's local worktree and branch after a confirmed merge when the command runs inside a checkout whose `origin` matches the PR repo and:
+     - merged proof: the local branch tip equals the merged PR head sha, or is an ancestor of the merge commit or `origin/<default>`;
+     - the worktree is clean (`git status` empty, submodules clean) and every ignored entry is a rebuildable cache in the allowlist (`__pycache__`, `node_modules`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`);
+     - the branch is not protected: never `main`, `master`, `deploy` or the repo default branch, the current branch, a branch checked out by another worktree, a detached worktree (`reviewer-home`), a locked worktree, or a worktree containing the cwd.
+     It keeps and reports anything it cannot prove or clean; `--no-worktree-cleanup` opts out, and `pr-land` inherits this.
+   - For leftovers or work merged elsewhere, run the one-shot sweep. Dry-run is the default (it fetches `origin` once per repo, then lists each action and reason, ignored paths, and total bytes):
+     ```
+     gh-agent worktree cleanup [--directory DIR] [--all] [--root DIR]
+     gh-agent worktree cleanup [--directory DIR] [--all] [--root DIR] --apply
+     ```
+     Default targets the current checkout's repo; `--directory DIR` (or a positional directory) targets that repo; `--all` scans repos and worktrees under `--root DIR` (default `~/Projects`) and reports unregistered leftover dirs under `*-wt` as kept. It proves merged by ancestry of `origin/<default>` or a merged PR whose head sha matches the local tip (squash/rebase), never by `git branch --merged`/`-d` from a behind checkout. Dirty/untracked worktrees, non-rebuildable ignored files (`.scratch`, `.env`, notes, evals output, unknown paths), unmerged branches, protected branches (`main`, `master`, `deploy`, repo default), current checkout, detached/reviewer-home, locked, and cwd-containing worktrees are kept with their reason. `--apply` removes worktree first, then branch, and continues per item; failures exit 4.
+3. **Manual fallback only for discarded or kept work.** When the sweep kept an unmerged or dirty worktree and the user confirms discarding it, remove the worktree from the **main** tree, delete the branch, then verify with `git worktree list` that the worktree is gone and that the untracked main-tree items survived:
+   1. **Remove the worktree** from the main tree:
       ```
       git worktree remove <path>
       ```
       Refuses over untracked/modified files: `--force` only after confirming nothing there is worth keeping. A PR review worktree from `scripts/review-worktree.sh` uses its `remove <owner/repo> <pr>` mode, with the same rules.
-   3. **Delete the branch** once the worktree is gone and work is merged or discarded:
+   2. **Delete the branch** once the worktree is gone and work is merged or discarded:
       ```
       git branch -D <branch>
       ```
-   4. **Verify**: `git worktree list` shows it gone; `.scratch/` still in the main tree.
+   3. **Verify**: `git worktree list` shows it gone; `.scratch/` still in the main tree.
 
 ## Dependency graph
 
@@ -160,7 +167,7 @@ Only when branch work is done (merged, or the user wants the worktree gone).
 
 - Always create the worktree from the **main** tree, not from inside another worktree.
 - Never create or edit untracked main-tree items (`.scratch/`) inside the worktree.
-- No removing a worktree with uncommitted work or an unmerged branch without explicit user confirmation.
+- No removing a worktree with uncommitted work or an unmerged branch without explicit user confirmation. `gh-agent pr merge` and `gh-agent worktree cleanup` keep dirty, untracked, unmerged, non-rebuildable ignored files, locked/detached worktrees, and protected branches (`main`, `master`, `deploy`, repo default).
 - Never delete the main tree or its untracked files.
 - `git worktree remove` / `git branch -D` always from the **main** tree, never inside the worktree being removed.
 - Decide the deploy source before the first commit. When an unmerged branch is what the live deploy runs, land the fix on that branch and merge once; fixing the base branch instead forces a cherry-pick, and the merge then carries the same patch twice (duplicate commits, a pre-push reset).
