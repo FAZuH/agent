@@ -75,7 +75,7 @@ resolved set in one line before any work.
      4. Local cleanup is automatic: `gh-agent pr merge` removes the local
         merged worktree and branch when its guards pass (origin match, merged
         proof, clean worktree with only allowlisted ignored caches, not
-        protected) and warns when it keeps them. `stop=pr` skips this.
+        protected, not in use) and warns when it keeps them. `stop=pr` skips this.
      5. `worktree=off`: switch back to the base branch first (`git switch
         <base>`); the sweep keeps a checked-out branch. Then for leftovers (or
         switched `worktree=off` merged branches), run
