@@ -81,6 +81,9 @@ def label_names(value):
 def issue_obj(repo, number):
     return state.setdefault("issues", {}).setdefault(repo, {}).get(str(number))
 
+def pr_obj(repo, number):
+    return state.setdefault("prs", {}).setdefault(repo, {}).get(str(number))
+
 def issue_view_obj(repo, number, consume_readback=True):
     data = issue_obj(repo, number)
     if data is None:
@@ -349,9 +352,93 @@ if args[:2] == ["pr", "view"]:
     data = dict(prs[str(number)])
     data.setdefault("number", int(number))
     data.setdefault("url", "https://github.com/%s/pull/%s" % (repo, number))
-    if "labels" in data:
-        data["labels"] = labels_field(data["labels"])
+    data.setdefault("title", "")
+    data.setdefault("body", "")
+    data.setdefault("state", "OPEN")
+    data.setdefault("isDraft", False)
+    data.setdefault("mergeable", "MERGEABLE")
+    data.setdefault("headRefOid", "a" * 40)
+    data.setdefault("headRefName", "feat/x")
+    data.setdefault("baseRefName", "main")
+    data.setdefault("isCrossRepository", False)
+    data.setdefault("statusCheckRollup", [])
+    data.setdefault("closingIssuesReferences", [])
+    data.setdefault("reviewDecision", "")
+    data.setdefault("author", {"login": "FAZuH"})
+    data.setdefault("reviews", [])
+    data.setdefault("labels", [])
+    data["labels"] = labels_field(data["labels"])
     print(json.dumps(data))
+    sys.exit(0)
+
+if args[:2] == ["pr", "create"]:
+    if state.get("fail_pr_create"):
+        fail("could not create pull request")
+    check_write_fault_before()
+    repo = repo_arg()
+    prs = state.setdefault("prs", {}).setdefault(repo, {})
+    number = max([int(key) for key in prs] or [0]) + 1
+    body = option("--body", "")
+    labels = option_all("--label")
+    refs = []
+    for match in re.finditer(r"(?i)\b(?:fixes|closes|resolves)\s+#([0-9]+)", body):
+        refs.append({"number": int(match.group(1)), "repository": {"nameWithOwner": repo}})
+    pr = {
+        "number": number,
+        "url": "https://github.com/%s/pull/%d" % (repo, number),
+        "title": option("--title", ""),
+        "body": body,
+        "state": "OPEN",
+        "isDraft": "--draft" in args,
+        "mergeable": "MERGEABLE",
+        "headRefOid": state.get("pr_create_head", "a" * 40),
+        "headRefName": state.get("pr_create_head_ref", "feat/x"),
+        "baseRefName": option("--base", "main"),
+        "isCrossRepository": False,
+        "statusCheckRollup": [],
+        "labels": labels,
+        "closingIssuesReferences": refs,
+        "author": {"login": "FAZuH"},
+        "reviews": [],
+        "files": [],
+    }
+    prs[str(number)] = pr
+    save()
+    finish_write()
+    print(pr["url"])
+    sys.exit(0)
+
+if args[:2] == ["pr", "edit"]:
+    if state.get("fail_pr_edit"):
+        fail("could not edit pull request")
+    check_write_fault_before()
+    number = args[2]
+    repo = repo_arg()
+    pr = pr_obj(repo, number)
+    if pr is None:
+        fail("pull request not found")
+    if option("--title") is not None:
+        pr["title"] = option("--title")
+    if option("--body") is not None:
+        pr["body"] = option("--body")
+    if option("--base") is not None:
+        pr["baseRefName"] = option("--base")
+    save()
+    finish_write()
+    sys.exit(0)
+
+if args[:2] == ["pr", "ready"]:
+    if state.get("fail_pr_ready"):
+        fail("could not mark pull request ready")
+    check_write_fault_before()
+    number = args[2]
+    repo = repo_arg()
+    pr = pr_obj(repo, number)
+    if pr is None:
+        fail("pull request not found")
+    pr["isDraft"] = "--undo" in args
+    save()
+    finish_write()
     sys.exit(0)
 
 if args[:2] == ["pr", "list"]:
@@ -367,6 +454,43 @@ if args[:2] == ["pr", "diff"]:
         sys.stdout.write(state.get("pr_diff_files", "a.py\nb.py\n"))
     else:
         sys.stdout.write(state.get("pr_diff", "diff --git a/a.py b/a.py\n"))
+    sys.exit(0)
+
+if args[:2] == ["run", "list"]:
+    if state.get("fail_run_list"):
+        fail("run list failed")
+    print(json.dumps(state.get("runs", [])))
+    sys.exit(0)
+
+if args[:2] == ["run", "view"]:
+    run_id = args[2]
+    if "--log" in args or "--log-failed" in args:
+        if state.get("fail_run_log"):
+            fail("run log failed")
+        sys.stdout.write(state.get("run_log", "log line\n"))
+        sys.exit(0)
+    if state.get("fail_run_view"):
+        fail("run view failed")
+    views = state.get("run_views", {})
+    if str(run_id) in views:
+        entry = views[str(run_id)]
+        if isinstance(entry, list):
+            position = state.setdefault("run_view_pos", {}).get(str(run_id), 0)
+            view = entry[min(position, len(entry) - 1)]
+            state["run_view_pos"][str(run_id)] = position + 1
+            save()
+        else:
+            view = entry
+    else:
+        view = {"status": "completed", "conclusion": "success", "url": "https://github.com/o/r/actions/runs/%s" % run_id, "jobs": []}
+    print(json.dumps(view))
+    sys.exit(0)
+
+if args[:2] == ["run", "rerun"]:
+    if state.get("fail_run_rerun"):
+        fail("run rerun failed")
+    state.setdefault("rerun_calls", []).append(args)
+    save()
     sys.exit(0)
 
 if args[:1] == ["api"]:
@@ -393,6 +517,69 @@ if args[:1] == ["api"]:
     comments_match = re.match(r"repos/([^/]+/[^/]+)/issues/([0-9]+)/comments", path or "")
     issue_labels_match = re.match(r"repos/([^/]+/[^/]+)/issues/([0-9]+)/labels", path or "")
     issue_match = re.match(r"repos/([^/]+/[^/]+)/issues/([0-9]+)$", path or "")
+    pr_review_match = re.match(r"repos/([^/]+/[^/]+)/pulls/([0-9]+)/reviews", path or "")
+    pr_merge_match = re.match(r"repos/([^/]+/[^/]+)/pulls/([0-9]+)/merge$", path or "")
+    pr_get_match = re.match(r"repos/([^/]+/[^/]+)/pulls/([0-9]+)$", path or "")
+    reviews_list_match = re.match(r"repos/([^/]+/[^/]+)/pulls/([0-9]+)/reviews\?per_page=100", path or "")
+    suites_list_match = re.match(r"repos/([^/]+/[^/]+)/commits/[^/]+/check-suites\?per_page=100", path or "")
+    branch_delete_match = re.match(r"repos/([^/]+/[^/]+)/git/refs/heads/", path or "")
+    approve_match = re.match(r"repos/([^/]+/[^/]+)/actions/runs/([0-9]+)/approve$", path or "")
+    if method is None and reviews_list_match:
+        print(json.dumps(state.get("pr_reviews", [[]])))
+        sys.exit(0)
+    if method is None and suites_list_match:
+        print(json.dumps(state.get("pr_suites", [{"check_suites": []}])))
+        sys.exit(0)
+    if method is None and comments_match is None and pr_get_match:
+        repo = pr_get_match.group(1)
+        number = pr_get_match.group(2)
+        author = state.get("merge_author", "zubot-jr[bot]")
+        entry = state.get("pr_pull", {}).get("%s#%s" % (repo, number), {})
+        payload = dict(entry)
+        payload.setdefault("merged_by", {"login": author, "type": "Bot" if author.endswith("[bot]") else "User"})
+        print(json.dumps(payload))
+        sys.exit(0)
+    if method == "DELETE" and branch_delete_match:
+        if state.get("fail_branch_delete"):
+            fail("reference update failed")
+        print(json.dumps({}))
+        sys.exit(0)
+    if method == "PUT" and pr_merge_match:
+        if state.get("fail_pr_merge"):
+            fail("pull request merge failed")
+        print(json.dumps(state.get("merge_response", {"sha": state.get("merge_sha", "c" * 40)})))
+        sys.exit(0)
+    if method == "POST" and approve_match:
+        if state.get("fail_run_approve"):
+            fail("run is not waiting for approval")
+        print(json.dumps({}))
+        sys.exit(0)
+    if method == "POST" and pr_review_match:
+        if state.get("fail_pr_review"):
+            fail("review post failed")
+        repo = pr_review_match.group(1)
+        number = pr_review_match.group(2)
+        payload = json.loads(stdin_data)
+        author = state.get("review_author")
+        if author is None:
+            author = "zubot-jr[bot]" if os.environ.get("GH_TOKEN") else "FAZuH"
+        event_state = {"COMMENT": "COMMENTED", "APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED"}
+        review_state = state.get("review_state", event_state.get(payload.get("event"), "COMMENTED"))
+        review_id = state.get("review_id", 900)
+        response = {
+            "id": review_id,
+            "state": review_state,
+            "html_url": "https://github.com/%s/pull/%s#pullrequestreview-%s" % (repo, number, review_id),
+            "commit_id": payload.get("commit_id"),
+            "body": payload.get("body", ""),
+            "comments": payload.get("comments", []),
+            "user": {"login": author, "type": "Bot" if author.endswith("[bot]") else "User"},
+        }
+        state.setdefault("posted_reviews", []).append(response)
+        save()
+        finish_write()
+        print(json.dumps(response))
+        sys.exit(0)
     if method is None and comments_match:
         repo, number = comments_match.group(1), comments_match.group(2)
         issue = issue_obj(repo, number)
@@ -415,15 +602,17 @@ if args[:1] == ["api"]:
         if state.get("fail_write"):
             fail("label write failed")
         repo, number = issue_labels_match.group(1), issue_labels_match.group(2)
-        issue = issue_obj(repo, number)
-        if issue is None:
+        target = state.get("issues", {}).get(repo, {}).get(str(number))
+        if target is None:
+            target = state.get("prs", {}).get(repo, {}).get(str(number))
+        if target is None:
             fail("issue not found")
         payload = json.loads(stdin_data)
         check_write_fault_before()
-        issue["labels"] = label_names(payload.get("labels", []))
+        target["labels"] = label_names(payload.get("labels", []))
         save()
         finish_write()
-        print(json.dumps({"labels": labels_field(issue["labels"])}))
+        print(json.dumps({"labels": labels_field(target["labels"])}))
         sys.exit(0)
     if method == "PATCH" and issue_match:
         if state.get("fail_write"):
@@ -439,8 +628,12 @@ if args[:1] == ["api"]:
         if state.get("fail_write"):
             fail("comment write failed")
         repo, number = comments_match.group(1), comments_match.group(2)
-        issue = issue_obj(repo, number)
-        if issue is None:
+        target = state.get("issues", {}).get(repo, {}).get(str(number))
+        kind = "issues"
+        if target is None:
+            target = state.get("prs", {}).get(repo, {}).get(str(number))
+            kind = "pull"
+        if target is None:
             fail("issue not found")
         payload = json.loads(stdin_data)
         check_write_fault_before()
@@ -448,9 +641,9 @@ if args[:1] == ["api"]:
         if author is None:
             author = "zubot-jr[bot]" if os.environ.get("GH_TOKEN") else "FAZuH"
         user_type = "Bot" if author.endswith("[bot]") else "User"
-        comments = issue.setdefault("comments", [])
+        comments = target.setdefault("comments", [])
         new_id = 100 + len(comments)
-        comment = {"id": new_id, "body": payload.get("body", ""), "html_url": "https://github.com/%s/issues/%s#issuecomment-%d" % (repo, number, new_id), "user": {"login": author, "type": user_type}}
+        comment = {"id": new_id, "body": payload.get("body", ""), "html_url": "https://github.com/%s/%s/%s#issuecomment-%d" % (repo, kind, number, new_id), "user": {"login": author, "type": user_type}}
         comments.append(comment)
         save()
         finish_write()
@@ -497,6 +690,48 @@ def base_state(labels=None, issues=None, **extra):
     }
     state.update(extra)
     return state
+
+
+HEAD = "a" * 40
+OLD = "b" * 40
+REVIEWER_ID = gh_agent.REVIEWER_ID
+
+
+def pull(number=7, **extra):
+    base = {
+        "title": "PR",
+        "body": "b",
+        "state": "OPEN",
+        "isDraft": False,
+        "mergeable": "MERGEABLE",
+        "headRefOid": HEAD,
+        "headRefName": "feat/x",
+        "baseRefName": "main",
+        "isCrossRepository": False,
+        "statusCheckRollup": [
+            {"name": "Tests", "status": "COMPLETED", "conclusion": "SUCCESS"},
+        ],
+        "labels": [],
+        "author": {"login": "FAZuH"},
+        "reviews": [],
+        "closingIssuesReferences": [],
+        "url": f"https://github.com/o/r/pull/{number}",
+    }
+    base.update(extra)
+    return base
+
+
+def pull_review(state="APPROVED", commit=HEAD, user=REVIEWER_ID):
+    return {"state": state, "commit_id": commit, "user": {"id": user}}
+
+
+def pull_suite(conclusion="success", runs=1, app="github-actions", status="completed"):
+    return {
+        "app": {"slug": app},
+        "status": status,
+        "conclusion": conclusion,
+        "latest_check_runs_count": runs,
+    }
 
 
 class Harness(unittest.TestCase):
@@ -1652,6 +1887,557 @@ class LabelsSync(Harness):
         self.assertEqual(done.returncode, 2)
 
 
+class PrCreateEdit(Harness):
+    def test_pr_create_auto_hold_on_needs_design_linked_issue(self):
+        fixture = base_state(issues={5: issue(5, ["needs-design"])})
+        done, log, final = self.invoke(
+            "--json", "--repo", "o/r", "pr", "create",
+            "--title", "T", "--body", "Fixes #5", "--base", "main",
+            "--head", "feat/x", "--label", "bug",
+            fixture=fixture,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)
+        self.assertEqual(payload["number"], 1)
+        self.assertTrue(payload["data"]["hold_applied"])
+        self.assertEqual(payload["labels_after"], ["bug", "ready-for-human"])
+        self.assertEqual(final["prs"]["o/r"]["1"]["labels"], ["bug", "ready-for-human"])
+        self.assertNotIn("Fixes #5", done.stdout)
+        self.assertTrue(any(entry["args"][:2] == ["pr", "create"] for entry in log))
+        self.assertTrue(all(entry["gh_token"] == "" for entry in log))
+
+    def test_pr_create_no_hold_and_refusals(self):
+        done, log, final = self.invoke(
+            "--json", "--repo", "o/r", "pr", "create", "--title", "T", "--body", "plain",
+            fixture=base_state(issues={5: issue(5, ["needs-triage"])}),
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(self.json_of(done)["data"]["hold_applied"])
+        self.assertEqual(final["prs"]["o/r"]["1"]["labels"], [])
+
+        fixture = base_state()
+        for args, code in [
+            (["--repo", "o/r", "pr", "create", "--body", "b"], 2),
+            (["--repo", "o/r", "pr", "create", "--title", "T"], 2),
+            (["--repo", "o/r", "pr", "create", "--title", "T", "--body", ""], 1),
+            (["--repo", "o/r", "pr", "create", "--title", "T", "--body", "b", "--label", "ready-for-human"], 1),
+            (["--repo", "o/r", "pr", "create", "--title", "T", "--body", "b", "--label", "scope:missing"], 1),
+        ]:
+            done, log, _ = self.invoke(*args, fixture=fixture)
+            self.assertEqual(done.returncode, code, (args, done.stderr))
+            self.assertFalse(any(entry["args"][:2] == ["pr", "create"] for entry in log), args)
+        done, log, final = self.invoke(
+            "--json", "--dry-run", "--repo", "o/r", "pr", "create",
+            "--title", "T", "--body", "b", "--label", "bug", fixture=fixture,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(self.json_of(done)["dry_run"])
+        self.assertEqual(final.get("prs", {}).get("o/r", {}), {})
+        self.assertFalse(any(entry["args"][:2] == ["pr", "create"] for entry in log))
+
+    def test_pr_edit_fields_labels_draft_and_closed(self):
+        fixture = base_state(prs={"o/r": {"7": pull(labels=["bug"], isDraft=True)}})
+        done, log, final = self.invoke(
+            "--json", "--repo", "o/r", "pr", "edit", "7",
+            "--title", "New", "--add-label", "enhancement", "--remove-label", "bug", "--ready",
+            fixture=fixture,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)
+        self.assertEqual(payload["labels_before"], ["bug"])
+        self.assertEqual(payload["labels_after"], ["enhancement"])
+        self.assertFalse(payload["data"]["isDraft"])
+        self.assertEqual(payload["data"]["base"], "main")
+        pr = final["prs"]["o/r"]["7"]
+        self.assertEqual(pr["title"], "New")
+        self.assertEqual(pr["labels"], ["enhancement"])
+        self.assertFalse(pr["isDraft"])
+        self.assertTrue(any(entry["args"][:2] == ["pr", "edit"] for entry in log))
+        self.assertTrue(any("pr ready" in " ".join(entry["args"]) for entry in log))
+        self.assertTrue(any(entry["args"][:2] == ["api", "--method"] and "PUT" in entry["args"] for entry in log))
+
+        fixture = base_state(prs={"o/r": {"7": pull(isDraft=False)}})
+        done, log, final = self.invoke(
+            "--json", "--repo", "o/r", "pr", "edit", "7", "--draft", fixture=fixture,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(self.json_of(done)["data"]["isDraft"])
+        self.assertTrue(final["prs"]["o/r"]["7"]["isDraft"])
+        ready = [entry["args"] for entry in log if entry["args"][:2] == ["pr", "ready"]]
+        self.assertEqual(ready, [["pr", "ready", "7", "-R", "o/r", "--undo"]])
+
+        for args, code in [
+            (["--repo", "o/r", "pr", "edit", "7", "--ready", "--draft"], 2),
+            (["--repo", "o/r", "pr", "edit", "7"], 2),
+            (["--repo", "o/r", "pr", "edit", "7", "--add-label", "ready-for-human"], 1),
+            (["--repo", "o/r", "pr", "edit", "7", "--add-label", "scope:missing"], 1),
+        ]:
+            done, log, _ = self.invoke(*args, fixture=base_state(prs={"o/r": {"7": pull()}}))
+            self.assertEqual(done.returncode, code, (args, done.stderr))
+            self.assertFalse(write_calls(log), args)
+        done, log, _ = self.invoke(
+            "--repo", "o/r", "pr", "edit", "7", "--title", "X",
+            fixture=base_state(prs={"o/r": {"7": pull(state="CLOSED")}}),
+        )
+        self.assertEqual(done.returncode, 1)
+        self.assertFalse(write_calls(log))
+        done, log, final = self.invoke(
+            "--json", "--dry-run", "--repo", "o/r", "pr", "edit", "7", "--title", "X", "--add-label", "bug",
+            fixture=base_state(prs={"o/r": {"7": pull()}}),
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(self.json_of(done)["dry_run"])
+        self.assertFalse(write_calls(log))
+
+    def test_pr_hold_and_allow_markers_idempotent_and_closed(self):
+        def pr_fixture(labels=(), state="OPEN"):
+            return base_state(prs={"o/r": {"7": pull(labels=list(labels), state=state)}})
+
+        done, log, final = self.invoke("--json", "--repo", "o/r", "pr", "hold", "7", fixture=pr_fixture())
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.json_of(done)["labels_after"], ["ready-for-human"])
+        self.assertEqual(final["prs"]["o/r"]["7"]["labels"], ["ready-for-human"])
+        done, log, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "hold", "7", fixture=pr_fixture(["ready-for-human"]),
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(self.json_of(done)["changed"])
+        self.assertEqual(write_calls(log), [])
+        done, log, final = self.invoke(
+            "--json", "--repo", "o/r", "pr", "hold", "7", "--clear", fixture=pr_fixture(["ready-for-human", "bug"]),
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.json_of(done)["labels_after"], ["bug"])
+        self.assertEqual(final["prs"]["o/r"]["7"]["labels"], ["bug"])
+
+        done, log, final = self.invoke("--json", "--repo", "o/r", "pr", "allow", "7", fixture=pr_fixture())
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)
+        self.assertEqual(payload["labels_after"], ["ready-for-agent"])
+        self.assertEqual(payload["data"]["headRefOid"], HEAD)
+        done, log, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "allow", "7", fixture=pr_fixture(["ready-for-agent"]),
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(self.json_of(done)["changed"])
+        self.assertEqual(write_calls(log), [])
+        done, log, final = self.invoke(
+            "--json", "--repo", "o/r", "pr", "allow", "7", "--revoke", fixture=pr_fixture(["ready-for-agent"]),
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.json_of(done)["labels_after"], [])
+        self.assertEqual(final["prs"]["o/r"]["7"]["labels"], [])
+
+        for args in (
+            ["pr", "hold", "7"],
+            ["pr", "allow", "7"],
+        ):
+            done, log, _ = self.invoke(
+                "--repo", "o/r", *args, fixture=pr_fixture(state="MERGED"),
+            )
+            self.assertEqual(done.returncode, 1, done.stderr)
+            self.assertFalse(write_calls(log), args)
+        done, log, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "allow", "7", "--revoke",
+            fixture=pr_fixture(["ready-for-agent"], state="CLOSED"),
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+
+class PrReviewChecksMerge(Harness):
+    def test_pr_comment_and_review_author_verification_and_payloads(self):
+        fixture = base_state(prs={"o/r": {"7": pull()}})
+        done, log, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "comment", "7", "--body", "hello", fixture=fixture,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)
+        self.assertEqual(payload["data"]["author"], "zubot-jr[bot]")
+        self.assertNotIn(TOKEN, done.stdout + done.stderr)
+        posts = [entry for entry in log if entry["args"][:2] == ["api", "--method"] and "POST" in entry["args"]]
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(posts[0]["gh_token"], TOKEN)
+        self.assertEqual(posts[0]["args"][3], "repos/o/r/issues/7/comments")
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "comment", "7", "--body", "hello",
+            fixture=base_state(prs={"o/r": {"7": pull()}}, comment_author="FAZuH"),
+        )
+        self.assertEqual(done.returncode, 5, done.stderr)
+        self.assertEqual(self.json_of(done)["error"]["code"], "author_mismatch")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            comments_path = Path(tmp) / "comments.json"
+            comments_path.write_text(json.dumps([
+                {"path": "a.py", "line": 3, "body": "fix", "start_line": 2},
+            ]))
+            done, log, final = self.invoke(
+                "--json", "--repo", "o/r", "pr", "review", "7",
+                "--body", "please fix", "--comments", str(comments_path),
+                fixture=base_state(prs={"o/r": {"7": pull()}}),
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+            payload = self.json_of(done)
+            self.assertEqual(payload["data"]["state"], "COMMENTED")
+            self.assertEqual(payload["data"]["author"], "zubot-jr[bot]")
+            self.assertEqual(payload["data"]["commit"], None)
+            review_posts = [entry for entry in log if entry["args"][:2] == ["api", "--method"] and "POST" in entry["args"]]
+            self.assertEqual(len(review_posts), 1)
+            self.assertEqual(review_posts[0]["args"][3], "repos/o/r/pulls/7/reviews")
+            self.assertEqual(review_posts[0]["gh_token"], TOKEN)
+            sent = json.loads(review_posts[0]["stdin"])
+            self.assertEqual(sent["event"], "COMMENT")
+            self.assertEqual(sent["body"], "please fix")
+            self.assertEqual(sent["comments"], [{"path": "a.py", "line": 3, "body": "fix", "start_line": 2}])
+            self.assertNotIn("please fix", done.stdout)
+            self.assertNotIn(TOKEN, done.stdout + done.stderr)
+
+            bad_path = Path(tmp) / "bad.json"
+            bad_path.write_text("not json")
+            for extra, code in [
+                (["--event", "APPROVE"], 2),
+                (["--event", "APPROVE", "--commit", "abc"], 2),
+                (["--comments", str(bad_path)], 2),
+                (["--comments", str(Path(tmp) / "missing.json")], 2),
+            ]:
+                done, log, _ = self.invoke(
+                    "--repo", "o/r", "pr", "review", "7", "--body", "b", *extra,
+                    fixture=base_state(prs={"o/r": {"7": pull()}}),
+                )
+                self.assertEqual(done.returncode, code, (extra, done.stderr))
+                self.assertFalse(write_calls(log), extra)
+        done, log, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "review", "7",
+            "--event", "APPROVE", "--commit", HEAD, "--body", "ok",
+            fixture=base_state(prs={"o/r": {"7": pull()}}),
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.json_of(done)["data"]["state"], "APPROVED")
+        self.assertEqual(self.json_of(done)["data"]["commit"], HEAD)
+        sent = json.loads([entry for entry in log if "POST" in entry["args"]][0]["stdin"])
+        self.assertEqual(sent["commit_id"], HEAD)
+        self.assertEqual(sent["event"], "APPROVE")
+
+        done, _, _ = self.invoke(
+            "--repo", "o/r", "pr", "review", "7", "--body", "", fixture=base_state(prs={"o/r": {"7": pull()}}),
+        )
+        self.assertEqual(done.returncode, 1)
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "review", "7", "--body", "ok",
+            fixture=base_state(prs={"o/r": {"7": pull()}}, review_author="FAZuH"),
+        )
+        self.assertEqual(done.returncode, 5, done.stderr)
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "review", "7", "--event", "APPROVE", "--commit", HEAD, "--body", "ok",
+            fixture=base_state(prs={"o/r": {"7": pull()}}, review_state="COMMENTED"),
+        )
+        self.assertEqual(done.returncode, 4, done.stderr)
+        self.assertEqual(self.json_of(done)["error"]["code"], "review_state_mismatch")
+
+    def test_pr_checks_pass_fail_pending_and_suites(self):
+        pass_fixture = base_state(
+            prs={"o/r": {"7": pull(statusCheckRollup=[
+                {"name": "Tests", "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "u1"},
+                {"context": "deploy", "state": "SUCCESS", "targetUrl": "u2"},
+            ])}},
+            pr_suites=[{"check_suites": [pull_suite(runs=2)]}],
+        )
+        done, log, _ = self.invoke("--json", "--repo", "o/r", "pr", "checks", "7", fixture=pass_fixture)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)
+        self.assertEqual(payload["data"]["overall"], "pass")
+        self.assertEqual([c["name"] for c in payload["data"]["checks"]], ["Tests", "deploy"])
+        self.assertEqual(payload["data"]["checks"][0]["url"], "u1")
+
+        fail_fixture = base_state(prs={"o/r": {"7": pull(statusCheckRollup=[
+            {"name": "Tests", "status": "COMPLETED", "conclusion": "FAILURE"},
+        ])}})
+        done, _, _ = self.invoke("--json", "--repo", "o/r", "pr", "checks", "7", fixture=fail_fixture)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        payload = self.json_of(done)
+        self.assertEqual(payload["error"]["code"], "checks_failed")
+        self.assertEqual(payload["data"]["overall"], "fail")
+
+        pending_fixture = base_state(prs={"o/r": {"7": pull(statusCheckRollup=[
+            {"name": "Tests", "status": "IN_PROGRESS", "conclusion": ""},
+        ])}})
+        done, _, _ = self.invoke("--json", "--repo", "o/r", "pr", "checks", "7", fixture=pending_fixture)
+        self.assertEqual(done.returncode, 8, done.stderr)
+        self.assertEqual(self.json_of(done)["data"]["overall"], "pending")
+
+        none_fixture = base_state(prs={"o/r": {"7": pull(statusCheckRollup=[])}}, pr_suites=[{"check_suites": []}])
+        done, _, _ = self.invoke("--json", "--repo", "o/r", "pr", "checks", "7", fixture=none_fixture)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.json_of(done)["data"]["overall"], "pass")
+
+        suite_fixture = base_state(
+            prs={"o/r": {"7": pull(statusCheckRollup=[])}},
+            pr_suites=[{"check_suites": [pull_suite("startup_failure", 0)]}],
+        )
+        done, _, _ = self.invoke("--json", "--repo", "o/r", "pr", "checks", "7", fixture=suite_fixture)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(self.json_of(done)["data"]["overall"], "fail")
+
+        done, _, _ = self.invoke("--repo", "o/r", "pr", "checks", "not-a-pr", fixture=pass_fixture)
+        self.assertEqual(done.returncode, 2)
+
+    def test_pr_merge_check_merge_cleanup_and_verify(self):
+        def merge_fixture(**extra):
+            fixture = base_state(
+                prs={"o/r": {"7": pull(
+                    closingIssuesReferences=[{"number": 9, "repository": {"nameWithOwner": "o/r"}}],
+                )}},
+                pr_reviews=[[pull_review()]],
+                pr_suites=[{"check_suites": [pull_suite()]}],
+                merge_sha="c" * 40,
+                issues={9: issue(9, ["in-progress", "bug"], state="CLOSED")},
+            )
+            fixture.update(extra)
+            return fixture
+
+        done, log, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7", "--check", fixture=merge_fixture(),
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)
+        self.assertTrue(payload["data"]["may_merge"])
+        self.assertEqual(payload["data"]["head"], HEAD)
+        self.assertFalse(any("/merge" in " ".join(entry["args"]) for entry in log))
+
+        refused = merge_fixture(pr_reviews=[[]])
+        done, log, _ = self.invoke("--json", "--repo", "o/r", "pr", "merge", "7", "--check", fixture=refused)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        payload = self.json_of(done)
+        self.assertEqual(payload["error"]["code"], "merge_refused")
+        self.assertIn("no review by ZuBot Jr", payload["error"]["reasons"])
+        self.assertFalse(any("/merge" in " ".join(entry["args"]) for entry in log))
+
+        done, log, final = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7", fixture=merge_fixture(),
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)
+        self.assertEqual(payload["data"]["merged_sha"], "c" * 40)
+        self.assertTrue(payload["data"]["branch_deleted"])
+        self.assertEqual(payload["data"]["cleaned_issues"], [9])
+        self.assertEqual(final["issues"]["o/r"]["9"]["labels"], ["bug"])
+        merge_calls = [entry for entry in log if "/pulls/7/merge" in " ".join(entry["args"]) and "PUT" in entry["args"]]
+        self.assertEqual(len(merge_calls), 1)
+        self.assertEqual(merge_calls[0]["gh_token"], TOKEN)
+        self.assertEqual(
+            merge_calls[0]["args"],
+            ["api", "--method", "PUT", "repos/o/r/pulls/7/merge", "-f", "merge_method=merge", "-f", f"sha={HEAD}"],
+        )
+        tokens = [entry for entry in log if entry["gh_token"]]
+        self.assertEqual(len(tokens), 1, tokens)
+        self.assertNotIn(TOKEN, done.stdout + done.stderr)
+        deletes = [entry for entry in log if "DELETE" in entry["args"]]
+        self.assertEqual(len(deletes), 1)
+        self.assertIn("git/refs/heads/feat/x", deletes[0]["args"][3])
+
+        done, log, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7",
+            fixture=merge_fixture(merge_author="FAZuH"),
+        )
+        self.assertEqual(done.returncode, 5, done.stderr)
+        payload = self.json_of(done)
+        self.assertEqual(payload["error"]["code"], "author_mismatch")
+        self.assertEqual(payload["data"]["merged_sha"], "c" * 40)
+        self.assertEqual(sum(1 for entry in log if "/pulls/7/merge" in " ".join(entry["args"])), 1)
+        self.assertFalse(any("DELETE" in entry["args"] for entry in log))
+
+        no_checks = merge_fixture(
+            prs={"o/r": {"7": pull(statusCheckRollup=[], closingIssuesReferences=[])}},
+            pr_suites=[{"check_suites": []}],
+            issues={},
+        )
+        done, _, _ = self.invoke("--json", "--repo", "o/r", "pr", "merge", "7", fixture=no_checks)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)
+        self.assertTrue(any("no PR checks" in w for w in payload["warnings"]))
+
+        done, log, _ = self.invoke(
+            "--json", "--dry-run", "--repo", "o/r", "pr", "merge", "7", fixture=merge_fixture(),
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(self.json_of(done)["dry_run"])
+        self.assertFalse(any("/merge" in " ".join(entry["args"]) for entry in log))
+
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7", "--check",
+            fixture=merge_fixture(), mint=False,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7",
+            fixture=merge_fixture(), mint=False,
+        )
+        self.assertEqual(done.returncode, 3, done.stderr)
+        self.assertEqual(self.json_of(done)["error"]["code"], "zubot_token_missing")
+
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7", "--check",
+            fixture=merge_fixture(prs={"o/r": {"7": pull(state="MERGED")}}),
+        )
+        self.assertEqual(done.returncode, 1, done.stderr)
+
+
+class CiCommands(Harness):
+    def test_ci_runs_list_and_run_view(self):
+        fixture = base_state(
+            runs=[
+                {
+                    "databaseId": 55, "workflowName": "CI", "displayTitle": "Fix",
+                    "status": "completed", "conclusion": "success", "headSha": HEAD,
+                    "url": "https://github.com/o/r/actions/runs/55", "createdAt": "2027-01-01T00:00:00Z",
+                }
+            ],
+            run_views={
+                "55": {
+                    "status": "completed", "conclusion": "success",
+                    "url": "https://github.com/o/r/actions/runs/55",
+                    "jobs": [{
+                        "databaseId": 7, "name": "tests", "status": "completed", "conclusion": "success",
+                        "steps": [{"number": 1, "name": "checkout", "status": "completed", "conclusion": "success"}],
+                    }],
+                }
+            },
+            run_log="log line\n",
+        )
+        done, log, _ = self.invoke(
+            "--json", "--repo", "o/r", "ci", "runs", "list",
+            "--branch", "main", "--workflow", "CI", "--event", "push", "--status", "completed", "--limit", "5",
+            fixture=fixture,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        run = self.json_of(done)["data"]["runs"][0]
+        self.assertEqual(run["id"], 55)
+        self.assertEqual(run["title"], "Fix")
+        self.assertEqual(run["workflowName"], "CI")
+        args = log[0]["args"]
+        for flag in ("--branch", "main", "--workflow", "CI", "--event", "push", "--status", "completed", "--limit", "5"):
+            self.assertIn(flag, args)
+        self.assertIn("databaseId", args[args.index("--json") + 1])
+
+        done, log, _ = self.invoke("--json", "--repo", "o/r", "ci", "run", "view", "55", fixture=fixture)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)["data"]
+        self.assertEqual(payload["status"], "completed")
+        self.assertEqual(payload["conclusion"], "success")
+        self.assertEqual(payload["jobs"][0]["id"], 7)
+        self.assertEqual(payload["jobs"][0]["name"], "tests")
+        self.assertEqual(payload["jobs"][0]["steps"][0]["name"], "checkout")
+
+        for flag, gh_flag in (("--log", "--log"), ("--failed", "--log-failed")):
+            done, log, _ = self.invoke(
+                "--json", "--repo", "o/r", "ci", "run", "view", "55", flag, fixture=fixture,
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(self.json_of(done)["data"]["log"], "log line\n")
+            self.assertIn(gh_flag, log[0]["args"])
+        done, log, _ = self.invoke(
+            "--repo", "o/r", "ci", "run", "view", "55", "--log", "--failed", fixture=fixture,
+        )
+        self.assertEqual(done.returncode, 2)
+        done, log, _ = self.invoke("--repo", "o/r", "ci", "run", "view", "x", fixture=fixture)
+        self.assertEqual(done.returncode, 2)
+
+    def test_ci_run_watch_success_fail_and_timeout(self):
+        fixture = base_state(run_views={
+            "55": [
+                {"status": "in_progress", "conclusion": None, "url": "u"},
+                {"status": "completed", "conclusion": "success", "url": "u"},
+            ],
+            "56": {"status": "completed", "conclusion": "failure", "url": "u"},
+            "57": {"status": "in_progress", "conclusion": None, "url": "u"},
+        })
+        done, _, _ = self.invoke("--json", "--repo", "o/r", "ci", "run", "watch", "55", fixture=fixture)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)["data"]
+        self.assertEqual(payload["status"], "completed")
+        self.assertEqual(payload["conclusion"], "success")
+
+        done, _, _ = self.invoke("--json", "--repo", "o/r", "ci", "run", "watch", "56", fixture=fixture)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        payload = self.json_of(done)
+        self.assertEqual(payload["error"]["code"], "run_failed")
+        self.assertEqual(payload["data"]["conclusion"], "failure")
+
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "ci", "run", "watch", "57", "--timeout", "0.3", fixture=fixture,
+        )
+        self.assertEqual(done.returncode, 8, done.stderr)
+        payload = self.json_of(done)["data"]
+        self.assertTrue(payload["timed_out"])
+        self.assertEqual(payload["status"], "in_progress")
+        done, _, _ = self.invoke("--repo", "o/r", "ci", "run", "watch", "57", "--timeout", "nope", fixture=fixture)
+        self.assertEqual(done.returncode, 2)
+
+    def test_ci_run_approve_and_rerun_payloads(self):
+        fixture = base_state(run_views={"55": {"status": "queued", "conclusion": None, "url": "u"}})
+        done, log, _ = self.invoke("--json", "--repo", "o/r", "ci", "run", "approve", "55", fixture=fixture)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)["data"]
+        self.assertEqual(payload["run_id"], 55)
+        self.assertEqual(payload["status"], "queued")
+        posts = [entry for entry in log if entry["args"][:2] == ["api", "--method"] and "POST" in entry["args"]]
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(posts[0]["args"], ["api", "--method", "POST", "repos/o/r/actions/runs/55/approve"])
+        self.assertEqual(posts[0]["gh_token"], "")
+        self.assertFalse(any(entry["args"][:2] == ["run", "approve"] for entry in log))
+
+        done, log, _ = self.invoke(
+            "--json", "--dry-run", "--repo", "o/r", "ci", "run", "approve", "55", fixture=fixture,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)
+        self.assertTrue(payload["dry_run"])
+        self.assertEqual(payload["data"]["path"], "repos/o/r/actions/runs/55/approve")
+        self.assertFalse(any("POST" in " ".join(entry["args"]) for entry in log))
+
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "ci", "run", "approve", "55",
+            fixture=base_state(run_views={"55": {"status": "queued"}}, fail_run_approve=True,),
+        )
+        self.assertEqual(done.returncode, 4, done.stderr)
+        done, _, _ = self.invoke("--repo", "o/r", "ci", "run", "approve", "x", fixture=fixture)
+        self.assertEqual(done.returncode, 2)
+
+        done, log, _ = self.invoke("--json", "--repo", "o/r", "ci", "run", "rerun", "55", fixture=fixture)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        reruns = [entry["args"] for entry in log if entry["args"][:2] == ["run", "rerun"]]
+        self.assertEqual(reruns, [["run", "rerun", "55", "-R", "o/r"]])
+        done, log, _ = self.invoke(
+            "--json", "--repo", "o/r", "ci", "run", "rerun", "55", "--failed-only", fixture=fixture,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        reruns = [entry["args"] for entry in log if entry["args"][:2] == ["run", "rerun"]]
+        self.assertEqual(reruns, [["run", "rerun", "55", "-R", "o/r", "--failed"]])
+        self.assertTrue(self.json_of(done)["data"]["failed_only"])
+        done, log, _ = self.invoke(
+            "--json", "--dry-run", "--repo", "o/r", "ci", "run", "rerun", "55", fixture=fixture,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(any(entry["args"][:2] == ["run", "rerun"] for entry in log))
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "ci", "run", "rerun", "55",
+            fixture=base_state(auth_fail=True),
+        )
+        self.assertEqual(done.returncode, 3, done.stderr)
+
+    def test_api_get_rejects_new_write_flags(self):
+        for args in (
+            ["--method", "POST", "repos/o/r/pulls/1"],
+            ["-f", "state=closed", "repos/o/r/issues/1"],
+            ["--body", "x", "repos/o/r/issues/1"],
+            ["--commit", HEAD, "repos/o/r/issues/1"],
+            ["--ready", "repos/o/r/pulls/1"],
+            ["--event", "APPROVE", "repos/o/r/pulls/1"],
+        ):
+            done, log, _ = self.invoke("--repo", "o/r", "api", "get", *args)
+            self.assertEqual(done.returncode, 2, args)
+            self.assertEqual(log, [], args)
+
+
 class AliasAndBoundaries(Harness):
     def test_issue_create_alias_translates_status_labels(self):
         done, _, final = self.invoke(
@@ -1677,13 +2463,14 @@ class AliasAndBoundaries(Harness):
         )
         self.assertEqual(done.returncode, 1)
 
-    def test_no_board_or_pr_mutation_commands_surface(self):
+    def test_no_board_commands_and_unknown_commands_refused(self):
         source = SCRIPT.read_text()
-        for needle in ("board_post", "board_task", "board_threads", "gh pr create", "gh pr merge"):
+        for needle in ("board_post", "board_task", "board_threads"):
             self.assertNotIn(needle, source)
+        for needle in ("gh pr create", "gh pr merge"):
+            self.assertIn(needle, source)
         for args in [
-            ["pr", "create"], ["pr", "merge", "1"], ["pr", "comment", "1"], ["pr", "review", "1"],
-            ["issue", "board", "1"], ["ci", "status"],
+            ["issue", "board", "1"], ["ci", "status"], ["pr", "bogus"], ["ci", "run", "bogus", "1"],
         ]:
             done, log, _ = self.invoke(*args)
             self.assertEqual(done.returncode, 2, args)
@@ -1699,7 +2486,7 @@ class ModelTestWiring(unittest.TestCase):
             capture_output=True, text=True, env=env, check=False,
         )
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("12 passed, 0 failed, 12 checks", done.stdout)
+        self.assertIn("14 passed, 0 failed, 14 checks", done.stdout)
         planted = subprocess.run(
             [sys.executable, str(script), "--plant-bug", "old_board", "--steps", "20"],
             capture_output=True, text=True, env=env, check=False,

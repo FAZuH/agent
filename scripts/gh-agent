@@ -11,7 +11,8 @@ Global flags:
   --dry-run              read and plan without writing
 
 Exit: 0 ok/no-op, 1 policy refusal or validation, 2 usage, 3 auth/helper,
-      4 external failure or readback mismatch, 5 author mismatch.
+      4 external failure or readback mismatch, 5 author mismatch,
+      8 watch timeout, 129/130/143 watch interrupted by signal.
 """
 
 import importlib.machinery
@@ -20,9 +21,12 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -68,6 +72,33 @@ ALL_STATES = STATUS_LABEL_NAMES
 FAZUH_LOGIN = "FAZuH"
 ZUBOT_LOGIN = "zubot-jr[bot]"
 FAZUH_API_USER_ARGS = ["api", "user", "--jq", ".login"]
+
+REVIEWER_ID = 370127271
+HOLD_LABEL = READY_FOR_HUMAN
+ALLOW_LABEL = READY_FOR_AGENT
+PR_MERGE_FIELDS = (
+    "state,isDraft,mergeable,labels,headRefOid,headRefName,"
+    "isCrossRepository,statusCheckRollup"
+)
+PASSED_RESULTS = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
+REVIEW_VERDICTS = frozenset({"APPROVED", "CHANGES_REQUESTED", "DISMISSED"})
+PR_WATCH_FIELDS = "number,url,state,isDraft,headRefOid,headRefName,reviewDecision"
+PR_WATCH_EVENT_TYPES = (
+    "com.github.pull_request.review.submitted.v1",
+    "com.github.pull_request.state.changed.v1",
+)
+PR_WATCH_EVENT_REASONS = {
+    PR_WATCH_EVENT_TYPES[0]: "review-submitted",
+    PR_WATCH_EVENT_TYPES[1]: "state-changed",
+}
+PR_WATCH_USAGE = "Usage: pr-watch [<pr-number>|<pr-url>] [--timeout DURATION]"
+DEFAULT_TIMEOUT = "30m"
+ATTACH_TEXT = "listening for events"
+DURATION_UNITS = {
+    "ns": 1e-9, "us": 1e-6, "µs": 1e-6, "μs": 1e-6,
+    "ms": 1e-3, "s": 1, "m": 60, "h": 3600,
+}
+DURATION_PART_RE = re.compile(r"(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|s|m|h)")
 
 TRANSITION_TABLE = (
     {
@@ -200,6 +231,11 @@ REFUSAL_CODES = (
     "invalid_state",
     "not_invalid_state",
     "approvals_sync_failed",
+    "closed_pr",
+    "merge_refused",
+    "checks_failed",
+    "run_failed",
+    "review_state_mismatch",
 )
 
 REPO_RE = re.compile(r"^[\w.-]+/[\w.-]+$")
@@ -276,6 +312,10 @@ class Result:
         self.error_code = error_code
         self.error_message = error_message
         self.error_reasons = error_reasons
+
+
+def program_name():
+    return os.environ.get("GH_AGENT_PROGRAM") or "gh-agent"
 
 
 def usage(message, code="usage"):
@@ -678,6 +718,89 @@ def open_plan(issue_state, labels, target):
     return {"outcome": "refuse", "code": "already_open"}
 
 
+def pr_state_name(pr):
+    value = pr.get("state") if isinstance(pr, dict) else None
+    if isinstance(value, str):
+        return value.strip().lower()
+    return None
+
+
+def pr_marker_plan(pr_state, labels, marker, remove):
+    names = label_names(labels)
+    present = marker in names
+    if remove:
+        if not present:
+            return {"outcome": "noop", "labels_after": names}
+        return {"outcome": "ok", "labels_after": [name for name in names if name != marker]}
+    if pr_state != "open":
+        return {"outcome": "refuse", "code": "closed_pr"}
+    if present:
+        return {"outcome": "noop", "labels_after": names}
+    return {"outcome": "ok", "labels_after": names + [marker]}
+
+
+def has_checks(pr, suites):
+    if pr.get("statusCheckRollup"):
+        return True
+    return any(
+        isinstance(suite, dict) and suite.get("latest_check_runs_count")
+        for suite in suites
+    )
+
+
+def pr_merge_reasons(pr, reviews, suites):
+    if pr_state_name(pr) != "open":
+        state = pr.get("state")
+        state = state.lower() if isinstance(state, str) else str(state)
+        return [f"the PR is {state}"]
+    found = []
+    head = pr.get("headRefOid")
+    if pr.get("isDraft"):
+        found.append("it is a draft")
+    labels = label_names(pr.get("labels"))
+    if HOLD_LABEL in labels:
+        found.append(f"label {HOLD_LABEL}: the user merges this one")
+    mergeable = pr.get("mergeable")
+    if mergeable != "MERGEABLE":
+        lower = mergeable.lower() if isinstance(mergeable, str) else str(mergeable)
+        again = ", run this again in a moment" if mergeable == "UNKNOWN" else ""
+        found.append(f"GitHub says it is {lower}{again}")
+    verdicts = [
+        review for review in reviews
+        if isinstance(review, dict)
+        and ((review.get("user") or {}).get("id") == REVIEWER_ID)
+        and review.get("state") in REVIEW_VERDICTS
+    ]
+    last = verdicts[-1] if verdicts else None
+    if last is None:
+        found.append("no review by ZuBot Jr")
+    elif last.get("state") != "APPROVED":
+        state = str(last.get("state") or "").lower().replace("_", " ")
+        found.append(f"ZuBot Jr's last verdict is {state}")
+    elif last.get("commit_id") != head:
+        commit = last.get("commit_id") or "no commit"
+        found.append(f"the approval is for {str(commit)[:7]}, the PR is at {str(head)[:7]}")
+    for check in pr.get("statusCheckRollup") or []:
+        if not isinstance(check, dict):
+            continue
+        name = check.get("name") or check.get("context")
+        result = check.get("conclusion") or check.get("state") or check.get("status")
+        if result not in PASSED_RESULTS:
+            found.append(f"check {name}: {(result or 'unknown').lower()}")
+    for suite in suites:
+        if not isinstance(suite, dict):
+            continue
+        result = suite.get("conclusion") or suite.get("status") or "unknown"
+        app = suite.get("app") if isinstance(suite.get("app"), dict) else {}
+        if (
+            app.get("slug") == "github-actions"
+            and not suite.get("latest_check_runs_count")
+            and str(result).upper() not in PASSED_RESULTS
+        ):
+            found.append(f"a workflow without any check: {result}")
+    return found
+
+
 def approvals_release_eligible(issue, approved, blocker_open):
     if issue_state_name(issue) != "open":
         return False
@@ -766,7 +889,8 @@ GLOBAL_VALUE_FLAGS = {
     "--repo", "-R", "--title", "--body", "--body-file", "--state", "--label",
     "--add-label", "--remove-label", "--assignee", "--parent", "--blocked-by",
     "--blocking", "--to", "--pr", "--merge-commit", "--commits", "--search",
-    "--limit", "--head", "--base", "--query", "--jq",
+    "--limit", "--head", "--base", "--query", "--jq", "--event", "--commit",
+    "--comments", "--branch", "--workflow", "--status", "--timeout",
 }
 
 WRITE_FLAGS_FOR_API_GET = {
@@ -774,7 +898,9 @@ WRITE_FLAGS_FOR_API_GET = {
     "--body", "--body-file", "--title", "--state", "--label", "--add-label",
     "--remove-label", "--assignee", "--parent", "--blocked-by", "--blocking",
     "--to", "--pr", "--merge-commit", "--commits", "--search",
-    "--head", "--base",
+    "--head", "--base", "--event", "--commit", "--comments", "--branch",
+    "--workflow", "--status", "--timeout", "--ready", "--draft", "--failed-only",
+    "--clear", "--revoke",
 }
 
 
@@ -1038,6 +1164,52 @@ def read_issue(repo, number, fields):
     return data
 
 
+def read_pr(repo, number, fields):
+    data = gh_json(
+        ["pr", "view", str(number), "-R", repo, "--json", fields],
+        what=f"pr view {number}",
+    )
+    if not isinstance(data, dict):
+        external_error(f"gh pr view {number} returned non-object", "gh_parse_error")
+    return data
+
+
+def flatten_paginated(value, what):
+    if not isinstance(value, list):
+        external_error(f"{what} returned non-list", "gh_parse_error")
+    items = []
+    for page in value:
+        if not isinstance(page, list):
+            external_error(f"{what} returned a malformed page", "gh_parse_error")
+        items.extend(item for item in page if isinstance(item, dict))
+    return items
+
+
+def read_pr_reviews(repo, number):
+    data = gh_json(
+        ["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews?per_page=100"],
+        what="gh api reviews",
+    )
+    return flatten_paginated(data, "gh api reviews")
+
+
+def read_check_suites(repo, sha):
+    data = gh_json(
+        ["api", "--paginate", "--slurp", f"repos/{repo}/commits/{sha}/check-suites?per_page=100"],
+        what="gh api check-suites",
+    )
+    if not isinstance(data, list):
+        external_error("gh api check-suites returned non-list", "gh_parse_error")
+    suites = []
+    for page in data:
+        if not isinstance(page, dict):
+            continue
+        entries = page.get("check_suites")
+        if isinstance(entries, list):
+            suites.extend(entry for entry in entries if isinstance(entry, dict))
+    return suites
+
+
 def get_repo_labels(ctx, repo):
     if repo in ctx.label_cache:
         return ctx.label_cache[repo]
@@ -1215,6 +1387,32 @@ def apply_label_write(
     return observed
 
 
+def apply_pr_label_write(ctx, repo, number, labels_before, target_labels, pr_state=None):
+    if ctx.dry_run:
+        return list(target_labels)
+    put_labels_request(repo, number, target_labels)
+    readback = read_pr(repo, number, "state,labels")
+    observed = label_names(readback.get("labels"))
+    if sorted(observed) != sorted(target_labels):
+        parts = [f"labels: expected {sorted(target_labels)}, observed {sorted(observed)}"]
+        raise CliError(
+            4,
+            "readback_mismatch",
+            "readback mismatch: " + "; ".join(parts),
+            reasons=parts + [f"observed labels: {sorted(observed)}"],
+            data={
+                "labels_before": labels_before,
+                "labels_after": observed,
+                "expected_labels": list(target_labels),
+                "state_before": pr_state,
+                "state_after": pr_state,
+            },
+            labels_before=labels_before,
+            labels_after=observed,
+        )
+    return observed
+
+
 def verify_criteria_tick(ctx, repo, number, body):
     new_body, count = tick_criteria_body(body)
     if count == 0:
@@ -1255,7 +1453,7 @@ def parent_body(repo, number, cache):
     return body
 
 
-def sweep_blocked_approved(ctx, repo, blocking_value):
+def sweep_blocked_approved(ctx, repo, blocking_value, state_first=True):
     released = []
     warnings = []
     seen = set()
@@ -1297,7 +1495,10 @@ def sweep_blocked_approved(ctx, repo, blocking_value):
             continue
         if number not in parent_approved_numbers(body):
             continue
-        target = target_labels_for(READY_FOR_AGENT, labels)
+        if state_first:
+            target = target_labels_for(READY_FOR_AGENT, labels)
+        else:
+            target = nonstate_labels(labels) + [READY_FOR_AGENT]
         try:
             apply_label_write(
                 ctx,
@@ -1623,6 +1824,1175 @@ def cmd_pr_diff(ctx, tokens):
         data={"diff": result.stdout},
         text=result.stdout.rstrip("\n"),
     )
+
+
+def cmd_pr_create(ctx, tokens):
+    ctx.action = "pr.create"
+    flags, positionals = parse_flags(
+        tokens,
+        {
+            "--title": ("title", "value"),
+            "--body": ("body", "value"),
+            "--body-file": ("body_file", "value"),
+            "--base": ("base", "value"),
+            "--head": ("head", "value"),
+            "--draft": ("draft", "bool"),
+            "--label": ("labels", "append"),
+        },
+    )
+    if positionals:
+        usage("pr create takes no positional arguments")
+    if flags["title"] is None or not flags["title"].strip():
+        usage("--title is required and cannot be empty")
+    if flags["base"] is not None and not flags["base"].strip():
+        usage("--base cannot be empty")
+    if flags["head"] is not None and not flags["head"].strip():
+        usage("--head cannot be empty")
+    body = read_body(ctx, flags["body"], flags["body_file"], required=True)
+    repo = ctx.repo or default_repo(ctx)
+    labels = validate_label_flags(ctx, repo, flags["labels"], forbid_status=True)
+    ensure_fazuh(ctx)
+    if ctx.dry_run:
+        data = {
+            "number": None,
+            "url": None,
+            "headRefOid": None,
+            "labels_after": labels,
+            "hold_applied": False,
+            "planned": True,
+        }
+        return Result(
+            ctx.action,
+            repo=repo,
+            changed=True,
+            labels_before=[],
+            labels_after=labels,
+            dry_run=True,
+            data=data,
+            text=f"{program_name()}: dry run: pr create",
+        )
+    args = ["pr", "create", "-R", repo, "--title", flags["title"], "--body", body]
+    if flags["base"] is not None:
+        args += ["--base", flags["base"]]
+    if flags["head"] is not None:
+        args += ["--head", flags["head"]]
+    if flags["draft"]:
+        args.append("--draft")
+    for label in labels:
+        args += ["--label", label]
+    result = run_gh(args)
+    match = re.search(r"https?://\S+/pull/(\d+)", result.stdout)
+    if not match:
+        external_error("gh pr create returned no pull request URL", "gh_parse_error")
+    number = int(match.group(1))
+    pr = read_pr(repo, number, "number,url,headRefOid,labels,closingIssuesReferences")
+    url = pr.get("url") if isinstance(pr.get("url"), str) else match.group(0)
+    labels_before = label_names(pr.get("labels"))
+    hold_needed = False
+    refs = pr.get("closingIssuesReferences")
+    if isinstance(refs, list):
+        for reference in refs:
+            if not isinstance(reference, dict):
+                continue
+            issue_number = reference.get("number")
+            if not isinstance(issue_number, int) or isinstance(issue_number, bool):
+                continue
+            issue_repo = repo_of_node(reference, repo)
+            issue = read_issue(issue_repo, issue_number, "state,labels")
+            if state_display(issue) == NEEDS_DESIGN:
+                hold_needed = True
+                break
+    labels_after = labels_before
+    hold_applied = False
+    if hold_needed and HOLD_LABEL not in labels_before:
+        check_label_exists(ctx, repo, HOLD_LABEL)
+        labels_after = apply_pr_label_write(
+            ctx,
+            repo,
+            number,
+            labels_before,
+            labels_before + [HOLD_LABEL],
+            pr_state=pr_state_name(pr),
+        )
+        hold_applied = True
+    head = pr.get("headRefOid")
+    data = {
+        "number": number,
+        "url": url,
+        "headRefOid": head,
+        "labels_after": labels_after,
+        "hold_applied": hold_applied,
+    }
+    return Result(
+        ctx.action,
+        repo=repo,
+        number=number,
+        url=url,
+        changed=True,
+        labels_before=labels_before,
+        labels_after=labels_after,
+        dry_run=False,
+        data=data,
+        text=f"{program_name()}: created PR #{number} {url}",
+    )
+
+
+def cmd_pr_edit(ctx, tokens):
+    ctx.action = "pr.edit"
+    flags, positionals = parse_flags(
+        tokens,
+        {
+            "--title": ("title", "value"),
+            "--body": ("body", "value"),
+            "--body-file": ("body_file", "value"),
+            "--add-label": ("add_label", "append"),
+            "--remove-label": ("remove_label", "append"),
+            "--base": ("base", "value"),
+            "--ready": ("ready", "bool"),
+            "--draft": ("draft", "bool"),
+        },
+    )
+    if len(positionals) != 1:
+        usage("pr edit takes one PR number or URL")
+    if flags["ready"] and flags["draft"]:
+        usage("pass only one of --ready or --draft")
+    if flags["body"] is not None and flags["body_file"] is not None:
+        usage("pass only one of --body or --body-file")
+    if (
+        flags["title"] is None
+        and flags["body"] is None
+        and flags["body_file"] is None
+        and not flags["add_label"]
+        and not flags["remove_label"]
+        and flags["base"] is None
+        and not flags["ready"]
+        and not flags["draft"]
+    ):
+        usage("pr edit needs at least one field or label change")
+    if flags["title"] is not None and not flags["title"].strip():
+        usage("--title cannot be empty")
+    if flags["base"] is not None and not flags["base"].strip():
+        usage("--base cannot be empty")
+    for raw in flags["add_label"] + flags["remove_label"]:
+        name = raw.strip()
+        if name in STATUS_LABEL_SET:
+            policy(
+                f"status label {name!r} cannot be edited through label flags",
+                "status_label_forbidden",
+            )
+        if not name:
+            policy("empty label", "label_missing")
+        if "," in name:
+            policy(f"pass one label per flag, not {raw!r}", "label_missing")
+    body_text = None
+    if flags["body"] is not None or flags["body_file"] is not None:
+        body_text = read_body(ctx, flags["body"], flags["body_file"], required=True)
+    repo, number = parse_selector(ctx, positionals[0], expected_kind="pull")
+    ensure_fazuh(ctx)
+    pr = read_pr(repo, number, "state,isDraft,title,body,baseRefName,labels")
+    pr_state = pr_state_name(pr)
+    if pr_state != "open":
+        policy(f"PR #{number} is {pr_state}", "closed_pr")
+    labels_before = label_names(pr.get("labels"))
+    add_labels = validate_label_flags(ctx, repo, flags["add_label"], forbid_status=True)
+    remove_labels = validate_label_flags(ctx, repo, flags["remove_label"], forbid_status=True)
+    working = [name for name in labels_before if name not in remove_labels]
+    for name in add_labels:
+        if name not in working:
+            working.append(name)
+    if sorted(working) == sorted(labels_before):
+        labels_changed = False
+        labels_after = labels_before
+    else:
+        labels_changed = True
+        labels_after = working
+    changed_fields = []
+    edit_args = []
+    if flags["title"] is not None and flags["title"] != pr.get("title"):
+        changed_fields.append("title")
+        edit_args += ["--title", flags["title"]]
+    if body_text is not None and body_text != pr.get("body"):
+        changed_fields.append("body")
+        edit_args += ["--body", body_text]
+    if flags["base"] is not None and flags["base"] != pr.get("baseRefName"):
+        changed_fields.append("base")
+        edit_args += ["--base", flags["base"]]
+    if labels_changed:
+        changed_fields.append("labels")
+    is_draft = bool(pr.get("isDraft"))
+    toggle_draft = None
+    if flags["ready"]:
+        if is_draft:
+            toggle_draft = False
+            changed_fields.append("draft")
+        else:
+            toggle_draft = None
+    elif flags["draft"]:
+        if not is_draft:
+            toggle_draft = True
+            changed_fields.append("draft")
+        else:
+            toggle_draft = None
+    final_draft = is_draft if toggle_draft is None else toggle_draft
+    final_base = flags["base"] if flags["base"] is not None and "base" in changed_fields else pr.get("baseRefName")
+    base_value = final_base if isinstance(final_base, str) else None
+    if ctx.dry_run:
+        return Result(
+            ctx.action,
+            repo=repo,
+            number=number,
+            changed=bool(changed_fields),
+            labels_before=labels_before,
+            labels_after=labels_after,
+            dry_run=True,
+            data={"changed_fields": changed_fields, "isDraft": final_draft, "base": base_value},
+            text=f"{program_name()}: dry run: pr edit #{number} {', '.join(changed_fields) or 'no changes'}",
+        )
+    if edit_args:
+        run_gh(["pr", "edit", str(number), "-R", repo, *edit_args])
+    if labels_changed:
+        labels_after = apply_pr_label_write(ctx, repo, number, labels_before, labels_after, pr_state=pr_state)
+    if toggle_draft is not None:
+        args = ["pr", "ready", str(number), "-R", repo]
+        if toggle_draft:
+            args.append("--undo")
+        run_gh(args)
+    return Result(
+        ctx.action,
+        repo=repo,
+        number=number,
+        changed=bool(changed_fields),
+        labels_before=labels_before,
+        labels_after=labels_after,
+        dry_run=False,
+        data={"changed_fields": changed_fields, "isDraft": final_draft, "base": base_value},
+        text=f"{program_name()}: PR #{number} updated: {', '.join(changed_fields) or 'no changes'}",
+    )
+
+
+def cmd_pr_marker(ctx, tokens, action, marker, flag, flag_dest):
+    ctx.action = action
+    flags, positionals = parse_flags(tokens, {flag: (flag_dest, "bool")})
+    if len(positionals) != 1:
+        usage(f"{action.replace('.', ' ')} takes one PR number or URL")
+    repo, number = parse_selector(ctx, positionals[0], expected_kind="pull")
+    ensure_fazuh(ctx)
+    fields = "state,labels,headRefOid" if action == "pr.allow" else "state,labels"
+    pr = read_pr(repo, number, fields)
+    labels_before = label_names(pr.get("labels"))
+    pr_state = pr_state_name(pr)
+    remove = bool(flags[flag_dest])
+    plan = pr_marker_plan(pr_state, labels_before, marker, remove)
+    if plan["outcome"] == "refuse":
+        if plan["code"] == "closed_pr":
+            policy(f"PR #{number} is {pr_state}; cannot add {marker}", "closed_pr")
+        policy(f"cannot change {marker} on PR #{number}", plan["code"])
+    labels_after = list(plan["labels_after"])
+    if plan["outcome"] == "ok":
+        if not remove:
+            check_label_exists(ctx, repo, marker)
+        if not ctx.dry_run:
+            labels_after = apply_pr_label_write(ctx, repo, number, labels_before, labels_after, pr_state=pr_state)
+    data = {"labels_after": labels_after}
+    if action == "pr.allow":
+        data["headRefOid"] = pr.get("headRefOid")
+    verb = "removed" if remove else "added"
+    if plan["outcome"] == "noop":
+        verb = "unchanged"
+    return Result(
+        ctx.action,
+        repo=repo,
+        number=number,
+        changed=plan["outcome"] == "ok",
+        labels_before=labels_before,
+        labels_after=labels_after,
+        dry_run=ctx.dry_run,
+        data=data,
+        text=f"{program_name()}: PR #{number} {marker} {verb}",
+    )
+
+
+def cmd_pr_hold(ctx, tokens):
+    return cmd_pr_marker(ctx, tokens, "pr.hold", HOLD_LABEL, "--clear", "clear")
+
+
+def cmd_pr_allow(ctx, tokens):
+    return cmd_pr_marker(ctx, tokens, "pr.allow", ALLOW_LABEL, "--revoke", "revoke")
+
+
+def cmd_pr_comment(ctx, tokens):
+    ctx.action = "pr.comment"
+    flags, positionals = parse_flags(
+        tokens,
+        {"--body": ("body", "value"), "--body-file": ("body_file", "value")},
+    )
+    if len(positionals) != 1:
+        usage("pr comment takes one PR number or URL")
+    repo, number = parse_selector(ctx, positionals[0], expected_kind="pull")
+    body = read_body(ctx, flags["body"], flags["body_file"], required=True)
+    if ctx.dry_run:
+        return Result(
+            ctx.action,
+            repo=repo,
+            number=number,
+            changed=True,
+            dry_run=True,
+            data={"planned": True},
+            text=f"{program_name()}: dry run: pr comment #{number}",
+        )
+    token = mint_zubot_token()
+    response = post_issue_comment_request(repo, number, body, token)
+    login = verify_zubot_author(response, "pr comment")
+    comment_id = response.get("id")
+    url = response.get("html_url") or response.get("url")
+    data = {"id": comment_id, "url": url, "author": login}
+    return Result(
+        ctx.action,
+        repo=repo,
+        number=number,
+        url=url if isinstance(url, str) else None,
+        changed=True,
+        dry_run=False,
+        data=data,
+        text=f"{program_name()}: comment {comment_id} by {login} {url or ''}".rstrip(),
+    )
+
+
+def load_review_comments(path):
+    if path is None:
+        return []
+    file_path = Path(path)
+    if not file_path.is_file():
+        usage(f"comments file not found: {path}")
+    try:
+        raw = file_path.read_text(encoding="utf-8")
+    except OSError as error:
+        usage(f"cannot read comments file {path}: {error}")
+    if not raw.strip():
+        return []
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as error:
+        usage(f"comments file is not valid JSON: {error}")
+    if not isinstance(data, list):
+        usage("comments file must contain a JSON list")
+    comments = []
+    for index, item in enumerate(data):
+        if not isinstance(item, dict):
+            usage(f"comment {index} must be an object")
+        path_value = item.get("path")
+        line_value = item.get("line")
+        body_value = item.get("body")
+        if not isinstance(path_value, str) or not path_value.strip():
+            usage(f"comment {index} needs a path")
+        if not isinstance(line_value, int) or isinstance(line_value, bool) or line_value <= 0:
+            usage(f"comment {index} needs a positive line")
+        if not isinstance(body_value, str) or not body_value.strip():
+            usage(f"comment {index} needs a body")
+        entry = {"path": path_value, "line": line_value, "body": body_value}
+        if "start_line" in item:
+            start_value = item.get("start_line")
+            if not isinstance(start_value, int) or isinstance(start_value, bool) or start_value <= 0:
+                usage(f"comment {index} start_line must be a positive integer")
+            entry["start_line"] = start_value
+        comments.append(entry)
+    return comments
+
+
+def cmd_pr_review(ctx, tokens):
+    ctx.action = "pr.review"
+    flags, positionals = parse_flags(
+        tokens,
+        {
+            "--event": ("event", "value"),
+            "--commit": ("commit", "value"),
+            "--comments": ("comments", "value"),
+            "--body": ("body", "value"),
+            "--body-file": ("body_file", "value"),
+        },
+    )
+    if len(positionals) != 1:
+        usage("pr review takes one PR number or URL")
+    event = (flags["event"] or "COMMENT").strip()
+    if event not in ("COMMENT", "APPROVE", "REQUEST_CHANGES"):
+        usage(f"--event must be COMMENT, APPROVE, or REQUEST_CHANGES: {event!r}")
+    commit = flags["commit"].strip() if flags["commit"] is not None else None
+    if commit is not None and not SHA40_RE.fullmatch(commit):
+        usage(f"--commit must be a full 40-hex SHA: {commit!r}")
+    if event in ("APPROVE", "REQUEST_CHANGES") and commit is None:
+        usage(f"{event} needs --commit with the full 40-hex SHA")
+    body = read_body(ctx, flags["body"], flags["body_file"], required=True)
+    comments = load_review_comments(flags["comments"])
+    repo, number = parse_selector(ctx, positionals[0], expected_kind="pull")
+    if ctx.dry_run:
+        return Result(
+            ctx.action,
+            repo=repo,
+            number=number,
+            changed=True,
+            dry_run=True,
+            data={"planned": True, "event": event, "commit": commit, "comments": len(comments)},
+            text=f"{program_name()}: dry run: pr review #{number} {event}",
+        )
+    token = mint_zubot_token()
+    payload = {"body": body, "event": event}
+    if commit is not None:
+        payload["commit_id"] = commit
+    payload["comments"] = comments
+    result = run_gh(
+        ["api", "--method", "POST", f"repos/{repo}/pulls/{number}/reviews", "--input", "-"],
+        env=zubot_env(token),
+        input=json.dumps(payload),
+    )
+    try:
+        response = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise CliError(4, "gh_parse_error", f"gh pr review returned bad JSON: {error}") from error
+    if not isinstance(response, dict):
+        external_error("gh pr review returned non-object", "gh_parse_error")
+    login = verify_zubot_author(response, "pr review")
+    expected_state = {
+        "COMMENT": "COMMENTED",
+        "APPROVE": "APPROVED",
+        "REQUEST_CHANGES": "CHANGES_REQUESTED",
+    }[event]
+    state = response.get("state")
+    if state != expected_state:
+        raise CliError(
+            4,
+            "review_state_mismatch",
+            f"review state is {state}; expected {expected_state}",
+            data={"state": state, "expected": expected_state},
+        )
+    review_id = response.get("id")
+    url = response.get("html_url") or response.get("url")
+    returned_commit = response.get("commit_id") or commit
+    data = {
+        "id": review_id,
+        "state": state,
+        "url": url,
+        "commit": returned_commit,
+        "author": login,
+    }
+    return Result(
+        ctx.action,
+        repo=repo,
+        number=number,
+        url=url if isinstance(url, str) else None,
+        changed=True,
+        dry_run=False,
+        data=data,
+        text=f"{program_name()}: review {review_id} {state}: {url or ''}".rstrip(),
+    )
+
+
+def check_entry_kind(check):
+    conclusion = check.get("conclusion")
+    status = check.get("status")
+    state_value = check.get("state")
+    if conclusion is not None:
+        upper = str(conclusion).upper()
+        if upper in PASSED_RESULTS:
+            return "pass"
+        if status is not None and str(status).upper() != "COMPLETED":
+            return "pending"
+        return "fail"
+    if state_value is not None:
+        upper = str(state_value).upper()
+        if upper in PASSED_RESULTS:
+            return "pass"
+        if upper in ("PENDING", "EXPECTED"):
+            return "pending"
+        return "fail"
+    if status is not None and str(status).upper() != "COMPLETED":
+        return "pending"
+    return "fail"
+
+
+def suite_entry_kind(suite):
+    result = suite.get("conclusion") or suite.get("status") or "unknown"
+    if str(result).upper() in PASSED_RESULTS:
+        return "pass"
+    status = suite.get("status")
+    if status is not None and str(status).upper() != "COMPLETED":
+        return "pending"
+    return "fail"
+
+
+def format_check_line(entry):
+    parts = [str(entry.get("name"))]
+    if entry.get("status") is not None:
+        parts.append(str(entry.get("status")))
+    if entry.get("conclusion") is not None:
+        parts.append(str(entry.get("conclusion")))
+    if entry.get("url"):
+        parts.append(str(entry.get("url")))
+    return " ".join(parts)
+
+
+def cmd_pr_checks(ctx, tokens):
+    ctx.action = "pr.checks"
+    _, positionals = parse_flags(tokens, {})
+    if len(positionals) != 1:
+        usage("pr checks takes one PR number or URL")
+    repo, number = parse_selector(ctx, positionals[0], expected_kind="pull")
+    pr = read_pr(repo, number, "headRefOid,statusCheckRollup")
+    head = pr.get("headRefOid")
+    suites = read_check_suites(repo, head) if isinstance(head, str) and head else []
+    entries = []
+    kinds = []
+    for check in pr.get("statusCheckRollup") or []:
+        if not isinstance(check, dict):
+            continue
+        conclusion = check.get("conclusion")
+        status = check.get("status")
+        state_value = check.get("state")
+        if conclusion is None and state_value is not None:
+            conclusion = state_value
+        if status is None and state_value is not None:
+            status = state_value
+        entry = {
+            "name": check.get("name") or check.get("context") or "unknown",
+            "status": status,
+            "conclusion": conclusion,
+            "url": check.get("detailsUrl") or check.get("targetUrl") or check.get("url"),
+        }
+        entries.append(entry)
+        kinds.append(check_entry_kind(check))
+    for suite in suites:
+        app = suite.get("app") if isinstance(suite.get("app"), dict) else {}
+        if app.get("slug") != "github-actions":
+            continue
+        if suite.get("latest_check_runs_count"):
+            continue
+        kind = suite_entry_kind(suite)
+        if kind == "pass":
+            continue
+        entries.append(
+            {
+                "name": "workflow",
+                "status": suite.get("status"),
+                "conclusion": suite.get("conclusion"),
+                "url": suite.get("html_url") or suite.get("url"),
+            }
+        )
+        kinds.append(kind)
+    if "fail" in kinds:
+        overall = "fail"
+    elif "pending" in kinds:
+        overall = "pending"
+    else:
+        overall = "pass"
+    lines = [f"overall: {overall}"] + [format_check_line(entry) for entry in entries]
+    data = {"overall": overall, "checks": entries}
+    if overall == "fail":
+        failing = [entry["name"] for entry, kind in zip(entries, kinds) if kind == "fail"]
+        return Result(
+            ctx.action,
+            ok=False,
+            exit_code=1,
+            repo=repo,
+            number=number,
+            data=data,
+            error_code="checks_failed",
+            error_message="PR checks failed",
+            error_reasons=[f"check {name} failed" for name in failing] or ["checks failed"],
+            text="\n".join(lines),
+        )
+    return Result(
+        ctx.action,
+        exit_code=8 if overall == "pending" else 0,
+        repo=repo,
+        number=number,
+        data=data,
+        text="\n".join(lines),
+    )
+
+
+def clean_merged_pr_issues(ctx, repo, number):
+    warnings = []
+    cleaned = []
+    released = []
+    released_seen = set()
+    try:
+        data = read_pr(repo, number, "closingIssuesReferences")
+    except CliError as error:
+        warnings.append(f"could not read linked issues of {repo}#{number}: {error.message}")
+        return cleaned, released, warnings
+    refs = data.get("closingIssuesReferences")
+    if not isinstance(refs, list):
+        refs = []
+    for reference in refs:
+        if not isinstance(reference, dict):
+            warnings.append(f"linked issue of {repo}#{number} is not an object: {reference}")
+            continue
+        issue_number = reference.get("number")
+        if not isinstance(issue_number, int) or isinstance(issue_number, bool):
+            warnings.append(f"linked issue of {repo}#{number} has no number: {reference}")
+            continue
+        issue_repo = repo_of_node(reference, repo)
+        try:
+            issue = read_issue(issue_repo, issue_number, "state,labels,blocking")
+        except CliError as error:
+            warnings.append(f"cannot check {issue_repo}#{issue_number}: {error.message}")
+            continue
+        if issue_state_name(issue) != "closed":
+            continue
+        labels = label_names(issue.get("labels"))
+        carried = status_labels_in(labels)
+        if carried:
+            target = nonstate_labels(labels)
+            try:
+                apply_label_write(
+                    ctx,
+                    issue_repo,
+                    issue_number,
+                    labels,
+                    target,
+                    state_before="closed",
+                    expected_state="closed",
+                )
+                cleaned.append(issue_number)
+            except CliError as error:
+                warnings.append(
+                    f"could not remove status labels {', '.join(carried)} from "
+                    f"{issue_repo}#{issue_number}: {error.message}"
+                )
+        try:
+            child_released, sweep_warnings = sweep_blocked_approved(
+                ctx, issue_repo, issue.get("blocking"), state_first=False
+            )
+        except Exception as error:
+            warnings.append(f"could not mark unblocked sub-issues of {issue_repo}#{issue_number}: {error}")
+            child_released, sweep_warnings = [], []
+        warnings.extend(sweep_warnings)
+        for child in child_released:
+            if child not in released_seen:
+                released_seen.add(child)
+                released.append(child)
+    return cleaned, released, warnings
+
+
+def cmd_pr_merge(ctx, tokens):
+    ctx.action = "pr.merge"
+    flags, positionals = parse_flags(tokens, {"--check": ("check", "bool")})
+    if len(positionals) != 1:
+        usage("pr merge takes one PR number or URL")
+    repo, number = parse_selector(ctx, positionals[0], expected_kind="pull")
+    ensure_fazuh(ctx)
+    pr = read_pr(repo, number, PR_MERGE_FIELDS)
+    head = pr.get("headRefOid")
+    reviews = read_pr_reviews(repo, number)
+    suites = read_check_suites(repo, head) if isinstance(head, str) and head else []
+    found = pr_merge_reasons(pr, reviews, suites)
+    if found:
+        return Result(
+            ctx.action,
+            ok=False,
+            exit_code=1,
+            repo=repo,
+            number=number,
+            data={"reasons": found, "head": head},
+            error_code="merge_refused",
+            error_message=f"{repo}#{number} may not merge",
+            error_reasons=found,
+            text=f"{program_name()}: {repo}#{number} may not merge",
+        )
+    warnings = []
+    if not has_checks(pr, suites):
+        warnings.append(
+            f"no PR checks on {head[:7]}; scheduled-only CI requires local CI evidence in the review"
+        )
+    if flags["check"] or ctx.dry_run:
+        return Result(
+            ctx.action,
+            repo=repo,
+            number=number,
+            dry_run=True if ctx.dry_run else False,
+            warnings=warnings,
+            data={
+                "may_merge": True,
+                "head": head,
+                "reasons": [],
+                "warnings": warnings,
+                "merged_sha": None,
+                "branch_deleted": False,
+                "branch_attempted": False,
+                "branch": pr.get("headRefName"),
+                "cleaned_issues": [],
+                "released_subissues": [],
+            },
+            text=f"{program_name()}: {repo}#{number} may merge at {head[:7]}",
+        )
+    token = mint_zubot_token(merge=True)
+    result = run_gh(
+        [
+            "api", "--method", "PUT", f"repos/{repo}/pulls/{number}/merge",
+            "-f", "merge_method=merge", "-f", f"sha={head}",
+        ],
+        env=zubot_env(token),
+    )
+    try:
+        merged = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise CliError(4, "gh_parse_error", f"gh pr merge returned bad JSON: {error}") from error
+    merged_sha = merged.get("sha") if isinstance(merged, dict) else None
+    if not isinstance(merged_sha, str) or not merged_sha:
+        external_error("gh pr merge returned no merge commit", "gh_parse_error")
+    verify = gh_json(["api", f"repos/{repo}/pulls/{number}"], what="pr merge verify")
+    login, user_type = author_login(verify)
+    if login != ZUBOT_LOGIN or (isinstance(user_type, str) and user_type and user_type.lower() != "bot"):
+        observed = login or "unknown"
+        raise CliError(
+            5,
+            "author_mismatch",
+            f"merged-by is {observed}; expected {ZUBOT_LOGIN}",
+            reasons=[f"observed author: {observed}"],
+            data={"author": observed, "merged_sha": merged_sha, "number": number, "repo": repo},
+        )
+    cleaned, released, cleanup_warnings = clean_merged_pr_issues(ctx, repo, number)
+    warnings.extend(cleanup_warnings)
+    branch_attempted = not bool(pr.get("isCrossRepository"))
+    branch_deleted = False
+    branch_name = pr.get("headRefName")
+    if branch_attempted and isinstance(branch_name, str):
+        ref = f"repos/{repo}/git/refs/heads/{urllib.parse.quote(branch_name)}"
+        done = exec_command(["gh", "api", "--method", "DELETE", ref], env=fazuh_env())
+        branch_deleted = done.returncode == 0
+    data = {
+        "merged_sha": merged_sha,
+        "branch_deleted": branch_deleted,
+        "branch_attempted": branch_attempted,
+        "branch": branch_name,
+        "cleaned_issues": cleaned,
+        "released_subissues": released,
+        "warnings": warnings,
+    }
+    lines = [f"{program_name()}: merged {repo}#{number} as {merged_sha[:7]}"]
+    if branch_attempted:
+        state_text = "deleted" if branch_deleted else "was already gone or could not be deleted"
+        lines.append(f"{program_name()}: remote branch {branch_name} {state_text}")
+    return Result(
+        ctx.action,
+        repo=repo,
+        number=number,
+        changed=True,
+        dry_run=False,
+        warnings=warnings,
+        data=data,
+        text="\n".join(lines),
+    )
+
+
+class SignalExit(Exception):
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
+
+
+def parse_duration(text):
+    if re.fullmatch(r"\d+(?:\.\d+)?", text):
+        seconds = float(text)
+    else:
+        pos = 0
+        seconds = 0.0
+        for match in DURATION_PART_RE.finditer(text):
+            if match.start() != pos:
+                raise ValueError("not a duration")
+            seconds += float(match.group(1)) * DURATION_UNITS[match.group(2)]
+            pos = match.end()
+        if pos == 0 or pos != len(text):
+            raise ValueError("not a duration")
+    if seconds <= 0:
+        raise ValueError("must be positive")
+    return seconds
+
+
+def parse_watch_args(tokens):
+    target = None
+    raw_timeout = DEFAULT_TIMEOUT
+    index = 0
+    while index < len(tokens):
+        arg = tokens[index]
+        if arg == "--timeout":
+            if index + 1 >= len(tokens):
+                usage("--timeout needs a value")
+            raw_timeout = tokens[index + 1]
+            index += 2
+        elif arg.startswith("--timeout="):
+            raw_timeout = arg.split("=", 1)[1]
+            index += 1
+        elif arg.startswith("-"):
+            usage(f"unknown option {arg}")
+        else:
+            if target is not None:
+                usage("expected at most one PR target")
+            if not (re.fullmatch(r"\d+", arg) or arg.startswith(("http://", "https://"))):
+                usage(f"not a PR number or URL: {arg}")
+            target = arg
+            index += 1
+    try:
+        seconds = parse_duration(raw_timeout)
+    except ValueError as error:
+        usage(f"invalid --timeout {raw_timeout!r}: {error}")
+    return target, raw_timeout, seconds
+
+
+def watch_gh_pr_view(ctx, target):
+    args = ["pr", "view"]
+    if target is not None:
+        args.append(target)
+    if ctx.repo:
+        args += ["-R", ctx.repo]
+    args += ["--json", PR_WATCH_FIELDS]
+    result = exec_command(["gh", *args], env=fazuh_env())
+    if result.returncode != 0:
+        detail = result.stderr.strip() or "no message"
+        raise CliError(4, "gh_failure", f"gh pr view failed: {detail}")
+    try:
+        state = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise CliError(4, "gh_failure", f"gh pr view returned invalid JSON: {error}")
+    if not isinstance(state, dict):
+        raise CliError(4, "gh_failure", "gh pr view returned no pull request")
+    return state
+
+
+def normalize_review(review):
+    user = review.get("user")
+    login = user.get("login") if isinstance(user, dict) else ""
+    return {
+        "id": str(review.get("id") or ""),
+        "author": {"login": login or ""},
+        "state": review.get("state") or "",
+        "commit": {"oid": review.get("commit_id") or ""},
+        "submittedAt": review.get("submitted_at") or "",
+    }
+
+
+def watch_gh_reviews(pr):
+    match = re.match(r"^https?://[^/]+/([^/]+)/([^/]+)/pull/(\d+)", pr.get("url") or "")
+    if not match:
+        raise CliError(4, "gh_failure", f"cannot resolve owner/repo from PR url: {pr.get('url') or 'none'}")
+    owner, repo_name, number = match.groups()
+    endpoint = f"repos/{owner}/{repo_name}/pulls/{number}/reviews?per_page=100"
+    result = exec_command(["gh", "api", "--paginate", "--slurp", endpoint], env=fazuh_env())
+    if result.returncode != 0:
+        detail = result.stderr.strip() or "no message"
+        raise CliError(4, "gh_failure", f"gh api reviews failed: {detail}")
+    try:
+        pages = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise CliError(4, "gh_failure", f"gh api reviews returned invalid JSON: {error}")
+    if not isinstance(pages, list):
+        raise CliError(4, "gh_failure", "gh api reviews returned no pages")
+    reviews = []
+    for page in pages:
+        if not isinstance(page, list):
+            raise CliError(4, "gh_failure", "gh api reviews returned a malformed page")
+        for item in page:
+            if isinstance(item, dict):
+                reviews.append(normalize_review(item))
+    return reviews
+
+
+def watch_read_state(ctx, target):
+    pr = watch_gh_pr_view(ctx, target)
+    pr["reviews"] = watch_gh_reviews(pr)
+    return pr
+
+
+def review_line(review):
+    author = (review.get("author") or {}).get("login") or "unknown"
+    state = review.get("state") or "UNKNOWN"
+    oid = ((review.get("commit") or {}).get("oid") or "")[:7] or "none"
+    submitted = review.get("submittedAt") or "none"
+    return f"review: {author} {state} commit={oid} submitted={submitted}"
+
+
+def watch_state_lines(pr, reason):
+    lines = [
+        f"number: {pr.get('number')}",
+        f"url: {pr.get('url')}",
+        f"state: {pr.get('state')}",
+        f"draft: {'true' if pr.get('isDraft') else 'false'}",
+        f"head: {pr.get('headRefOid')}",
+        f"branch: {pr.get('headRefName')}",
+        f"reviewDecision: {pr.get('reviewDecision') or 'none'}",
+        f"reviews: {len(pr.get('reviews') or [])}",
+    ]
+    lines.extend(review_line(review) for review in pr.get("reviews") or [])
+    lines.append(f"watch={reason}")
+    return lines
+
+
+def watch_data(pr, reason):
+    reviews = []
+    for review in pr.get("reviews") or []:
+        reviews.append(
+            {
+                "id": review.get("id") or "",
+                "author": (review.get("author") or {}).get("login") or "",
+                "state": review.get("state") or "",
+                "commit": (review.get("commit") or {}).get("oid") or "",
+                "submittedAt": review.get("submittedAt") or "",
+            }
+        )
+    return {
+        "number": pr.get("number"),
+        "url": pr.get("url"),
+        "state": pr.get("state"),
+        "draft": bool(pr.get("isDraft")),
+        "head": pr.get("headRefOid"),
+        "branch": pr.get("headRefName"),
+        "reviewDecision": pr.get("reviewDecision") or None,
+        "reviews": reviews,
+        "watch": reason,
+    }
+
+
+def watch_result(ctx, pr, reason, exit_code):
+    return Result(
+        ctx.action,
+        exit_code=exit_code,
+        repo=ctx.repo,
+        number=pr.get("number") if isinstance(pr.get("number"), int) else None,
+        url=pr.get("url") if isinstance(pr.get("url"), str) else None,
+        data=watch_data(pr, reason),
+        text="\n".join(watch_state_lines(pr, reason)),
+    )
+
+
+def settled(pr):
+    if pr.get("state") != "OPEN":
+        return True
+    head = pr.get("headRefOid")
+    if not head:
+        return False
+    for review in pr.get("reviews") or []:
+        if review.get("state") in ("DISMISSED", "PENDING"):
+            continue
+        if (review.get("commit") or {}).get("oid") == head:
+            return True
+    return False
+
+
+def snapshot(pr):
+    reviews = tuple(sorted(
+        (
+            review.get("id") or "",
+            (review.get("author") or {}).get("login") or "",
+            review.get("state") or "",
+            (review.get("commit") or {}).get("oid") or "",
+            review.get("submittedAt") or "",
+        )
+        for review in pr.get("reviews") or []
+    ))
+    return (pr.get("state"), pr.get("headRefOid"), pr.get("reviewDecision") or "", reviews)
+
+
+def event_reason(lines):
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        event_type = event.get("type")
+        if isinstance(event_type, str) and event_type in PR_WATCH_EVENT_REASONS:
+            return PR_WATCH_EVENT_REASONS[event_type]
+        if isinstance(event_type, str) and event_type:
+            return "event"
+    return "event"
+
+
+class Listener:
+    active = None
+
+    def __init__(self, args):
+        self.proc = subprocess.Popen(
+            args,
+            env=fazuh_env(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+            start_new_session=True,
+        )
+        Listener.active = self
+        self.attached = threading.Event()
+        self.stdout_lines = []
+        self.stderr_lines = []
+        self._lock = threading.Lock()
+        self._threads = []
+        try:
+            reads = [
+                (self.proc.stdout, self.stdout_lines, False),
+                (self.proc.stderr, self.stderr_lines, True),
+            ]
+            for stream, dest, watch_attach in reads:
+                thread = threading.Thread(target=self._read, args=(stream, dest, watch_attach), daemon=True)
+                thread.start()
+                self._threads.append(thread)
+        except BaseException:
+            self.terminate()
+            raise
+
+    def _read(self, stream, dest, watch_attach):
+        for raw in stream:
+            line = raw.rstrip("\r\n")
+            with self._lock:
+                dest.append(line)
+            if watch_attach and ATTACH_TEXT in line.lower():
+                self.attached.set()
+        stream.close()
+
+    def wait_attached(self, deadline):
+        while True:
+            if self.attached.is_set():
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            if self.attached.wait(timeout=min(0.05, remaining)):
+                return True
+            if self.proc.poll() is not None:
+                return False
+
+    def wait(self, deadline):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 and self.proc.poll() is None:
+            return None
+        try:
+            code = self.proc.wait(timeout=max(remaining, 0))
+        except subprocess.TimeoutExpired:
+            return None
+        self._join()
+        return code
+
+    def _join(self):
+        for thread in self._threads:
+            thread.join(timeout=1)
+
+    def terminate(self):
+        if self.proc.poll() is None:
+            try:
+                os.killpg(self.proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                self.proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(self.proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                try:
+                    self.proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    pass
+        self._join()
+        if Listener.active is self:
+            Listener.active = None
+
+    def event_lines(self):
+        with self._lock:
+            return list(self.stdout_lines)
+
+    def stderr_message(self):
+        with self._lock:
+            return "\n".join(self.stderr_lines).strip()
+
+
+def on_watch_signal(signum, frame):
+    raise SignalExit(signum)
+
+
+def install_watch_signal_handlers():
+    previous = {}
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            sig = getattr(signal, name)
+            previous[sig] = signal.getsignal(sig)
+            signal.signal(sig, on_watch_signal)
+    if hasattr(signal, "SIGPIPE"):
+        previous[signal.SIGPIPE] = signal.getsignal(signal.SIGPIPE)
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    return previous
+
+
+def restore_watch_signal_handlers(previous):
+    for sig, handler in previous.items():
+        try:
+            signal.signal(sig, handler)
+        except (OSError, ValueError):
+            pass
+
+
+def stop_active_listener():
+    if Listener.active is not None:
+        Listener.active.terminate()
+
+
+def run_pr_watch(ctx, target, timeout_raw, timeout_seconds):
+    s0 = watch_read_state(ctx, target)
+    if settled(s0):
+        return watch_result(ctx, s0, "settled-before-listen", 0)
+    url = s0.get("url")
+    if not url:
+        raise CliError(4, "gh_failure", "gh pr view returned no pull request URL")
+    listener = None
+    try:
+        deadline = time.monotonic() + timeout_seconds
+        try:
+            listener = Listener([
+                "gh", "event", "listen",
+                "--resource", url,
+                "--event", ",".join(PR_WATCH_EVENT_TYPES),
+                "--timeout", timeout_raw,
+            ])
+        except OSError as error:
+            raise CliError(4, "gh_missing", f"cannot run gh: {error.strerror or error}")
+        attached = listener.wait_attached(deadline)
+        s1 = watch_read_state(ctx, target)
+        if settled(s1) or snapshot(s1) != snapshot(s0):
+            listener.terminate()
+            reason = "settled-after-attach" if attached and settled(s1) else "state-changed"
+            return watch_result(ctx, s1, reason, 0)
+        if listener.proc.poll() is None and not attached:
+            listener.terminate()
+            s2 = watch_read_state(ctx, target)
+            return watch_result(ctx, s2, "timeout", 8)
+        code = listener.wait(deadline)
+        if code is None:
+            listener.terminate()
+            s2 = watch_read_state(ctx, target)
+            return watch_result(ctx, s2, "timeout", 8)
+        if code == 0:
+            s2 = watch_read_state(ctx, target)
+            return watch_result(ctx, s2, event_reason(listener.event_lines()), 0)
+        if code == 8:
+            s2 = watch_read_state(ctx, target)
+            return watch_result(ctx, s2, "timeout", 8)
+        raise CliError(4, "gh_failure", f"gh event listen failed: {listener.stderr_message() or f'exit {code}'}")
+    finally:
+        if listener is not None:
+            listener.terminate()
+
+
+def cmd_pr_watch(ctx, tokens):
+    ctx.action = "pr.watch"
+    target, timeout_raw, timeout_seconds = parse_watch_args(tokens)
+    previous = install_watch_signal_handlers()
+    try:
+        return run_pr_watch(ctx, target, timeout_raw, timeout_seconds)
+    finally:
+        restore_watch_signal_handlers(previous)
 
 
 def cmd_labels_list(ctx, tokens):
@@ -2922,6 +4292,283 @@ def cmd_labels_sync(ctx, tokens):
     )
 
 
+def read_run_status(repo, run_id):
+    view = gh_json(
+        ["run", "view", str(run_id), "-R", repo, "--json", "status,conclusion,url"],
+        what=f"run view {run_id}",
+    )
+    if not isinstance(view, dict):
+        external_error(f"gh run view {run_id} returned non-object", "gh_parse_error")
+    return view
+
+
+def cmd_ci_runs_list(ctx, tokens):
+    ctx.action = "ci.runs.list"
+    flags, positionals = parse_flags(
+        tokens,
+        {
+            "--branch": ("branch", "value"),
+            "--workflow": ("workflow", "value"),
+            "--event": ("event", "value"),
+            "--status": ("status", "value"),
+            "--limit": ("limit", "value"),
+        },
+    )
+    if positionals:
+        usage("ci runs list takes no positional arguments")
+    repo = ctx.repo or default_repo(ctx)
+    limit = parse_number(flags["limit"], "--limit") if flags["limit"] is not None else None
+    args = [
+        "run", "list", "-R", repo,
+        "--json", "databaseId,workflowName,displayTitle,status,conclusion,headSha,url,createdAt",
+    ]
+    if flags["branch"] is not None:
+        args += ["--branch", flags["branch"]]
+    if flags["workflow"] is not None:
+        args += ["--workflow", flags["workflow"]]
+    if flags["event"] is not None:
+        args += ["--event", flags["event"]]
+    if flags["status"] is not None:
+        args += ["--status", flags["status"]]
+    if limit is not None:
+        args += ["--limit", str(limit)]
+    data = gh_json(args, what="run list")
+    if not isinstance(data, list):
+        external_error("gh run list returned non-list", "gh_parse_error")
+    runs = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        runs.append(
+            {
+                "id": item.get("databaseId") if item.get("databaseId") is not None else item.get("id"),
+                "workflowName": item.get("workflowName"),
+                "title": item.get("displayTitle") if item.get("displayTitle") is not None else item.get("title"),
+                "status": item.get("status"),
+                "conclusion": item.get("conclusion"),
+                "headSha": item.get("headSha"),
+                "url": item.get("url"),
+                "createdAt": item.get("createdAt"),
+            }
+        )
+    lines = [
+        f"{run.get('id')}\t{run.get('status')}\t{run.get('conclusion')}\t"
+        f"{run.get('workflowName')}\t{run.get('title')}\t{run.get('url')}"
+        for run in runs
+    ]
+    return Result(ctx.action, repo=repo, data={"runs": runs}, text="\n".join(lines))
+
+
+def cmd_ci_run_view(ctx, tokens):
+    ctx.action = "ci.run.view"
+    flags, positionals = parse_flags(
+        tokens,
+        {"--log": ("log", "bool"), "--failed": ("failed", "bool")},
+    )
+    if len(positionals) != 1:
+        usage("ci run view takes one run id")
+    if flags["log"] and flags["failed"]:
+        usage("pass only one of --log or --failed")
+    run_id = parse_number(positionals[0], "run id")
+    repo = ctx.repo or default_repo(ctx)
+    if flags["log"] or flags["failed"]:
+        flag = "--log" if flags["log"] else "--log-failed"
+        result = run_gh(["run", "view", str(run_id), "-R", repo, flag])
+        return Result(
+            ctx.action,
+            repo=repo,
+            data={"run_id": run_id, "log": result.stdout},
+            text=result.stdout.rstrip("\n"),
+        )
+    data = gh_json(
+        ["run", "view", str(run_id), "-R", repo, "--json", "status,conclusion,jobs,url"],
+        what=f"run view {run_id}",
+    )
+    if not isinstance(data, dict):
+        external_error(f"gh run view {run_id} returned non-object", "gh_parse_error")
+    jobs = []
+    for job in data.get("jobs") or []:
+        if not isinstance(job, dict):
+            continue
+        steps = []
+        for step in job.get("steps") or []:
+            if not isinstance(step, dict):
+                continue
+            steps.append(
+                {
+                    key: step.get(key)
+                    for key in ("number", "name", "status", "conclusion")
+                    if key in step
+                }
+            )
+        jobs.append(
+            {
+                "id": job.get("databaseId") if job.get("databaseId") is not None else job.get("id"),
+                "name": job.get("name"),
+                "status": job.get("status"),
+                "conclusion": job.get("conclusion"),
+                "steps": steps,
+            }
+        )
+    payload = {
+        "status": data.get("status"),
+        "conclusion": data.get("conclusion"),
+        "url": data.get("url"),
+        "jobs": jobs,
+    }
+    lines = [
+        f"status: {payload['status']}",
+        f"conclusion: {payload['conclusion']}",
+        f"url: {payload['url']}",
+    ]
+    for job in jobs:
+        lines.append(f"{job.get('name')}: {job.get('status')} {job.get('conclusion')}")
+    return Result(
+        ctx.action,
+        repo=repo,
+        data=payload,
+        text="\n".join(lines),
+    )
+
+
+def cmd_ci_run_watch(ctx, tokens):
+    ctx.action = "ci.run.watch"
+    flags, positionals = parse_flags(tokens, {"--timeout": ("timeout", "value")})
+    if len(positionals) != 1:
+        usage("ci run watch takes one run id")
+    run_id = parse_number(positionals[0], "run id")
+    raw_timeout = flags["timeout"] if flags["timeout"] is not None else DEFAULT_TIMEOUT
+    try:
+        timeout_seconds = parse_duration(raw_timeout)
+    except ValueError as error:
+        usage(f"invalid --timeout {raw_timeout!r}: {error}")
+    repo = ctx.repo or default_repo(ctx)
+    previous = install_watch_signal_handlers()
+    try:
+        deadline = time.monotonic() + timeout_seconds
+        while True:
+            view = read_run_status(repo, run_id)
+            status = view.get("status")
+            conclusion = view.get("conclusion")
+            url = view.get("url")
+            data = {
+                "run_id": run_id,
+                "status": status,
+                "conclusion": conclusion,
+                "url": url,
+            }
+            completed = isinstance(status, str) and status.strip().lower() == "completed"
+            if completed:
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                data["timed_out"] = True
+                lines = [
+                    f"status: {status}",
+                    f"conclusion: {conclusion}",
+                    f"url: {url}",
+                ]
+                return Result(
+                    ctx.action,
+                    exit_code=8,
+                    repo=repo,
+                    data=data,
+                    text="\n".join(lines),
+                )
+            time.sleep(min(0.5, remaining))
+    finally:
+        restore_watch_signal_handlers(previous)
+    lines = [
+        f"status: {status}",
+        f"conclusion: {conclusion}",
+        f"url: {url}",
+    ]
+    verdict = str(conclusion).strip().lower() if conclusion is not None else ""
+    if verdict in ("success", "neutral", "skipped"):
+        return Result(ctx.action, repo=repo, data=data, text="\n".join(lines))
+    return Result(
+        ctx.action,
+        ok=False,
+        exit_code=1,
+        repo=repo,
+        data=data,
+        error_code="run_failed",
+        error_message=f"run {run_id} finished {conclusion or 'without a passing conclusion'}",
+        error_reasons=[f"conclusion: {conclusion}"],
+        text="\n".join(lines),
+    )
+
+
+def cmd_ci_run_approve(ctx, tokens):
+    ctx.action = "ci.run.approve"
+    _, positionals = parse_flags(tokens, {})
+    if len(positionals) != 1:
+        usage("ci run approve takes one run id")
+    run_id = parse_number(positionals[0], "run id")
+    repo = ctx.repo or default_repo(ctx)
+    endpoint = f"repos/{repo}/actions/runs/{run_id}/approve"
+    ensure_fazuh(ctx)
+    if ctx.dry_run:
+        view = read_run_status(repo, run_id)
+        data = {
+            "run_id": run_id,
+            "status": view.get("status"),
+            "planned": True,
+            "method": "POST",
+            "path": endpoint,
+        }
+        return Result(
+            ctx.action,
+            repo=repo,
+            dry_run=True,
+            data=data,
+            text=f"{program_name()}: dry run: POST {endpoint}",
+        )
+    run_gh(["api", "--method", "POST", endpoint], env=fazuh_env())
+    view = read_run_status(repo, run_id)
+    data = {"run_id": run_id, "status": view.get("status")}
+    return Result(
+        ctx.action,
+        repo=repo,
+        changed=True,
+        dry_run=False,
+        data=data,
+        text=f"{program_name()}: approved run {run_id} status={data['status']}",
+    )
+
+
+def cmd_ci_run_rerun(ctx, tokens):
+    ctx.action = "ci.run.rerun"
+    flags, positionals = parse_flags(tokens, {"--failed-only": ("failed_only", "bool")})
+    if len(positionals) != 1:
+        usage("ci run rerun takes one run id")
+    run_id = parse_number(positionals[0], "run id")
+    repo = ctx.repo or default_repo(ctx)
+    ensure_fazuh(ctx)
+    data = {"run_id": run_id, "failed_only": bool(flags["failed_only"])}
+    if ctx.dry_run:
+        data["planned"] = True
+        return Result(
+            ctx.action,
+            repo=repo,
+            dry_run=True,
+            data=data,
+            text=f"{program_name()}: dry run: run rerun {run_id}",
+        )
+    args = ["run", "rerun", str(run_id), "-R", repo]
+    if flags["failed_only"]:
+        args.append("--failed")
+    run_gh(args)
+    return Result(
+        ctx.action,
+        repo=repo,
+        changed=True,
+        dry_run=False,
+        data=data,
+        text=f"{program_name()}: rerun {run_id}",
+    )
+
+
 # ---------------------------------------------------------------------------
 # Dispatch and output
 # ---------------------------------------------------------------------------
@@ -2952,15 +4599,58 @@ def dispatch(ctx, tokens):
         return cmd_api_get(ctx, rest[1:])
     if group == "pr":
         if not rest:
-            usage("expected: pr view|list|diff")
+            usage("expected: pr view|list|diff|create|edit|hold|allow|comment|review|checks|watch|merge")
         verb = rest[0]
+        args = rest[1:]
         if verb == "view":
-            return cmd_pr_view(ctx, rest[1:])
+            return cmd_pr_view(ctx, args)
         if verb == "list":
-            return cmd_pr_list(ctx, rest[1:])
+            return cmd_pr_list(ctx, args)
         if verb == "diff":
-            return cmd_pr_diff(ctx, rest[1:])
+            return cmd_pr_diff(ctx, args)
+        if verb == "create":
+            return cmd_pr_create(ctx, args)
+        if verb == "edit":
+            return cmd_pr_edit(ctx, args)
+        if verb == "hold":
+            return cmd_pr_hold(ctx, args)
+        if verb == "allow":
+            return cmd_pr_allow(ctx, args)
+        if verb == "comment":
+            return cmd_pr_comment(ctx, args)
+        if verb == "review":
+            return cmd_pr_review(ctx, args)
+        if verb == "checks":
+            return cmd_pr_checks(ctx, args)
+        if verb == "watch":
+            return cmd_pr_watch(ctx, args)
+        if verb == "merge":
+            return cmd_pr_merge(ctx, args)
         usage(f"unknown pr command: {verb!r}")
+    if group == "ci":
+        if not rest:
+            usage("expected: ci runs list | ci run view|watch|approve|rerun")
+        sub = rest[0]
+        args = rest[1:]
+        if sub == "runs":
+            if not args or args[0] != "list":
+                usage("expected: ci runs list")
+            return cmd_ci_runs_list(ctx, args[1:])
+        if sub == "run":
+            if not args:
+                usage("expected: ci run view|watch|approve|rerun")
+            verb = args[0]
+            rest_args = args[1:]
+            if verb == "view":
+                return cmd_ci_run_view(ctx, rest_args)
+            if verb == "watch":
+                return cmd_ci_run_watch(ctx, rest_args)
+            if verb == "approve":
+                return cmd_ci_run_approve(ctx, rest_args)
+            if verb == "rerun":
+                return cmd_ci_run_rerun(ctx, rest_args)
+            usage(f"unknown ci run command: {verb!r}")
+        usage(f"unknown ci command: {sub!r}")
     if group == "issue":
         if not rest:
             usage("expected: issue create|edit|view|list|relation|status|claim|release|approvals|comment|closeout|close|open")
@@ -3065,6 +4755,8 @@ def result_to_json(result):
 def format_output(ctx, result):
     if ctx.action and not result.action:
         result.action = ctx.action
+    prog = program_name()
+    compat_watch = prog == "pr-watch"
     if ctx.json_mode:
         if ctx.action == "api.get" and result.ok:
             data = result.data or {}
@@ -3078,15 +4770,23 @@ def format_output(ctx, result):
                 ctx.out.write(result.text)
             else:
                 ctx.out.write(result.text + "\n")
+        for warning in result.warnings or []:
+            ctx.err.write(f"{prog}: {warning}\n")
     else:
+        if compat_watch:
+            message = result.error_message or "error"
+            ctx.err.write(f"pr-watch: {message}\n")
+            if result.error_code == "usage":
+                ctx.err.write(PR_WATCH_USAGE + "\n")
+            return
         if isinstance(result.text, str) and result.text:
             ctx.err.write(result.text + "\n")
         message = result.error_message or "error"
         code = result.error_code or "error"
-        ctx.err.write(f"gh-agent: {message} [{code}]\n")
+        ctx.err.write(f"{prog}: {message} [{code}]\n")
         for reason in result.error_reasons or []:
             if reason and reason != message:
-                ctx.err.write(f"gh-agent: {reason}\n")
+                ctx.err.write(f"{prog}: {reason}\n")
 
 
 def error_result(action, error):
@@ -3110,30 +4810,51 @@ def error_result(action, error):
     )
 
 
+def flush_stream(stream):
+    flush = getattr(stream, "flush", None)
+    if flush is not None:
+        flush()
+
+
 def run_cli(argv, out=None, err=None, stdin=None):
     out = out if out is not None else sys.stdout
     err = err if err is not None else sys.stderr
     stdin = stdin if stdin is not None else sys.stdin
     json_hint = "--json" in argv
     ctx = None
-    if argv and argv[0] in ("-h", "--help"):
-        out.write(__doc__.split("\n\n")[1] + "\n")
-        return 0
     try:
-        repo, json_mode, dry_run, rest = extract_globals(argv)
-        ctx = Context(repo, json_mode, dry_run, out, err, stdin)
-        result = dispatch(ctx, rest)
-        format_output(ctx, result)
-        return result.exit_code
-    except CliError as error:
-        json_mode = ctx.json_mode if ctx is not None else json_hint
-        fake_ctx = Context(ctx.repo if ctx is not None else None, json_mode, False, out, err, stdin)
-        fake_ctx.action = ctx.action if ctx is not None else ""
-        result = error_result(fake_ctx.action, error)
-        format_output(fake_ctx, result)
-        return error.exit_code
+        if argv and argv[0] in ("-h", "--help"):
+            out.write(__doc__.split("\n\n")[1] + "\n")
+            flush_stream(out)
+            return 0
+        try:
+            repo, json_mode, dry_run, rest = extract_globals(argv)
+            ctx = Context(repo, json_mode, dry_run, out, err, stdin)
+            result = dispatch(ctx, rest)
+            format_output(ctx, result)
+            flush_stream(out)
+            return result.exit_code
+        except CliError as error:
+            json_mode = ctx.json_mode if ctx is not None else json_hint
+            fake_ctx = Context(ctx.repo if ctx is not None else None, json_mode, False, out, err, stdin)
+            fake_ctx.action = ctx.action if ctx is not None else ""
+            result = error_result(fake_ctx.action, error)
+            format_output(fake_ctx, result)
+            flush_stream(out)
+            return error.exit_code
+    except SignalExit as error:
+        stop_active_listener()
+        return 128 + error.signum
     except KeyboardInterrupt:
+        stop_active_listener()
         return 130
+    except BrokenPipeError:
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+        except OSError:
+            pass
+        return 141
 
 
 def main(argv=None):

@@ -907,6 +907,49 @@ def check_board_event_ordering():
             f"{pairings} pairings; snapshot bug cancelled={snapshot_after}; {len(bad)} wrong: {bad[:3]}")
 
 
+def check_pr_marker_plans():
+    markers = [gh_agent.HOLD_LABEL, gh_agent.ALLOW_LABEL]
+    states = ("open", "closed", "merged")
+    bad = []
+    combos = 0
+    for pr_state in states:
+        for mask in range(256):
+            base = mask_names(mask)
+            for ns_present in (True, False):
+                nonstate = ["bug", "scope:x"] if ns_present else []
+                for hold in (False, True):
+                    for allow in (False, True):
+                        labels = list(base) + nonstate
+                        if hold:
+                            labels = labels + [markers[0]]
+                        if allow:
+                            labels = labels + [markers[1]]
+                        for marker in markers:
+                            for remove in (False, True):
+                                combos += 1
+                                plan = gh_agent.pr_marker_plan(pr_state, labels, marker, remove)
+                                outcome = plan["outcome"]
+                                present = marker in labels
+                                if remove:
+                                    want = "ok" if present else "noop"
+                                    after = [name for name in labels if name != marker]
+                                    if outcome != want or plan.get("labels_after") != after:
+                                        bad.append(("remove", pr_state, labels, marker, plan))
+                                    continue
+                                if pr_state != "open":
+                                    if outcome != "refuse" or plan.get("code") != "closed_pr" or "labels_after" in plan:
+                                        bad.append(("closed", pr_state, labels, marker, plan))
+                                    continue
+                                if present:
+                                    if outcome != "noop" or plan.get("labels_after") != labels:
+                                        bad.append(("noop", pr_state, labels, marker, plan))
+                                    continue
+                                if outcome != "ok" or plan.get("labels_after") != labels + [marker]:
+                                    bad.append(("add", pr_state, labels, marker, plan))
+    return ("PR marker plans preserve labels and refuse closed changes", not bad,
+            f"{combos} combinations, {len(bad)} wrong: {bad[:3]}")
+
+
 # ---------------------------------------------------------------------------
 # Stateful fake gh host for real-wrapper model tests
 # ---------------------------------------------------------------------------
@@ -956,6 +999,15 @@ class FakeGhHost:
         self.fail_child_write = False
         self.interleave = None
         self.helper_token = WRAPPER_ZUBOT_TOKEN
+        self.prs = {}
+        self.pr_reviews = {}
+        self.pr_suites = []
+        self.merge_sha = "c" * 40
+        self.merged_by_login = "zubot-jr[bot]"
+        self.branch_delete_ok = True
+        self.merged_pr = None
+        self.merge_env = None
+        self.deleted_ref = None
         self.steps = []
         self.active_path = ""
         self.last_rc = 0
@@ -1020,6 +1072,30 @@ class FakeGhHost:
                 out["labels"] = [{"name": name} for name in override["labels"]]
         return out, None
 
+    def pr_view(self, number):
+        stored = dict(self.prs.get(int(number), {}))
+        pr = {
+            "number": int(number),
+            "title": "PR",
+            "body": "b",
+            "state": "OPEN",
+            "isDraft": False,
+            "mergeable": "MERGEABLE",
+            "headRefOid": SHA,
+            "headRefName": "feat/x",
+            "baseRefName": "main",
+            "isCrossRepository": False,
+            "statusCheckRollup": [],
+            "labels": [],
+            "author": {"login": "FAZuH"},
+            "reviews": [],
+            "closingIssuesReferences": [],
+            "url": f"https://github.com/{REPO}/pull/{number}",
+        }
+        pr.update(stored)
+        pr["labels"] = [{"name": name} if isinstance(name, str) else name for name in pr.get("labels", [])]
+        return pr
+
     def _consume_fault_before(self, kind):
         if self.fault and (self.fault_target is None or self.fault_target == kind):
             mode = self.fault
@@ -1078,6 +1154,8 @@ class FakeGhHost:
             return gh_agent.ProcessResult(0, json.dumps(payload), "")
         if args[:2] == ["label", "list"]:
             return gh_agent.ProcessResult(0, json.dumps(self.repo_labels), "")
+        if args[:2] == ["pr", "view"]:
+            return gh_agent.ProcessResult(0, json.dumps(self.pr_view(int(args[2]))), "")
         if args[:2] == ["issue", "view"]:
             number = int(args[2])
             view, error = self.issue_view(self._option(args, "-R") or REPO, number)
@@ -1129,6 +1207,34 @@ class FakeGhHost:
                     path = value
                     break
             self.active_path = path or ""
+            if path and method is None and "/pulls/" in path and path.endswith("/reviews?per_page=100"):
+                number = int(path.split("/pulls/")[1].split("/")[0])
+                return gh_agent.ProcessResult(0, json.dumps([self.pr_reviews.get(number, [])]), "")
+            if path and method is None and path.endswith("/check-suites?per_page=100"):
+                return gh_agent.ProcessResult(0, json.dumps([{"check_suites": self.pr_suites}]), "")
+            if path and method is None:
+                parts = path.split("/")
+                if len(parts) == 5 and parts[0] == "repos" and parts[3] == "pulls" and parts[4].isdigit():
+                    user_type = "Bot" if self.merged_by_login.endswith("[bot]") else "User"
+                    payload = {
+                        "number": int(parts[4]),
+                        "merged_by": {"login": self.merged_by_login, "type": user_type},
+                    }
+                    return gh_agent.ProcessResult(0, json.dumps(payload), "")
+            if method == "PUT" and path and path.endswith("/merge") and "/pulls/" in path:
+                number = int(path.split("/pulls/")[1].split("/")[0])
+                def apply_merge():
+                    self.merged_pr = number
+                    self.merge_env = dict(env)
+                    return gh_agent.ProcessResult(0, json.dumps({"sha": self.merge_sha, "merged": True, "message": "Pull Request successfully merged"}), "")
+                return self._run_write("merge", apply_merge)
+            if method == "DELETE" and path and "/git/refs/heads/" in path:
+                def apply_delete():
+                    if not self.branch_delete_ok:
+                        return gh_agent.ProcessResult(1, "", "could not delete ref")
+                    self.deleted_ref = path
+                    return gh_agent.ProcessResult(0, "{}", "")
+                return self._run_write("delete_branch", apply_delete)
             if path and "/comments?per_page=" in path and method is None:
                 number = int(path.split("/issues/")[1].split("/")[0])
                 view, error = self.issue_view(REPO, number)
@@ -1577,6 +1683,119 @@ def format_failures(failures):
     return "; ".join(str(item) for item in failures[:3])
 
 
+def check_pr_merge_cleanup():
+    bad = []
+    merge_sha = "c" * 40
+
+    def new_host(closing=None, issue_labels=("planned", "bug"), child=False, body="", merged_by="zubot-jr[bot]"):
+        host = FakeGhHost()
+        host.prs[7] = {
+            "number": 7,
+            "state": "OPEN",
+            "isDraft": False,
+            "mergeable": "MERGEABLE",
+            "headRefOid": SHA,
+            "headRefName": "feat/x",
+            "isCrossRepository": False,
+            "statusCheckRollup": [{"name": "Tests", "status": "COMPLETED", "conclusion": "SUCCESS"}],
+            "labels": [],
+            "closingIssuesReferences": list(closing or []),
+        }
+        host.pr_reviews[7] = [{
+            "state": "APPROVED",
+            "commit_id": SHA,
+            "user": {"id": gh_agent.REVIEWER_ID},
+        }]
+        host.pr_suites = []
+        host.merge_sha = merge_sha
+        host.merged_by_login = merged_by
+        if closing:
+            host.issues[9] = {
+                "number": 9, "state": "CLOSED", "stateReason": "COMPLETED",
+                "title": "Linked", "body": body, "labels": list(issue_labels),
+                "assignees": [], "parent": None,
+                "blockedBy": {"nodes": []},
+                "blocking": {"nodes": [{"number": 10}]} if child else {"nodes": []},
+                "comments": [],
+            }
+        if child:
+            host.issues[10] = {
+                "number": 10, "state": "OPEN", "stateReason": None,
+                "title": "Child", "body": "", "labels": ["needs-triage", "bug"],
+                "assignees": [], "parent": {"number": 9},
+                "blockedBy": {"nodes": []}, "blocking": {"nodes": []}, "comments": [],
+            }
+        return host
+
+    # Closed linked issue loses its status label; branch deleted; merge token only in env.
+    host = new_host(closing=[{"number": 9, "repository": {"nameWithOwner": REPO}}])
+    with _PatchContext(None):
+        rc = host.run_wrapper(["--repo", REPO, "--json", "pr", "merge", "7"])
+    payload = json.loads(host.last_out)
+    if (rc != 0
+            or host.issues[9]["labels"] != ["bug"]
+            or payload.get("data", {}).get("cleaned_issues") != [9]):
+        bad.append(("cleanup", rc, host.issues[9]["labels"], payload))
+    if host.deleted_ref != "repos/o/r/git/refs/heads/feat/x":
+        bad.append(("branch", host.deleted_ref))
+    merge_calls = [call for call in host.calls if "repos/o/r/pulls/7/merge" in call]
+    if len(merge_calls) != 1 or not host.merge_env or host.merge_env.get("GH_TOKEN") != WRAPPER_ZUBOT_TOKEN:
+        bad.append(("merge-token", len(merge_calls), host.merge_env))
+    if any(WRAPPER_ZUBOT_TOKEN in " ".join(call) for call in host.calls):
+        bad.append(("token-argv", host.calls))
+    if host.invariant_violations:
+        bad.append(("cleanup-invariants", host.invariant_violations[-1]))
+
+    # Approved unblocked child moves to ready-for-agent with nonstate labels first.
+    host = new_host(
+        closing=[{"number": 9}],
+        child=True,
+        body="Approved: #10\n",
+    )
+    with _PatchContext(None):
+        rc = host.run_wrapper(["--repo", REPO, "--json", "pr", "merge", "7"])
+    payload = json.loads(host.last_out)
+    if (rc != 0
+            or host.issues[10]["labels"] != ["bug", "ready-for-agent"]
+            or payload.get("data", {}).get("released_subissues") != [10]):
+        bad.append(("child", rc, host.issues[10]["labels"], payload))
+    if host.invariant_violations:
+        bad.append(("child-invariants", host.invariant_violations[-1]))
+
+    # Cleanup label write failure warns, merge still exits 0; normalize repairs.
+    host = new_host(closing=[{"number": 9}])
+    host.fault = "fail_before"
+    host.fault_target = "labels"
+    with _PatchContext(None):
+        rc = host.run_wrapper(["--repo", REPO, "--json", "pr", "merge", "7"])
+    payload = json.loads(host.last_out)
+    if (rc != 0
+            or host.issues[9]["labels"] != ["planned", "bug"]
+            or not any("could not remove status labels" in text for text in payload.get("warnings", []))):
+        bad.append(("cleanup-warning", rc, host.issues[9]["labels"], payload))
+    host.fault = None
+    host.fault_target = None
+    with _PatchContext(None):
+        rc = host.run_wrapper(["--repo", REPO, "--json", "issue", "status", "normalize", "9"])
+    if rc != 0 or host.issues[9]["labels"] != ["bug"]:
+        bad.append(("cleanup-normalize", rc, host.issues[9]["labels"]))
+
+    # Merged-by mismatch exits 5, reports merged_sha, and skips cleanup and branch delete.
+    host = new_host(closing=[{"number": 9}], merged_by="FAZuH")
+    with _PatchContext(None):
+        rc = host.run_wrapper(["--repo", REPO, "--json", "pr", "merge", "7"])
+    payload = json.loads(host.last_out)
+    if rc != 5 or payload.get("error", {}).get("code") != "author_mismatch":
+        bad.append(("author", rc, payload))
+    if payload.get("data", {}).get("merged_sha") != merge_sha:
+        bad.append(("author-data", payload.get("data")))
+    if host.issues[9]["labels"] != ["planned", "bug"] or host.deleted_ref is not None:
+        bad.append(("author-side-effects", host.issues[9]["labels"], host.deleted_ref))
+
+    return ("PR merge cleanup, child release, partial failure repair, merged-by check", not bad,
+            f"{len(bad)} wrong: {bad[:3]}")
+
+
 def check_directed_host():
     bad = []
 
@@ -1768,6 +1987,8 @@ def run_checks(runs=200, steps=40, seed=1):
         check_board_dispatch_rules(),
         check_concurrent_label_writes(),
         check_board_event_ordering(),
+        check_pr_marker_plans(),
+        check_pr_merge_cleanup(),
         check_directed_host(),
     ]
     failed_runs = 0
