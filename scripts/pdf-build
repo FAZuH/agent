@@ -7,13 +7,18 @@ usage() {
   cat <<'EOF'
 Usage: pdf-build [path]
 
-Render every .mmd in the target directory to .png with mmdc, then build one
-Markdown file to .pdf with pandoc. path may be a directory (builds main.md
-inside it) or a .md file. Defaults to main.md in the current directory.
+Render every .mmd in the target directory to .png with opencode-diagram.sh,
+then build one Markdown file to .pdf with pandoc. path may be a directory
+(builds main.md inside it) or a .md file. Defaults to main.md in the current
+directory.
 
 State lives in pdf-build.lock: delete it to force a rebuild.
 EOF
 }
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SELF="$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")"
+RENDERER="$SCRIPT_DIR/opencode-diagram.sh"
 
 case "${1:-}" in
 -h | --help)
@@ -46,7 +51,8 @@ shopt -u nullglob
 # Content hashes, not mtimes: touching a file must not trigger a rebuild.
 hash() { sha256sum "$1" | cut -d' ' -f1; }
 state=$(
-  hash "$0"
+  hash "$SELF"
+  printf '%s\t%s\n' "$(hash "$RENDERER")" "$RENDERER"
   for f in "$doc" ${diagrams[@]+"${diagrams[@]}"}; do
     printf '%s\t%s\n' "$(hash "$f")" "$f"
   done
@@ -60,7 +66,7 @@ fi
 for src in ${diagrams[@]+"${diagrams[@]}"}; do
   out="${src%.mmd}.png"
   echo "==> $out"
-  mmdc -i "$src" -o "$out" -b white --size 1600
+  "$RENDERER" --light "$src"
 done
 
 out="${doc%.md}.pdf"

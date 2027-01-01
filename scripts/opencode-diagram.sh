@@ -18,8 +18,8 @@ SNAP_BIN="$HOME/.local/bin/mermaid-snap"
 
 usage() {
   cat <<'EOF'
-Usage: ocd [TYPE] [OPTIONS] FILE.mmd...
-       ocd [OPTIONS]              # stdin, or render.mjs options passed through
+Usage: opencode-diagram.sh [TYPE] [OPTIONS] FILE.mmd...
+       opencode-diagram.sh [OPTIONS]   # stdin, or render.mjs options passed through
 
 TYPE: png (default), svg, html — also accepted as --type TYPE.
 Each FILE.mmd renders next to itself as FILE.png/svg/html.
