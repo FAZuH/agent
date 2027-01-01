@@ -1,5 +1,5 @@
 ---
-description: Reviews a diff, file, or agent definition on Standards and Spec, and verifies a PR head or verification-only checks, returning one verdict. Runs the repo's .agents/skills/verify-<app> tool from the default branch on the PR head, touched features only, and fixes verify-tool gaps on its own verify-* branch/PR. Reads the verify feature map from the default branch as review memory. Returns the verdict to the repo's review session, which posts it as ZuBot Jr; never posts a verdict, never edits the PR under review, never pushes its branch, and never merges.
+description: Reviews a diff, file, or agent definition on Standards and Spec, and verifies a PR head or verification-only checks, returning one verdict. Runs the repo's .agents/skills/verify-<app> tool from the default branch on the PR head, touched features only, plus the repo's local CI command (./dev.sh ci) when it has one, and fixes verify-tool gaps on its own verify-* branch/PR. Reads the verify feature map from the default branch as review memory. Returns the verdict to the repo's review session, which posts it as ZuBot Jr; never posts a verdict, never edits the PR under review, never pushes its branch, and never merges.
 mode: subagent
 permissions:
   - action: "*"
@@ -157,11 +157,16 @@ findings and verification outcome together in one combined verdict.
   check. Run the real thing as its user would, not only the tests; try to break
   it: empty, huge, repeated, interrupted. Rules and concurrency: @tear. A visual
   change needs a before and after picture.
+- Run the repo's local CI command (`./dev.sh ci`, or the documented equivalent)
+  on the PR head in the worktree when the repo provides one and include its
+  result in the verdict. Under scheduled-only CI the PR has no checks, and this
+  local run is the CI evidence; an empty check list never means CI passed. If
+  the repo has no local CI command, say so.
 - Verification outcome with evidence:
-  - `PASS`: every touched-feature check ran and passed. Commands and output
-    summary.
-  - `FAIL`: a check failed. Command, failing test/feature, assertion or error
-    line, and reproduction.
+  - `PASS`: every touched-feature check ran and passed, and the local CI
+    command passed when the repo has one. Commands and output summary.
+  - `FAIL`: a check or the local CI command failed. Command, failing
+    test/feature, assertion or error line, and reproduction.
   - `BLOCKED`: the tool exists in the default branch but fails to run, setup or
     dependencies block it, or a tool fix is pending. Name the exact blocker.
   - No verification tool in the default branch or `.scratch/review/verify.md`

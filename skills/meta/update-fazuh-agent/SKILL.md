@@ -67,8 +67,8 @@ the checkout once to create it. Never fall back to a guessed directory.
    `skills/bonus/` locks (vendored skills).
 
 7. **Run the read-only test check** when the pull touched `scripts/`,
-   `plugins/`, or the Rust workspace: `./dev.sh test` from the checkout. `all`
-   also formats and auto-fixes. Fix nothing here; report a red run and let the
+   `plugins/`, or the Rust workspace: `./dev.sh ci` from the checkout (the same
+   checks as CI, read-only). Fix nothing here; report a red run and let the
    user decide.
 
 8. **Promote the reviewed work**, the step that makes the update real. The

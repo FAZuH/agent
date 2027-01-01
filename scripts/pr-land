@@ -7,7 +7,9 @@ Merges only when all of these hold:
   - the PR is open, not a draft, without conflicts
   - it does not carry the label ready-for-human
   - ZuBot Jr's last verdict is an approval of the PR's latest commit
-  - every check on that commit passed
+  - every check on that commit passed; a repository with scheduled-only CI
+    has no PR checks, so the review must carry local CI evidence instead,
+    and pr-land prints a note when there are none
 
 --check prints the answer and merges nothing.
 After a merge it deletes the PR branch, removes every status label from each
@@ -53,6 +55,12 @@ FIELDS = "state,isDraft,mergeable,labels,headRefOid,headRefName,isCrossRepositor
 
 class CommandError(Exception):
     pass
+
+
+def has_checks(pr, suites):
+    if pr.get("statusCheckRollup"):
+        return True
+    return any(suite.get("latest_check_runs_count") for suite in suites)
 
 
 def reasons(pr, reviews, suites):
@@ -324,10 +332,11 @@ def main(argv):
     pr = json.loads(run(["gh", "pr", "view", number, "-R", repo, "--json", FIELDS]))
     pages = json.loads(run(["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews?per_page=100"]))
     suites = json.loads(run(["gh", "api", "--paginate", "--slurp", f"repos/{repo}/commits/{pr['headRefOid']}/check-suites?per_page=100"]))
+    check_suites = [suite for page in suites for suite in page["check_suites"]]
     found = reasons(
         pr,
         [review for page in pages for review in page],
-        [suite for page in suites for suite in page["check_suites"]],
+        check_suites,
     )
     if found:
         print(f"pr-land: {repo}#{number} may not merge:")
@@ -335,6 +344,11 @@ def main(argv):
             print(f"  - {reason}")
         return 1
     head = pr["headRefOid"]
+    if not has_checks(pr, check_suites):
+        print(
+            f"pr-land: no PR checks on {head[:7]}; scheduled-only CI requires local CI evidence in the review",
+            file=sys.stderr,
+        )
     if "--check" in argv:
         print(f"pr-land: {repo}#{number} may merge at {head[:7]}")
         return 0

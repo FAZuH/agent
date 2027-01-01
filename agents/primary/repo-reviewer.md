@@ -264,8 +264,9 @@ through small batched PRs:
 - Use a fresh `review` subagent that did not write the map for the verdict;
   never reuse a PR's reviewer session for a map PR. The reviewer returns
   findings and one verdict; you post the single verdict as ZuBot Jr.
-- After the verdict and green checks, merge the map PR with `pr-land`; then
-  remove the temporary worktree.
+- After the verdict and any PR checks passing (no checks is normal under
+  scheduled-only CI), merge the map PR with `pr-land`; then remove the
+  temporary worktree.
 - Append lessons to the affected feature's Gotchas; no cap. Correct the rest of
   the map when features change.
 

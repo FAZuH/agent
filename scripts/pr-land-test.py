@@ -207,12 +207,15 @@ class Approved(unittest.TestCase):
 
 
 class Command(unittest.TestCase):
-    def land(self, *flags, reviews=None, branch="feat/x", refs=(), issues=None, fail_issues=()):
+    def land(self, *flags, reviews=None, branch="feat/x", refs=(), issues=None, fail_issues=(), rollup=None, suites=None):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
-            (root / "pr.json").write_text(json.dumps(pull(headRefName=branch)))
+            pr = pull(headRefName=branch)
+            if rollup is not None:
+                pr["statusCheckRollup"] = rollup
+            (root / "pr.json").write_text(json.dumps(pr))
             (root / "reviews.json").write_text(json.dumps([reviews if reviews is not None else [review()]]))
-            (root / "suites.json").write_text(json.dumps([{"check_suites": [suite()]}]))
+            (root / "suites.json").write_text(json.dumps([{"check_suites": [suite()] if suites is None else suites}]))
             refs_value = None if refs is None else list(refs)
             (root / "refs.json").write_text(json.dumps({"closingIssuesReferences": refs_value}))
             (root / "issues.json").write_text(json.dumps(issues if issues is not None else {}))
@@ -234,6 +237,20 @@ class Command(unittest.TestCase):
         merges = [line for line in log if "/merge" in line]
         self.assertEqual(merges, [f"token--merge api --method PUT repos/o/r/pulls/7/merge -f merge_method=merge -f sha={HEAD}"])
         self.assertEqual(log[-1], "own api --method DELETE repos/o/r/git/refs/heads/feat/x")
+
+    def test_no_checks_merges_with_the_local_ci_note(self):
+        for flags, code in [((), 0), (("--check",), 0)]:
+            done, log, _ = self.land(*flags, rollup=[], suites=[])
+            self.assertEqual(done.returncode, code, done.stderr)
+            self.assertIn(f"no PR checks on {HEAD[:7]}", done.stderr)
+            self.assertIn("local CI evidence", done.stderr)
+            if flags:
+                self.assertFalse([line for line in log if "/merge" in line], log)
+
+    def test_checks_present_have_no_note(self):
+        done, _, _ = self.land()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("no PR checks", done.stderr)
 
     def test_deletes_only_its_own_branch(self):
         _, log, _ = self.land(branch="feat/x#2")

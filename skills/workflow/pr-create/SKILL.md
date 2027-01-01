@@ -119,6 +119,8 @@ device.
 
 Run the repo's own checks (build, lint, tests). Discover, don't assume:
 
+- `./dev.sh ci` when the repo has it: the same checks as CI, and the only CI
+  evidence under scheduled-only CI (PRs have no checks)
 - `package.json` scripts (`lint`, `test`, `typecheck`, `build`, `check`, …)
 - `justfile` / `Makefile` targets
 - `Cargo.toml` (`cargo test`, `cargo clippy`, `cargo fmt --check`)

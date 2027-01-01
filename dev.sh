@@ -2,7 +2,7 @@
 
 # Development helper script
 # Usage: ./dev.sh [command1] [command2] ...
-#   commands: docs | help
+#   commands: docs | ci | help
 #   plus any commands provided by modules (scripts/dev-*.sh, dev/*.sh, dev-*.sh)
 #   Multiple commands can be specified and will execute left to right
 
@@ -70,6 +70,134 @@ cmd_docs() {
 }
 dev_desc docs "Render Mermaid diagrams to PNG"
 
+# --- CI commands (the same checks as .github/workflows/ci.yml) ---
+
+cmd_ci_plugin() {
+    cd "$SCRIPT_DIR"
+    (cd plugins && bun install --frozen-lockfile && bun run typecheck)
+
+    local status=0 tested=0 dirpath dir count
+    for dirpath in plugins/*/; do
+        case "$dirpath" in
+            */node_modules/) continue ;;
+        esac
+        dir="${dirpath%/}"
+        count="$(find "$dir" -path '*/node_modules/*' -prune -o -name '*.test.ts' -print -o -name '*.test.js' -print | wc -l)"
+        count="${count//[[:space:]]/}"
+        if [[ "$count" -eq 0 ]]; then
+            echo "== skipping $dir: no test files =="
+            continue
+        fi
+        tested=$((tested + 1))
+        echo "== bun test $dir ($count test files) =="
+        if ! bun test "$dir"; then
+            status=1
+        fi
+    done
+    if [[ "$tested" -eq 0 ]]; then
+        err "no plugin test directories found" >&2
+        return 1
+    fi
+    echo "tested $tested plugin directories"
+    if [[ "$status" -ne 0 ]]; then
+        return "$status"
+    fi
+}
+
+cmd_ci_rune() {
+    cd "$SCRIPT_DIR"
+    local -a files
+    mapfile -t files < <(find plugins-rune -name '*.test.js' | sort)
+    if [[ ${#files[@]} -eq 0 ]]; then
+        err "no plugins-rune test files found" >&2
+        return 1
+    fi
+    printf '%s\n' "${files[@]}"
+    node --test "${files[@]}"
+}
+
+cmd_ci_python() {
+    cd "$SCRIPT_DIR"
+    python3 scripts/route_test.py
+    python3 scripts/status-labels-test.py
+    python3 scripts/issue-create-test.py
+    python3 scripts/github-bot-mcp-test.py
+    python3 scripts/opencode-instructions-test.py
+    python3 scripts/reviewer-home-test.py
+    python3 scripts/reviewer-home-load-test.py
+    python3 scripts/pr-land-test.py
+    python3 scripts/pr-watch-test.py
+    python3 skills/workflow/gh-deploy/scripts/protect-main-test.py
+    python3 skills/orchestration/chief-blueprint/scripts/blueprint-test.py
+}
+
+cmd_ci_shellcheck() {
+    cd "$SCRIPT_DIR"
+    shellcheck --severity=error dev.sh install.sh sync.sh uninstall.sh
+}
+
+cmd_ci_isolated() {
+    cd "$SCRIPT_DIR"
+    bash tests/isolated-service-test.sh
+    python3 scripts/fake-provider-test.py
+}
+
+cmd_ci_sync() {
+    cd "$SCRIPT_DIR"
+    git branch -f sync-smoke-ref HEAD
+    local T status=0
+    T="$(mktemp -d)"
+    if ! (set -o pipefail; HOME="$T" XDG_DATA_HOME="$T/.local/share" ./sync.sh deploy -n sync-smoke-ref | tee "$T/sync-plan.txt"); then
+        status=1
+    elif ! grep -q "opencode-agent-board" "$T/sync-plan.txt"; then
+        status=1
+    fi
+    rm -rf "$T"
+    git branch -D sync-smoke-ref >/dev/null 2>&1 || true
+    if [[ "$status" -ne 0 ]]; then
+        return "$status"
+    fi
+    bash tests/sync-smoke.sh
+}
+
+cmd_ci_skill_graph() {
+    cd "$SCRIPT_DIR"
+    local T status=0 f
+    T="$(mktemp -d)"
+    mkdir -p "$T/Projects/agent" "$T/.config/opencode/agents"
+    ln -s "$SCRIPT_DIR/skills" "$T/Projects/agent/skills"
+    ln -s "$SCRIPT_DIR/AGENTS.md" "$T/.config/opencode/AGENTS.md"
+    for f in agents/*/*.md; do
+        ln -s "$SCRIPT_DIR/$f" "$T/.config/opencode/agents/"
+    done
+    if ! (
+        set -o pipefail
+        cd skills/meta/skill-doctor
+        HOME="$T" XDG_DATA_HOME="$T/.local/share" python3 scripts/build_graph.py | tee "$T/graph-out.jsonl"
+        test -f "$T/.local/share/skill-doctor/graph.json"
+        head -1 "$T/graph-out.jsonl" | grep -Eq '"skills":[1-9][0-9]*'
+        head -1 "$T/graph-out.jsonl" | grep -Eq '"broken":0[,}]'
+    ); then
+        status=1
+    fi
+    rm -rf "$T"
+    return "$status"
+}
+
+cmd_ci() {
+    cd "$SCRIPT_DIR"
+    inf "Running all CI checks..."
+    cmd_ci_plugin
+    cmd_ci_rune
+    cmd_ci_python
+    cmd_ci_shellcheck
+    cmd_ci_isolated
+    cmd_ci_sync
+    cmd_ci_skill_graph
+    scs "All CI checks passed"
+}
+dev_desc ci "Run the same checks as CI"
+
 # --- Module discovery ---
 # Source order is precedence: last-loaded wins. The synced baseline
 # (scripts/dev-*.sh) loads first, so project-local modules (dev/*.sh,
@@ -118,6 +246,7 @@ Multiple commands can be specified and will execute sequentially from left to ri
 
 Examples:
   ./dev.sh docs                    # Render Mermaid diagrams
+  ./dev.sh ci                      # Run the same checks as CI
 
 EOF
 }

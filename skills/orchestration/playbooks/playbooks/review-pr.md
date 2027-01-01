@@ -21,8 +21,11 @@ it wrote. The reviewer reads the diff and code and runs the repo's
 `.agents/skills/verify-<app>` tool from the default branch on the PR head,
 touched features only, in the same pass (or records verification skipped when
 `.scratch/review/verify.md` says no tool), and returns one combined verdict
-with must-fix findings and verification results. Review memory is the
-verify skill's feature map (`.agents/skills/verify-<app>/features/`), read
+with must-fix findings and verification results. Under scheduled-only CI a PR
+has no checks; the reviewer runs the repo's local CI command (`./dev.sh ci`)
+on the PR head in the worktree and reports its result as the CI evidence.
+Review memory is the verify skill's feature map
+(`.agents/skills/verify-<app>/features/`), read
 from the default branch; there is no optmem review memory. Lessons go to the
 feature's Gotchas; append, no cap. The rest of the map is corrected when
 features change. The reviewer returns lessons and feature-map mismatches for
@@ -44,8 +47,8 @@ nobody else reviews it.
 ```mermaid
 flowchart TD
   opened([own PR is open]) --> review["review flow<br/>Board task in channel projects/&lt;repo&gt;/prs"]:::sub
-  review -->|approved, CI green| land["pr-land<br/>then @issue-lifecycle"]:::main
-  review -->|approved, CI red| fix["fix<br/>who wrote it, push once"]:::sub
+  review -->|approved, checks green or none| land["pr-land<br/>then @issue-lifecycle"]:::main
+  review -->|approved, check failed| fix["fix<br/>who wrote it, push once"]:::sub
   review -->|changes requested| judge["judge each point<br/>try it yourself"]:::main
   judge -->|right| fix
   judge -->|wrong| answer["answer on the PR<br/>with the proof"]:::main
@@ -91,10 +94,12 @@ flowchart TD
   reviews the current PR head, and a subagent never reviews work it wrote. The
   reviewer reads the diff and code and runs verification from the default
   branch on the PR head, touched features only, in the same pass (or records
-  skipped when `.scratch/review/verify.md` says no tool), reads the feature map
-  from the default branch as memory, and returns one combined verdict with
-  must-fix findings and verification results, plus lessons and feature-map
-  mismatches. The review session posts that one verdict as ZuBot Jr,
+  skipped when `.scratch/review/verify.md` says no tool), runs the repo's local
+  CI command (`./dev.sh ci`) on the PR head when it has one (the CI evidence
+  under scheduled-only CI), reads the feature map from the default branch as
+  memory, and returns one combined verdict with must-fix findings and
+  verification results, plus lessons and feature-map mismatches. The review
+  session posts that one verdict as ZuBot Jr,
   records lessons and mismatches through map maintenance (small batched PRs
   reviewed by a fresh `review` subagent in temporary `/tmp/opencode` worktrees;
   never a direct-to-main merge, no lock tool), and completes the task. Never spawn a second
@@ -112,9 +117,11 @@ flowchart TD
   old task's thread, which wakes its claim holder.
 - **ask**: also when the same point comes back a third time. Remove the label once
   the user has decided, unless they want to merge it themselves.
-- **pr-land**: `pr-land <owner/repo> <pr>` is the only way to merge a PR. It checks the
-  approval, CI and the label, and says what is missing. `--check` only looks. Never
-  go around a refusal. A FAZuH request that itself uses `direct` ("push to main",
-  "no PR") makes no PR: it skips review and verify, checks the commits hold only
+- **pr-land**: `pr-land <owner/repo> <pr>` is the only way to merge a PR. It
+  checks the approval, any checks that exist (none is normal under
+  scheduled-only CI, where it prints a note) and the label, and says what is
+  missing. `--check` only looks. Never go around a refusal. A FAZuH request
+  that itself uses `direct` ("push to main", "no PR") makes no PR: it skips
+  review and verify, checks the commits hold only
   the asked change, pushes/merges to the default branch without force-push, and
   reports the commit hashes; never infer it or carry it on as standing permission.

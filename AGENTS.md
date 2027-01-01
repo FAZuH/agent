@@ -9,6 +9,7 @@ Personal OpenCode setup. This repo is the source of truth. Install, deploy, and 
 - PR watch tests: `python3 scripts/pr-watch-test.py`.
 - Skill reference graph: `cd skills/meta/skill-doctor && python3 scripts/build_graph.py`.
 - `./dev.sh docs` renders `docs/diagrams/*.mmd` to PNG with `scripts/opencode-diagram.sh`.
+- Repo checks, same as CI: `./dev.sh ci` (CI runs hourly on `main` when there is a new commit, not on PRs).
 
 ## Rules
 

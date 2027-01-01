@@ -78,9 +78,9 @@ resolved set in one line before any work.
 
 ## Rules
 
-- No `prompt_user` gate for opening a PR, merging a reviewed green PR, a
-  direct-to-main push FAZuH requested, or closeout. Stop on red CI, a draft PR,
-  a non-trivial conflict, or a hold.
+- No `prompt_user` gate for opening a PR, merging a reviewed PR (checks green
+  when present), a direct-to-main push FAZuH requested, or closeout. Stop on a
+  failed check, a draft PR, a non-trivial conflict, or a hold.
 - `direct` comes only from FAZuH's own words in that request (`direct`, "push
   to main", "no PR"); never infer it and never carry it as standing permission.
   A direct merge skips PR, review task, review, and the verify tool; it still
