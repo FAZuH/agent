@@ -36,7 +36,7 @@ author is `zubot-jr[bot]`. Never plain `gh issue comment`, `gh pr comment`,
 or `gh pr review` (all act as FAZuH). Compatibility aliases `issue-create`,
 `pr-land`, `github-bot-review`, and `pr-watch` remain during migration; prefer
 the `gh-agent` commands. The `github-ro` and `github-bot` MCP servers are
-replaced by `gh-agent` and removed in migration step 5.
+removed; `gh-agent` replaces them.
 
 CI is scheduled-only: no workflow runs on a PR or push. The reviewer runs the
 repo's local CI command (usually `./dev.sh ci`) on the PR head as part of
