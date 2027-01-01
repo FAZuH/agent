@@ -10,7 +10,7 @@ description: >-
 # setup-dev-docs
 
 `docs/dev/` holds durable build, test and operations docs. Task facts stay in
-`.scratch/`, decisions in `docs/adr/`, vocabulary in `CONTEXT.md`.
+`.scratch/`, vocabulary in `CONTEXT.md`.
 
 ## Invocation
 
@@ -33,7 +33,7 @@ update topics; do not write them.
 
 ## 1. Inspect before writing
 
-- List `docs/` (including `docs/dev/`, `docs/adr/`, `docs/research/`); read
+- List `docs/` (including `docs/dev/`); read
   `CONTEXT.md`, `AGENTS.md` / `CLAUDE.md`, and every existing `docs/dev/`
   file.
 - Read the repo's command surface: `package.json` scripts, `Makefile`,
@@ -51,9 +51,7 @@ Each candidate fact goes to exactly one home:
 |---|---|
 | Stable repository workflow: build, test, release, conventions | `docs/dev/` |
 | Domain vocabulary and term definitions | `CONTEXT.md` (@domain-modeling owns it) |
-| Architecture decisions with rationale | `docs/adr/` |
 | Current ticket facts: objective, status, deviations | `.scratch/` in the main checkout |
-| External research findings | `docs/research/` |
 | Generated navigation or index data | disposable task context, never a durable doc |
 
 Done when: every fact you plan to write sits in the row that owns it.
@@ -70,13 +68,13 @@ Create only what the evidence supports, never a fixed set:
 | `docs/dev/README.md` | two or more docs to index (always first) |
 | `docs/dev/development.md` | a verified build/run/lint path |
 | `docs/dev/testing.md` | a test runner or test directory |
-| `docs/dev/architecture.md` | a module map worth navigating: it points at `docs/adr/` and the code, and restates neither |
+| `docs/dev/architecture.md` | a module map worth navigating: it points at the code and does not restate it |
 | `docs/dev/operations.md` | deploy, release, or runbook steps |
 
 Rules:
 
 - `docs/dev/README.md` is the index; it states the source-of-truth rules:
-  what lives in `docs/dev/`, `CONTEXT.md`, `docs/adr/`, `.scratch/`.
+  what lives in `docs/dev/`, `CONTEXT.md`, `.scratch/`.
 - Every command you write comes from step 1 evidence.
 - A doc with no evidence-backed content stays unwritten; say so in the
   report.
@@ -95,8 +93,8 @@ Check every existing `docs/dev/` file:
   CI. Unverifiable commands are flagged `unverified`, never valid.
 - **Broken links**: resolve every relative link and referenced path; fix
   or flag.
-- **Duplication**: content owned elsewhere (`CONTEXT.md`, `docs/adr/`, or
-  `.scratch/`): point home, never restate.
+- **Duplication**: content owned elsewhere (`CONTEXT.md` or `.scratch/`):
+  point home, never restate.
 
 Every fix is proposed with file, line, and evidence, and applied only
 after the user approves that fix.
@@ -125,8 +123,8 @@ moved.
 ## Report
 
 List: docs created, docs updated, findings fixed, facts flagged unverified,
-and content that belongs in `CONTEXT.md`, `docs/adr/`, or `.scratch/`
-instead (point there; do not move it).
+and content that belongs in `CONTEXT.md` or `.scratch/` instead (point there;
+do not move it).
 
 ## Dependency graph
 

@@ -13,8 +13,6 @@ itself (each PR gets a fresh `review` subagent, reused by the repo's review
 session for later rounds of that same PR; a new one only for a new PR, an
 unusable recorded one, or work it wrote).
 
-Verify-skip flow diagram: [review-verify-flow.md](../../../docs/diagrams/review-verify-flow.md)
-
 1. Pick the closest way to exercise it:
    - PR-head verification: the repo's review session sends the round to the
      PR's `review` subagent; it reads the diff first, stops on a must-fix, otherwise runs the
