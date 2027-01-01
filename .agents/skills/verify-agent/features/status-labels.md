@@ -63,3 +63,6 @@ reports no failure.
 - `gh issue view --json blocking,blockedBy,parent` nodes carry `number`,
   `state`, `url` (and `id`/`title`), with no `repository`, so `pr-land` parses
   the repo from the URL; `parent` carries `url` too.
+- The issue lifecycle diagram lives in two places: inline in
+  `docs/agents/triage-labels.md` and as `docs/diagrams/issue-lifecycle.mmd`
+  with its rendered PNG. Keep both in sync, or replace one with a link.
