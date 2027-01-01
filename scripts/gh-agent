@@ -2656,6 +2656,24 @@ def parse_worktrees(repo_dir):
     return records
 
 
+def collect_ignored_entries(repo_dir, prefix=""):
+    ignored = git_command(["status", "--ignored", "--porcelain", "-z"], cwd=repo_dir)
+    if ignored.returncode != 0:
+        return None, "ignored status failed: " + git_failure_detail(ignored)
+    entries = []
+    for record in ignored.stdout.split("\0"):
+        if not record.startswith("!! "):
+            continue
+        raw_path = record[3:]
+        full = os.path.join(repo_dir, raw_path.rstrip("/"))
+        entries.append({
+            "path": f"{prefix}{raw_path}",
+            "size": path_size(full),
+            "allowlisted": ignored_entry_allowlisted(raw_path),
+        })
+    return entries, None
+
+
 def worktree_checks(path):
     info = {
         "clean": True,
@@ -2664,67 +2682,78 @@ def worktree_checks(path):
         "ignored_size": 0,
         "non_allowlisted": [],
     }
+    errors = []
+    dirty_sub = False
     sub = git_command(["submodule", "status", "--recursive"], cwd=path)
     if sub.returncode != 0:
-        info["clean"] = False
-        info["reason"] = "submodule status failed: " + git_failure_detail(sub)
-        return info
-    dirty_sub = False
-    for line in sub.stdout.splitlines():
-        if not line:
-            continue
-        if line[0] in "+-U" or "(dirty)" in line or "(modified content)" in line or "(untracked content)" in line:
-            dirty_sub = True
-            break
-    if not dirty_sub:
-        foreach = git_command(
-            ["submodule", "foreach", "--recursive", "--quiet", "git status --porcelain --untracked-files=all"],
-            cwd=path,
+        errors.append("submodule status failed: " + git_failure_detail(sub))
+    else:
+        for line in sub.stdout.splitlines():
+            if not line:
+                continue
+            if line[0] in "+U" or "(dirty)" in line or "(modified content)" in line or "(untracked content)" in line:
+                dirty_sub = True
+    foreach_command = (
+        'printf "@@SUB@@%s\\n" "$displaypath"; '
+        "git status --porcelain --untracked-files=all"
+    )
+    foreach = git_command(
+        ["submodule", "foreach", "--recursive", "--quiet", foreach_command],
+        cwd=path,
+    )
+    sub_paths = []
+    if foreach.returncode != 0:
+        errors.append("submodule status failed: " + git_failure_detail(foreach))
+    else:
+        for line in foreach.stdout.splitlines():
+            if line.startswith("@@SUB@@"):
+                sub_path = line[len("@@SUB@@"):]
+                if sub_path and sub_path not in sub_paths:
+                    sub_paths.append(sub_path)
+            elif line.strip():
+                dirty_sub = True
+    entries = []
+    ignored_error = None
+    super_entries, super_error = collect_ignored_entries(path)
+    if super_error is not None:
+        ignored_error = super_error
+    else:
+        entries.extend(super_entries)
+    for sub_path in sub_paths:
+        sub_entries, sub_error = collect_ignored_entries(
+            os.path.join(path, sub_path), prefix=sub_path + "/"
         )
-        if foreach.returncode != 0:
-            info["clean"] = False
-            info["reason"] = "submodule status failed: " + git_failure_detail(foreach)
-            return info
-        if foreach.stdout.strip():
-            dirty_sub = True
-    if dirty_sub:
+        if sub_error is not None:
+            ignored_error = "submodule " + sub_error
+            break
+        entries.extend(sub_entries)
+    entries.sort(key=lambda item: item["path"])
+    info["ignored_paths"] = entries
+    info["ignored_size"] = sum(item["size"] for item in entries)
+    info["non_allowlisted"] = [item["path"] for item in entries if not item["allowlisted"]]
+    status = git_command(["status", "--porcelain", "--untracked-files=all", "-z"], cwd=path)
+    status_error = None
+    dirty_worktree = False
+    if status.returncode != 0:
+        status_error = "worktree status failed: " + git_failure_detail(status)
+    else:
+        dirty_worktree = bool(status.stdout)
+    if errors:
+        info["clean"] = False
+        info["reason"] = errors[0]
+    elif dirty_sub:
         info["clean"] = False
         info["reason"] = "dirty submodule"
-        return info
-    status = git_command(["status", "--porcelain", "--untracked-files=all", "-z"], cwd=path)
-    if status.returncode != 0:
+    elif status_error is not None:
         info["clean"] = False
-        info["reason"] = "worktree status failed: " + git_failure_detail(status)
-        return info
-    if status.stdout:
+        info["reason"] = status_error
+    elif dirty_worktree:
         info["clean"] = False
         info["reason"] = "dirty worktree"
-        return info
-    ignored = git_command(["status", "--ignored", "--porcelain", "-z"], cwd=path)
-    if ignored.returncode != 0:
+    elif ignored_error is not None:
         info["clean"] = False
-        info["reason"] = "ignored status failed: " + git_failure_detail(ignored)
-        return info
-    entries = []
-    for record in ignored.stdout.split("\0"):
-        if record.startswith("!! "):
-            entries.append(record[3:])
-    entries.sort()
-    ignored_paths = []
-    non_allowlisted = []
-    total = 0
-    for entry in entries:
-        full = os.path.join(path, entry.rstrip("/"))
-        size = path_size(full)
-        allowed = ignored_entry_allowlisted(entry)
-        total += size
-        ignored_paths.append({"path": entry, "size": size, "allowlisted": allowed})
-        if not allowed:
-            non_allowlisted.append(entry)
-    info["ignored_paths"] = ignored_paths
-    info["ignored_size"] = total
-    info["non_allowlisted"] = non_allowlisted
-    if non_allowlisted:
+        info["reason"] = ignored_error
+    elif info["non_allowlisted"]:
         info["clean"] = False
         info["reason"] = "ignored files not rebuildable"
     return info

@@ -2602,6 +2602,74 @@ class PrMergeLocalCleanup(Harness):
         self.assertFalse(cleanup["attempted"])
         self.assertEqual(cleanup["reason"], "no local branch")
 
+    def test_pr_merge_submodule_uninitialized_removed_and_ignored_checked(self):
+        root, repo = self.set_up_repo()
+        sub = root / "subsrc"
+        sub.mkdir()
+        self.git("init", "-q", cwd=sub)
+        self.git("config", "user.email", "t@e.st", cwd=sub)
+        self.git("config", "user.name", "t", cwd=sub)
+        self.git("config", "commit.gpgsign", "false", cwd=sub)
+        (sub / ".gitignore").write_text("node_modules/\n__pycache__/\n.env\n")
+        (sub / "s.txt").write_text("sub\n")
+        self.git("add", "-A", cwd=sub)
+        self.git("commit", "-qm", "sub", cwd=sub)
+        self.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "sub", cwd=repo)
+        self.git("commit", "-qm", "add submodule", cwd=repo)
+
+        def add_worktree(branch):
+            path = root / f"wt-{branch.replace('/', '-')}"
+            self.git("worktree", "add", "-q", "-b", branch, str(path), cwd=repo)
+            return path
+
+        uninit = add_worktree("feat/subuninit")
+        head = self.sha(repo, "feat/subuninit")
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7",
+            fixture=self.merge_fixture(head, branch="feat/subuninit"), cwd_path=repo,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        cleanup = self.json_of(done)["data"]["worktree_cleanup"]
+        self.assertTrue(cleanup["worktree_removed"])
+        self.assertTrue(cleanup["branch_deleted"])
+        self.assertFalse(uninit.exists())
+
+        env_wt = add_worktree("feat/subenv")
+        self.git("-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive", cwd=env_wt)
+        (env_wt / "sub" / ".env").write_text("secret")
+        head = self.sha(repo, "feat/subenv")
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7",
+            fixture=self.merge_fixture(head, branch="feat/subenv"), cwd_path=repo,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        cleanup = self.json_of(done)["data"]["worktree_cleanup"]
+        self.assertFalse(cleanup["branch_deleted"])
+        self.assertIn("sub/.env", cleanup["reason"])
+        entries = {entry["path"]: entry for entry in cleanup["ignored_paths"]}
+        self.assertFalse(entries["sub/.env"]["allowlisted"])
+        self.assertEqual(cleanup["ignored_size"], 6)
+        self.assertTrue((env_wt / "sub" / ".env").exists())
+        self.assertNotEqual(self.git("branch", "--list", "feat/subenv", cwd=repo), "")
+
+        cache_wt = add_worktree("feat/subcache")
+        self.git("-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive", cwd=cache_wt)
+        (cache_wt / "sub" / "__pycache__").mkdir()
+        (cache_wt / "sub" / "__pycache__" / "a.pyc").write_text("xy")
+        head = self.sha(repo, "feat/subcache")
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7",
+            fixture=self.merge_fixture(head, branch="feat/subcache"), cwd_path=repo,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)
+        cleanup = payload["data"]["worktree_cleanup"]
+        self.assertTrue(cleanup["worktree_removed"])
+        self.assertTrue(cleanup["branch_deleted"])
+        entries = {entry["path"]: entry for entry in cleanup["ignored_paths"]}
+        self.assertTrue(entries["sub/__pycache__/"]["allowlisted"])
+        self.assertFalse(cache_wt.exists())
+
     def test_pr_merge_cleanup_failures_do_not_fail_the_merge(self):
         root, repo = self.set_up_repo()
         self.git("checkout", "-q", "-b", "feat/x", cwd=repo)

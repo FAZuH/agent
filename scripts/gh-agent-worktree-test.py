@@ -372,6 +372,8 @@ class Sweep(SweepHarness):
         repo = self.make_repo()
         dirty = self.merged_worktree(repo, "feat/dirty")
         (dirty / "a.txt").write_text("changed\n")
+        (dirty / "node_modules").mkdir()
+        (dirty / "node_modules" / "a.js").write_text("abc")
         untracked = self.merged_worktree(repo, "feat/untracked")
         (untracked / "new.txt").write_text("new\n")
         done, _ = self.invoke(
@@ -381,6 +383,9 @@ class Sweep(SweepHarness):
         items = self.items_by_branch(self.json_of(done))
         self.assertEqual(items["feat/dirty"]["action"], "keep")
         self.assertEqual(items["feat/dirty"]["reason"], "dirty worktree")
+        dirty_ignored = {entry["path"]: entry for entry in items["feat/dirty"]["ignored_paths"]}
+        self.assertEqual(set(dirty_ignored), {"node_modules/"})
+        self.assertEqual(items["feat/dirty"]["ignored_size"], 3)
         self.assertEqual(items["feat/untracked"]["reason"], "dirty worktree")
         self.assertTrue(dirty.exists())
         self.assertTrue(untracked.exists())
@@ -557,13 +562,14 @@ class Sweep(SweepHarness):
         self.assertTrue(path.exists())
         self.assertTrue(any(call[:2] == ["pr", "list"] for call in log))
 
-    def test_submodule_clean_worktree_removed_and_dirty_kept(self):
+    def test_submodule_uninitialized_removed_ignored_checked_recursively(self):
         sub = self.root / "subsrc"
         sub.mkdir()
         self.git("init", "-q", cwd=sub)
         self.git("config", "user.email", "t@e.st", cwd=sub)
         self.git("config", "user.name", "t", cwd=sub)
         self.git("config", "commit.gpgsign", "false", cwd=sub)
+        (sub / ".gitignore").write_text("node_modules/\n__pycache__/\n.env\n")
         (sub / "s.txt").write_text("sub\n")
         self.git("add", "-A", cwd=sub)
         self.git("commit", "-qm", "sub", cwd=sub)
@@ -574,20 +580,58 @@ class Sweep(SweepHarness):
         self.git("push", "-q", "origin", "main", cwd=repo)
         self.git("fetch", "-q", "origin", cwd=repo)
 
+        uninit_path = self.merged_worktree(repo, "feat/subuninit")
         clean_path = self.merged_worktree(repo, "feat/subclean")
         self.git("-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive", cwd=clean_path)
+        cache_path = self.merged_worktree(repo, "feat/subcache")
+        self.git("-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive", cwd=cache_path)
+        (cache_path / "sub" / "__pycache__").mkdir()
+        (cache_path / "sub" / "__pycache__" / "a.pyc").write_text("xy")
+        env_path = self.merged_worktree(repo, "feat/subenv")
+        self.git("-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive", cwd=env_path)
+        (env_path / "sub" / ".env").write_text("secret")
+        (env_path / "sub" / "node_modules").mkdir()
+        (env_path / "sub" / "node_modules" / "a.js").write_text("abc")
         dirty_path = self.merged_worktree(repo, "feat/subdirty")
         self.git("-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive", cwd=dirty_path)
         (dirty_path / "sub" / "s.txt").write_text("changed\n")
+        done, _ = self.invoke(
+            "--json", "worktree", "cleanup", "--directory", str(repo),
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        items = self.items_by_branch(self.json_of(done))
+        self.assertEqual(items["feat/subuninit"]["action"], "remove worktree+branch")
+        self.assertEqual(items["feat/subclean"]["action"], "remove worktree+branch")
+        cache_ignored = {
+            entry["path"]: entry for entry in items["feat/subcache"]["ignored_paths"]
+        }
+        self.assertTrue(cache_ignored["sub/__pycache__/"]["allowlisted"])
+        self.assertEqual(items["feat/subcache"]["action"], "remove worktree+branch")
+        self.assertEqual(items["feat/subenv"]["action"], "keep")
+        self.assertIn("sub/.env", items["feat/subenv"]["reason"])
+        env_ignored = {entry["path"]: entry for entry in items["feat/subenv"]["ignored_paths"]}
+        self.assertFalse(env_ignored["sub/.env"]["allowlisted"])
+        self.assertTrue(env_ignored["sub/node_modules/"]["allowlisted"])
+        self.assertEqual(items["feat/subenv"]["ignored_size"], 6 + 3)
+        self.assertEqual(items["feat/subdirty"]["action"], "keep")
+        self.assertEqual(items["feat/subdirty"]["reason"], "dirty submodule")
+
         done, _ = self.invoke(
             "--json", "worktree", "cleanup", "--directory", str(repo), "--apply",
         )
         self.assertEqual(done.returncode, 0, done.stderr)
         items = self.items_by_branch(self.json_of(done))
+        self.assertEqual(items["feat/subuninit"]["status"], "removed")
         self.assertEqual(items["feat/subclean"]["status"], "removed")
+        self.assertEqual(items["feat/subcache"]["status"], "removed")
+        self.assertFalse(uninit_path.exists())
         self.assertFalse(clean_path.exists())
-        self.assertEqual(items["feat/subdirty"]["action"], "keep")
-        self.assertEqual(items["feat/subdirty"]["reason"], "dirty submodule")
+        self.assertFalse(cache_path.exists())
+        self.assertEqual(items["feat/subenv"]["status"], "kept")
+        self.assertTrue(env_path.exists())
+        self.assertEqual((env_path / "sub" / ".env").read_text(), "secret")
+        self.assertNotEqual(self.git("branch", "--list", "feat/subenv", cwd=repo), "")
+        self.assertEqual(items["feat/subdirty"]["status"], "kept")
         self.assertTrue(dirty_path.exists())
         self.assertNotEqual(self.git("branch", "--list", "feat/subdirty", cwd=repo), "")
 
