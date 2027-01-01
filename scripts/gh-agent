@@ -463,19 +463,25 @@ def mint_zubot_token(merge=False):
     return token
 
 
+def account_login(value):
+    if not isinstance(value, dict):
+        return None, None
+    login = value.get("login")
+    if isinstance(login, str):
+        return login, value.get("type")
+    return None, None
+
+
 def author_login(obj):
     if not isinstance(obj, dict):
         return None, None
     for key in ("user", "author", "merged_by"):
         value = obj.get(key)
         if isinstance(value, dict):
-            login = value.get("login")
+            login, user_type = account_login(value)
             if isinstance(login, str):
-                return login, value.get("type")
-    login = obj.get("login")
-    if isinstance(login, str):
-        return login, obj.get("type")
-    return None, None
+                return login, user_type
+    return account_login(obj)
 
 
 def verify_zubot_author(response, what):
@@ -2540,7 +2546,8 @@ def cmd_pr_merge(ctx, tokens):
     if not isinstance(merged_sha, str) or not merged_sha:
         external_error("gh pr merge returned no merge commit", "gh_parse_error")
     verify = gh_json(["api", f"repos/{repo}/pulls/{number}"], what="pr merge verify")
-    login, user_type = author_login(verify)
+    merged_by = verify.get("merged_by") if isinstance(verify, dict) else None
+    login, user_type = account_login(merged_by)
     if login != ZUBOT_LOGIN or (isinstance(user_type, str) and user_type and user_type.lower() != "bot"):
         observed = login or "unknown"
         raise CliError(

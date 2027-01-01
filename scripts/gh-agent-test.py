@@ -534,8 +534,10 @@ if args[:1] == ["api"]:
         repo = pr_get_match.group(1)
         number = pr_get_match.group(2)
         author = state.get("merge_author", "zubot-jr[bot]")
+        user_login = state.get("merge_user", "FAZuH")
         entry = state.get("pr_pull", {}).get("%s#%s" % (repo, number), {})
         payload = dict(entry)
+        payload.setdefault("user", {"login": user_login, "type": "Bot" if user_login.endswith("[bot]") else "User"})
         payload.setdefault("merged_by", {"login": author, "type": "Bot" if author.endswith("[bot]") else "User"})
         print(json.dumps(payload))
         sys.exit(0)
@@ -2236,7 +2238,7 @@ class PrReviewChecksMerge(Harness):
 
         done, log, _ = self.invoke(
             "--json", "--repo", "o/r", "pr", "merge", "7",
-            fixture=merge_fixture(merge_author="FAZuH"),
+            fixture=merge_fixture(merge_author="FAZuH", merge_user="zubot-jr[bot]"),
         )
         self.assertEqual(done.returncode, 5, done.stderr)
         payload = self.json_of(done)
@@ -2254,6 +2256,15 @@ class PrReviewChecksMerge(Harness):
         self.assertEqual(done.returncode, 0, done.stderr)
         payload = self.json_of(done)
         self.assertTrue(any("no PR checks" in w for w in payload["warnings"]))
+
+        done, _, _ = self.invoke(
+            "--repo", "o/r", "pr", "merge", "7",
+            fixture=merge_fixture(fail_write=True),
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("merged o/r#7 as ccccccc", done.stdout)
+        self.assertIn("could not remove status labels", done.stderr)
+        self.assertNotIn("could not remove status labels", done.stdout)
 
         done, log, _ = self.invoke(
             "--json", "--dry-run", "--repo", "o/r", "pr", "merge", "7", fixture=merge_fixture(),

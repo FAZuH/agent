@@ -1004,6 +1004,7 @@ class FakeGhHost:
         self.pr_suites = []
         self.merge_sha = "c" * 40
         self.merged_by_login = "zubot-jr[bot]"
+        self.pr_author_login = "FAZuH"
         self.branch_delete_ok = True
         self.merged_pr = None
         self.merge_env = None
@@ -1216,8 +1217,10 @@ class FakeGhHost:
                 parts = path.split("/")
                 if len(parts) == 5 and parts[0] == "repos" and parts[3] == "pulls" and parts[4].isdigit():
                     user_type = "Bot" if self.merged_by_login.endswith("[bot]") else "User"
+                    author_type = "Bot" if self.pr_author_login.endswith("[bot]") else "User"
                     payload = {
                         "number": int(parts[4]),
+                        "user": {"login": self.pr_author_login, "type": author_type},
                         "merged_by": {"login": self.merged_by_login, "type": user_type},
                     }
                     return gh_agent.ProcessResult(0, json.dumps(payload), "")
@@ -1687,7 +1690,7 @@ def check_pr_merge_cleanup():
     bad = []
     merge_sha = "c" * 40
 
-    def new_host(closing=None, issue_labels=("planned", "bug"), child=False, body="", merged_by="zubot-jr[bot]"):
+    def new_host(closing=None, issue_labels=("planned", "bug"), child=False, body="", merged_by="zubot-jr[bot]", pr_author="FAZuH"):
         host = FakeGhHost()
         host.prs[7] = {
             "number": 7,
@@ -1709,6 +1712,7 @@ def check_pr_merge_cleanup():
         host.pr_suites = []
         host.merge_sha = merge_sha
         host.merged_by_login = merged_by
+        host.pr_author_login = pr_author
         if closing:
             host.issues[9] = {
                 "number": 9, "state": "CLOSED", "stateReason": "COMPLETED",
@@ -1781,7 +1785,7 @@ def check_pr_merge_cleanup():
         bad.append(("cleanup-normalize", rc, host.issues[9]["labels"]))
 
     # Merged-by mismatch exits 5, reports merged_sha, and skips cleanup and branch delete.
-    host = new_host(closing=[{"number": 9}], merged_by="FAZuH")
+    host = new_host(closing=[{"number": 9}], merged_by="FAZuH", pr_author="zubot-jr[bot]")
     with _PatchContext(None):
         rc = host.run_wrapper(["--repo", REPO, "--json", "pr", "merge", "7"])
     payload = json.loads(host.last_out)

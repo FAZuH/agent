@@ -119,7 +119,10 @@ elif any("check-suites" in arg for arg in args):
 elif any("/merge" in arg for arg in args):
     sys.stdout.write(json.dumps({"sha": "c" * 40}))
 elif len(args) == 2 and re.fullmatch(r"repos/[\w.-]+/[\w.-]+/pulls/[0-9]+", args[1]):
-    sys.stdout.write(json.dumps({"merged_by": {"login": "zubot-jr[bot]", "type": "Bot"}}))
+    pull_get = load("pull_get.json") if os.path.exists(os.path.join(root, "pull_get.json")) else {}
+    pull_get.setdefault("user", {"login": "FAZuH", "type": "User"})
+    pull_get.setdefault("merged_by", {"login": "zubot-jr[bot]", "type": "Bot"})
+    sys.stdout.write(json.dumps(pull_get))
 elif args[:1] == ["api"]:
     if "--method" in args and args[args.index("--method") + 1] == "DELETE":
         sys.stdout.write("{}")
@@ -229,7 +232,7 @@ class Approved(unittest.TestCase):
 
 
 class Command(unittest.TestCase):
-    def land(self, *flags, reviews=None, branch="feat/x", refs=(), issues=None, fail_issues=(), rollup=None, suites=None):
+    def land(self, *flags, reviews=None, branch="feat/x", refs=(), issues=None, fail_issues=(), rollup=None, suites=None, pull_get=None):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
             pr = pull(headRefName=branch)
@@ -242,6 +245,8 @@ class Command(unittest.TestCase):
             (root / "refs.json").write_text(json.dumps({"closingIssuesReferences": refs_value}))
             (root / "issues.json").write_text(json.dumps(issues if issues is not None else {}))
             (root / "fail.json").write_text(json.dumps(list(fail_issues)))
+            if pull_get is not None:
+                (root / "pull_get.json").write_text(json.dumps(pull_get))
             fake = root / "gh"
             fake.write_text(FAKE_GH)
             mint = root / "mint"
@@ -259,6 +264,16 @@ class Command(unittest.TestCase):
         merges = [line for line in log if "/merge" in line]
         self.assertEqual(merges, [f"token--merge api --method PUT repos/o/r/pulls/7/merge -f merge_method=merge -f sha={HEAD}"])
         self.assertEqual(log[-1], "own api --method DELETE repos/o/r/git/refs/heads/feat/x")
+
+    def test_merged_by_mismatch_fails_after_merge(self):
+        done, log, _ = self.land(pull_get={
+            "user": {"login": "zubot-jr[bot]", "type": "Bot"},
+            "merged_by": {"login": "FAZuH", "type": "User"},
+        })
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertIn("merged-by is FAZuH", done.stderr)
+        self.assertEqual(len([line for line in log if "/merge" in line]), 1)
+        self.assertFalse([line for line in log if "/git/refs/heads/" in line])
 
     def test_no_checks_merges_with_the_local_ci_note(self):
         for flags, code in [((), 0), (("--check",), 0)]:
