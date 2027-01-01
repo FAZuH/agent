@@ -103,18 +103,21 @@ change follows the PR flow, except a FAZuH direct-to-main request in @ship
    changelog? `rg -n 'git push' .github/workflows`, then see whose token it uses:
    - A GitHub App's (`create-github-app-token`): add `--bypass-app <app id>`. The
      id is on the app's settings page; ZuBot Jr's is `6260445`. `pr-land` still
-     asks for the review; FAZuH's own account can bypass via the ruleset admin
-     bypass only for an explicit direct-to-main request in @ship, and ZuBot Jr
-     or other non-admin tokens cannot.
+     asks for the review.
    - `GITHUB_TOKEN` or a personal token: stop. GitHub cannot let the first skip
-     the rule, and the second would let the owner's `gh` skip it too. Move the push
-     to an app token first, or leave the repo without the rule and say so.
+     the rule; a token acting as FAZuH inherits FAZuH's user bypass, so that
+     workflow could skip the rule too. Move the push to an app token first, or
+     leave the repo without the rule and say so.
+   FAZuH's account is a User bypass actor so an explicit direct-to-main request
+   in @ship can push; the apply command below adds it with `--bypass-user FAZuH`.
+   ZuBot Jr and other non-admin tokens cannot bypass.
 5. Apply. The flags are the whole rule: a second run replaces the first, so repeat
-   the checks and the bypass you want to keep.
+   the checks and every bypass you want to keep.
 
    ```sh
-   scripts/protect-main <repo> --check "Tests" --check "Lint"
+   scripts/protect-main <repo> --check "Tests" --check "Lint" --bypass-user FAZuH
    ```
+   Add `--bypass-app <app id>` when a workflow pushes with an app token.
 
 Exit 3 means GitHub enforces no rules on this repo: a private one on a free plan.
 Tell the user that `pr-land` is then the only gate for PRs; a FAZuH `direct`

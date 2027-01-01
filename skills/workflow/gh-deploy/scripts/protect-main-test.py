@@ -33,6 +33,8 @@ elif "/pulls" in path:
 elif "/check-runs" in path:
     runs = state["runs"][path.split("/")[4]]
     print(json.dumps({{"check_runs": [{{"name": n, "conclusion": c}} for n, c in runs]}}))
+elif path.startswith("users/"):
+    print(json.dumps({{"id": 1234}}))
 elif "/rules/branches/trunk" in path:
     print(json.dumps([{{"type": "pull_request", "parameters": {{"required_approving_review_count": 1}}}}]))
 else:
@@ -73,12 +75,22 @@ class ProtectMain(unittest.TestCase):
         self.assertEqual([(a["actor_id"], a["actor_type"]) for a in body["bypass_actors"]], [(42, "Integration")])
         self.assertNotIn("required_status_checks", [rule["type"] for rule in body["rules"]])
 
+    def test_bypass_user_resolves_and_is_saved_with_app(self):
+        done, writes = self.run_it("o/r", "--bypass-app", "42", "--bypass-user", "FAZuH")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        [[method, path, body]] = writes
+        self.assertEqual((method, path), ("POST", "repos/o/r/rulesets"))
+        self.assertEqual(
+            [(a["actor_id"], a["actor_type"], a["bypass_mode"]) for a in body["bypass_actors"]],
+            [(42, "Integration", "always"), (1234, "User", "always")],
+        )
+
     def test_dry_run_counts_checks_and_writes_nothing(self):
-        done, writes = self.run_it("o/r", "--dry-run", rulesets=[{"id": 9, "name": NAME, "enforcement": "active"}])
+        done, writes = self.run_it("o/r", "--dry-run", "--bypass-user", "FAZuH", rulesets=[{"id": 9, "name": NAME, "enforcement": "active"}])
         self.assertEqual((done.returncode, writes), (0, []))
         self.assertIn("2/2  Tests", done.stdout)
         self.assertIn("1/2  Docs", done.stdout)
-        for kept in ["id 9", "check: Lint", "may skip it: Integration 42"]:
+        for kept in ["id 9", "check: Lint", "may skip it: Integration 42", "may skip it: User 1234"]:
             self.assertIn(kept, done.stdout)
 
     def test_answer_that_is_not_json(self):
@@ -95,7 +107,10 @@ class ProtectMain(unittest.TestCase):
         self.assertEqual((done.returncode, writes), (3, []))
 
     def test_bad_usage(self):
-        for args in [[], ["repo"], ["o/r", "--bypass-app", "x"], ["o/r", "--bypass-app", "0"], ["o/r", "--check", ""]]:
+        for args in [
+            [], ["repo"], ["o/r", "--bypass-app", "x"], ["o/r", "--bypass-app", "0"],
+            ["o/r", "--bypass-user", ""], ["o/r", "--bypass-user", "bad login"], ["o/r", "--check", ""],
+        ]:
             self.assertEqual(self.run_it(*args)[0].returncode, 2, args)
 
 
