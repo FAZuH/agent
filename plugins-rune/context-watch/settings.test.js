@@ -2728,7 +2728,6 @@ test("session page shows an active session's fill, model, and warning sentences"
         "No running subagents",
         "Subagents",
         "succeeded",
-        "Starts when a turn ends",
     ]) {
         assert.ok(!shown.includes(cut), cut + " is cut");
     }
@@ -4651,7 +4650,7 @@ test("compactAt drives full and the compaction line while percent and warnings u
     const atThreshold = rowById(panel, "ses_at_threshold");
     assert.equal(atThreshold.percent, "30%");
     assert.equal(atThreshold.percentColor, "status-danger", "reaching compactAt is full even below 100%");
-    assert.deepEqual(atThreshold.sentences, ["Full. Compacts when this turn ends."]);
+    assert.deepEqual(atThreshold.sentences, ["Full. Compacts at the next step boundary."]);
     assert.ok(texts(panel).join("\n").includes("Needs attention (2)"));
 });
 
@@ -4694,7 +4693,7 @@ test("a full session needs attention unless it is compacting", async (t) => {
     assert.equal(fullWork.percentage, 100, "the ring caps at 100");
     assert.equal(fullWork.markColor, "status-danger");
     assert.equal(fullWork.percentColor, "status-danger");
-    assert.deepEqual(fullWork.sentences, ["Full. Compacts when this turn ends."]);
+    assert.deepEqual(fullWork.sentences, ["Full. Compacts at the next step boundary."]);
     assert.deepEqual(rowById(panel, "ses_full_idle").sentences, ["Full, and no compact is scheduled."]);
     assert.deepEqual(rowById(panel, "ses_full_timer").sentences, [
         "Full. Compacts in 1 min unless you use it.",
@@ -4739,7 +4738,7 @@ test("a full session says only Full. when its compaction gate is off", async (t)
     const panel = render();
     assert.deepEqual(rowById(panel, "ses_parent_off").sentences, ["Full."]);
     assert.deepEqual(rowById(panel, "ses_sub_off").sentences, ["Full."]);
-    assert.deepEqual(rowById(panel, "ses_sub_on").sentences, ["Full. Compacts when this turn ends."]);
+    assert.deepEqual(rowById(panel, "ses_sub_on").sentences, ["Full. Compacts at the next step boundary."]);
 });
 
 test("a subagent that needs attention moves its parent and opens folded", async (t) => {
@@ -5110,10 +5109,10 @@ test("pinned-server snapshots without gate fields fall back to global and sessio
     let panel = render();
     await settle();
     panel = render();
-    assert.ok(rowById(panel, "ses_root").sentences.includes("Full. Compacts when this turn ends."));
+    assert.ok(rowById(panel, "ses_root").sentences.includes("Full. Compacts at the next step boundary."));
     assert.ok(rowById(panel, "ses_off").sentences.includes("Full."), "a snapshot field still wins when present");
     assert.ok(rowById(panel, "ses_s0").sentences.includes("Full."), "global Include subagents off means a full subagent does not compact");
-    assert.ok(rowById(panel, "ses_s1").sentences.includes("Full. Compacts when this turn ends."), "a session override enables subagent compaction");
+    assert.ok(rowById(panel, "ses_s1").sentences.includes("Full. Compacts at the next step boundary."), "a session override enables subagent compaction");
     assert.equal(typeof host, "object");
 });
 
