@@ -123,15 +123,15 @@ follow `chiefs/master` to route unowned repo tasks; a stack chief's role
 remains for its own stack and project needs.
 
 Every change to a repo, yours or a session's, runs one loop: pick a playbook
-(@playbooks), implement, verify on the real thing, open the PR, get its verdict
+(@playbooks), implement and run tests, open the PR, get its verdict
 (on every stack, the review is a task on the Board in channel
 `projects/<repo>/prs`, one per commit; the Board assigns it `for` the repo's
 review session on `repo-reviewer`, which wakes on the assignment — it never
 follows `projects/<repo>/prs` or the `projects/<repo>/` prefix — gives the PR a
 fresh `review` subagent, reuses it for later rounds of that same PR — a new one
-only for a new PR, an unusable recorded one, or work it wrote — which reads
-first and stops on a must-fix or runs verification, and posts one verdict as
-ZuBot Jr; PR leads never spawn reviewers or post verdicts; look for the
+only for a new PR, an unusable recorded one, or work it wrote — which reads the
+diff and code and runs verification in the same pass and posts one combined
+verdict as ZuBot Jr; PR leads never spawn reviewers or post verdicts; look for the
 auto-created `review` task and wait briefly; only if none appears, the author
 creates one unowned in channel `projects/<repo>/prs` with labels `review.repo`,
 `review.pr`, `review.head` and text `Review <owner>/<repo>#<n> at <short sha>`

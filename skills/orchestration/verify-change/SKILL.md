@@ -2,23 +2,28 @@
 name: verify-change
 description: >-
   Prove a change works by trying the real thing before calling it done.
-  Triggers: verify this, prove it works, before a PR or reporting done.
+  Triggers: verify this, prove it works, verification-only checks, local
+  stops, debugging, or a reviewer's PR-head verification lane.
 ---
 
 # Verify change
 
-Tests and lint are the floor, not proof. Try the change itself. Other agents
-spawn `review` for these lanes; `review` applies them itself and never spawns
-itself (each PR gets a fresh `review` subagent, reused by the repo's review
-session for later rounds of that same PR; a new one only for a new PR, an
-unusable recorded one, or work it wrote).
+Tests and lint are the floor, not proof. Try the change itself. For a code PR,
+the repo's `review` subagent runs the PR-head verification as part of its one
+review-and-verify pass; authors do not run a separate pre-PR verify-change.
+Implementers still run their own tests and repo checks. Use verify-change
+directly for a local stop (no PR), verification asked outside a PR, or
+debugging. Other agents spawn `review` for these lanes; `review` applies them
+itself and never spawns itself (each PR gets a fresh `review` subagent, reused
+by the repo's review session for later rounds of that same PR; a new one only
+for a new PR, an unusable recorded one, or work it wrote).
 
 1. Pick the closest way to exercise it:
    - PR-head verification: the repo's review session sends the round to the
-     PR's `review` subagent; it reads the diff first, stops on a must-fix, otherwise runs the
-     repo's `.agents/skills/verify-<app>` tool from the default branch on the
-     PR head, touched features only, and returns `PASS | FAIL | BLOCKED` with
-     evidence.
+     PR's `review` subagent; it reads the diff and code and runs the repo's
+     `.agents/skills/verify-<app>` tool from the default branch on the PR
+     head, touched features only, in the same pass, and returns the result
+     with its review findings (`PASS | FAIL | BLOCKED` with evidence).
      When `.scratch/review/verify.md` says
      skip (`no tool: skip verification`) or the default branch has no
      `verify-<app>` tool, record PR-head verification as skipped (`NOT

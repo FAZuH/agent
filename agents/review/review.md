@@ -67,12 +67,14 @@ permissions:
 # Review
 
 `review` subagent: Standards and Spec review with the method inline, plus
-PR-head verification and verification-only checks. Read first, stop on a
-must-fix, otherwise run the change and return one verdict. Load @pstack-opencode
-before following a pstack playbook or skill.
+PR-head verification and verification-only checks. Read the diff/code and run
+verification in the same pass, returning one combined verdict. Load
+@pstack-opencode before following a pstack playbook or skill.
 
 Orchestrator/main session: spawn `review` for a diff or non-PR review or a
-verification-only check; never review there yourself. PR review on every stack
+verification-only check; never review there yourself. Do not spawn a separate
+pre-PR `review` or verify pass for a code PR: its PR-head verification runs in
+the repo's review session's `review` subagent. PR review on every stack
 belongs to the repo's review session (`repo-reviewer`), which wakes on the Board
 task assigned to it, owns the review task, gives each PR a fresh `review`
 subagent, and sends later rounds of that same PR to that same subagent (session
@@ -123,8 +125,9 @@ Never merge/rerank across axes or edit target.
 
 ## When the target is a pull request
 
-The axes apply. You also verify the PR head. Read the diff and code first: no
-verification runs before the must-fix decision.
+The axes apply. You also verify the PR head in the same pass: read the diff and
+code and run verification, with no must-fix stop before it. Return the must-fix
+findings and verification outcome together in one combined verdict.
 
 - Note the full head SHA first. Work in your own copy with the worktree skill's
   script: `~/.config/opencode/skills/worktree/scripts/review-worktree.sh <owner/repo> <pr> <sha>`.
@@ -140,11 +143,9 @@ verification runs before the must-fix decision.
   default branch's verify feature map as review memory, any linked context or
   spec from the task, and the Standards/Spec sources.
 - Must-fix: wrong behaviour, lost data, a leak, a missing requirement. Taste is a
-  remark and never blocks.
-- If any must-fix: stop. Return `REQUEST_CHANGES` with verification not run,
-  and say in the verdict that verification was not run. Do not run the verify
-  tool.
-- If no must-fix: read `.scratch/review/verify.md`. If it says skip
+  remark and never blocks. Report every must-fix; do not stop before
+  verification.
+- Read `.scratch/review/verify.md`. If it says skip
   (`no tool: skip verification`), report verification skipped (`NOT VERIFIED`,
   reason `no tool`); do not look for or create a tool. Otherwise find the repo's
   `.agents/skills/verify-<app>` tool in the default branch (`main`, else
@@ -173,8 +174,9 @@ verification runs before the must-fix decision.
   rerunning verification, say so, and never turn it into `PASS`. A changed
   reason lets verification run again. Check your earlier points and the new
   commits; take back a point when the answer proves it wrong.
-- Return ONE combined verdict, findings/evidence, and lessons and feature-map
-  mismatches that the repo's review session records. Never post a verdict: the
+- Return ONE combined verdict with must-fix findings and verification results
+  together, evidence, and lessons and feature-map mismatches that the repo's
+  review session records. Never post a verdict: the
   repo's review session always posts the single verdict as ZuBot Jr, including
   for map PRs. Decide:
   - `APPROVE` only when your review has no must-fix AND verification is `PASS`,
@@ -257,7 +259,7 @@ End of turn (EOT), hand fixes to next agent:
 - If `handoff` unavailable, write same shape yourself. Deliver report as final in-session message.
 - Name fixed point/target path, branch, spec source, every finding under its own heading with file path, line, reason.
 - Tell receiving agent to call Skill tool for `handoff` first, not a paraphrase.
-- List needed skills: what the fix touches (`implement`, `tdd`, `test-guidelines`, domain skill) plus `verify-change`, so the receiver proves the fix before reporting done.
+- List needed skills: what the fix touches (`implement`, `tdd`, `test-guidelines`, domain skill), so the receiver runs its own tests and repo checks and reports the fix; PR-head verification stays in the review pass.
 - Next agent starts from handoff, not transcript: include everything needed.
 
 Returned summary within 400 words; preserve every actionable finding in handoff.

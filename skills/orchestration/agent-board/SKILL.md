@@ -145,12 +145,12 @@ issue tasks are in `projects/<repo>/issues`.
   verification), posts the single verdict on the PR as ZuBot Jr, and `complete`s
   the task. PR leads never spawn reviewers or post verdicts. Each round still
   reviews the current PR head, and a subagent never reviews work it wrote. The
-  reviewer reads the diff and code first: on a must-fix it stops and returns
-  `REQUEST_CHANGES` with verification not run (say so); otherwise it runs the
-  repo's `.agents/skills/verify-<app>` tool from the default branch on the PR
-  head, touched features only, or records verification skipped when
-  `.scratch/review/verify.md` says no tool, and returns one combined
-  verdict/findings plus lessons and feature-map mismatches. Review memory is
+  reviewer reads the diff and code and runs the repo's
+  `.agents/skills/verify-<app>` tool from the default branch on the PR head,
+  touched features only, in the same pass (or records verification skipped
+  when `.scratch/review/verify.md` says no tool), and returns one combined
+  verdict with must-fix findings and verification results, plus lessons and
+  feature-map mismatches. Review memory is
   the verify skill's feature map (`.agents/skills/verify-<app>/features/`),
   read from the default branch; there is no optmem review memory. Lessons go to
   the feature's Gotchas; append, no cap; the rest of the map is corrected when

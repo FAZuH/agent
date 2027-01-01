@@ -80,10 +80,8 @@ Say which states were skipped in the report.
 ```mermaid
 flowchart TD
   plan["plan<br/>pick a playbook, write the spec"]:::main --> implement["implement<br/>write code, run tests"]:::sub
-  implement --> check["review subagent<br/>try the real thing"]:::sub
-  check -->|fails| implement
-  check --> pr["open the PR"]:::main
-  pr --> reviewer["repo review session<br/>repo-reviewer, one verdict"]:::sub
+  implement --> pr["open the PR"]:::main
+  pr --> reviewer["repo review session<br/>repo-reviewer, one review+verify pass"]:::sub
   reviewer --> good{good?}
   good -->|needs fix| implement
   good -->|needs decision| plan
@@ -93,11 +91,10 @@ flowchart TD
   classDef sub fill:#fca5a5,stroke:#dc2626,color:#450a0a
 ```
 
-The check in the loop is the `review` subagent: spawn it for verification-only
-checks before opening the PR; the implementer fixes failures and runs tests for
-its own change. PR-head verification happens inside the PR's `review` subagent
-that the repo's review session sends each PR round to, after its read-first
-must-fix decision.
+The implementer runs tests and repo checks for its own change; an author
+session does not spawn a separate pre-PR `review` or verify pass. For a code
+PR, the repo's `review` subagent reads the PR head and runs verification in
+the same pass, every round, and returns one combined verdict.
 
 Playbooks fill in the loop for one kind of work. When one fits, load @playbooks
 and read only that file:
@@ -118,5 +115,5 @@ and read only that file:
 - One writer per file.
 - Subagent died: check what landed before retrying.
 - Bugs: reproduce before fixing (delegate the reproduction and fix).
-- Every PR gets a verdict from a reviewer that did not write it. On every stack, the review is a Board task in channel `projects/<repo>/prs`, one per commit, assigned by the Board to the repo's review session on `repo-reviewer`. The review session wakes on the assignment in its reviewer worktree (it never follows `projects/<repo>/prs` or the `projects/<repo>/` prefix), prepares the worktree before each review (fetch, `git switch --detach` to the latest default branch, update submodules; stop and tell the chief on unexpected changes), gives the PR a fresh `review` subagent, sends later rounds of that same PR to that same subagent (session id kept by hand in `.scratch/review/notes.md`; a new one only for a new PR, an unusable recorded one, or work it wrote; no specialists or parallel verification), and posts one verdict as ZuBot Jr. PR leads never spawn reviewers and never post verdicts. Each round still reviews the current PR head and gets one verdict, and a subagent never reviews work it wrote. The reviewer reads the diff and code first: on a must-fix it stops and returns `REQUEST_CHANGES` with verification not run (say so); otherwise it runs the repo's `.agents/skills/verify-<app>` tool from the default branch on the PR head, touched features only (or records verification skipped when `.scratch/review/verify.md` says no tool), and returns one combined verdict/findings. Review memory is the verify skill's feature map (`.agents/skills/verify-<app>/features/`), read from the default branch; there is no optmem review memory. Lessons go to the feature's Gotchas; append, no cap; the rest of the map is corrected when features change. The repo's review session maintains the map through small batched PRs in temporary `/tmp/opencode` worktrees, each reviewed by a fresh `review` subagent that did not write the map, posts as ZuBot Jr, and merges with `pr-land`; no direct pushes and no lock tool. An unchanged prior `BLOCKED` verification reason is carried over, never `PASS`. Look for the Board's auto-created review task and wait briefly; only if none appears, the author creates one unowned in channel `projects/<repo>/prs` with labels `review.repo`, `review.pr`, `review.head` and text `Review <owner>/<repo>#<n> at <short sha>` plus the PR URL, then waits; the Board assigns it to the repo's review session, waking the repo's owning stack chief when the repo has none; the chief creates the repo's reviewer worktree with `reviewer-home` and the session there. If the repo's review session is down, its PRs wait. Merge with `pr-land` only.
+- Every PR gets a verdict from a reviewer that did not write it. On every stack, the review is a Board task in channel `projects/<repo>/prs`, one per commit, assigned by the Board to the repo's review session on `repo-reviewer`. The review session wakes on the assignment in its reviewer worktree (it never follows `projects/<repo>/prs` or the `projects/<repo>/` prefix), prepares the worktree before each review (fetch, `git switch --detach` to the latest default branch, update submodules; stop and tell the chief on unexpected changes), gives the PR a fresh `review` subagent, sends later rounds of that same PR to that same subagent (session id kept by hand in `.scratch/review/notes.md`; a new one only for a new PR, an unusable recorded one, or work it wrote; no specialists or parallel verification), and posts one verdict as ZuBot Jr. PR leads never spawn reviewers and never post verdicts. Each round still reviews the current PR head and gets one verdict, and a subagent never reviews work it wrote. The reviewer reads the diff and code and runs the repo's `.agents/skills/verify-<app>` tool from the default branch on the PR head, touched features only, in the same pass (or records verification skipped when `.scratch/review/verify.md` says no tool), and returns one combined verdict with must-fix findings and verification results. An author session runs no separate pre-PR verify pass. Review memory is the verify skill's feature map (`.agents/skills/verify-<app>/features/`), read from the default branch; there is no optmem review memory. Lessons go to the feature's Gotchas; append, no cap; the rest of the map is corrected when features change. The repo's review session maintains the map through small batched PRs in temporary `/tmp/opencode` worktrees, each reviewed by a fresh `review` subagent that did not write the map, posts as ZuBot Jr, and merges with `pr-land`; no direct pushes and no lock tool. An unchanged prior `BLOCKED` verification reason is carried over, never `PASS`. Look for the Board's auto-created review task and wait briefly; only if none appears, the author creates one unowned in channel `projects/<repo>/prs` with labels `review.repo`, `review.pr`, `review.head` and text `Review <owner>/<repo>#<n> at <short sha>` plus the PR URL, then waits; the Board assigns it to the repo's review session, waking the repo's owning stack chief when the repo has none; the chief creates the repo's reviewer worktree with `reviewer-home` and the session there. If the repo's review session is down, its PRs wait. Merge with `pr-land` only.
 - After a merge, run @issue-lifecycle and report which issues were commented or closed.

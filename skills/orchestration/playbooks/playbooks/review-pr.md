@@ -17,12 +17,11 @@ recorded one, or work it wrote; no specialists or parallel verification), and
 posts the single combined verdict as ZuBot Jr. PR leads never spawn reviewers
 and never post verdicts.
 Each round still reviews the current PR head, and a subagent never reviews work
-it wrote. The reviewer reads the diff and code first: on a must-fix it stops and
-returns `REQUEST_CHANGES` with verification not run; otherwise it runs the
-repo's `.agents/skills/verify-<app>` tool from the default branch on the PR
-head, touched features only (or records verification skipped when
-`.scratch/review/verify.md` says no tool), and returns one combined
-verdict/findings. Review memory is the
+it wrote. The reviewer reads the diff and code and runs the repo's
+`.agents/skills/verify-<app>` tool from the default branch on the PR head,
+touched features only, in the same pass (or records verification skipped when
+`.scratch/review/verify.md` says no tool), and returns one combined verdict
+with must-fix findings and verification results. Review memory is the
 verify skill's feature map (`.agents/skills/verify-<app>/features/`), read
 from the default branch; there is no optmem review memory. Lessons go to the
 feature's Gotchas; append, no cap. The rest of the map is corrected when
@@ -90,12 +89,12 @@ flowchart TD
   `.scratch/review/verify.md` paths, and on a re-review the earlier verdict and
   findings plus the prior verification result and reason. Each round still
   reviews the current PR head, and a subagent never reviews work it wrote. The
-  reviewer reads first: on a must-fix it stops and returns `REQUEST_CHANGES`
-  with verification not run; otherwise it runs verification from the default
-  branch on the PR head, touched features only, or records skipped when
-  `.scratch/review/verify.md` says no tool, reads the feature map from the
-  default branch as memory, and returns one combined verdict plus lessons and
-  feature-map mismatches. The review session posts that one verdict as ZuBot Jr,
+  reviewer reads the diff and code and runs verification from the default
+  branch on the PR head, touched features only, in the same pass (or records
+  skipped when `.scratch/review/verify.md` says no tool), reads the feature map
+  from the default branch as memory, and returns one combined verdict with
+  must-fix findings and verification results, plus lessons and feature-map
+  mismatches. The review session posts that one verdict as ZuBot Jr,
   records lessons and mismatches through map maintenance (small batched PRs
   reviewed by a fresh `review` subagent in temporary `/tmp/opencode` worktrees;
   no direct pushes, no lock tool), and completes the task. Never spawn a second

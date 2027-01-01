@@ -40,9 +40,11 @@ resolved set in one line before any work.
 4. **Branch.** `worktree=on`: @worktree create per independent unit.
    `worktree=off`: create a feature branch in the current tree; never work on
    the default branch.
-5. **Implement.** Run repo checks, then @verify-change and record its
-   evidence. A follow-up found here becomes a new unit (an issue when issues
-   are on), not scope creep. `stop=local` ends here: report branch, path,
+5. **Implement.** Run the repo's tests and checks; implementers run their own
+   tests and repo checks. For a code PR, the reviewer's verification is the
+   evidence; do not run a separate pre-PR @verify-change pass. A follow-up
+   found here becomes a new unit (an issue when issues are on), not scope
+   creep. `stop=local` ends here: run @verify-change and report branch, path,
    checks, evidence; no push.
 6. **Ship** (`stop=pr|merged`):
    1. @pr-create, with `Closes #N` per resolved issue when issues are on.
@@ -60,7 +62,8 @@ resolved set in one line before any work.
 
 - No `prompt_user` gate for opening a PR, merging a reviewed green PR, or closeout. Stop
   on red CI, a draft PR, a non-trivial conflict, or a hold.
-- No @verify-change evidence, no step 6.
+- For a code PR, step 6 waits for repo checks; the reviewer verifies the PR
+  head. No separate pre-PR @verify-change evidence is required.
 - @report-hygiene before publishing any issue or PR.
 - With issues on: never close a worktree before issue closeout, or merge
   before `Closes #N` names every resolved issue.

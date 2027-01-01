@@ -40,7 +40,7 @@ Implement spec/ticket/plan from the brief. Failing test first via @tdd when the 
 - Lint/format by auto-fix (`eslint --fix`, `prettier --write`, `cargo fmt`, `ruff check --fix`, `biome check --write`, `npm run lint -- --fix`); hand-fix only what auto-fix cannot.
 - Name the data shape before code (@principle-model-the-domain); a change across a function boundary → @architect for types and signatures first.
 - Mid-work bug (regression, misbehavior on touched scenario) → stop; reproduce it, find the root cause (@principle-fix-root-causes), then fix → regression-test.
-- Done → diff to orchestrator for `review`. Never self-review as substitute.
+- Done → report the diff and check results to the orchestrator. Never self-review as substitute; for a code PR the repo's reviewer verifies the PR head.
 
 Own-change verification: run the relevant tests/lint/typecheck, fix in-scope
 failures, rerun the smallest relevant check, and report unrelated failures

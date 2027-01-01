@@ -75,13 +75,13 @@ move` across devices fails.
 
 ## While working
 
-- Before calling work done on a path with no PR (local stop), run @verify-change and report its evidence.
+- Before calling work done on a path with no PR (local stop), run @verify-change and report its evidence, except a direct-to-main request in @ship, which skips the verify tool.
 - No `git worktree remove` or `git branch -D` mid-work; removal belongs to the removal section below.
 - Rust worktree: `CARGO_TARGET_DIR=<worktree-path>/target` before building. Path-sensitive locks and fingerprints serialize concurrent worktrees on a shared target dir and can force a cold rebuild.
 
 ## Finishing the branch
 
-1. **Verify the change.** Load and follow @verify-change: pick its lane for this diff and drive the real thing with isolated data. No PR until evidence exists — or @verify-change records why repo checks alone suffice. Skip when arriving from an already-merged PR whose verify evidence is on record — re-run here only if the diff changed after that evidence. Re-run after any later change (conflict resolution included) before step 8.
+1. **Verify the change.** For a code PR, do not run a separate @verify-change pass: the repo's `review` subagent reviews and verifies the PR head in one pass, and that verification is the evidence. For a local stop (no PR), except a direct-to-main request in @ship, which skips the verify tool, load and follow @verify-change: pick its lane for this diff and drive the real thing with isolated data; no local stop done without evidence, or @verify-change records why repo checks alone suffice. Re-run repo checks after any later change (conflict resolution included) before step 8.
 2. **Propose commit groups for the orchestrator.** Inspect git read-only, split the session's changes into logical groups, and propose one conventional message per group. Ask before committing.
 3. **Load the PR workflow.** Read and follow the @pr-create skill before creating, updating, or pushing the PR. Its branch-safety, template, checks, and push rules are authoritative.
 4. **Identify the worktree and PR.** Read-only checks for the current worktree, branch, remote, and PR:
@@ -119,7 +119,7 @@ move` across devices fails.
    code, tests, issue, or PR description, is the user's call, not yours.
 
    Explain choices, likely behavior or compatibility impact, and files involved. Never commit, push, or discard either choice until the user answers.
-8. **Finish the worktree.** When the PR is verified (step 1), conflict-free, and checks pass, report the PR URL, branch, checks, and what changed, and whether the worktree is safe to remove. If the user wants it removed, follow the removal section below to finish and clean up.
+8. **Finish the worktree.** When the PR is reviewed and verified by the repo's review session, conflict-free, and checks pass, report the PR URL, branch, checks, and what changed, and whether the worktree is safe to remove. If the user wants it removed, follow the removal section below to finish and clean up.
 
 ## Removing the worktree
 
@@ -163,4 +163,4 @@ Only when branch work is done (merged, or the user wants the worktree gone).
 - `git worktree remove` / `git branch -D` always from the **main** tree, never inside the worktree being removed.
 - Decide the deploy source before the first commit. When an unmerged branch is what the live deploy runs, land the fix on that branch and merge once; fixing the base branch instead forces a cherry-pick, and the merge then carries the same patch twice (duplicate commits, a pre-push reset).
 - Never push the default branch; follow @pr-create branch-safety rules.
-- Never claim a PR is ready until mergeability and relevant checks have been verified after the final push, with @verify-change evidence on record.
+- Never claim a PR is ready until mergeability and relevant checks have been verified after the final push; the reviewer's verification on the PR is the evidence for a code PR.
