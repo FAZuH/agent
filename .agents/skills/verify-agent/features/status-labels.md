@@ -66,3 +66,6 @@ reports no failure.
 - The issue lifecycle diagram lives in two places: inline in
   `docs/agents/triage-labels.md` and as `docs/diagrams/issue-lifecycle.mmd`
   with its rendered PNG. Keep both in sync, or replace one with a link.
+- When a doc adds a ruleset bypass (in gh-deploy, release, or github-bot-mcp),
+  check `skills/workflow/gh-deploy/scripts/protect-main` actually writes and
+  preserves that bypass actor; a rerun replaces the bypass list.
