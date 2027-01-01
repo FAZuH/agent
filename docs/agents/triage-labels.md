@@ -9,7 +9,7 @@ updates the eight labels and leaves every other label alone.
 
 | Label | Meaning | Set by | Color |
 | --- | --- | --- | --- |
-| `needs-triage` | Nobody has judged it | Default on other people's issues and PRs; maintainer on their own | `F9D0C4` |
+| `needs-triage` | Nobody has judged it | Triage on other people's issues and PRs; maintainer on their own | `F9D0C4` |
 | `needs-info` | Waiting on the reporter | Triage | `0052CC` |
 | `needs-design` | Wanted, but what to build is open | Maintainer, or triage | `D4C5F9` |
 | `planned` | Will do, not now; don't start | Maintainer | `0e8a16` |
@@ -28,11 +28,15 @@ updates the eight labels and leaves every other label alone.
   comma-separated, e.g. `Approved: #N-#M, #K`; malformed tokens and
   tokens on no such line approve nothing; only listed sub-issues count).
   Agents mark those sub-issues ready. New scope needs new approval.
-- A blocked sub-issue is marked ready only once every blocker is closed. On
-  merge closeout `pr-land` adds `ready-for-agent` to approved OPEN sub-issues
-  that carry no holding label (`needs-triage`, `needs-info`, `needs-design`,
-  `planned`, `ready-for-human`, `wontfix`); manual closeout does the same.
-  Blocks are recorded on GitHub only (native dependency; no `blocked` label).
+- An approved sub-issue is marked ready automatically only when it is OPEN,
+  its status labels are exactly `needs-triage`, and every blocker is closed;
+  then `needs-triage` is replaced with `ready-for-agent`. Any other state
+  (including `planned`, `needs-info`, `needs-design`, `ready-for-human`,
+  `wontfix`, `in-progress`, already `ready-for-agent`, unlabeled, or multiple
+  status labels) is skipped: only a maintainer moves those, and status
+  normalize repairs invalid state labels. Merge closeout (`pr-land`) and
+  manual closeout apply the same rule. Blocks are recorded on GitHub only
+  (native dependency; no `blocked` label).
 - Agents triage only when asked.
 - Work from other people: agents start by themselves only on issues and PRs
   the maintainer opened, and only when the state label allows it. On anybody
@@ -110,8 +114,8 @@ flowchart TB
 - Claiming the issue's Board task sets `in-progress` with `gh` as FAZuH;
   releasing, failing, or blocking it removes the label.
 - `pr-land` removes every status label from each linked issue a merged PR
-  closed, and adds `ready-for-agent` to approved sub-issues those closes
-  unblocked.
+  closed, and releases approved sub-issues those closes unblocked by the rule
+  above.
 - A held PR carries `ready-for-human` until the hold is cleared.
 
 ## Type labels

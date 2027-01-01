@@ -21,10 +21,11 @@ Never publish into the upstream skills repository.
 
 ## Operations
 
-- Create: `scripts/issue-create --repo FAZuH/agent --title "..." --body-file <file>`
-  from a `FAZuH/agent` checkout. It applies only labels from the shared status
-  list and labels the repo has, and defaults to `needs-triage` when no status
-  label is given. Supply multiline content from a file.
+- Create: `scripts/issue-create --repo FAZuH/agent --title "..." --body-file <file> --state <status>`
+  from a `FAZuH/agent` checkout. Pass exactly one status with `--state`; there
+  is no default, and a call without a status fails. `--state needs-triage` is
+  for an issue nobody has judged yet. It applies only labels from the shared
+  status list and labels the repo has. Supply multiline content from a file.
 - Read: `gh issue view <number> --json number,title,body,labels,comments`.
 - List: `gh issue list --state open --json number,title,body,labels,comments`.
   Add label and state filters as needed.
@@ -52,12 +53,12 @@ It can discard the comment.
 
 ## Relationships
 
-Create a child with `scripts/issue-create --parent <parent> ...`.
+Create a child with `scripts/issue-create --state <status> --parent <parent> ...`.
 Link an existing child with
 `gh issue edit <parent> --add-sub-issue <child>`.
 
 Create dependencies with
-`scripts/issue-create --blocked-by <blocker>,<blocker> ...`.
+`scripts/issue-create --state <status> --blocked-by <blocker>,<blocker> ...`.
 Add an existing dependency with
 `gh issue edit <child> --add-blocked-by <blocker>`.
 
@@ -65,9 +66,10 @@ If relationships are unavailable, put `Part of #<parent>` and
 `Blocked by: #<n>, #<n>` at the top of the child body.
 Also list children in the parent's task list.
 An issue is unblocked only when every blocker is closed. After a blocker
-closes, `pr-land` marks an approved, now-unblocked sub-issue
-`ready-for-agent`; manual closeout does the same. Approval is the parent
-body's `Approved:` line (see [Triage labels](triage-labels.md)).
+closes, `pr-land` marks an approved, now-unblocked sub-issue `ready-for-agent`
+when the candidate is OPEN and its only status label is `needs-triage`; manual
+closeout does the same. Approval is the parent body's `Approved:` line (see
+[Triage labels](triage-labels.md)).
 
 Before starting a `ready-for-agent` issue, check its open blockers. Skip a
 blocked issue. If a blocker appears during work, pause and remove

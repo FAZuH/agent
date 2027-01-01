@@ -34,15 +34,20 @@ Numbers from every `Approved:` line are combined. Blank, malformed, or
 reversed-range tokens are ignored. Only listed sub-issues count; no
 `Approved:` line means none are approved. Example: `Approved: #N-#M, #K`.
 
-`pr-land` marks a sub-issue `ready-for-agent` after a merge when: the
-candidate is OPEN; it is not already `ready-for-agent` and carries no holding
-label (`needs-triage`, `needs-info`, `needs-design`, `planned`,
-`ready-for-human`, `wontfix`); every blocker in its `blockedBy` is CLOSED
-(missing or empty `blockedBy` counts as no open blocker); and its parent's
-`Approved:` lines list the candidate number. On manual closeout, apply the
-same rules to the blocking issues of the issue you closed, using
-`gh issue view <N> --json blocking` and `gh issue edit <child> --add-label
-ready-for-agent`.
+`pr-land` releases a sub-issue to `ready-for-agent` after a merge when: the
+candidate is OPEN; its only status label is `needs-triage`; every blocker in
+its `blockedBy` is CLOSED (missing or empty `blockedBy` counts as no open
+blocker); and its parent's `Approved:` lines list the candidate number. It
+replaces the labels with `ready-for-agent` plus the candidate's non-state
+labels. Any other state (unlabeled, multiple status labels, `planned`,
+`needs-info`, `needs-design`, `ready-for-human`, `wontfix`, `in-progress`,
+already `ready-for-agent`) is skipped; status normalize repairs invalid state
+labels. On manual closeout, apply the same rules to the blocking issues of the
+issue you closed: use `gh issue view <N> --json blocking`, check each
+candidate's `parent` (same repo and number) and that parent's `Approved:`
+lines, then replace `needs-triage` with `ready-for-agent` while keeping its
+non-state labels (`gh issue edit <child> --remove-label needs-triage
+--add-label ready-for-agent`).
 
 ```sh
 # task labels carry about=<owner>/<repo>#<n>; pr= or empty labels nothing
