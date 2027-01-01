@@ -21,7 +21,7 @@ metadata:
 
 ### 1. Branch Management (CRITICAL safety)
 
-Never open a PR from the default branch: it reads as a direct push and skips review. Work on a dedicated, descriptively named branch.
+Never open a PR from the default branch: it reads as a direct push and skips review. Work on a dedicated, descriptively named branch. A FAZuH direct-to-main request (`direct`, "push to main", "no PR") goes through @ship and makes no PR; never infer it or carry it as standing permission.
 
 Detect the default branch first, never hardcode `main`:
 

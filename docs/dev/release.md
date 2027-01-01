@@ -34,8 +34,9 @@ manual recovery.
 before it) and `_release-publish.yml` (steps 3 to 8). The language modules use
 the same two workflows.
 
-The ruleset rejects direct pushes to `main`, so the release commit reaches
-`main` through that PR. Merge it with a merge commit: a squash or rebase
+The ruleset rejects all direct pushes to `main` outside a bypass actor (FAZuH's
+account is the user bypass for direct-to-main requests), so the release commit
+reaches `main` through that PR. Merge it with a merge commit: a squash or rebase
 leaves the tagged commit out of `main`'s history, and the next release refuses
 to start while the latest tag is not reachable from `main`. The same guard
 blocks a second dispatch while the release PR is still open.
@@ -286,7 +287,8 @@ The PR is opened by `github-actions[bot]`. Runs triggered by the workflow token
 do not start normally; the PR's `pull_request` run waits in `action_required`
 until a write-access user approves it (`POST /repos/{owner}/{repo}/actions/runs/{run_id}/approve`;
 see Running a release).
-The ruleset keeps its approval and required checks and has no bypass; a
-maintainer reviews and merges the PR with a merge commit. The old `APP_ID` and
-`APP_PRIVATE_KEY` secrets are not used by this workflow and stay in the
-repository.
+The ruleset keeps its approval and required checks and has no bypass actor for
+the release workflow or app; only FAZuH's account can bypass it, and only for an
+explicit direct-to-main request in @ship. A maintainer reviews and merges the
+release PR with a merge commit. The old `APP_ID` and `APP_PRIVATE_KEY` secrets
+are not used by this workflow and stay in the repository.

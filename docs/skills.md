@@ -29,8 +29,8 @@ path-derived, so the category directory never reaches the installed name.
 - **[council](../skills/orchestration/council/SKILL.md)**: Several models propose blind, blind judges vote, one synthesizer merges; unspecified seats use the current model.
 - **[review-team](../skills/orchestration/review-team/SKILL.md)**: Parallel read-only reviewers, one aspect each; the main thread collects findings.
 - **[best-of-n](../skills/orchestration/best-of-n/SKILL.md)**: N isolated parallel tries; a deterministic test or eval keeps the winner.
-- **[ship](../skills/orchestration/ship/SKILL.md)**: Take an idea or GitHub issue(s) from plan through merged PR, with a chosen start and stop point.
-- **[verify-change](../skills/orchestration/verify-change/SKILL.md)**: Prove a change works before it ships — verify-<app>, tear, GUI, or isolated /tmp lane — with evidence.
+- **[ship](../skills/orchestration/ship/SKILL.md)**: Take an idea or GitHub issue(s) from plan through merged PR, or a direct-to-main push when FAZuH's request says direct, with a chosen start and stop point.
+- **[verify-change](../skills/orchestration/verify-change/SKILL.md)**: Prove a change works by trying the real thing — verify-<app>, tear, GUI, or isolated /tmp lane — with evidence. Used for local stops and verification-only checks; code PRs verify in the reviewer's pass.
 
 ## Workflow
 

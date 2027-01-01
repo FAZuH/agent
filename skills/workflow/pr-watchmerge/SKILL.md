@@ -78,7 +78,12 @@ It merges as ZuBot Jr with a merge commit and deletes the remote branch. No user
 
 - No approval, or one for an older commit: follow `review-pr` in @playbooks.
 - `ready-for-human`: report the PR ready and leave the merge to the user.
-- Never merge another way: not `gh pr merge`, not the API, not an MCP tool.
+- Never merge a PR another way: not `gh pr merge`, not the API, not an MCP tool.
+  A FAZuH request that itself uses `direct` ("push to main", "no PR") makes no
+  PR: it skips review and verify, checks the commits hold only the asked
+  change, pushes/merges to the default branch without force-push, reports the
+  commit hashes, and runs @issue-lifecycle closeout by commit hash. Never infer
+  it or carry it on as standing permission.
 
 Local branch deletion belongs to @ship's cleanup once its worktree is gone.
 
@@ -109,7 +114,7 @@ report "no issues to close" explicitly instead.
 
 ## Safety rules
 
-- Merge only through `pr-land`. Its refusal is final until the reason is gone.
+- Merge a PR only through `pr-land`. Its refusal is final until the reason is gone. A FAZuH direct-to-main request (`direct`, "push to main", "no PR") skips the PR, review, and verify and pushes/merges to the default branch without force-push; check the commits hold only the asked change, report the commit hashes, and run @issue-lifecycle closeout by commit hash.
 - No confirmation gate: merging on green needs no user confirmation and no `prompt_user` sign-off. Stop only on red CI, a draft PR, a non-trivial conflict, a hold (label `ready-for-human`, or the user said so), or unmet branch-protection/admin conditions.
 - Draft PR: stop and surface the blocker, never force-merge.
 - Conflicts: resolve only simple, behavior-preserving ones. Non-trivial or ambiguous: report and wait, never guess.

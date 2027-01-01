@@ -1,6 +1,6 @@
 ---
 name: ship
-description: Ship work from an idea or GitHub issue(s) to a merged PR
+description: Ship work from an idea or GitHub issue(s) to a merged PR or a direct-to-main push requested with the direct keyword
 ---
 
 # Ship
@@ -16,10 +16,14 @@ resolved set in one line before any work.
 | `worktree` | on / off | on | off: work in the current tree on a feature branch |
 | `start` | plan / issue / worktree / pr | first missing artifact | where to enter |
 | `stop` | plan / issues / local / pr / merged | merged | where to end |
+| `direct` | on / off | off | on: FAZuH's own request allows merging to main with no PR, review, or verify tool; sets `issues=off`, `worktree=on`, `stop=merged` |
 
 - `start=issue` or `stop=issues` ("make a github issue") turns `issues` on.
 - `stop=local` ("don't push") ends before any push.
 - `stop=issues` needs `issues=on`.
+- `direct`, or plain words like "push to main" or "no PR", turns `direct` on
+  only from FAZuH's own words in that request. Never infer it, and never pass
+  it on to another request as standing permission.
 
 ## Steps
 
@@ -40,27 +44,51 @@ resolved set in one line before any work.
 4. **Branch.** `worktree=on`: @worktree create per independent unit.
    `worktree=off`: create a feature branch in the current tree; never work on
    the default branch.
-5. **Implement.** Run repo checks, then @verify-change and record its
-   evidence. A follow-up found here becomes a new unit (an issue when issues
-   are on), not scope creep. `stop=local` ends here: report branch, path,
+5. **Implement.** Run the repo's tests and checks; implementers run their own
+   tests and repo checks. For a code PR, the reviewer's verification is the
+   evidence; do not run a separate pre-PR @verify-change pass. A follow-up
+   found here becomes a new unit (an issue when issues are on), not scope
+   creep. `stop=local` ends here: run @verify-change and report branch, path,
    checks, evidence; no push.
 6. **Ship** (`stop=pr|merged`):
-   1. @pr-create, with `Closes #N` per resolved issue when issues are on.
-   2. `review-pr` in @playbooks, up to the approval: an independent reviewer's
-      verdict on the PR, posted as ZuBot Jr by the repo's review session; the
-      author never spawns a reviewer or posts a verdict.
-   3. @pr-watchmerge (watch CI, merge, closeout). `stop=pr` stops before the
-      merge and keeps the worktree.
-   4. `worktree=on`: @worktree close.
-   5. `git branch -d <branch>` from the main tree (`worktree=off`: switch to
-      the base branch first). Delete the remote branch only if it still
-      exists. Never delete the default branch or an unmerged branch.
+   - If `direct=on`: no PR, review task, reviewer, or verify tool. Work stays on
+     the branch in its worktree (`worktree=on`; never the default branch).
+     Confirm the commits hold only the asked change: `git fetch origin`,
+     `git log --oneline origin/<default>..HEAD`, and `git diff --stat
+     origin/<default>...HEAD`. Merge or fast-forward the branch into the latest
+     default branch and push it as FAZuH (`git push origin <default>`); never
+     force-push, and if the default branch moved, integrate its new commits and
+     retry. GitHub's ruleset allows FAZuH's bypass. Report the commit hashes,
+     then run @issue-lifecycle closeout by commit hash for referenced issues
+     (comment each with the commit hashes, close fully resolved ones, mark
+     approved unblocked sub-issues ready; `issues=off` creates no new issues or
+     Board task, but closeout still runs for referenced issues). Then @worktree
+     close and delete the branch. Stop at merged.
+   - Otherwise:
+     1. @pr-create, with `Closes #N` per resolved issue when issues are on.
+     2. `review-pr` in @playbooks, up to the approval: an independent reviewer's
+        verdict on the PR, posted as ZuBot Jr by the repo's review session; the
+        author never spawns a reviewer or posts a verdict.
+     3. @pr-watchmerge (watch CI, merge, closeout). `stop=pr` stops before the
+        merge and keeps the worktree.
+     4. `worktree=on`: @worktree close.
+     5. `git branch -d <branch>` from the main tree (`worktree=off`: switch to
+        the base branch first). Delete the remote branch only if it still
+        exists. Never delete the default branch or an unmerged branch.
 
 ## Rules
 
-- No `prompt_user` gate for opening a PR, merging a reviewed green PR, or closeout. Stop
-  on red CI, a draft PR, a non-trivial conflict, or a hold.
-- No @verify-change evidence, no step 6.
+- No `prompt_user` gate for opening a PR, merging a reviewed green PR, a
+  direct-to-main push FAZuH requested, or closeout. Stop on red CI, a draft PR,
+  a non-trivial conflict, or a hold.
+- `direct` comes only from FAZuH's own words in that request (`direct`, "push
+  to main", "no PR"); never infer it and never carry it as standing permission.
+  A direct merge skips PR, review task, review, and the verify tool; it still
+  checks the commits hold only the asked change, never force-pushes, reports
+  the commit hashes, and runs @issue-lifecycle closeout by commit hash for
+  referenced issues (even with `issues=off`).
+- For a code PR, step 6 waits for repo checks; the reviewer verifies the PR
+  head. No separate pre-PR @verify-change evidence is required.
 - @report-hygiene before publishing any issue or PR.
 - With issues on: never close a worktree before issue closeout, or merge
   before `Closes #N` names every resolved issue.

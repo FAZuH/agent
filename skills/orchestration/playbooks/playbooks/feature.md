@@ -10,9 +10,7 @@ flowchart TD
   choice -->|only the user can| ask["ask"]:::user
   ask --> plan
   choice -->|none| build["implement<br/>one subagent per independent part"]:::sub
-  build --> check["review subagent<br/>tests, then the real thing"]:::sub
-  check -->|fails| build
-  check --> pr["open the PR<br/>@ship"]:::main
+  build --> pr["open the PR<br/>@ship"]:::main
   pr --> review["review<br/>review-pr playbook"]:::sub
   review -->|needs fix| build
   review -->|needs decision| plan
@@ -29,11 +27,12 @@ flowchart TD
 - **implement**: in a @worktree, never on the default branch. Parts of one
   feature share it; parts that touch the same file go one after another. A rule
   that can be tested cheaply gets its test first.
-- **verify**: @verify-change; spawn `review` for verification-only checks.
-  Anything visible needs a before and an after picture. PR-head verification
-  happens inside the PR's `review` subagent, reused by the repo's review session
-  for later rounds of that same PR (a new one only for a new PR, an unusable
-  recorded one, or work it wrote).
+- **verify**: the implementer runs the repo's tests and checks; do not run a
+  separate pre-PR `review` or @verify-change pass. Anything visible needs a
+  before and an after picture. PR-head verification happens inside the PR's
+  `review` subagent in the same pass as its review, every round, reused by the
+  repo's review session for later rounds of that same PR (a new one only for a
+  new PR, an unusable recorded one, or work it wrote).
 - **review**: read `playbooks/review-pr.md` when the PR is open. On every stack,
   a review task in channel `projects/<repo>/prs`, one per commit, is assigned by
   the Board to the repo's review session (`repo-reviewer`), which wakes on the
@@ -47,10 +46,16 @@ flowchart TD
   plus the PR URL, then waits; the Board assigns it to the repo's review session
   and wakes the repo's owning stack chief when the repo has none. Review sessions
   never follow `projects/<repo>/prs` or the `projects/<repo>/` prefix. Each round reviews the
-  current PR head, and a subagent never reviews work it wrote. The reviewer reads
-  first, stops on a must-fix, else runs verification, and returns one verdict.
-  Without a PR, a fresh `review` subagent gets the diff and the spec, not your
-  opinion of them.
-- **needs fix**: resume the subagent that wrote the code. Verify again after
-  every fix.
+  current PR head, and a subagent never reviews work it wrote. The reviewer
+  reads the diff and code and runs verification in the same pass, returning one
+  combined verdict. Without a PR, a fresh `review` subagent gets the diff and
+  the spec, not your opinion of them.
+- **needs fix**: resume the subagent that wrote the code; the next review round
+  reviews and verifies the new head.
+- **land**: `pr-land` after an approved PR. A FAZuH direct-to-main request in
+  @ship (`direct`, "push to main", "no PR") instead skips PR, review, and
+  verify, checks the commits hold only the asked change, pushes/merges to the
+  default branch without force-push, reports the commit hashes, and runs
+  @issue-lifecycle closeout by commit hash for referenced issues; never infer
+  it or carry it on as standing permission.
 - The same finding comes back a third time: the plan is wrong. Go to **plan**.

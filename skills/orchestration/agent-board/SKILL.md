@@ -145,19 +145,19 @@ issue tasks are in `projects/<repo>/issues`.
   verification), posts the single verdict on the PR as ZuBot Jr, and `complete`s
   the task. PR leads never spawn reviewers or post verdicts. Each round still
   reviews the current PR head, and a subagent never reviews work it wrote. The
-  reviewer reads the diff and code first: on a must-fix it stops and returns
-  `REQUEST_CHANGES` with verification not run (say so); otherwise it runs the
-  repo's `.agents/skills/verify-<app>` tool from the default branch on the PR
-  head, touched features only, or records verification skipped when
-  `.scratch/review/verify.md` says no tool, and returns one combined
-  verdict/findings plus lessons and feature-map mismatches. Review memory is
+  reviewer reads the diff and code and runs the repo's
+  `.agents/skills/verify-<app>` tool from the default branch on the PR head,
+  touched features only, in the same pass (or records verification skipped
+  when `.scratch/review/verify.md` says no tool), and returns one combined
+  verdict with must-fix findings and verification results, plus lessons and
+  feature-map mismatches. Review memory is
   the verify skill's feature map (`.agents/skills/verify-<app>/features/`),
   read from the default branch; there is no optmem review memory. Lessons go to
   the feature's Gotchas; append, no cap; the rest of the map is corrected when
   features change. The repo's review session maintains the map through small
   batched PRs in temporary worktrees under `/tmp/opencode/**`, each reviewed by
   a fresh `review` subagent that did not write the map, posts as ZuBot Jr, and
-  merges with `pr-land`; no direct pushes and no lock tool. An unchanged prior `BLOCKED` verification reason is carried over
+  merges with `pr-land`; never a direct-to-main merge and no lock tool. An unchanged prior `BLOCKED` verification reason is carried over
   rather than rerun, never a `PASS`; a changed reason runs verification again.
   Look for the Board's auto-created `review` task and wait briefly; only if
   none appears (a repo with GitHub sync off), the author creates one unowned in
@@ -166,7 +166,10 @@ issue tasks are in `projects/<repo>/issues`.
   URL, and waits;
   the Board assigns it to the repo's review session. The author never spawns a
   reviewer or posts a verdict, and if the repo's review session is down its PRs
-  wait. Review sessions never follow `projects/<repo>/prs` or the
+  wait. A FAZuH request that itself uses `direct` ("push to main", "no PR") makes
+  no PR and so has no review task: it skips review and verify and merges by
+  pushing to the default branch without force-push (@ship). Review sessions
+  never follow `projects/<repo>/prs` or the
   `projects/<repo>/` prefix: channel followers wake for tasks assigned to other
   sessions. A task not for this repo is not yours to review. A task canceled
   under you means the commit is outdated: drop it.

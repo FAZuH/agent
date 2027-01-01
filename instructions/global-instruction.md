@@ -49,23 +49,26 @@ new subagent only for a new PR, an unusable recorded one, or work it wrote; no
 script or tool), and posts the single verdict as ZuBot Jr. PR leads never
 spawn reviewers and never post a verdict. Each round still reviews the current
 PR head, and a subagent never reviews work it wrote. The reviewer reads the
-diff and code first: on a must-fix it stops and returns `REQUEST_CHANGES` with
-verification not run (say so); otherwise it runs the repo's
-`.agents/skills/verify-<app>` tool from the default branch on the PR head,
-touched features only, or records verification skipped when
-`.scratch/review/verify.md` says no tool; it returns lessons and feature-map
-mismatches that the repo's review session records. An unchanged prior `BLOCKED` verification
+diff and code and runs the repo's `.agents/skills/verify-<app>` tool from the
+default branch on the PR head, touched features only, in the same pass (or
+records verification skipped when `.scratch/review/verify.md` says no tool);
+it returns one combined verdict with must-fix findings and verification
+results, plus lessons and feature-map mismatches that the repo's review session
+records. An unchanged prior `BLOCKED` verification
 reason is carried over, never `PASS`; a changed reason runs verification again.
 Review memory is the verify skill's feature map
 (`.agents/skills/verify-<app>/features/`), read from the default branch;
 there is no optmem review memory. Lessons go to the feature's Gotchas; append,
 no cap. The rest of the map is corrected when features change. The repo's
-review session maintains the map through small batched PRs, never direct pushes
-and no lock tool: each map PR is opened with `gh` as FAZuH, gets its verdict
+review session maintains the map through small batched PRs, never a
+direct-to-main merge and no lock tool: each map PR is opened with `gh` as FAZuH, gets its verdict
 from a fresh `review` subagent that did not write the map, is posted as ZuBot
 Jr by the repo's review session, and merges with `pr-land`. Follow `review-pr`
-in @playbooks. An author session never spawns a reviewer and never posts a
-verdict. Look for the Board's auto-created review task and wait briefly; only
+in @playbooks. An author session never spawns a reviewer, never posts a
+verdict, and runs no separate pre-PR `review` or `verify-change` pass:
+implementers run their own tests and repo checks, and the reviewer's
+verification is the evidence for code PRs. Look for the Board's auto-created
+review task and wait briefly; only
 if none appears, the author creates one unowned in channel
 `projects/<repo>/prs` with labels `review.repo=<owner>/<repo>`,
 `review.pr=<owner>/<repo>#<n>`, `review.head=<full sha>` and text
@@ -81,9 +84,19 @@ unfollows channel `review` and every `projects/<repo>/prs` follow, clears its
 watches and retires; no PR waits in the gap. Then
 merge with `pr-land <owner/repo>
 <pr>` as soon as review and checks are green, and close out resolved issues
-without asking. Never merge another way. Stop only on red CI, a draft PR,
-non-trivial conflicts, or a hold: the label `ready-for-human` on the PR, or FAZuH
-saying so. Routine merges and closures need no `prompt_user` sign-off.
+without asking. Never merge another way, except a direct-to-main request from
+FAZuH: when FAZuH's own request for that change uses `direct` or plain words
+like "push to main" or "no PR", skip the PR, review task, review, and verify
+tool; keep the work on its branch, check the commits hold only the asked
+change, merge/push to the default branch as FAZuH without force-push, report
+the commit hashes, and run @issue-lifecycle closeout by commit hash for
+referenced issues (comment with the commit hashes, close fully resolved ones,
+mark approved unblocked sub-issues ready; `issues=off` creates no new issues or
+Board task but closeout still runs). Only FAZuH's own words in that request turn it on;
+never infer it and never pass it on as standing permission. Stop only on red
+CI, a draft PR, non-trivial conflicts, or a hold: the label `ready-for-human`
+on the PR, or FAZuH saying so. Routine merges and closures need no `prompt_user`
+sign-off.
 
 ## Publishing
 

@@ -117,7 +117,7 @@ flowchart LR
   G -->|yes| R[Review]
 ```
 
-- **review** agent: verification-only checks and PR-head runs of the repo's `verify-<app>` tool from the default branch; returns PASS/FAIL/BLOCKED/NOT VERIFIED with evidence.
+- **review** agent: verification-only checks and PR-head runs of the repo's `verify-<app>` tool from the default branch in the same pass as the PR review; returns one combined verdict with PASS/FAIL/BLOCKED/NOT VERIFIED evidence.
 - **playbooks** `bug-fix` and **poteto-mode** `perf-issue`: reproduce, binary-search the cause, verify on the same surface.
 - **principle-prove-it-works**: verify against the real artifact, not a proxy.
 - **create-verification-skill**: generate a project skill that drives the app the way a user does.
@@ -136,7 +136,7 @@ flowchart LR
   A -->|yes| S2[Ship]
 ```
 
-- **review** agent: the Standards axis and the Spec axis side by side, plus PR-head verification. It is a fresh subagent for each PR, reused by the repo's review session (`repo-reviewer`) for later rounds of that same PR (a new one only for a new PR, an unusable recorded one, or work it wrote; a subagent never reviews work it wrote). It reads `.scratch/review/review.md` and `.scratch/review/verify.md` (loaded as instructions in the reviewer worktree), reads the diff first, stops on a must-fix, otherwise runs the repo's `verify-<app>` tool from the default branch on the PR head, touched features only. Review memory is the verify feature map (`.agents/skills/verify-<app>/features/`), read from the default branch; there is no optmem review memory. Each repo gets one review session on `repo-reviewer` in its own reviewer worktree created with **reviewer-home**, created by the repo's owning stack chief; the Board assigns each review task to it and wakes it, so it never follows `projects/<repo>/prs` or the `projects/<repo>/` prefix. The session prepares its worktree before each review, gives each PR a fresh `review` subagent, reuses it for later rounds (session id kept by hand in `.scratch/review/notes.md`), posts the single combined verdict as ZuBot Jr, and records lessons in the feature's Gotchas (append, no cap; correct the rest of the map when features change) through small batched PRs in temporary `/tmp/opencode` worktrees, opened with `gh` as FAZuH, reviewed by a fresh `review` subagent, posted as ZuBot Jr, and merged with `pr-land`; no direct pushes, no lock tool. PR leads never spawn reviewers or post verdicts; look for the Board's auto-created `review` task and wait briefly; only if none appears, the author creates one unowned in channel `projects/<repo>/prs` with labels `review.repo`, `review.pr`, `review.head` and text `Review <owner>/<repo>#<n> at <short sha>` plus the PR URL, and waits; the Board assigns it to the repo's review session (waking the repo's owning stack chief when the repo has none). If the repo's review session is down, its PRs wait. **playbooks** `review-pr` goes from there to the merge.
+- **review** agent: the Standards axis and the Spec axis side by side, plus PR-head verification. It is a fresh subagent for each PR, reused by the repo's review session (`repo-reviewer`) for later rounds of that same PR (a new one only for a new PR, an unusable recorded one, or work it wrote; a subagent never reviews work it wrote). It reads `.scratch/review/review.md` and `.scratch/review/verify.md` (loaded as instructions in the reviewer worktree), reads the diff/code and runs the repo's `verify-<app>` tool from the default branch on the PR head, touched features only, in the same pass, returning one combined verdict with must-fix findings and verification results. Review memory is the verify feature map (`.agents/skills/verify-<app>/features/`), read from the default branch; there is no optmem review memory. Each repo gets one review session on `repo-reviewer` in its own reviewer worktree created with **reviewer-home**, created by the repo's owning stack chief; the Board assigns each review task to it and wakes it, so it never follows `projects/<repo>/prs` or the `projects/<repo>/` prefix. The session prepares its worktree before each review, gives each PR a fresh `review` subagent, reuses it for later rounds (session id kept by hand in `.scratch/review/notes.md`), posts the single combined verdict as ZuBot Jr, and records lessons in the feature's Gotchas (append, no cap; correct the rest of the map when features change) through small batched PRs in temporary `/tmp/opencode` worktrees, opened with `gh` as FAZuH, reviewed by a fresh `review` subagent, posted as ZuBot Jr, and merged with `pr-land`; never a direct-to-main merge, no lock tool. PR leads never spawn reviewers or post verdicts; look for the Board's auto-created `review` task and wait briefly; only if none appears, the author creates one unowned in channel `projects/<repo>/prs` with labels `review.repo`, `review.pr`, `review.head` and text `Review <owner>/<repo>#<n> at <short sha>` plus the PR URL, and waits; the Board assigns it to the repo's review session (waking the repo's owning stack chief when the repo has none). If the repo's review session is down, its PRs wait. **playbooks** `review-pr` goes from there to the merge.
 - **reviewer-home**: one command gives a repo's review session its own reviewer worktree; the skill covers creating, moving, and retiring the reviewer session and worktree, copying notes out before removal.
 - **interrogate**, **blast-radius**: adversarial review, and what a change breaks outside the diff (pstack).
 - **report-hygiene**: check artifacts that leave the machine for provenance leaks.
@@ -162,7 +162,7 @@ flowchart LR
 - **contact-sheet** (external): turn a before/after screen recording into annotated keyframe sheets and diff triptychs — the evidence a PR's Before/After section attaches.
 - **pr-watchmerge**: watch the checks, merge when they pass, then close out the issues the PR resolved.
 - **issue-create**: file one issue, with a plain title, a short body, and shared status labels.
-- **ship**: plan to GitHub issue(s) to worktree(s), then PR, merge on green, and worktree close. Pick a start and a stop point.
+- **ship**: plan to GitHub issue(s) to worktree(s), then PR, merge on green, and worktree close; a FAZuH direct request (`direct`, "push to main", "no PR") skips PR, review, and verify for a direct-to-main merge and closes out referenced issues by commit hash. Pick a start and a stop point.
 - **resolving-merge-conflicts**: the mechanics of an in-progress merge or rebase.
 - **issue-lifecycle**: label issues in progress; after the merge, comment and close the resolved ones.
 
@@ -194,7 +194,7 @@ flowchart LR
   A[Any turn] --> H[offload]
 ```
 
-- **verify-change**: prove a change works before it ships (verify-<app>, tear, GUI, or isolated-tmp lane); @worktree calls it when finishing a branch.
+- **verify-change**: prove a change works by trying the real thing (verify-<app>, tear, GUI, or isolated-tmp lane); used for local stops, verification-only checks, and debugging. Code PRs verify in the reviewer's pass.
 - **pstack-opencode**: run pstack skills here; maps Cursor names and says which rules win.
 - **offload**: move builds, checks, and agent batches to a remote machine.
 - **skill-doctor**: audit skill links, name collisions, and drift from the source.
@@ -222,12 +222,12 @@ The default path for a feature or a fix that has a ticket.
 flowchart TD
   S[scratch spec.md] --> W[worktree]
   W --> B[tdd, implement]
-  B --> R[review, interrogate]
-  R --> P[pr-create, pr-watchmerge]
+  B --> P[pr-create, pr-watchmerge]
   P --> F[/finish command]
 ```
 
 - **scratch** holds the plan in `spec.md` for the whole path.
+- The PR's review task sends the `review` subagent; it reviews and verifies the PR head in one pass. `interrogate` stays optional adversarial review before the PR.
 - **`/finish`** runs last, not first: it commits the merged result, not the work in progress.
 
 ### Worktree lifecycle

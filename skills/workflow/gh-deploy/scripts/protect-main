@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Let only reviewed, green pull requests into a repo's default branch.
 
-Usage: protect-main <owner/repo> [--check NAME]... [--bypass-app ID] [--dry-run]
+Usage: protect-main <owner/repo> [--check NAME]... [--bypass-app ID] [--bypass-user LOGIN]... [--dry-run]
 
 Creates the ruleset "main: reviewed and green", or replaces it. It wants one
 approval, cancels approvals when the code changes, allows merge commits only,
 and blocks deletion and force pushes. Other rulesets stay as they are.
 
-  --check NAME     a check that must pass; repeat for more
-  --bypass-app ID  a GitHub App that may skip the rule, for release pushes
-  --dry-run        show the rule and the checks of the last PRs, write nothing
+  --check NAME          a check that must pass; repeat for more
+  --bypass-app ID       a GitHub App that may skip the rule, for release pushes
+  --bypass-user LOGIN   a GitHub user who may skip the rule, for direct-to-main
+                        pushes; repeat for more
+  --dry-run             show the rule and the checks of the last PRs, write nothing
 
 Exit: 0 done, 2 bad usage or a failed command, 3 GitHub enforces no rules here.
 Needs gh, logged in as an admin of the repo.
@@ -42,7 +44,7 @@ def gh(*args, body=None):
         raise CommandError(f"gh api {args[0]} did not answer with JSON") from error
 
 
-def ruleset(checks, app):
+def ruleset(checks, app, user_ids=()):
     rules = [
         {"type": "deletion"},
         {"type": "non_fast_forward"},
@@ -60,10 +62,14 @@ def ruleset(checks, app):
             "strict_required_status_checks_policy": False,
             "required_status_checks": [{"context": name} for name in checks],
         }})
+    bypass = []
+    if app:
+        bypass.append({"actor_id": app, "actor_type": "Integration", "bypass_mode": "always"})
+    bypass += [{"actor_id": uid, "actor_type": "User", "bypass_mode": "always"} for uid in user_ids]
     return {
         "name": NAME, "target": "branch", "enforcement": "active",
         "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
-        "bypass_actors": [{"actor_id": app, "actor_type": "Integration", "bypass_mode": "always"}] if app else [],
+        "bypass_actors": bypass,
         "rules": rules,
     }
 
@@ -85,6 +91,19 @@ def app_id(text):
     return int(text)
 
 
+def user_login(text):
+    if not re.fullmatch(r"[A-Za-z0-9-]+", text):
+        raise argparse.ArgumentTypeError("a GitHub login has letters, numbers and hyphens")
+    return text
+
+
+def user_id(login):
+    try:
+        return int(gh(f"users/{login}")["id"])
+    except (CommandError, KeyError, TypeError, ValueError) as error:
+        raise CommandError(f"cannot resolve GitHub user {login}: {error}") from error
+
+
 def describe(rule):
     lines = []
     for part in rule["rules"]:
@@ -104,11 +123,13 @@ def main():
     parser.add_argument("repo")
     parser.add_argument("--check", action="append", default=[])
     parser.add_argument("--bypass-app", type=app_id)
+    parser.add_argument("--bypass-user", action="append", default=[], type=user_login)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo):
         parser.error("the repo is <owner/repo>")
     repo = args.repo
+    users = [user_id(login) for login in args.bypass_user]
 
     try:
         existing = gh(f"repos/{repo}/rulesets?includes_parents=false&per_page=100")
@@ -122,7 +143,7 @@ def main():
     unknown = [name for name in args.check if name not in seen]
     if args.dry_run:
         print(f"Would set \"{NAME}\":")
-        print("\n".join(f"  {line}" for line in describe(ruleset(args.check, args.bypass_app))))
+        print("\n".join(f"  {line}" for line in describe(ruleset(args.check, args.bypass_app, users))))
         print(f"\nChecks on the last {total} PRs:")
         for name, count in sorted(seen.items(), key=lambda item: (-item[1], item[0])):
             print(f"  {count}/{total}  {name}")
@@ -137,7 +158,7 @@ def main():
 
     old = next((rule["id"] for rule in existing if rule["name"] == NAME), None)
     path = f"repos/{repo}/rulesets" + (f"/{old}" if old else "")
-    saved = gh(path, "--method", "PUT" if old else "POST", body=ruleset(args.check, args.bypass_app))
+    saved = gh(path, "--method", "PUT" if old else "POST", body=ruleset(args.check, args.bypass_app, users))
 
     branch = gh(f"repos/{repo}")["default_branch"]
     print(f"protect-main: {'replaced' if old else 'created'} the rule on {repo}, id {saved['id']}. GitHub now applies to {branch}:")
