@@ -68,9 +68,8 @@ reports no failure.
 - The issue lifecycle diagram lives in two places: inline in
   `docs/agents/triage-labels.md` and as `docs/diagrams/issue-lifecycle.mmd`
   with its rendered PNG. Keep both in sync, or replace one with a link.
-- When a doc adds a ruleset bypass (in gh-deploy, release, or github-bot-mcp),
-  check `skills/workflow/gh-deploy/scripts/protect-main` actually writes and
-  preserves that bypass actor; a rerun replaces the bypass list.
+- `gh-deploy` sets labels and app access only; it does not create or manage
+  branch rulesets or branch protection.
 - A closeout or approvals implementation marks ready only issues whose parent
   matches (repo and number), and releases only open approved sub-issues whose
   only status label is `needs-triage` with all blockers closed, matching
