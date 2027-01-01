@@ -1,0 +1,3144 @@
+#!/usr/bin/env python3
+"""Agent wrapper CLI for GitHub issues and pull requests.
+
+Usage:
+  gh-agent [--repo owner/repo | -R owner/repo] [--json] [--dry-run]
+      <group> <verb> [args]
+
+Global flags:
+  --repo, -R owner/repo  target repository (default: current checkout)
+  --json                 print one JSON envelope for success and error
+  --dry-run              read and plan without writing
+
+Exit: 0 ok/no-op, 1 policy refusal or validation, 2 usage, 3 auth/helper,
+      4 external failure or readback mismatch, 5 author mismatch.
+"""
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+from pathlib import Path
+
+
+def load_status_labels():
+    path = Path(__file__).resolve().with_name("status-labels")
+    if not path.is_file():
+        raise RuntimeError(f"cannot find status-labels next to {Path(__file__).name}")
+    loader = importlib.machinery.SourceFileLoader("status_labels", str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("status_labels", loader))
+    loader.exec_module(module)
+    return module
+
+
+status_labels = load_status_labels()
+
+STATUS_LABELS = tuple(status_labels.STATUS_LABELS)
+STATUS_LABEL_NAMES = tuple(status_labels.STATUS_LABEL_NAMES)
+STATUS_LABEL_SET = frozenset(STATUS_LABEL_NAMES)
+
+NEEDS_TRIAGE = "needs-triage"
+NEEDS_INFO = "needs-info"
+NEEDS_DESIGN = "needs-design"
+PLANNED = "planned"
+READY_FOR_AGENT = "ready-for-agent"
+IN_PROGRESS = "in-progress"
+READY_FOR_HUMAN = "ready-for-human"
+WONTFIX = "wontfix"
+
+CREATE_STATES = (
+    NEEDS_TRIAGE,
+    NEEDS_INFO,
+    NEEDS_DESIGN,
+    PLANNED,
+    READY_FOR_AGENT,
+    READY_FOR_HUMAN,
+    WONTFIX,
+)
+NON_IN_PROGRESS = CREATE_STATES
+RELEASE_TARGETS = (READY_FOR_AGENT, READY_FOR_HUMAN)
+ALL_STATES = STATUS_LABEL_NAMES
+
+FAZUH_LOGIN = "FAZuH"
+ZUBOT_LOGIN = "zubot-jr[bot]"
+FAZUH_API_USER_ARGS = ["api", "user", "--jq", ".login"]
+
+TRANSITION_TABLE = (
+    {
+        "id": "create",
+        "event": "create issue",
+        "command": "issue create --state",
+        "from": ["(new)"],
+        "to": list(CREATE_STATES),
+        "refusals": ["use_claim", "status_label_forbidden", "label_missing", "state_label_missing", "empty_body"],
+    },
+    {
+        "id": "status_set",
+        "event": "maintainer/triage state edit",
+        "command": "issue status set",
+        "from": list(NON_IN_PROGRESS),
+        "to": list(NON_IN_PROGRESS),
+        "exclude_same": True,
+        "refusals": ["use_claim", "use_release", "closed_issue", "state_label_missing"],
+    },
+    {
+        "id": "claim",
+        "event": "claim",
+        "command": "issue claim",
+        "from": [READY_FOR_AGENT],
+        "to": [IN_PROGRESS],
+        "refusals": ["closed_issue", "not_ready", "blocked", "state_label_missing"],
+    },
+    {
+        "id": "release",
+        "event": "release / fail / block / pause / drop / handoff",
+        "command": "issue release",
+        "from": [IN_PROGRESS],
+        "to": list(RELEASE_TARGETS),
+        "refusals": ["bad_release_target", "closed_issue", "not_in_progress", "state_label_missing"],
+    },
+    {
+        "id": "approvals_release",
+        "event": "approved sub-issue release",
+        "command": "issue approvals sync / close cleanup",
+        "from": [NEEDS_TRIAGE],
+        "to": [READY_FOR_AGENT],
+        "refusals": ["state_label_missing"],
+    },
+    {
+        "id": "close_completed",
+        "event": "close completed",
+        "command": "issue close / issue closeout --resolved",
+        "from": list(ALL_STATES),
+        "to": ["closed"],
+        "refusals": ["unchecked_criteria", "criteria_not_verified"],
+    },
+    {
+        "id": "close_not_planned",
+        "event": "close not planned",
+        "command": "issue close --not-planned",
+        "from": list(ALL_STATES),
+        "to": ["closed"],
+    },
+    {
+        "id": "closeout_resolved",
+        "event": "closeout resolved",
+        "command": "issue closeout --resolved",
+        "from": list(ALL_STATES),
+        "to": ["closed"],
+        "refusals": ["criteria_not_verified", "author_mismatch"],
+    },
+    {
+        "id": "open",
+        "event": "reopen",
+        "command": "issue open",
+        "from": ["closed"],
+        "to": list(CREATE_STATES),
+        "refusals": ["already_open", "use_claim", "state_label_missing"],
+    },
+    {
+        "id": "normalize_closed",
+        "event": "normalize closed",
+        "command": "issue status normalize",
+        "from": ["closed:invalid"],
+        "to": ["closed"],
+    },
+    {
+        "id": "normalize_open_zero",
+        "event": "normalize open zero",
+        "command": "issue status normalize",
+        "from": ["open:no_state"],
+        "to": [NEEDS_TRIAGE],
+    },
+    {
+        "id": "normalize_open_state",
+        "event": "normalize with explicit state",
+        "command": "issue status normalize --state",
+        "from": ["open:any"],
+        "to": list(ALL_STATES),
+        "refusals": ["state_on_closed", "ambiguous_multi", "not_invalid_state"],
+    },
+    {
+        "id": "cleanup_closed",
+        "event": "closed cleanup",
+        "command": "issue close (already closed) / closeout cleanup / pr merge cleanup",
+        "from": ["closed:invalid"],
+        "to": ["closed"],
+    },
+)
+
+TRANSITION_BY_ID = {row["id"]: row for row in TRANSITION_TABLE}
+
+REFUSAL_CODES = (
+    "use_claim",
+    "use_release",
+    "closed_issue",
+    "bad_release_target",
+    "not_ready",
+    "blocked",
+    "not_in_progress",
+    "status_label_forbidden",
+    "label_missing",
+    "state_label_missing",
+    "empty_body",
+    "unchecked_criteria",
+    "criteria_not_verified",
+    "author_mismatch",
+    "state_on_closed",
+    "ambiguous_multi",
+    "already_open",
+    "self_link",
+    "readback_mismatch",
+    "validation_failed",
+    "labels_sync_failed",
+    "invalid_state",
+    "not_invalid_state",
+    "approvals_sync_failed",
+)
+
+REPO_RE = re.compile(r"^[\w.-]+/[\w.-]+$")
+URL_RE = re.compile(
+    r"^https?://(?:www\.)?github\.com/([\w.-]+/[\w.-]+)/(issues|pull)/([0-9]+)(?:[/?#].*)?$"
+)
+SHA40_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+SHA_TOKEN_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+UNCHECKED_RE = re.compile(r"^(\s*)- \[ \]", re.MULTILINE)
+
+
+class CliError(Exception):
+    def __init__(
+        self,
+        exit_code,
+        code,
+        message,
+        reasons=None,
+        data=None,
+        labels_before=None,
+        labels_after=None,
+        state_before=None,
+        state_after=None,
+    ):
+        super().__init__(message)
+        self.exit_code = exit_code
+        self.code = code
+        self.message = message
+        self.reasons = list(reasons) if reasons else [message]
+        self.data = data
+        self.labels_before = labels_before
+        self.labels_after = labels_after
+        self.state_before = state_before
+        self.state_after = state_after
+
+
+class Result:
+    def __init__(
+        self,
+        action,
+        ok=True,
+        exit_code=0,
+        repo=None,
+        number=None,
+        url=None,
+        changed=None,
+        labels_before=None,
+        labels_after=None,
+        state_before=None,
+        state_after=None,
+        data=None,
+        warnings=None,
+        dry_run=None,
+        text=None,
+        error_code=None,
+        error_message=None,
+        error_reasons=None,
+    ):
+        self.action = action
+        self.ok = ok
+        self.exit_code = exit_code
+        self.repo = repo
+        self.number = number
+        self.url = url
+        self.changed = changed
+        self.labels_before = labels_before
+        self.labels_after = labels_after
+        self.state_before = state_before
+        self.state_after = state_after
+        self.data = data
+        self.warnings = warnings
+        self.dry_run = dry_run
+        self.text = text
+        self.error_code = error_code
+        self.error_message = error_message
+        self.error_reasons = error_reasons
+
+
+def usage(message, code="usage"):
+    raise CliError(2, code, message)
+
+
+def policy(message, code, reasons=None, **extra):
+    raise CliError(1, code, message, reasons=reasons, **extra)
+
+
+def auth_error(message, code="auth_error"):
+    raise CliError(3, code, message)
+
+
+def external_error(message, code="gh_failure"):
+    raise CliError(4, code, message)
+
+
+# ---------------------------------------------------------------------------
+# Process helpers
+# ---------------------------------------------------------------------------
+
+class ProcessResult:
+    def __init__(self, returncode, stdout, stderr):
+        self.returncode = returncode
+        self.stdout = stdout or ""
+        self.stderr = stderr or ""
+
+
+def exec_command(argv, env=None, input=None, devnull_stdin=False):
+    try:
+        done = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            env=env,
+            input=input,
+            stdin=subprocess.DEVNULL if devnull_stdin else None,
+            check=False,
+        )
+    except OSError as error:
+        raise CliError(4, "gh_missing", f"cannot run {argv[0]}: {error.strerror or error}") from error
+    return ProcessResult(done.returncode, done.stdout, done.stderr)
+
+
+def fazuh_env():
+    env = dict(os.environ)
+    env.pop("GH_TOKEN", None)
+    env.pop("GITHUB_TOKEN", None)
+    return env
+
+
+def zubot_env(token):
+    env = dict(os.environ)
+    env.pop("GH_TOKEN", None)
+    env.pop("GITHUB_TOKEN", None)
+    env["GH_TOKEN"] = token
+    return env
+
+
+def gh_failure_detail(result):
+    detail = (result.stderr or "").strip() or (result.stdout or "").strip() or "no message"
+    return detail
+
+
+def classify_gh_failure(what, result):
+    detail = gh_failure_detail(result)
+    lower = detail.lower()
+    auth_markers = (
+        "not logged into",
+        "gh auth login",
+        "authentication",
+        "bad credentials",
+        "requires authentication",
+        "http 401",
+        "unauthorized",
+    )
+    if any(marker in lower for marker in auth_markers):
+        raise CliError(3, "auth_error", f"gh {what} failed: {detail}")
+    raise CliError(4, "gh_failure", f"gh {what} failed: {detail}")
+
+
+def run_gh(args, env=None, input=None):
+    argv = ["gh", *args]
+    result = exec_command(argv, env=fazuh_env() if env is None else env, input=input)
+    if result.returncode != 0:
+        what = " ".join(args[:2]) if len(args) >= 2 else (args[0] if args else "command")
+        classify_gh_failure(what, result)
+    return result
+
+
+def gh_json(args, env=None, input=None, what=None):
+    result = run_gh(args, env=env, input=input)
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        label = what or (" ".join(args[:2]) if len(args) >= 2 else "gh")
+        raise CliError(4, "gh_parse_error", f"gh {label} returned bad JSON: {error}") from error
+
+
+def check_fazuh_auth():
+    result = exec_command(["gh", *FAZUH_API_USER_ARGS], env=fazuh_env())
+    if result.returncode != 0:
+        detail = gh_failure_detail(result)
+        raise CliError(3, "auth_error", f"gh auth check failed: {detail}")
+    login = result.stdout.strip()
+    if login != FAZUH_LOGIN:
+        raise CliError(3, "auth_error", f"active gh login is {login or 'unknown'}; expected {FAZUH_LOGIN}")
+    return login
+
+
+def ensure_fazuh(ctx):
+    if ctx.dry_run:
+        return
+    check_fazuh_auth()
+
+
+def mint_zubot_token(merge=False):
+    helper = os.environ.get("ZUBOT_TOKEN_HELPER")
+    if helper:
+        if not (os.path.isabs(helper) or os.sep in helper):
+            found = shutil.which(helper)
+            helper = found if found else helper
+    else:
+        helper = shutil.which("zubot-token")
+    if not helper or not os.access(helper, os.X_OK):
+        raise CliError(
+            3,
+            "zubot_token_missing",
+            "set ZUBOT_TOKEN_HELPER or put zubot-token on PATH",
+        )
+    argv = [helper, "--merge"] if merge else [helper]
+    env = fazuh_env()
+    try:
+        done = exec_command(argv, env=env, devnull_stdin=True)
+    except CliError as error:
+        if error.exit_code == 4:
+            raise CliError(3, "zubot_token_failed", "cannot run zubot token helper") from error
+        raise
+    if done.returncode != 0:
+        raise CliError(3, "zubot_token_failed", "zubot token helper failed")
+    token = done.stdout.strip()
+    if not token:
+        raise CliError(3, "zubot_token_failed", "zubot token helper returned no token")
+    return token
+
+
+def author_login(obj):
+    if not isinstance(obj, dict):
+        return None, None
+    for key in ("user", "author", "merged_by"):
+        value = obj.get(key)
+        if isinstance(value, dict):
+            login = value.get("login")
+            if isinstance(login, str):
+                return login, value.get("type")
+    login = obj.get("login")
+    if isinstance(login, str):
+        return login, obj.get("type")
+    return None, None
+
+
+def verify_zubot_author(response, what):
+    login, user_type = author_login(response)
+    if login != ZUBOT_LOGIN or (isinstance(user_type, str) and user_type and user_type.lower() != "bot"):
+        observed = login or "unknown"
+        raise CliError(
+            5,
+            "author_mismatch",
+            f"{what} author is {observed}; expected {ZUBOT_LOGIN}",
+            reasons=[f"observed author: {observed}"],
+            data={"author": observed},
+        )
+    return login
+
+
+# ---------------------------------------------------------------------------
+# Pure policy functions (single source of state rules)
+# ---------------------------------------------------------------------------
+
+def label_names(labels):
+    if not isinstance(labels, list):
+        return []
+    names = []
+    for item in labels:
+        if isinstance(item, str):
+            name = item
+        elif isinstance(item, dict):
+            name = item.get("name")
+        else:
+            continue
+        if isinstance(name, str):
+            names.append(name)
+    return names
+
+
+def nonstate_labels(labels):
+    return [name for name in label_names(labels) if name not in STATUS_LABEL_SET]
+
+
+def status_labels_in(labels):
+    return [name for name in label_names(labels) if name in STATUS_LABEL_SET]
+
+
+def single_status(labels):
+    found = status_labels_in(labels)
+    if len(found) == 1:
+        return found[0]
+    return None
+
+
+def issue_state_name(issue):
+    value = issue.get("state") if isinstance(issue, dict) else None
+    if not isinstance(value, str):
+        return None
+    return value.strip().lower()
+
+
+def state_display(issue):
+    state = issue_state_name(issue)
+    if state == "closed":
+        return "closed"
+    if state == "open":
+        return single_status(issue.get("labels"))
+    return None
+
+
+def validate_problems(issue_state, labels):
+    problems = []
+    statuses = status_labels_in(labels)
+    if issue_state == "open":
+        if len(statuses) == 0:
+            problems.append("no_state")
+        elif len(statuses) > 1:
+            problems.append("multiple_state")
+    elif issue_state == "closed":
+        if len(statuses) > 0:
+            problems.append("state_on_closed")
+            if len(statuses) > 1:
+                problems.append("multiple_state")
+    return problems
+
+
+def target_labels_for(state_label, labels):
+    nonstate = nonstate_labels(labels)
+    return [state_label] + nonstate
+
+
+def create_plan(target, nonstate):
+    if target == IN_PROGRESS:
+        return {"outcome": "refuse", "code": "use_claim"}
+    if target not in CREATE_STATES:
+        return {"outcome": "refuse", "code": "invalid_state"}
+    labels = [target] + [name for name in nonstate if name not in STATUS_LABEL_SET]
+    return {"outcome": "ok", "labels_after": labels, "state_after": target}
+
+
+def status_set_plan(issue_state, labels, target):
+    if target == IN_PROGRESS:
+        return {"outcome": "refuse", "code": "use_claim"}
+    if target not in CREATE_STATES:
+        return {"outcome": "refuse", "code": "invalid_state"}
+    if issue_state == "closed":
+        return {"outcome": "refuse", "code": "closed_issue"}
+    statuses = status_labels_in(labels)
+    if issue_state != "open":
+        return {"outcome": "refuse", "code": "closed_issue"}
+    if len(statuses) == 1 and statuses[0] == IN_PROGRESS:
+        return {"outcome": "refuse", "code": "use_release"}
+    if statuses == [target]:
+        return {"outcome": "noop", "labels_after": label_names(labels), "state_after": target}
+    return {
+        "outcome": "ok",
+        "labels_after": target_labels_for(target, labels),
+        "state_after": target,
+    }
+
+
+def blockers_checked(blocked_by):
+    numbers = []
+    for node in nodes_of(blocked_by):
+        number = node.get("number")
+        if isinstance(number, int) and not isinstance(number, bool):
+            numbers.append(number)
+    return numbers
+
+
+def open_blockers(blocked_by):
+    result = []
+    for node in nodes_of(blocked_by):
+        if node.get("state") != "CLOSED":
+            result.append(node)
+    return result
+
+
+def claim_plan(issue_state, labels, blocked_by):
+    if issue_state == "closed":
+        return {"outcome": "refuse", "code": "closed_issue"}
+    if issue_state != "open":
+        return {"outcome": "refuse", "code": "closed_issue"}
+    statuses = status_labels_in(labels)
+    checked = blockers_checked(blocked_by)
+    if len(statuses) == 1 and statuses[0] == IN_PROGRESS:
+        return {"outcome": "noop", "labels_after": label_names(labels), "state_after": IN_PROGRESS,
+                "blockers_checked": checked}
+    if not (len(statuses) == 1 and statuses[0] == READY_FOR_AGENT):
+        current = ", ".join(statuses) if statuses else "no state"
+        return {"outcome": "refuse", "code": "not_ready", "reasons": [f"current state: {current}"]}
+    blockers = open_blockers(blocked_by)
+    if blockers:
+        reasons = [blocker_text(node) for node in blockers]
+        return {"outcome": "refuse", "code": "blocked", "reasons": reasons,
+                "data": {"blocked_by": blockers_checked(blockers_to_holder(blockers))}}
+    return {
+        "outcome": "ok",
+        "labels_after": target_labels_for(IN_PROGRESS, labels),
+        "state_after": IN_PROGRESS,
+        "blockers_checked": checked,
+    }
+
+
+def blockers_to_holder(blockers):
+    return {"nodes": blockers}
+
+
+def blocker_text(node):
+    number = node.get("number")
+    state = node.get("state") or "unknown"
+    title = node.get("title")
+    if title:
+        return f"#{number} ({state}): {title}"
+    return f"#{number} ({state})"
+
+
+def release_plan(issue_state, labels, target):
+    if target not in RELEASE_TARGETS:
+        return {"outcome": "refuse", "code": "bad_release_target"}
+    if issue_state == "closed":
+        return {"outcome": "refuse", "code": "closed_issue"}
+    if issue_state != "open":
+        return {"outcome": "refuse", "code": "closed_issue"}
+    statuses = status_labels_in(labels)
+    if len(statuses) == 1 and statuses[0] == target:
+        return {"outcome": "noop", "labels_after": label_names(labels), "state_after": target}
+    if len(statuses) == 1 and statuses[0] == IN_PROGRESS:
+        return {
+            "outcome": "ok",
+            "labels_after": target_labels_for(target, labels),
+            "state_after": target,
+        }
+    return {"outcome": "refuse", "code": "not_in_progress"}
+
+
+def normalize_plan(issue_state, labels, target=None):
+    statuses = status_labels_in(labels)
+    if issue_state == "closed":
+        if target is not None:
+            return {"outcome": "refuse", "code": "state_on_closed"}
+        if len(statuses) == 0:
+            return {"outcome": "noop", "labels_after": label_names(labels), "state_after": "closed"}
+        return {"outcome": "ok", "labels_after": nonstate_labels(labels), "state_after": "closed"}
+    if issue_state == "open":
+        if target is not None:
+            if target not in STATUS_LABEL_SET:
+                return {"outcome": "refuse", "code": "invalid_state"}
+            if len(statuses) == 1 and statuses[0] == target:
+                return {"outcome": "noop", "labels_after": label_names(labels), "state_after": target}
+            if target == IN_PROGRESS and len(statuses) == 1:
+                return {"outcome": "refuse", "code": "not_invalid_state"}
+            return {
+                "outcome": "ok",
+                "labels_after": target_labels_for(target, labels),
+                "state_after": target,
+            }
+        if len(statuses) == 0:
+            return {
+                "outcome": "ok",
+                "labels_after": target_labels_for(NEEDS_TRIAGE, labels),
+                "state_after": NEEDS_TRIAGE,
+            }
+        if len(statuses) == 1:
+            return {"outcome": "noop", "labels_after": label_names(labels), "state_after": statuses[0]}
+        return {"outcome": "refuse", "code": "ambiguous_multi"}
+    return {"outcome": "refuse", "code": "closed_issue"}
+
+
+def open_plan(issue_state, labels, target):
+    if target == IN_PROGRESS:
+        return {"outcome": "refuse", "code": "use_claim"}
+    if target not in CREATE_STATES:
+        return {"outcome": "refuse", "code": "invalid_state"}
+    if issue_state == "open":
+        return {"outcome": "refuse", "code": "already_open"}
+    if issue_state == "closed":
+        return {
+            "outcome": "ok",
+            "labels_after": target_labels_for(target, labels),
+            "state_after": target,
+        }
+    return {"outcome": "refuse", "code": "already_open"}
+
+
+def approvals_release_eligible(issue, approved, blocker_open):
+    if issue_state_name(issue) != "open":
+        return False
+    statuses = status_labels_in(issue.get("labels"))
+    if not (len(statuses) == 1 and statuses[0] == NEEDS_TRIAGE):
+        return False
+    if not approved:
+        return False
+    if blocker_open:
+        return False
+    return True
+
+
+def nodes_of(value):
+    if isinstance(value, dict):
+        nodes = value.get("nodes")
+        if isinstance(nodes, list):
+            return [node for node in nodes if isinstance(node, dict)]
+        return []
+    if isinstance(value, list):
+        return [node for node in value if isinstance(node, dict)]
+    return []
+
+
+def parent_approved_numbers(body):
+    numbers = set()
+    if not isinstance(body, str):
+        return numbers
+    for line in body.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("Approved:"):
+            continue
+        for token in stripped[len("Approved:"):].split(","):
+            match = re.fullmatch(r"#([0-9]+)(?:\s*-\s*#([0-9]+))?", token.strip())
+            if not match:
+                continue
+            start = int(match.group(1))
+            end = int(match.group(2)) if match.group(2) is not None else start
+            if end >= start:
+                numbers.update(range(start, end + 1))
+    return numbers
+
+
+def transition_allows(transition_id, from_state, to_state):
+    row = TRANSITION_BY_ID.get(transition_id)
+    if row is None:
+        return False
+    if transition_id == "normalize_open_state":
+        return from_state == "open:any" and to_state in ALL_STATES
+    if transition_id == "status_set":
+        if from_state not in NON_IN_PROGRESS or to_state not in NON_IN_PROGRESS:
+            return False
+        if row.get("exclude_same") and from_state == to_state:
+            return False
+        return True
+    return from_state in row["from"] and to_state in row["to"]
+
+
+def diagram_edges():
+    edges = []
+    for row in TRANSITION_TABLE:
+        if row["id"] in ("normalize_closed", "normalize_open_zero", "normalize_open_state", "cleanup_closed"):
+            for target in row["to"]:
+                edges.append({"from": row["from"][0], "to": target, "command": row["command"], "id": row["id"]})
+            continue
+        for source in row["from"]:
+            for target in row["to"]:
+                if row.get("exclude_same") and source == target:
+                    continue
+                edges.append({"from": source, "to": target, "command": row["command"], "id": row["id"]})
+    return edges
+
+
+def mermaid_edges():
+    lines = []
+    for edge in diagram_edges():
+        lines.append(f'  {edge["from"]} -->|"{edge["command"]}"| {edge["to"]}')
+    return lines
+
+
+# ---------------------------------------------------------------------------
+# Parsing helpers
+# ---------------------------------------------------------------------------
+
+GLOBAL_VALUE_FLAGS = {
+    "--repo", "-R", "--title", "--body", "--body-file", "--state", "--label",
+    "--add-label", "--remove-label", "--assignee", "--parent", "--blocked-by",
+    "--blocking", "--to", "--pr", "--merge-commit", "--commits", "--search",
+    "--limit", "--head", "--base", "--query", "--jq",
+}
+
+WRITE_FLAGS_FOR_API_GET = {
+    "--method", "-X", "-f", "-F", "--field", "--raw-field", "--input",
+    "--body", "--body-file", "--title", "--state", "--label", "--add-label",
+    "--remove-label", "--assignee", "--parent", "--blocked-by", "--blocking",
+    "--to", "--pr", "--merge-commit", "--commits", "--search",
+    "--head", "--base",
+}
+
+
+def extract_globals(argv):
+    repo = None
+    json_mode = False
+    dry_run = False
+    rest = []
+    i = 0
+    while i < len(argv):
+        token = argv[i]
+        if token in ("--repo", "-R"):
+            if i + 1 >= len(argv):
+                usage(f"{token} needs a value")
+            repo = argv[i + 1]
+            i += 2
+            continue
+        if token.startswith("--repo="):
+            repo = token.split("=", 1)[1]
+            i += 1
+            continue
+        if token == "--json":
+            json_mode = True
+            i += 1
+            continue
+        if token == "--dry-run":
+            dry_run = True
+            i += 1
+            continue
+        if token in GLOBAL_VALUE_FLAGS and i + 1 < len(argv):
+            rest.append(token)
+            rest.append(argv[i + 1])
+            i += 2
+            continue
+        rest.append(token)
+        i += 1
+    if repo is not None and not REPO_RE.fullmatch(repo):
+        usage(f"--repo must be owner/repo: {repo!r}")
+    return repo, json_mode, dry_run, rest
+
+
+def parse_flags(tokens, specs):
+    values = {}
+    positionals = []
+    for flag, (dest, mode) in specs.items():
+        if mode == "append":
+            values[dest] = []
+        elif mode == "bool":
+            values[dest] = False
+        else:
+            values[dest] = None
+    i = 0
+    end_of_flags = False
+    while i < len(tokens):
+        token = tokens[i]
+        if not end_of_flags and token == "--":
+            end_of_flags = True
+            i += 1
+            continue
+        if not end_of_flags and token.startswith("-") and token != "-":
+            flag = token
+            inline = None
+            if token.startswith("--") and "=" in token:
+                flag, inline = token.split("=", 1)
+            if flag not in specs:
+                usage(f"unknown flag: {flag}")
+            dest, mode = specs[flag]
+            if mode == "bool":
+                if inline is not None:
+                    usage(f"{flag} takes no value")
+                values[dest] = True
+                i += 1
+                continue
+            if inline is not None:
+                value = inline
+                i += 1
+            else:
+                if i + 1 >= len(tokens):
+                    usage(f"{flag} needs a value")
+                value = tokens[i + 1]
+                i += 2
+            if mode == "append":
+                values[dest].append(value)
+            else:
+                values[dest] = value
+            continue
+        positionals.append(token)
+        i += 1
+    return values, positionals
+
+
+def parse_number(value, what):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]+", value.strip()):
+        usage(f"{what} must be a positive issue or PR number: {value!r}")
+    number = int(value.strip())
+    if number <= 0:
+        usage(f"{what} must be a positive issue or PR number: {value!r}")
+    return number
+
+
+def parse_number_list(value, what):
+    parts = [part.strip() for part in str(value).split(",")]
+    if not parts or any(not part for part in parts):
+        usage(f"{what} takes comma-separated issue numbers: {value!r}")
+    numbers = []
+    for part in parts:
+        number = parse_number(part, what)
+        if number not in numbers:
+            numbers.append(number)
+    return numbers
+
+
+def parse_selector(ctx, value, expected_kind=None):
+    if re.fullmatch(r"[0-9]+", value):
+        number = int(value)
+        if number <= 0:
+            usage(f"invalid number: {value!r}")
+        return ctx.repo or default_repo(ctx), number
+    match = URL_RE.fullmatch(value)
+    if not match:
+        usage(f"selector must be an issue/PR number or GitHub URL: {value!r}")
+    url_repo, kind, number_text = match.group(1), match.group(2), match.group(3)
+    number = int(number_text)
+    if number <= 0:
+        usage(f"invalid number in URL: {value!r}")
+    if expected_kind and kind != expected_kind:
+        usage(f"expected a {expected_kind} URL, got {value!r}")
+    if ctx.repo and ctx.repo != url_repo:
+        usage(f"URL repo {url_repo} does not match --repo {ctx.repo}")
+    return url_repo, number
+
+
+def default_repo(ctx):
+    data = gh_json(["repo", "view", "--json", "nameWithOwner"], what="repo view")
+    name = data.get("nameWithOwner") if isinstance(data, dict) else None
+    if not isinstance(name, str) or not REPO_RE.fullmatch(name):
+        external_error("could not determine repository from current checkout", "repo_lookup_failed")
+    return name
+
+
+def read_body(ctx, body, body_file, required=True):
+    if body is not None and body_file is not None:
+        usage("pass only one of --body or --body-file")
+    if body is None and body_file is None:
+        if required:
+            usage("missing --body or --body-file")
+        return None
+    if body is not None:
+        text = body
+    elif body_file == "-":
+        text = ctx.stdin.read()
+    else:
+        path = Path(body_file)
+        if not path.is_file():
+            policy(f"body file not found: {body_file}", "empty_body")
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as error:
+            policy(f"cannot read body file {body_file}: {error}", "empty_body")
+        if not text.strip():
+            policy(f"body file is empty: {body_file}", "empty_body")
+    if not text.strip():
+        policy("the body is empty", "empty_body")
+    return text
+
+
+def tick_criteria_body(body):
+    if not isinstance(body, str):
+        return body, 0
+    return UNCHECKED_RE.subn(r"\1- [x]", body)
+
+
+def unchecked_criteria_count(body):
+    if not isinstance(body, str):
+        return 0
+    return len(UNCHECKED_RE.findall(body))
+
+
+def repo_of_node(node, fallback):
+    if not isinstance(node, dict):
+        return fallback
+    repository = node.get("repository")
+    if isinstance(repository, dict):
+        name = repository.get("nameWithOwner")
+        if isinstance(name, str) and REPO_RE.fullmatch(name):
+            return name
+        owner = repository.get("owner")
+        if isinstance(owner, dict):
+            login = owner.get("login")
+            repo_name = repository.get("name")
+            if isinstance(login, str) and isinstance(repo_name, str):
+                candidate = f"{login}/{repo_name}"
+                if REPO_RE.fullmatch(candidate):
+                    return candidate
+    url = node.get("url")
+    if isinstance(url, str):
+        match = re.match(r"^https?://(?:www\.)?github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/[0-9]+", url)
+        if match and REPO_RE.fullmatch(match.group(1)):
+            return match.group(1)
+    return fallback
+
+
+def summarize_node(node):
+    if not isinstance(node, dict):
+        return None
+    summary = {}
+    number = node.get("number")
+    if isinstance(number, int) and not isinstance(number, bool):
+        summary["number"] = number
+    state = node.get("state")
+    if isinstance(state, str):
+        summary["state"] = state
+    url = node.get("url")
+    if isinstance(url, str):
+        summary["url"] = url
+    title = node.get("title")
+    if isinstance(title, str):
+        summary["title"] = title
+    return summary
+
+
+def summarize_nodes(value):
+    summaries = []
+    for node in nodes_of(value):
+        summary = summarize_node(node)
+        if summary is not None:
+            summaries.append(summary)
+    return summaries
+
+
+def summarize_parent(value):
+    if isinstance(value, dict) and "nodes" in value:
+        nodes = nodes_of(value)
+        return summarize_node(nodes[0]) if nodes else None
+    return summarize_node(value)
+
+
+# ---------------------------------------------------------------------------
+# GitHub read/write helpers
+# ---------------------------------------------------------------------------
+
+class Context:
+    def __init__(self, repo, json_mode, dry_run, out, err, stdin):
+        self.repo = repo
+        self.json_mode = json_mode
+        self.dry_run = dry_run
+        self.out = out
+        self.err = err
+        self.stdin = stdin
+        self.action = ""
+        self.label_cache = {}
+
+
+def read_issue(repo, number, fields):
+    data = gh_json(
+        ["issue", "view", str(number), "-R", repo, "--json", fields],
+        what=f"issue view {number}",
+    )
+    if not isinstance(data, dict):
+        external_error(f"gh issue view {number} returned non-object", "gh_parse_error")
+    return data
+
+
+def get_repo_labels(ctx, repo):
+    if repo in ctx.label_cache:
+        return ctx.label_cache[repo]
+    data = gh_json(
+        ["label", "list", "-R", repo, "--limit", "1000", "--json", "name,color,description"],
+        what="label list",
+    )
+    if not isinstance(data, list):
+        external_error(f"gh label list {repo} returned non-list", "gh_parse_error")
+    labels = {}
+    for entry in data:
+        if isinstance(entry, dict) and isinstance(entry.get("name"), str):
+            labels[entry["name"]] = entry
+    ctx.label_cache[repo] = labels
+    return labels
+
+
+def check_label_exists(ctx, repo, name):
+    existing = get_repo_labels(ctx, repo)
+    if name in existing:
+        return
+    if name in STATUS_LABEL_SET:
+        policy(
+            f"status label {name!r} is missing from {repo}; run gh-agent labels sync {repo}",
+            "state_label_missing",
+        )
+    policy(
+        f"label {name!r} does not exist in {repo}; choose an existing label from gh label list -R {repo}",
+        "label_missing",
+    )
+
+
+def validate_label_flags(ctx, repo, names, forbid_status=True):
+    checked = []
+    for raw in names:
+        if not isinstance(raw, str):
+            continue
+        name = raw.strip()
+        if not name:
+            policy("empty label", "label_missing")
+        if "," in name:
+            policy(f"pass one label per flag, not {raw!r}", "label_missing")
+        if forbid_status and name in STATUS_LABEL_SET:
+            policy(
+                f"status label {name!r} cannot be passed as a label; use --state or a transition command",
+                "status_label_forbidden",
+            )
+        if name not in checked:
+            checked.append(name)
+    for name in checked:
+        check_label_exists(ctx, repo, name)
+    return checked
+
+
+def put_labels_request(repo, number, labels):
+    run_gh(
+        ["api", "--method", "PUT", f"repos/{repo}/issues/{number}/labels", "--input", "-"],
+        input=json.dumps({"labels": labels}),
+    )
+
+
+def patch_issue_request(repo, number, payload):
+    run_gh(
+        ["api", "--method", "PATCH", f"repos/{repo}/issues/{number}", "--input", "-"],
+        input=json.dumps(payload),
+    )
+
+
+def post_issue_comment_request(repo, number, body, token):
+    result = run_gh(
+        ["api", "--method", "POST", f"repos/{repo}/issues/{number}/comments", "--input", "-"],
+        env=zubot_env(token),
+        input=json.dumps({"body": body}),
+    )
+    try:
+        data = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise CliError(4, "gh_parse_error", f"gh issue comment returned bad JSON: {error}") from error
+    if not isinstance(data, dict):
+        external_error("gh issue comment returned non-object", "gh_parse_error")
+    return data
+
+
+def list_issue_comments(repo, number):
+    result = run_gh(
+        ["api", "--paginate", "--slurp", f"repos/{repo}/issues/{number}/comments?per_page=100"]
+    )
+    try:
+        data = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise CliError(4, "gh_parse_error", f"gh issue comments returned bad JSON: {error}") from error
+    if data is None:
+        return []
+    if isinstance(data, list):
+        if data and all(isinstance(page, list) for page in data):
+            return [comment for page in data for comment in page if isinstance(comment, dict)]
+        return [comment for comment in data if isinstance(comment, dict)]
+    external_error("gh issue comments returned unexpected shape", "gh_parse_error")
+
+
+def verify_readback(repo, number, labels_before, expected_labels, expected_state=None, expected_reason=None, state_before=None):
+    readback = read_issue(repo, number, "state,labels,stateReason")
+    observed_labels = label_names(readback.get("labels"))
+    observed_state = issue_state_name(readback)
+    observed_reason_value = readback.get("stateReason")
+    observed_reason = observed_reason_value.lower() if isinstance(observed_reason_value, str) else None
+    labels_mismatch = sorted(observed_labels) != sorted(expected_labels)
+    state_mismatch = expected_state is not None and observed_state != expected_state
+    reason_mismatch = (
+        expected_reason is not None
+        and observed_reason != expected_reason.lower()
+    )
+    if labels_mismatch or state_mismatch or reason_mismatch:
+        parts = []
+        if labels_mismatch:
+            parts.append(f"labels: expected {sorted(expected_labels)}, observed {sorted(observed_labels)}")
+        if state_mismatch:
+            parts.append(f"state: expected {expected_state}, observed {observed_state}")
+        if reason_mismatch:
+            parts.append(f"state_reason: expected {expected_reason}, observed {observed_reason}")
+        raise CliError(
+            4,
+            "readback_mismatch",
+            "readback mismatch: " + "; ".join(parts),
+            reasons=parts + [f"observed labels: {sorted(observed_labels)}"],
+            data={
+                "labels_before": labels_before,
+                "labels_after": observed_labels,
+                "expected_labels": expected_labels,
+                "state_before": state_before,
+                "state_after": observed_state,
+                "expected_state": expected_state,
+            },
+            labels_before=labels_before,
+            labels_after=observed_labels,
+            state_before=state_before,
+            state_after=observed_state,
+        )
+    return observed_labels, observed_state
+
+
+def apply_label_write(
+    ctx,
+    repo,
+    number,
+    labels_before,
+    target_labels,
+    state_before=None,
+    expected_state=None,
+    payload_extra=None,
+    use_patch=False,
+    expected_reason=None,
+):
+    if ctx.dry_run:
+        return list(target_labels)
+    if use_patch:
+        payload = dict(payload_extra or {})
+        payload["labels"] = list(target_labels)
+        if expected_state is not None:
+            payload["state"] = expected_state
+        if expected_reason is not None:
+            payload["state_reason"] = expected_reason
+        patch_issue_request(repo, number, payload)
+    else:
+        put_labels_request(repo, number, target_labels)
+    observed, _ = verify_readback(
+        repo,
+        number,
+        labels_before,
+        target_labels,
+        expected_state=expected_state,
+        expected_reason=expected_reason,
+        state_before=state_before,
+    )
+    return observed
+
+
+def verify_criteria_tick(ctx, repo, number, body):
+    new_body, count = tick_criteria_body(body)
+    if count == 0:
+        return body, 0
+    if ctx.dry_run:
+        return new_body, count
+    patch_issue_request(repo, number, {"body": new_body})
+    readback = read_issue(repo, number, "body")
+    observed = readback.get("body")
+    if observed != new_body:
+        raise CliError(
+            1,
+            "criteria_not_verified",
+            "criteria tick readback did not match the ticked body",
+            reasons=["criteria readback mismatch"],
+        )
+    return new_body, count
+
+
+def parent_body(repo, number, cache):
+    key = (repo, number)
+    if key in cache:
+        cached = cache[key]
+        if isinstance(cached, CliError):
+            raise cached
+        return cached
+    try:
+        data = read_issue(repo, number, "body")
+    except CliError as error:
+        cache[key] = error
+        raise
+    body = data.get("body")
+    if not isinstance(body, str):
+        error = CliError(4, "gh_failure", f"missing body for parent {repo}#{number}")
+        cache[key] = error
+        raise error
+    cache[key] = body
+    return body
+
+
+def sweep_blocked_approved(ctx, repo, blocking_value):
+    released = []
+    warnings = []
+    seen = set()
+    parent_bodies = {}
+    for node in nodes_of(blocking_value):
+        number = node.get("number")
+        if not isinstance(number, int) or isinstance(number, bool):
+            warnings.append(f"blocked issue entry has no number: {node}")
+            continue
+        candidate_repo = repo_of_node(node, repo)
+        key = (candidate_repo, number)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            candidate = read_issue(candidate_repo, number, "state,labels,blockedBy,parent")
+        except CliError as error:
+            warnings.append(f"cannot read blocked issue {candidate_repo}#{number}: {error.message}")
+            continue
+        if issue_state_name(candidate) != "open":
+            continue
+        labels = label_names(candidate.get("labels"))
+        statuses = status_labels_in(labels)
+        if not (len(statuses) == 1 and statuses[0] == NEEDS_TRIAGE):
+            continue
+        if open_blockers(candidate.get("blockedBy")):
+            continue
+        parent = candidate.get("parent")
+        if not isinstance(parent, dict):
+            continue
+        parent_number = parent.get("number")
+        if not isinstance(parent_number, int) or isinstance(parent_number, bool):
+            continue
+        parent_repo = repo_of_node(parent, candidate_repo)
+        try:
+            body = parent_body(parent_repo, parent_number, parent_bodies)
+        except CliError as error:
+            warnings.append(f"cannot read parent {parent_repo}#{parent_number}: {error.message}")
+            continue
+        if number not in parent_approved_numbers(body):
+            continue
+        target = target_labels_for(READY_FOR_AGENT, labels)
+        try:
+            apply_label_write(
+                ctx,
+                candidate_repo,
+                number,
+                labels,
+                target,
+                state_before=NEEDS_TRIAGE,
+                expected_state="open",
+            )
+        except CliError as error:
+            warnings.append(f"could not release {candidate_repo}#{number}: {error.message}")
+            continue
+        released.append(number)
+    return released, warnings
+
+
+# ---------------------------------------------------------------------------
+# Command handlers: reads
+# ---------------------------------------------------------------------------
+
+def cmd_repo_view(ctx, tokens):
+    ctx.action = "repo.view"
+    _, positionals = parse_flags(tokens, {})
+    if len(positionals) > 1:
+        usage("repo view takes at most one owner/repo argument")
+    repo = ctx.repo
+    if positionals:
+        positional = positionals[0]
+        if not REPO_RE.fullmatch(positional):
+            usage(f"repo must be owner/repo: {positional!r}")
+        if repo is not None and repo != positional:
+            usage(f"repo {positional} does not match --repo {repo}")
+        repo = positional
+    args = ["repo", "view"]
+    if repo:
+        args.append(repo)
+    args += ["--json", "nameWithOwner,url,defaultBranchRef,isArchived"]
+    data = gh_json(args, what="repo view")
+    if not isinstance(data, dict):
+        external_error("gh repo view returned non-object", "gh_parse_error")
+    default_branch = data.get("defaultBranch")
+    if not isinstance(default_branch, str):
+        ref = data.get("defaultBranchRef")
+        if isinstance(ref, dict):
+            default_branch = ref.get("name")
+    result = {
+        "nameWithOwner": data.get("nameWithOwner"),
+        "url": data.get("url"),
+        "defaultBranch": default_branch,
+        "isArchived": data.get("isArchived"),
+    }
+    name = result["nameWithOwner"] if isinstance(result["nameWithOwner"], str) else repo
+    text = f"{result['nameWithOwner']}\t{result['url']}\t{result['defaultBranch']}\tarchived={bool(result['isArchived'])}"
+    return Result(ctx.action, repo=name, number=None, url=result["url"], data=result, text=text)
+
+
+def cmd_search(ctx, tokens):
+    flags, positionals = parse_flags(tokens, {"--limit": ("limit", "value")})
+    if len(positionals) < 2:
+        usage("search takes <issues|prs|repos|code|commits> <query>")
+    kind = positionals[0]
+    if kind not in ("issues", "prs", "repos", "code", "commits"):
+        usage(f"unknown search kind: {kind!r}")
+    ctx.action = f"search.{kind}"
+    query = " ".join(positionals[1:]).strip()
+    if not query:
+        usage("search query is empty")
+    limit = None
+    if flags["limit"] is not None:
+        limit = parse_number(flags["limit"], "--limit")
+    fields_by_kind = {
+        "issues": "number,title,url,state",
+        "prs": "number,title,url,state",
+        "repos": "fullName,url,description",
+        "code": "repository,path,url",
+        "commits": "sha,message,url,repository",
+    }
+    repo = None
+    if kind == "repos":
+        if ctx.repo is not None:
+            usage("search repos does not accept --repo or -R")
+    else:
+        repo = ctx.repo or default_repo(ctx)
+    args = ["search", kind, query, "--json", fields_by_kind[kind]]
+    if repo is not None:
+        args += ["--repo", repo]
+    if limit is not None:
+        args += ["--limit", str(limit)]
+    data = gh_json(args, what=f"search {kind}")
+    if not isinstance(data, list):
+        external_error(f"gh search {kind} returned non-list", "gh_parse_error")
+    lines = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        if kind in ("issues", "prs"):
+            lines.append(f"#{item.get('number')}\t{item.get('title')}\t{item.get('state')}\t{item.get('url')}")
+        elif kind == "repos":
+            lines.append(f"{item.get('fullName')}\t{item.get('url')}\t{item.get('description') or ''}")
+        elif kind == "code":
+            lines.append(f"{item.get('repository')}\t{item.get('path')}\t{item.get('url')}")
+        else:
+            lines.append(f"{item.get('sha')}\t{item.get('message')}\t{item.get('url')}")
+    return Result(ctx.action, data={"results": data}, text="\n".join(lines))
+
+
+def cmd_issue_view(ctx, tokens):
+    ctx.action = "issue.view"
+    flags, positionals = parse_flags(tokens, {"--comments": ("comments", "bool")})
+    if len(positionals) != 1:
+        usage("issue view takes one issue number or URL")
+    repo, number = parse_selector(ctx, positionals[0], expected_kind="issues")
+    fields = "number,url,title,body,state,stateReason,author,labels,assignees,parent,blockedBy,blocking,createdAt,updatedAt"
+    if flags["comments"]:
+        fields += ",comments"
+    issue = read_issue(repo, number, fields)
+    issue_number = issue.get("number") if isinstance(issue.get("number"), int) else number
+    url = issue.get("url")
+    lines = [f"#{issue_number} {issue.get('state')} {issue.get('title')}"]
+    if isinstance(url, str):
+        lines.append(url)
+    labels = label_names(issue.get("labels"))
+    if labels:
+        lines.append("labels: " + ", ".join(labels))
+    body = issue.get("body")
+    if isinstance(body, str) and body:
+        lines.append(body)
+    comments = issue.get("comments")
+    if flags["comments"] and isinstance(comments, list):
+        for comment in comments:
+            if isinstance(comment, dict):
+                login, _ = author_login(comment)
+                lines.append(f"--- {login or 'unknown'}")
+                lines.append(str(comment.get("body") or ""))
+    return Result(
+        ctx.action,
+        repo=repo,
+        number=issue_number,
+        url=url if isinstance(url, str) else None,
+        data=issue,
+        text="\n".join(lines),
+    )
+
+
+def cmd_issue_list(ctx, tokens):
+    ctx.action = "issue.list"
+    flags, positionals = parse_flags(
+        tokens,
+        {
+            "--state": ("state", "value"),
+            "--label": ("labels", "append"),
+            "--search": ("search", "value"),
+            "--limit": ("limit", "value"),
+        },
+    )
+    if positionals:
+        usage("issue list takes no positional arguments")
+    state = (flags["state"] or "open").lower()
+    if state not in ("open", "closed", "all"):
+        usage(f"--state must be open, closed, or all: {flags['state']!r}")
+    limit = parse_number(flags["limit"], "--limit") if flags["limit"] is not None else None
+    repo = ctx.repo or default_repo(ctx)
+    args = [
+        "issue", "list", "-R", repo, "--state", state,
+        "--json", "number,title,state,labels,url,updatedAt",
+    ]
+    for label in flags["labels"]:
+        args += ["--label", label.strip()]
+    if flags["search"] is not None:
+        args += ["--search", flags["search"]]
+    if limit is not None:
+        args += ["--limit", str(limit)]
+    data = gh_json(args, what="issue list")
+    if not isinstance(data, list):
+        external_error("gh issue list returned non-list", "gh_parse_error")
+    lines = []
+    for item in data:
+        if isinstance(item, dict):
+            lines.append(f"#{item.get('number')}\t{item.get('state')}\t{item.get('title')}\t{item.get('url')}")
+    return Result(ctx.action, repo=repo, data={"issues": data}, text="\n".join(lines))
+
+
+def cmd_pr_view(ctx, tokens):
+    ctx.action = "pr.view"
+    flags, positionals = parse_flags(tokens, {"--comments": ("comments", "bool")})
+    if len(positionals) != 1:
+        usage("pr view takes one PR number or URL")
+    repo, number = parse_selector(ctx, positionals[0], expected_kind="pull")
+    fields = (
+        "number,url,title,body,state,isDraft,mergeable,headRefOid,headRefName,"
+        "baseRefName,author,labels,reviews"
+    )
+    if flags["comments"]:
+        fields += ",comments"
+    pr = gh_json(
+        ["pr", "view", str(number), "-R", repo, "--json", fields],
+        what=f"pr view {number}",
+    )
+    if not isinstance(pr, dict):
+        external_error("gh pr view returned non-object", "gh_parse_error")
+    pr_number = pr.get("number") if isinstance(pr.get("number"), int) else number
+    url = pr.get("url")
+    lines = [f"#{pr_number} {pr.get('state')} draft={bool(pr.get('isDraft'))} {pr.get('title')}"]
+    if isinstance(url, str):
+        lines.append(url)
+    body = pr.get("body")
+    if isinstance(body, str) and body:
+        lines.append(body)
+    return Result(
+        ctx.action,
+        repo=repo,
+        number=pr_number,
+        url=url if isinstance(url, str) else None,
+        data=pr,
+        text="\n".join(lines),
+    )
+
+
+def cmd_pr_list(ctx, tokens):
+    ctx.action = "pr.list"
+    flags, positionals = parse_flags(
+        tokens,
+        {
+            "--state": ("state", "value"),
+            "--label": ("labels", "append"),
+            "--search": ("search", "value"),
+            "--head": ("head", "value"),
+            "--base": ("base", "value"),
+            "--limit": ("limit", "value"),
+        },
+    )
+    if positionals:
+        usage("pr list takes no positional arguments")
+    state = (flags["state"] or "open").lower()
+    if state not in ("open", "closed", "merged", "all"):
+        usage(f"--state must be open, closed, merged, or all: {flags['state']!r}")
+    limit = parse_number(flags["limit"], "--limit") if flags["limit"] is not None else None
+    repo = ctx.repo or default_repo(ctx)
+    args = [
+        "pr", "list", "-R", repo, "--state", state,
+        "--json", "number,title,state,isDraft,headRefName,labels,url",
+    ]
+    for label in flags["labels"]:
+        args += ["--label", label.strip()]
+    if flags["search"] is not None:
+        args += ["--search", flags["search"]]
+    if flags["head"] is not None:
+        args += ["--head", flags["head"]]
+    if flags["base"] is not None:
+        args += ["--base", flags["base"]]
+    if limit is not None:
+        args += ["--limit", str(limit)]
+    data = gh_json(args, what="pr list")
+    if not isinstance(data, list):
+        external_error("gh pr list returned non-list", "gh_parse_error")
+    lines = []
+    for item in data:
+        if isinstance(item, dict):
+            lines.append(
+                f"#{item.get('number')}\t{item.get('state')}\tdraft={bool(item.get('isDraft'))}\t"
+                f"{item.get('headRefName')}\t{item.get('title')}\t{item.get('url')}"
+            )
+    return Result(ctx.action, repo=repo, data={"prs": data}, text="\n".join(lines))
+
+
+def cmd_pr_diff(ctx, tokens):
+    ctx.action = "pr.diff"
+    flags, positionals = parse_flags(
+        tokens,
+        {"--name-only": ("name_only", "bool"), "--stat": ("stat", "bool")},
+    )
+    if len(positionals) != 1:
+        usage("pr diff takes one PR number or URL")
+    if flags["name_only"] and flags["stat"]:
+        usage("pass only one of --name-only or --stat")
+    repo, number = parse_selector(ctx, positionals[0], expected_kind="pull")
+    if flags["name_only"]:
+        result = run_gh(["pr", "diff", str(number), "-R", repo, "--name-only"])
+        files = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        return Result(
+            ctx.action,
+            repo=repo,
+            number=number,
+            data={"files": files},
+            text=result.stdout.rstrip("\n"),
+        )
+    if flags["stat"]:
+        data = gh_json(
+            ["pr", "view", str(number), "-R", repo, "--json", "files"],
+            what=f"pr view {number}",
+        )
+        files = data.get("files") if isinstance(data, dict) else []
+        if not isinstance(files, list):
+            files = []
+        stats = []
+        for entry in files:
+            if not isinstance(entry, dict):
+                continue
+            stats.append(
+                {
+                    "path": entry.get("path"),
+                    "additions": entry.get("additions"),
+                    "deletions": entry.get("deletions"),
+                }
+            )
+        lines = [
+            f"{item.get('path')} | +{item.get('additions', 0)} -{item.get('deletions', 0)}"
+            for item in stats
+        ]
+        return Result(
+            ctx.action,
+            repo=repo,
+            number=number,
+            data={"stat": stats, "files": stats},
+            text="\n".join(lines),
+        )
+    result = run_gh(["pr", "diff", str(number), "-R", repo])
+    return Result(
+        ctx.action,
+        repo=repo,
+        number=number,
+        data={"diff": result.stdout},
+        text=result.stdout.rstrip("\n"),
+    )
+
+
+def cmd_labels_list(ctx, tokens):
+    ctx.action = "labels.list"
+    _, positionals = parse_flags(tokens, {})
+    if positionals:
+        usage("labels list takes no arguments")
+    lines = [
+        f"{label['name']}\t{label['color']}\t{label['description']}"
+        for label in STATUS_LABELS
+    ]
+    return Result(ctx.action, data={"labels": STATUS_LABELS}, text="\n".join(lines))
+
+
+def cmd_api_get(ctx, tokens):
+    ctx.action = "api.get"
+    skip_next = False
+    for token in tokens:
+        if skip_next:
+            skip_next = False
+            continue
+        if token in ("--query", "--jq"):
+            skip_next = True
+            continue
+        if token.startswith("--query=") or token.startswith("--jq="):
+            continue
+        if token.startswith("-") and token != "-":
+            base = token.split("=", 1)[0]
+            if base in WRITE_FLAGS_FOR_API_GET or base in ("-X", "-f", "-F", "--method"):
+                usage(f"api get is GET only; {base} is not allowed")
+    flags, positionals = parse_flags(
+        tokens,
+        {
+            "--query": ("query", "append"),
+            "--paginate": ("paginate", "bool"),
+            "--slurp": ("slurp", "bool"),
+            "--jq": ("jq", "value"),
+        },
+    )
+    if len(positionals) != 1:
+        usage("api get takes one endpoint path")
+    path = positionals[0].strip()
+    if not path:
+        usage("api get path is empty")
+    if path.startswith("/"):
+        path = path.lstrip("/")
+    if not path:
+        usage("api get path is empty")
+    pairs = []
+    for item in flags["query"]:
+        if "=" not in item:
+            usage(f"--query must be key=value: {item!r}")
+        key, value = item.split("=", 1)
+        if not key:
+            usage(f"--query key is empty: {item!r}")
+        pairs.append((key, value))
+    endpoint = path
+    if pairs:
+        endpoint += ("&" if "?" in endpoint else "?") + urllib.parse.urlencode(pairs)
+    args = ["api", "--method", "GET", endpoint]
+    if flags["paginate"]:
+        args.append("--paginate")
+    if flags["slurp"]:
+        args.append("--slurp")
+    if flags["jq"] is not None:
+        args += ["--jq", flags["jq"]]
+    result = run_gh(args)
+    return Result(ctx.action, data={"raw": result.stdout}, text=result.stdout.rstrip("\n"))
+
+
+# ---------------------------------------------------------------------------
+# Command handlers: issue workflow
+# ---------------------------------------------------------------------------
+
+def cmd_issue_create(ctx, tokens):
+    ctx.action = "issue.create"
+    flags, positionals = parse_flags(
+        tokens,
+        {
+            "--title": ("title", "value"),
+            "--body": ("body", "value"),
+            "--body-file": ("body_file", "value"),
+            "--state": ("state", "append"),
+            "--label": ("labels", "append"),
+            "--parent": ("parent", "value"),
+            "--blocked-by": ("blocked_by", "value"),
+            "--blocking": ("blocking", "value"),
+            "--assignee": ("assignee", "append"),
+        },
+    )
+    if positionals:
+        usage("issue create takes no positional arguments")
+    if flags["title"] is None or not flags["title"].strip():
+        usage("--title is required and cannot be empty")
+    states = flags["state"]
+    if len(states) == 0:
+        usage("--state is required")
+    if len(states) > 1:
+        usage("pass exactly one --state")
+    state = states[0].strip()
+    if state not in STATUS_LABEL_SET:
+        usage(f"unknown state: {state!r}")
+    if state == IN_PROGRESS:
+        policy("in-progress is created only by issue claim", "use_claim")
+    parent = parse_number(flags["parent"], "--parent") if flags["parent"] is not None else None
+    blocked_by = parse_number_list(flags["blocked_by"], "--blocked-by") if flags["blocked_by"] is not None else []
+    blocking = parse_number_list(flags["blocking"], "--blocking") if flags["blocking"] is not None else []
+    assignees = [value.strip() for value in flags["assignee"] if value.strip()]
+    for raw in flags["labels"]:
+        name = raw.strip()
+        if name in STATUS_LABEL_SET:
+            policy(
+                f"status label {name!r} cannot be passed as a label; use --state",
+                "status_label_forbidden",
+            )
+        if not name:
+            policy("empty label", "label_missing")
+        if "," in name:
+            policy(f"pass one label per --label, not {raw!r}", "label_missing")
+    body = read_body(ctx, flags["body"], flags["body_file"], required=True)
+    repo = ctx.repo or default_repo(ctx)
+    ensure_fazuh(ctx)
+    check_label_exists(ctx, repo, state)
+    nonstate = validate_label_flags(ctx, repo, flags["labels"], forbid_status=True)
+    labels = [state] + [name for name in nonstate if name != state]
+    if ctx.dry_run:
+        return Result(
+            ctx.action,
+            repo=repo,
+            changed=True,
+            labels_after=labels,
+            state_after=state,
+            dry_run=True,
+            data={"state": state, "labels_after": labels},
+            text=f"gh-agent: dry run: issue create {repo} --state {state} --title {flags['title']!r}",
+        )
+    cmd = ["issue", "create", "-R", repo, "--title", flags["title"], "--body-file", "-"]
+    for name in labels:
+        cmd += ["--label", name]
+    if parent is not None:
+        cmd += ["--parent", str(parent)]
+    if blocked_by:
+        cmd += ["--blocked-by", ",".join(str(n) for n in blocked_by)]
+    if blocking:
+        cmd += ["--blocking", ",".join(str(n) for n in blocking)]
+    for login in assignees:
+        cmd += ["--assignee", login]
+    result = run_gh(cmd, input=body)
+    url = ""
+    for line in reversed(result.stdout.splitlines()):
+        if line.strip():
+            url = line.strip()
+            break
+    match = re.search(r"/issues/([0-9]+)$", url)
+    if not match:
+        external_error(f"gh issue create returned no issue URL: {url!r}", "gh_parse_error")
+    number = int(match.group(1))
+    return Result(
+        ctx.action,
+        repo=repo,
+        number=number,
+        url=url,
+        changed=True,
+        labels_after=labels,
+        state_after=state,
+        dry_run=False,
+        data={"number": number, "url": url, "state": state, "labels_after": labels},
+        text=url,
+    )
+
+
+def cmd_issue_edit(ctx, tokens):
+    ctx.action = "issue.edit"
+    flags, positionals = parse_flags(
+        tokens,
+        {
+            "--title": ("title", "value"),
+            "--body": ("body", "value"),
+            "--body-file": ("body_file", "value"),
+            "--add-label": ("add_label", "append"),
+            "--remove-label": ("remove_label", "append"),
+            "--assignee": ("assignee", "append"),
+            "--clear-assignees": ("clear_assignees", "bool"),
+        },
+    )
+    if len(positionals) != 1:
+        usage("issue edit takes one issue number or URL")
+    if flags["title"] is None and flags["body"] is None and flags["body_file"] is None and not flags["add_label"] and not flags["remove_label"] and not flags["assignee"] and not flags["clear_assignees"]:
+        usage("issue edit needs at least one field or label change")
+    if flags["body"] is not None and flags["body_file"] is not None:
+        usage("pass only one of --body or --body-file")
+    if flags["clear_assignees"] and flags["assignee"]:
+        usage("pass only one of --assignee or --clear-assignees")
+    if flags["title"] is not None and not flags["title"].strip():
+        usage("--title cannot be empty")
+    for raw in flags["add_label"] + flags["remove_label"]:
+        name = raw.strip()
+        if name in STATUS_LABEL_SET:
+            policy(
+                f"status label {name!r} cannot be edited through label flags; use --state or a transition command",
+                "status_label_forbidden",
+            )
+        if not name:
+            policy("empty label", "label_missing")
+        if "," in name:
+            policy(f"pass one label per flag, not {raw!r}", "label_missing")
+    body_text = None
+    if flags["body"] is not None or flags["body_file"] is not None:
+        body_text = read_body(ctx, flags["body"], flags["body_file"], required=True)
+    repo, number = parse_selector(ctx, positionals[0], expected_kind="issues")
+    ensure_fazuh(ctx)
+    existing = read_issue(repo, number, "state,title,body,labels,assignees")
+    labels_before = label_names(existing.get("labels"))
+    current_state = issue_state_name(existing) or "open"
+    add_labels = validate_label_flags(ctx, repo, flags["add_label"], forbid_status=True)
+    remove_labels = validate_label_flags(ctx, repo, flags["remove_label"], forbid_status=True)
+    working = [name for name in labels_before if name not in remove_labels]
+    for name in add_labels:
+        if name not in working:
+            working.append(name)
+    if sorted(working) == sorted(labels_before):
+        labels_changed = False
+        labels_after = labels_before
+    else:
+        labels_changed = True
+        labels_after = working
+    changed_fields = []
+    patch_payload = {}
+    if flags["title"] is not None and flags["title"] != existing.get("title"):
+        changed_fields.append("title")
+        patch_payload["title"] = flags["title"]
+    if body_text is not None and body_text != existing.get("body"):
+        changed_fields.append("body")
+        patch_payload["body"] = body_text
+    assignee_logins = None
+    if flags["clear_assignees"]:
+        assignee_logins = []
+    elif flags["assignee"] is not None:
+        assignee_logins = [value.strip() for value in flags["assignee"] if value.strip()]
+    if assignee_logins is not None:
+        current_logins = []
+        for entry in existing.get("assignees") or []:
+            if isinstance(entry, dict) and isinstance(entry.get("login"), str):
+                current_logins.append(entry["login"])
+            elif isinstance(entry, str):
+                current_logins.append(entry)
+        if current_logins != assignee_logins:
+            changed_fields.append("assignees")
+            patch_payload["assignees"] = assignee_logins
+    if labels_changed:
+        changed_fields.append("labels")
+    if ctx.dry_run:
+        return Result(
+            ctx.action,
+            repo=repo,
+            number=number,
+            changed=bool(changed_fields),
+            labels_before=labels_before,
+            labels_after=labels_after,
+            dry_run=True,
+            data={"changed_fields": changed_fields},
+            text=f"gh-agent: dry run: issue edit #{number} {', '.join(changed_fields) or 'no changes'}",
+        )
+    if changed_fields:
+        if labels_changed:
+            patch_payload["labels"] = labels_after
+        if patch_payload.keys() == {"labels"}:
+            observed = apply_label_write(
+                ctx,
+                repo,
+                number,
+                labels_before,
+                labels_after,
+                state_before=state_display(existing),
+                expected_state=current_state,
+            )
+            labels_after = observed
+        else:
+            patch_issue_request(repo, number, patch_payload)
+            if labels_changed:
+                observed, _ = verify_readback(
+                    repo,
+                    number,
+                    labels_before,
+                    labels_after,
+                    expected_state=current_state,
+                    state_before=state_display(existing),
+                )
+                labels_after = observed
+    return Result(
+        ctx.action,
+        repo=repo,
+        number=number,
+        changed=bool(changed_fields),
+        labels_before=labels_before,
+        labels_after=labels_after,
+        dry_run=False,
+        data={"changed_fields": changed_fields},
+        text=f"gh-agent: issue #{number} updated: {', '.join(changed_fields) or 'no changes'}",
+    )
+
+
+def cmd_issue_relation(ctx, verb, tokens):
+    ctx.action = f"issue.relation.{verb}"
+    flags, positionals = parse_flags(
+        tokens,
+        {
+            "--parent": ("parent", "append"),
+            "--blocked-by": ("blocked_by", "append"),
+            "--blocking": ("blocking", "append"),
+        },
+    )
+    if len(positionals) != 1:
+        usage("issue relation takes one issue number or URL")
+    occurrences = len(flags["parent"]) + len(flags["blocked_by"]) + len(flags["blocking"])
+    if occurrences != 1:
+        usage("pass exactly one of --parent, --blocked-by, or --blocking")
+    repo, number = parse_selector(ctx, positionals[0], expected_kind="issues")
+    kind = None
+    target_parent = None
+    numbers = []
+    if flags["parent"]:
+        kind = "parent"
+        if verb == "add":
+            target_parent = parse_number(flags["parent"][0], "--parent")
+            if target_parent == number:
+                policy("an issue cannot be its own parent", "self_link")
+        else:
+            if flags["parent"][0].strip():
+                parsed_parent = parse_number(flags["parent"][0], "--parent")
+                if parsed_parent == number:
+                    policy("an issue cannot be its own parent", "self_link")
+    elif flags["blocked_by"]:
+        kind = "blocked-by"
+        numbers = parse_number_list(flags["blocked_by"][0], "--blocked-by")
+        if number in numbers:
+            policy("an issue cannot be blocked by itself", "self_link")
+    else:
+        kind = "blocking"
+        numbers = parse_number_list(flags["blocking"][0], "--blocking")
+        if number in numbers:
+            policy("an issue cannot block itself", "self_link")
+    ensure_fazuh(ctx)
+    if ctx.dry_run:
+        current = read_issue(repo, number, "parent,blockedBy,blocking,subIssues")
+        return Result(
+            ctx.action,
+            repo=repo,
+            number=number,
+            changed=True,
+            dry_run=True,
+            data={
+                "parent": summarize_parent(current.get("parent")),
+                "blockedBy": summarize_nodes(current.get("blockedBy")),
+                "blocking": summarize_nodes(current.get("blocking")),
+                "children": summarize_nodes(current.get("subIssues")),
+            },
+            text=f"gh-agent: dry run: issue relation {verb} #{number} {kind}",
+        )
+    cmd = ["issue", "edit", str(number), "-R", repo]
+    if kind == "parent":
+        if verb == "add":
+            cmd += ["--parent", str(target_parent)]
+        else:
+            cmd += ["--remove-parent"]
+    elif kind == "blocked-by":
+        flag = "--add-blocked-by" if verb == "add" else "--remove-blocked-by"
+        for value in numbers:
+            cmd += [flag, str(value)]
+    else:
+        flag = "--add-blocking" if verb == "add" else "--remove-blocking"
+        for value in numbers:
+            cmd += [flag, str(value)]
+    run_gh(cmd)
+    current = read_issue(repo, number, "parent,blockedBy,blocking,subIssues")
+    data = {
+        "parent": summarize_parent(current.get("parent")),
+        "blockedBy": summarize_nodes(current.get("blockedBy")),
+        "blocking": summarize_nodes(current.get("blocking")),
+        "children": summarize_nodes(current.get("subIssues")),
+    }
+    return Result(
+        ctx.action,
+        repo=repo,
+        number=number,
+        changed=True,
+        data=data,
+        text=f"gh-agent: issue #{number} relation {verb}: {kind}",
+    )
+
+
+def cmd_issue_status_set(ctx, tokens):
+    ctx.action = "issue.status.set"
+    _, positionals = parse_flags(tokens, {})
+    if len(positionals) != 2:
+        usage("issue status set takes <n|url> <state>")
+    if positionals[1] not in STATUS_LABEL_SET:
+        usage(f"unknown state: {positionals[1]!r}")
+    state = positionals[1]
+    if state == IN_PROGRESS:
+        policy("use issue claim to move to in-progress", "use_claim")
+    repo, number = parse_selector(ctx, positionals[0], expected_kind="issues")
+    ensure_fazuh(ctx)
+    issue = read_issue(repo, number, "state,labels")
+    issue_state = issue_state_name(issue) or "closed"
+    labels_before = label_names(issue.get("labels"))
+    plan = status_set_plan(issue_state, labels_before, state)
+    if plan["outcome"] == "refuse":
+        code = plan["code"]
+        if code == "use_release":
+            policy("issue is in-progress; use issue release", code)
+        if code == "closed_issue":
+            policy("issue is closed", code)
+        policy(f"cannot set state {state}: {code}", code)
+    check_label_exists(ctx, repo, state)
+    desired = plan["labels_after"]
+    changed = plan["outcome"] == "ok"
+    if ctx.dry_run:
+        return Result(
+            ctx.action,
+            repo=repo,
+            number=number,
+            changed=changed,
+            labels_before=labels_before,
+            labels_after=desired,
+            state_before=state_display(issue),
+            state_after=state,
+            dry_run=True,
+            text=f"gh-agent: dry run: issue status set #{number} {state}",
+        )
+    if changed:
+        observed = apply_label_write(
+            ctx,
+            repo,
+            number,
+            labels_before,
+            desired,
+            state_before=state_display(issue),
+            expected_state="open",
+        )
+        labels_after = observed
+    else:
+        labels_after = labels_before
+    return Result(
+        ctx.action,
+        repo=repo,
+        number=number,
+        changed=changed,
+        labels_before=labels_before,
+        labels_after=labels_after,
+        state_before=state_display(issue),
+        state_after=state,
+        dry_run=False,
+        text=f"gh-agent: issue #{number} {state_display(issue) or 'invalid'} -> {state}",
+    )
+
+
+def cmd_issue_status_validate(ctx, tokens):
+    ctx.action = "issue.status.validate"
+    _, positionals = parse_flags(tokens, {})
+    if not positionals:
+        usage("issue status validate needs at least one issue number")
+    selectors = [parse_selector(ctx, value, expected_kind="issues") for value in positionals]
+    reports = []
+    reasons = []
+    for repo, number in selectors:
+        issue = read_issue(repo, number, "state,labels")
+        issue_state = issue_state_name(issue) or "closed"
+        labels = label_names(issue.get("labels"))
+        problems = validate_problems(issue_state, labels)
+        report = {
+            "number": number,
+            "state": state_display(issue),
+            "labels": labels,
+            "valid": not problems,
+            "problems": problems,
+        }
+        reports.append(report)
+        if problems:
+            reasons.append(f"#{number}: {', '.join(problems)}")
+    text_lines = []
+    for report in reports:
+        if report["valid"]:
+            text_lines.append(f"#{report['number']}: valid")
+        else:
+            text_lines.append(f"#{report['number']}: {', '.join(report['problems'])}")
+    if reasons:
+        return Result(
+            ctx.action,
+            ok=False,
+            exit_code=1,
+            repo=selectors[0][0],
+            number=selectors[0][1] if len(selectors) == 1 else None,
+            data={"issues": reports},
+            error_code="validation_failed",
+            error_message=f"{len(reasons)} issue(s) have invalid state labels",
+            error_reasons=reasons,
+            text="\n".join(text_lines),
+        )
+    return Result(
+        ctx.action,
+        repo=selectors[0][0],
+        number=selectors[0][1] if len(selectors) == 1 else None,
+        data={"issues": reports},
+        text="\n".join(text_lines),
+    )
+
+
+def cmd_issue_status_normalize(ctx, tokens):
+    ctx.action = "issue.status.normalize"
+    flags, positionals = parse_flags(tokens, {"--state": ("state", "append")})
+    if not positionals:
+        usage("issue status normalize needs at least one issue number")
+    if len(flags["state"]) > 1:
+        usage("pass at most one --state")
+    target = flags["state"][0] if flags["state"] else None
+    if target is not None and target not in STATUS_LABEL_SET:
+        usage(f"unknown state: {target!r}")
+    selectors = [parse_selector(ctx, value, expected_kind="issues") for value in positionals]
+    ensure_fazuh(ctx)
+    plans = []
+    for repo, number in selectors:
+        issue = read_issue(repo, number, "state,labels")
+        issue_state = issue_state_name(issue) or "closed"
+        labels_before = label_names(issue.get("labels"))
+        plan = normalize_plan(issue_state, labels_before, target)
+        if plan["outcome"] == "refuse":
+            code = plan["code"]
+            if code == "state_on_closed":
+                policy(f"issue #{number} is closed; --state is not allowed", code)
+            if code == "ambiguous_multi":
+                policy(f"issue #{number} has multiple state labels; pass --state explicitly", code)
+            policy(f"cannot normalize issue #{number}: {code}", code)
+        plans.append((repo, number, issue, issue_state, labels_before, plan))
+    for repo, number, _issue, _state, _before, plan in plans:
+        if plan["outcome"] == "ok":
+            target_state = plan["state_after"]
+            if target_state != "closed":
+                check_label_exists(ctx, repo, target_state)
+    repairs = []
+    any_changed = False
+    first = plans[0]
+    for repo, number, issue, issue_state, labels_before, plan in plans:
+        desired = plan["labels_after"]
+        changed = plan["outcome"] == "ok"
+        if ctx.dry_run:
+            labels_after = desired
+        elif changed:
+            expected_state = "closed" if issue_state == "closed" else "open"
+            observed = apply_label_write(
+                ctx,
+                repo,
+                number,
+                labels_before,
+                desired,
+                state_before=state_display(issue),
+                expected_state=expected_state,
+            )
+            labels_after = observed
+        else:
+            labels_after = labels_before
+        if changed:
+            any_changed = True
+        repairs.append(
+            {
+                "number": number,
+                "state_before": state_display(issue),
+                "state_after": plan["state_after"],
+                "labels_before": labels_before,
+                "labels_after": labels_after,
+                "changed": changed,
+            }
+        )
+    single = len(plans) == 1
+    first_repo, first_number, first_issue, _fs, first_before, first_plan = first
+    last_repair = repairs[-1] if repairs else None
+    return Result(
+        ctx.action,
+        repo=first_repo,
+        number=first_number if single else None,
+        changed=any_changed,
+        labels_before=first_before if single else None,
+        labels_after=last_repair["labels_after"] if single and last_repair else None,
+        state_before=state_display(first_issue) if single else None,
+        state_after=first_plan["state_after"] if single else None,
+        dry_run=ctx.dry_run,
+        data={"repairs": repairs},
+        text="\n".join(
+            f"gh-agent: #{repair['number']} {repair['state_before'] or 'invalid'} -> {repair['state_after']}"
+            + ("" if repair["changed"] else " (unchanged)")
+            for repair in repairs
+        ),
+    )
+
+
+def cmd_issue_claim(ctx, tokens):
+    ctx.action = "issue.claim"
+    _, positionals = parse_flags(tokens, {})
+    if len(positionals) != 1:
+        usage("issue claim takes one issue number or URL")
+    repo, number = parse_selector(ctx, positionals[0], expected_kind="issues")
+    ensure_fazuh(ctx)
+    issue = read_issue(repo, number, "state,labels,blockedBy")
+    issue_state = issue_state_name(issue) or "closed"
+    labels_before = label_names(issue.get("labels"))
+    blocked_by = issue.get("blockedBy")
+    plan = claim_plan(issue_state, labels_before, blocked_by)
+    if plan["outcome"] == "refuse":
+        code = plan["code"]
+        if code == "closed_issue":
+            policy("issue is closed", code)
+        if code == "not_ready":
+            policy(
+                "issue state must be exactly ready-for-agent to claim",
+                code,
+                reasons=plan.get("reasons"),
+            )
+        if code == "blocked":
+            policy(
+                "issue has open blockers",
+                code,
+                reasons=plan.get("reasons"),
+                data=plan.get("data"),
+            )
+    check_label_exists(ctx, repo, IN_PROGRESS)
+    changed = plan["outcome"] == "ok"
+    desired = plan["labels_after"]
+    if ctx.dry_run:
+        labels_after = desired
+    elif changed:
+        observed = apply_label_write(
+            ctx,
+            repo,
+            number,
+            labels_before,
+            desired,
+            state_before=state_display(issue),
+            expected_state="open",
+        )
+        labels_after = observed
+    else:
+        labels_after = labels_before
+    return Result(
+        ctx.action,
+        repo=repo,
+        number=number,
+        changed=changed,
+        labels_before=labels_before,
+        labels_after=labels_after,
+        state_before=state_display(issue),
+        state_after=IN_PROGRESS,
+        dry_run=ctx.dry_run,
+        data={"blockers_checked": plan.get("blockers_checked", []), "labels_after": labels_after},
+        text=f"gh-agent: issue #{number} claim -> {IN_PROGRESS}",
+    )
+
+
+def cmd_issue_release(ctx, tokens):
+    ctx.action = "issue.release"
+    flags, positionals = parse_flags(tokens, {"--to": ("to", "value")})
+    if len(positionals) != 1:
+        usage("issue release takes one issue number or URL")
+    target = flags["to"] if flags["to"] is not None else READY_FOR_AGENT
+    if target not in RELEASE_TARGETS:
+        policy(
+            f"issue release --to must be ready-for-agent or ready-for-human, got {target!r}",
+            "bad_release_target",
+        )
+    repo, number = parse_selector(ctx, positionals[0], expected_kind="issues")
+    ensure_fazuh(ctx)
+    issue = read_issue(repo, number, "state,labels")
+    issue_state = issue_state_name(issue) or "closed"
+    labels_before = label_names(issue.get("labels"))
+    plan = release_plan(issue_state, labels_before, target)
+    if plan["outcome"] == "refuse":
+        code = plan["code"]
+        if code == "closed_issue":
+            policy("issue is closed", code)
+        if code == "not_in_progress":
+            policy("issue state must be exactly in-progress to release", code)
+        policy(f"cannot release: {code}", code)
+    check_label_exists(ctx, repo, target)
+    changed = plan["outcome"] == "ok"
+    desired = plan["labels_after"]
+    if ctx.dry_run:
+        labels_after = desired
+    elif changed:
+        observed = apply_label_write(
+            ctx,
+            repo,
+            number,
+            labels_before,
+            desired,
+            state_before=state_display(issue),
+            expected_state="open",
+        )
+        labels_after = observed
+    else:
+        labels_after = labels_before
+    return Result(
+        ctx.action,
+        repo=repo,
+        number=number,
+        changed=changed,
+        labels_before=labels_before,
+        labels_after=labels_after,
+        state_before=state_display(issue),
+        state_after=target,
+        dry_run=ctx.dry_run,
+        data={"labels_after": labels_after},
+        text=f"gh-agent: issue #{number} release -> {target}",
+    )
+
+
+def cmd_issue_approvals(ctx, verb, tokens):
+    if verb != "sync":
+        usage(f"unknown issue approvals verb: {verb!r}")
+    ctx.action = "issue.approvals.sync"
+    flags, positionals = parse_flags(tokens, {"--parent": ("parent", "append")})
+    if positionals:
+        usage("issue approvals sync takes no positional arguments")
+    if not flags["parent"]:
+        usage("issue approvals sync requires --parent")
+    parents = [parse_number(value, "--parent") for value in flags["parent"]]
+    repo = ctx.repo or default_repo(ctx)
+    ensure_fazuh(ctx)
+    check_label_exists(ctx, repo, READY_FOR_AGENT)
+    marked = []
+    skipped = []
+    errors = []
+    seen = set()
+    parent_bodies = {}
+    for parent_number in parents:
+        body = parent_body(repo, parent_number, parent_bodies)
+        approved = parent_approved_numbers(body)
+        for number in sorted(approved):
+            seen_key = (parent_number, number)
+            if seen_key in seen:
+                continue
+            seen.add(seen_key)
+            try:
+                candidate = read_issue(repo, number, "state,labels,blockedBy,parent")
+            except CliError as error:
+                errors.append({"number": number, "message": error.message})
+                continue
+            reason = skip_reason(candidate, repo, parent_number)
+            if reason is not None:
+                skipped.append({"number": number, "reason": reason})
+                continue
+            if not ctx.dry_run:
+                try:
+                    reread = read_issue(repo, number, "state,labels,blockedBy,parent")
+                except CliError as error:
+                    errors.append({"number": number, "message": error.message})
+                    continue
+                reason = skip_reason(reread, repo, parent_number)
+                if reason is not None:
+                    skipped.append({"number": number, "reason": f"changed before write: {reason}"})
+                    continue
+                candidate = reread
+            labels = label_names(candidate.get("labels"))
+            if ctx.dry_run:
+                marked.append(number)
+                continue
+            try:
+                apply_label_write(
+                    ctx,
+                    repo,
+                    number,
+                    labels,
+                    target_labels_for(READY_FOR_AGENT, labels),
+                    state_before=NEEDS_TRIAGE,
+                    expected_state="open",
+                )
+            except CliError as error:
+                errors.append({"number": number, "message": error.message})
+                continue
+            marked.append(number)
+    data = {"marked": marked, "skipped": skipped, "errors": errors}
+    text_lines = [f"gh-agent: marked #{number} ready-for-agent" for number in marked]
+    text_lines += [f"gh-agent: skipped #{item['number']}: {item['reason']}" for item in skipped]
+    text_lines += [f"gh-agent: error #{item['number']}: {item['message']}" for item in errors]
+    if errors:
+        return Result(
+            ctx.action,
+            ok=False,
+            exit_code=4,
+            repo=repo,
+            changed=bool(marked),
+            dry_run=ctx.dry_run,
+            data=data,
+            error_code="approvals_sync_failed",
+            error_message=f"{len(errors)} candidate(s) failed",
+            error_reasons=[f"#{item['number']}: {item['message']}" for item in errors],
+            text="\n".join(text_lines),
+        )
+    return Result(
+        ctx.action,
+        repo=repo,
+        changed=bool(marked),
+        dry_run=ctx.dry_run,
+        data=data,
+        text="\n".join(text_lines) if text_lines else "gh-agent: no approved sub-issues eligible",
+    )
+
+
+def parent_matches(issue, parent_repo, parent_number):
+    parent = issue.get("parent")
+    if not isinstance(parent, dict):
+        return False
+    number = parent.get("number")
+    if not isinstance(number, int) or isinstance(number, bool) or number != parent_number:
+        return False
+    return repo_of_node(parent, parent_repo) == parent_repo
+
+
+def skip_reason(issue, parent_repo, parent_number):
+    if issue_state_name(issue) != "open":
+        return "closed"
+    if not parent_matches(issue, parent_repo, parent_number):
+        return f"not a sub-issue of {parent_repo}#{parent_number}"
+    labels = label_names(issue.get("labels"))
+    statuses = status_labels_in(labels)
+    if not (len(statuses) == 1 and statuses[0] == NEEDS_TRIAGE):
+        if not statuses:
+            return "state is not needs-triage (no state)"
+        return f"state is not needs-triage (currently {', '.join(statuses)})"
+    blockers = open_blockers(issue.get("blockedBy"))
+    if blockers:
+        return "open blocker"
+    return None
+
+
+def cmd_issue_comment(ctx, tokens):
+    ctx.action = "issue.comment"
+    flags, positionals = parse_flags(
+        tokens,
+        {"--body": ("body", "value"), "--body-file": ("body_file", "value")},
+    )
+    if len(positionals) != 1:
+        usage("issue comment takes one issue number or URL")
+    repo, number = parse_selector(ctx, positionals[0], expected_kind="issues")
+    body = read_body(ctx, flags["body"], flags["body_file"], required=True)
+    if ctx.dry_run:
+        return Result(
+            ctx.action,
+            repo=repo,
+            number=number,
+            changed=True,
+            dry_run=True,
+            data={"planned": True},
+            text=f"gh-agent: dry run: issue comment #{number}",
+        )
+    token = mint_zubot_token()
+    response = post_issue_comment_request(repo, number, body, token)
+    login = verify_zubot_author(response, "issue comment")
+    comment_id = response.get("id")
+    url = response.get("html_url") or response.get("url")
+    data = {"id": comment_id, "url": url, "author": login}
+    return Result(
+        ctx.action,
+        repo=repo,
+        number=number,
+        url=url if isinstance(url, str) else None,
+        changed=True,
+        dry_run=False,
+        data=data,
+        text=f"gh-agent: comment {comment_id} by {login} {url or ''}".rstrip(),
+    )
+
+
+def issue_closeout_marker_state(repo, number, marker):
+    comments = list_issue_comments(repo, number)
+    correct = False
+    wrong = []
+    for comment in comments:
+        text = comment.get("body")
+        if not isinstance(text, str) or marker not in text:
+            continue
+        login, _ = author_login(comment)
+        if login == ZUBOT_LOGIN:
+            correct = True
+        else:
+            wrong.append(login or "unknown")
+    if correct:
+        return "correct"
+    if wrong:
+        return "wrong:" + ",".join(wrong)
+    return "none"
+
+
+def cmd_issue_closeout(ctx, tokens):
+    ctx.action = "issue.closeout"
+    flags, positionals = parse_flags(
+        tokens,
+        {
+            "--pr": ("pr", "value"),
+            "--merge-commit": ("merge_commit", "value"),
+            "--commits": ("commits", "value"),
+            "--resolved": ("resolved", "bool"),
+            "--partial": ("partial", "bool"),
+        },
+    )
+    if len(positionals) != 1:
+        usage("issue closeout takes one issue number or URL")
+    if flags["pr"] is None:
+        usage("--pr is required")
+    if flags["merge_commit"] is None:
+        usage("--merge-commit is required")
+    if flags["resolved"] and flags["partial"]:
+        usage("pass only one of --resolved or --partial")
+    pr_number = parse_number(flags["pr"], "--pr")
+    merge_commit = flags["merge_commit"].strip()
+    if not SHA40_RE.fullmatch(merge_commit):
+        usage(f"--merge-commit must be a full 40-hex SHA: {merge_commit!r}")
+    commits = []
+    if flags["commits"] is not None:
+        parts = [part.strip() for part in flags["commits"].split(",")]
+        if not parts or any(not part or not SHA_TOKEN_RE.fullmatch(part) for part in parts):
+            usage(f"--commits must be comma-separated SHAs: {flags['commits']!r}")
+        commits = parts
+    resolved = bool(flags["resolved"])
+    repo, number = parse_selector(ctx, positionals[0], expected_kind="issues")
+    ensure_fazuh(ctx)
+    issue = read_issue(repo, number, "state,labels,body,blocking")
+    issue_state = issue_state_name(issue) or "closed"
+    labels_before = label_names(issue.get("labels"))
+    marker = f"Merged via #{pr_number} ({merge_commit})"
+    body_comment = marker + "."
+    if commits:
+        body_comment += "\nCommits: " + ", ".join(commits) + "."
+    comment_status = "skipped"
+    comment_id = None
+    comment_url = None
+    warnings = []
+    if issue_state == "open":
+        state = issue_closeout_marker_state(repo, number, marker)
+        if state.startswith("wrong:"):
+            author = state.split(":", 1)[1]
+            raise CliError(
+                5,
+                "author_mismatch",
+                f"closeout marker already exists with author {author}; expected {ZUBOT_LOGIN}",
+                reasons=[f"observed author: {author}"],
+                data={"author": author},
+            )
+        if state == "none":
+            if ctx.dry_run:
+                comment_status = "posted"
+            else:
+                token = mint_zubot_token()
+                response = post_issue_comment_request(repo, number, body_comment, token)
+                verify_zubot_author(response, "issue closeout comment")
+                comment_status = "posted"
+                comment_id = response.get("id")
+                comment_url = response.get("html_url") or response.get("url")
+    closed = False
+    labels_after = labels_before
+    released = []
+    criteria_ticked = 0
+    if resolved:
+        if issue_state == "open":
+            new_body, criteria_ticked = verify_criteria_tick(ctx, repo, number, issue.get("body") or "")
+            _ = new_body
+            nonstate = nonstate_labels(labels_before)
+            if ctx.dry_run:
+                labels_after = nonstate
+                closed = True
+            else:
+                labels_after = apply_label_write(
+                    ctx,
+                    repo,
+                    number,
+                    labels_before,
+                    nonstate,
+                    state_before=state_display(issue),
+                    expected_state="closed",
+                    payload_extra={"state": "closed", "state_reason": "completed"},
+                    use_patch=True,
+                    expected_reason="completed",
+                )
+                closed = True
+        else:
+            statuses = status_labels_in(labels_before)
+            if statuses:
+                nonstate = nonstate_labels(labels_before)
+                if ctx.dry_run:
+                    labels_after = nonstate
+                else:
+                    labels_after = apply_label_write(
+                        ctx,
+                        repo,
+                        number,
+                        labels_before,
+                        nonstate,
+                        state_before="closed",
+                        expected_state="closed",
+                    )
+        released, sweep_warnings = sweep_blocked_approved(ctx, repo, issue.get("blocking"))
+        warnings.extend(sweep_warnings)
+    changed = (
+        comment_status == "posted"
+        or closed
+        or sorted(labels_after) != sorted(labels_before)
+        or bool(released)
+    )
+    data = {
+        "comment": comment_status,
+        "closed": closed,
+        "released_subissues": released,
+        "labels_before": labels_before,
+        "labels_after": labels_after,
+        "warnings": warnings,
+        "criteria_ticked": criteria_ticked,
+    }
+    if comment_id is not None:
+        data["comment_id"] = comment_id
+    if comment_url is not None:
+        data["comment_url"] = comment_url
+    state_after = "closed" if (closed or issue_state == "closed") else state_display(issue)
+    return Result(
+        ctx.action,
+        repo=repo,
+        number=number,
+        url=comment_url if isinstance(comment_url, str) else None,
+        changed=changed,
+        labels_before=labels_before,
+        labels_after=labels_after,
+        state_before=state_display(issue),
+        state_after=state_after,
+        warnings=warnings,
+        dry_run=ctx.dry_run,
+        data=data,
+        text=f"gh-agent: issue #{number} closeout comment={comment_status} closed={closed}",
+    )
+
+
+def cmd_issue_close(ctx, tokens):
+    ctx.action = "issue.close"
+    flags, positionals = parse_flags(
+        tokens,
+        {"--not-planned": ("not_planned", "bool"), "--tick-criteria": ("tick_criteria", "bool")},
+    )
+    if len(positionals) != 1:
+        usage("issue close takes one issue number or URL")
+    if flags["not_planned"] and flags["tick_criteria"]:
+        usage("--not-planned cannot be combined with --tick-criteria")
+    repo, number = parse_selector(ctx, positionals[0], expected_kind="issues")
+    ensure_fazuh(ctx)
+    issue = read_issue(repo, number, "state,labels,body,blocking")
+    issue_state = issue_state_name(issue) or "closed"
+    labels_before = label_names(issue.get("labels"))
+    closed = False
+    state_reason = issue.get("stateReason")
+    if isinstance(state_reason, str):
+        state_reason = state_reason.lower()
+    else:
+        state_reason = None
+    labels_after = labels_before
+    warnings = []
+    if issue_state == "open":
+        reason = "not_planned" if flags["not_planned"] else "completed"
+        if reason == "completed":
+            unchecked = unchecked_criteria_count(issue.get("body") or "")
+            if unchecked and not flags["tick_criteria"]:
+                policy(
+                    f"issue has {unchecked} unchecked acceptance criteria; pass --tick-criteria or tick them",
+                    "unchecked_criteria",
+                )
+            if unchecked and flags["tick_criteria"]:
+                verify_criteria_tick(ctx, repo, number, issue.get("body") or "")
+        nonstate = nonstate_labels(labels_before)
+        if ctx.dry_run:
+            labels_after = nonstate
+            closed = True
+            state_reason = reason
+        else:
+            labels_after = apply_label_write(
+                ctx,
+                repo,
+                number,
+                labels_before,
+                nonstate,
+                state_before=state_display(issue),
+                expected_state="closed",
+                payload_extra={"state": "closed", "state_reason": reason},
+                use_patch=True,
+                expected_reason=reason,
+            )
+            closed = True
+            state_reason = reason
+    else:
+        statuses = status_labels_in(labels_before)
+        if statuses:
+            nonstate = nonstate_labels(labels_before)
+            if ctx.dry_run:
+                labels_after = nonstate
+            else:
+                labels_after = apply_label_write(
+                    ctx,
+                    repo,
+                    number,
+                    labels_before,
+                    nonstate,
+                    state_before="closed",
+                    expected_state="closed",
+                )
+    released, sweep_warnings = sweep_blocked_approved(ctx, repo, issue.get("blocking"))
+    warnings.extend(sweep_warnings)
+    changed = closed or sorted(labels_after) != sorted(labels_before) or bool(released)
+    data = {
+        "closed": closed,
+        "state_reason": state_reason,
+        "released_subissues": released,
+        "labels_before": labels_before,
+        "labels_after": labels_after,
+        "warnings": warnings,
+    }
+    return Result(
+        ctx.action,
+        repo=repo,
+        number=number,
+        changed=changed,
+        labels_before=labels_before,
+        labels_after=labels_after,
+        state_before=state_display(issue),
+        state_after="closed",
+        warnings=warnings,
+        dry_run=ctx.dry_run,
+        data=data,
+        text=f"gh-agent: issue #{number} closed={closed} reason={state_reason}",
+    )
+
+
+def cmd_issue_open(ctx, tokens):
+    ctx.action = "issue.open"
+    flags, positionals = parse_flags(tokens, {"--state": ("state", "append")})
+    if len(positionals) != 1:
+        usage("issue open takes one issue number or URL")
+    if len(flags["state"]) > 1:
+        usage("pass at most one --state")
+    target = flags["state"][0] if flags["state"] else NEEDS_TRIAGE
+    if target not in STATUS_LABEL_SET:
+        usage(f"unknown state: {target!r}")
+    if target == IN_PROGRESS:
+        policy("issue open cannot target in-progress", "use_claim")
+    repo, number = parse_selector(ctx, positionals[0], expected_kind="issues")
+    ensure_fazuh(ctx)
+    issue = read_issue(repo, number, "state,labels")
+    issue_state = issue_state_name(issue) or "closed"
+    labels_before = label_names(issue.get("labels"))
+    plan = open_plan(issue_state, labels_before, target)
+    if plan["outcome"] == "refuse":
+        code = plan["code"]
+        if code == "already_open":
+            policy("issue is already open", code)
+        if code == "use_claim":
+            policy("issue open cannot target in-progress", code)
+        policy(f"cannot open issue: {code}", code)
+    check_label_exists(ctx, repo, target)
+    desired = plan["labels_after"]
+    if ctx.dry_run:
+        labels_after = desired
+    else:
+        labels_after = apply_label_write(
+            ctx,
+            repo,
+            number,
+            labels_before,
+            desired,
+            state_before="closed",
+            expected_state="open",
+            payload_extra={"state": "open"},
+            use_patch=True,
+        )
+    return Result(
+        ctx.action,
+        repo=repo,
+        number=number,
+        changed=True,
+        labels_before=labels_before,
+        labels_after=labels_after,
+        state_before="closed",
+        state_after=target,
+        dry_run=ctx.dry_run,
+        data={"labels_after": labels_after},
+        text=f"gh-agent: issue #{number} reopened as {target}",
+    )
+
+
+def cmd_labels_sync(ctx, tokens):
+    ctx.action = "labels.sync"
+    _, positionals = parse_flags(tokens, {})
+    if positionals:
+        repos = positionals
+    else:
+        repos = [ctx.repo] if ctx.repo else [default_repo(ctx)]
+    for repo in repos:
+        if not REPO_RE.fullmatch(repo):
+            usage(f"invalid repo name: {repo!r}")
+    ensure_fazuh(ctx)
+    entries = []
+    totals = {"repos": 0, "created": 0, "updated": 0, "archived": 0, "failed": 0}
+    text_lines = []
+    failure_reasons = []
+    for repo in repos:
+        totals["repos"] += 1
+        entry = {"repo": repo, "created": [], "updated": [], "archived": False, "failed": None}
+        try:
+            archived_data = gh_json(
+                ["repo", "view", repo, "--json", "isArchived"],
+                what=f"repo view {repo}",
+            )
+            archived_value = archived_data.get("isArchived") if isinstance(archived_data, dict) else None
+            if isinstance(archived_value, str):
+                archived = archived_value.strip().lower() == "true"
+            else:
+                archived = bool(archived_value)
+            if archived:
+                entry["archived"] = True
+                totals["archived"] += 1
+                entries.append(entry)
+                text_lines.append(f"gh-agent: labels sync: {repo}: archived, skipped")
+                continue
+            existing = get_repo_labels(ctx, repo)
+            for label in STATUS_LABELS:
+                name = label["name"]
+                current = existing.get(name)
+                if current is None:
+                    entry["created"].append(name)
+                    if not ctx.dry_run:
+                        run_gh(
+                            [
+                                "label", "create", name, "-R", repo,
+                                "--color", label["color"], "--description", label["description"],
+                            ]
+                        )
+                else:
+                    current_color = current.get("color") or ""
+                    current_description = current.get("description") or ""
+                    if (
+                        str(current_color).lower() != label["color"].lower()
+                        or current_description != label["description"]
+                    ):
+                        entry["updated"].append(name)
+                        if not ctx.dry_run:
+                            run_gh(
+                                [
+                                    "label", "edit", name, "-R", repo,
+                                    "--color", label["color"], "--description", label["description"],
+                                ]
+                            )
+            totals["created"] += len(entry["created"])
+            totals["updated"] += len(entry["updated"])
+            changes = []
+            if entry["created"]:
+                changes.append(f"{len(entry['created'])} created ({', '.join(entry['created'])})")
+            if entry["updated"]:
+                changes.append(f"{len(entry['updated'])} updated ({', '.join(entry['updated'])})")
+            text_lines.append(
+                f"gh-agent: labels sync: {repo}: {', '.join(changes) if changes else 'up to date'}"
+            )
+        except CliError as error:
+            entry["failed"] = error.message
+            totals["failed"] += 1
+            failure_reasons.append(f"{repo}: {error.message}")
+            text_lines.append(f"gh-agent: labels sync: {repo}: failed: {error.message}")
+        entries.append(entry)
+    prefix = "dry run: " if ctx.dry_run else ""
+    summary = (
+        f"gh-agent: labels sync: {prefix}{totals['repos']} repos: "
+        f"{totals['created']} created, {totals['updated']} updated, "
+        f"{totals['archived']} archived skipped, {totals['failed']} failed"
+    )
+    text_lines.append(summary)
+    data = {"repos": entries, "totals": totals}
+    changed = bool(totals["created"] or totals["updated"])
+    if totals["failed"]:
+        return Result(
+            ctx.action,
+            ok=False,
+            exit_code=4,
+            changed=changed,
+            dry_run=ctx.dry_run,
+            data=data,
+            error_code="labels_sync_failed",
+            error_message=f"{totals['failed']} repo(s) failed",
+            error_reasons=failure_reasons,
+            text="\n".join(text_lines),
+        )
+    return Result(
+        ctx.action,
+        changed=changed,
+        dry_run=ctx.dry_run,
+        data=data,
+        text="\n".join(text_lines),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Dispatch and output
+# ---------------------------------------------------------------------------
+
+def dispatch(ctx, tokens):
+    if not tokens:
+        usage("missing command")
+    group = tokens[0]
+    rest = tokens[1:]
+    if group == "repo":
+        if not rest or rest[0] != "view":
+            usage("expected: repo view [owner/repo]")
+        return cmd_repo_view(ctx, rest[1:])
+    if group == "search":
+        return cmd_search(ctx, rest)
+    if group == "labels":
+        if not rest:
+            usage("expected: labels list|sync")
+        verb = rest[0]
+        if verb == "list":
+            return cmd_labels_list(ctx, rest[1:])
+        if verb == "sync":
+            return cmd_labels_sync(ctx, rest[1:])
+        usage(f"unknown labels verb: {verb!r}")
+    if group == "api":
+        if not rest or rest[0] != "get":
+            usage("expected: api get <path>")
+        return cmd_api_get(ctx, rest[1:])
+    if group == "pr":
+        if not rest:
+            usage("expected: pr view|list|diff")
+        verb = rest[0]
+        if verb == "view":
+            return cmd_pr_view(ctx, rest[1:])
+        if verb == "list":
+            return cmd_pr_list(ctx, rest[1:])
+        if verb == "diff":
+            return cmd_pr_diff(ctx, rest[1:])
+        usage(f"unknown pr command: {verb!r}")
+    if group == "issue":
+        if not rest:
+            usage("expected: issue create|edit|view|list|relation|status|claim|release|approvals|comment|closeout|close|open")
+        verb = rest[0]
+        args = rest[1:]
+        if verb == "create":
+            return cmd_issue_create(ctx, args)
+        if verb == "edit":
+            return cmd_issue_edit(ctx, args)
+        if verb == "view":
+            return cmd_issue_view(ctx, args)
+        if verb == "list":
+            return cmd_issue_list(ctx, args)
+        if verb == "relation":
+            if not args or args[0] not in ("add", "remove"):
+                usage("expected: issue relation add|remove")
+            return cmd_issue_relation(ctx, args[0], args[1:])
+        if verb == "status":
+            if not args or args[0] not in ("set", "validate", "normalize"):
+                usage("expected: issue status set|validate|normalize")
+            sub = args[0]
+            if sub == "set":
+                return cmd_issue_status_set(ctx, args[1:])
+            if sub == "validate":
+                return cmd_issue_status_validate(ctx, args[1:])
+            return cmd_issue_status_normalize(ctx, args[1:])
+        if verb == "claim":
+            return cmd_issue_claim(ctx, args)
+        if verb == "release":
+            return cmd_issue_release(ctx, args)
+        if verb == "approvals":
+            if not args or args[0] != "sync":
+                usage("expected: issue approvals sync")
+            return cmd_issue_approvals(ctx, "sync", args[1:])
+        if verb == "comment":
+            return cmd_issue_comment(ctx, args)
+        if verb == "closeout":
+            return cmd_issue_closeout(ctx, args)
+        if verb == "close":
+            return cmd_issue_close(ctx, args)
+        if verb == "open":
+            return cmd_issue_open(ctx, args)
+        usage(f"unknown issue command: {verb!r}")
+    usage(f"unknown command group: {group!r}")
+
+
+def result_to_json(result):
+    if result.ok:
+        obj = {"ok": True, "action": result.action}
+        if result.repo is not None:
+            obj["repo"] = result.repo
+        if result.number is not None:
+            obj["number"] = result.number
+        if result.url is not None:
+            obj["url"] = result.url
+        if result.dry_run is not None:
+            obj["dry_run"] = result.dry_run
+        if result.changed is not None:
+            obj["changed"] = result.changed
+        if result.labels_before is not None:
+            obj["labels_before"] = result.labels_before
+        if result.labels_after is not None:
+            obj["labels_after"] = result.labels_after
+        if result.state_before is not None:
+            obj["state_before"] = result.state_before
+        if result.state_after is not None:
+            obj["state_after"] = result.state_after
+        if result.data is not None:
+            obj["data"] = result.data
+        obj["warnings"] = result.warnings or []
+        return obj
+    obj = {"ok": False, "action": result.action}
+    if result.repo is not None:
+        obj["repo"] = result.repo
+    if result.number is not None:
+        obj["number"] = result.number
+    error = {
+        "code": result.error_code or "error",
+        "message": result.error_message or "error",
+        "reasons": result.error_reasons or ([result.error_message] if result.error_message else []),
+    }
+    obj["error"] = error
+    if result.dry_run is not None:
+        obj["dry_run"] = result.dry_run
+    if result.changed is not None:
+        obj["changed"] = result.changed
+    if result.labels_before is not None:
+        obj["labels_before"] = result.labels_before
+    if result.labels_after is not None:
+        obj["labels_after"] = result.labels_after
+    if result.state_before is not None:
+        obj["state_before"] = result.state_before
+    if result.state_after is not None:
+        obj["state_after"] = result.state_after
+    if result.data is not None:
+        obj["data"] = result.data
+    if result.warnings is not None:
+        obj["warnings"] = result.warnings
+    return obj
+
+
+def format_output(ctx, result):
+    if ctx.action and not result.action:
+        result.action = ctx.action
+    if ctx.json_mode:
+        if ctx.action == "api.get" and result.ok:
+            data = result.data or {}
+            ctx.out.write(data.get("raw", ""))
+        else:
+            ctx.out.write(json.dumps(result_to_json(result), sort_keys=False) + "\n")
+        return
+    if result.ok:
+        if isinstance(result.text, str) and result.text:
+            if ctx.action == "api.get":
+                ctx.out.write(result.text)
+            else:
+                ctx.out.write(result.text + "\n")
+    else:
+        if isinstance(result.text, str) and result.text:
+            ctx.err.write(result.text + "\n")
+        message = result.error_message or "error"
+        code = result.error_code or "error"
+        ctx.err.write(f"gh-agent: {message} [{code}]\n")
+        for reason in result.error_reasons or []:
+            if reason and reason != message:
+                ctx.err.write(f"gh-agent: {reason}\n")
+
+
+def error_result(action, error):
+    return Result(
+        action or "",
+        ok=False,
+        exit_code=error.exit_code,
+        repo=getattr(error, "repo", None),
+        number=getattr(error, "number", None),
+        url=getattr(error, "url", None),
+        changed=getattr(error, "changed", None),
+        labels_before=error.labels_before,
+        labels_after=error.labels_after,
+        state_before=error.state_before,
+        state_after=error.state_after,
+        data=error.data,
+        dry_run=None,
+        error_code=error.code,
+        error_message=error.message,
+        error_reasons=error.reasons,
+    )
+
+
+def run_cli(argv, out=None, err=None, stdin=None):
+    out = out if out is not None else sys.stdout
+    err = err if err is not None else sys.stderr
+    stdin = stdin if stdin is not None else sys.stdin
+    json_hint = "--json" in argv
+    ctx = None
+    if argv and argv[0] in ("-h", "--help"):
+        out.write(__doc__.split("\n\n")[1] + "\n")
+        return 0
+    try:
+        repo, json_mode, dry_run, rest = extract_globals(argv)
+        ctx = Context(repo, json_mode, dry_run, out, err, stdin)
+        result = dispatch(ctx, rest)
+        format_output(ctx, result)
+        return result.exit_code
+    except CliError as error:
+        json_mode = ctx.json_mode if ctx is not None else json_hint
+        fake_ctx = Context(ctx.repo if ctx is not None else None, json_mode, False, out, err, stdin)
+        fake_ctx.action = ctx.action if ctx is not None else ""
+        result = error_result(fake_ctx.action, error)
+        format_output(fake_ctx, result)
+        return error.exit_code
+    except KeyboardInterrupt:
+        return 130
+
+
+def main(argv=None):
+    return run_cli(sys.argv[1:] if argv is None else argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

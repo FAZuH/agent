@@ -121,6 +121,8 @@ cmd_ci_python() {
     python3 scripts/route_test.py
     python3 scripts/status-labels-test.py
     python3 scripts/issue-create-test.py
+    python3 scripts/gh-agent-test.py
+    python3 scripts/gh-agent-model-test.py
     python3 scripts/github-bot-mcp-test.py
     python3 scripts/opencode-instructions-test.py
     python3 scripts/reviewer-home-test.py

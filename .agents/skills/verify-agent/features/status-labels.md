@@ -8,15 +8,17 @@ One shared set of eight GitHub status labels across active repos. `scripts/statu
 - `status-labels-sync`: creates or updates only the eight shared labels in each
   given repo, leaves other labels alone, skips archived repos, and keeps going
   after a per-repo failure. `--dry-run` reads labels but writes nothing.
-- `issue-create`: files an issue through `scripts/issue-create`, defaulting to
-  `needs-triage`, never adding `ready-for-agent` implicitly, refusing
-  `planned` + `ready-for-agent`, and validating labels against the repo.
+- `issue-create`: files an issue through `scripts/issue-create` with an
+  explicit `--state` (no default), never adding `ready-for-agent` implicitly,
+  refusing more than one status label (including `planned` with
+  `ready-for-agent`), and validating labels against the repo.
 - `pr-land-cleanup`: after a merge, `scripts/pr-land` removes all shared status
   labels from linked issues in `CLOSED` state, leaves type/scope labels alone,
-  and adds `ready-for-agent` to open approved sub-issues that the closed ones
-  unblocked; sub-issues already ready, carrying a holding label, or with an
-  open blocker are skipped. Cleanup is best-effort and branch deletion still
-  runs.
+  and replaces labels with `ready-for-agent` (plus non-state labels) on open
+  approved sub-issues that the closed ones unblocked only when their only
+  status label is `needs-triage`; unlabeled, other-status, already-ready, or
+  blocked sub-issues are skipped. Cleanup is best-effort and branch deletion
+  still runs.
 - `claim-release`: agent-side skills set `in-progress` when an issue's Board
   task is claimed and remove it on release, fail, or block; complete leaves
   labels to `pr-land`, and the Board server never writes GitHub.
@@ -70,9 +72,9 @@ reports no failure.
   check `skills/workflow/gh-deploy/scripts/protect-main` actually writes and
   preserves that bypass actor; a rerun replaces the bypass list.
 - A closeout or approvals implementation marks ready only issues whose parent
-  matches (repo and number), and skips candidates already carrying
-  `ready-for-agent` or a holding label, matching `docs/agents/triage-labels.md`
-  and `scripts/pr-land`.
+  matches (repo and number), and releases only open approved sub-issues whose
+  only status label is `needs-triage` with all blockers closed, matching
+  `docs/agents/triage-labels.md` and `scripts/pr-land`.
 - `pr-land` requires a ZuBot Jr approval at the head commit and every existing
   check passed. A PR with no rollup checks and no suite check runs passes and
   prints the no-checks note on stderr for merge and `--check`; failed or

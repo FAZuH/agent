@@ -61,7 +61,7 @@ def parent_ref(number, url=None):
 
 
 FAKE_GH = r"""#!/usr/bin/env python3
-import json, os, sys
+import json, os, re, sys
 root = os.path.dirname(os.path.abspath(__file__))
 args = sys.argv[1:]
 with open(os.path.join(root, "log"), "a") as log:
@@ -114,7 +114,20 @@ elif any("check-suites" in arg for arg in args):
 elif any("/merge" in arg for arg in args):
     sys.stdout.write(json.dumps({"sha": "c" * 40}))
 elif args[:1] == ["api"]:
-    pass
+    if "--method" in args and args[args.index("--method") + 1] == "PUT" and any(arg.endswith("/labels") for arg in args):
+        path = next(arg for arg in args if arg.endswith("/labels"))
+        match = re.fullmatch(r"repos/([\w.-]+/[\w.-]+)/issues/([0-9]+)/labels", path)
+        if not match:
+            sys.stderr.write("bad labels path\n")
+            sys.exit(1)
+        repo, number = match.group(1), match.group(2)
+        if f"{repo}#{number}" in load("fail.json"):
+            sys.stderr.write("label update refused\n")
+            sys.exit(1)
+        payload = json.load(sys.stdin)
+        issues = load("issues.json")
+        issues[repo][number]["labels"] = [{"name": name} for name in payload["labels"]]
+        save("issues.json", issues)
 else:
     sys.stderr.write("unexpected gh call: " + " ".join(args) + "\n")
     sys.exit(1)
@@ -353,7 +366,7 @@ class Command(unittest.TestCase):
             "o/r": {
                 "9": issue("CLOSED", ["in-progress"], blocking=nodes(node(10))),
                 "10": issue(
-                    "OPEN", ["enhancement"],
+                    "OPEN", ["enhancement", "needs-triage"],
                     blockedBy=nodes(node(9, "CLOSED")),
                     parent=parent_ref(50),
                 ),
@@ -364,22 +377,20 @@ class Command(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stderr, "")
         self.assertEqual([label["name"] for label in final["o/r"]["10"]["labels"]], ["enhancement", "ready-for-agent"])
-        edits = [line for line in log if "issue edit" in line]
-        self.assertEqual(edits, [
-            "own issue edit 9 --repo o/r --remove-label in-progress",
-            "own issue edit 10 --repo o/r --add-label ready-for-agent",
-        ])
+        self.assertIn("own issue edit 9 --repo o/r --remove-label in-progress", log)
+        self.assertIn("own api --method PUT repos/o/r/issues/10/labels --input -", log)
+        self.assertFalse([line for line in log if "issue edit 10" in line], log)
 
     def test_approved_ranges_union_and_unlisted_candidates(self):
         issues = {
             "o/r": {
                 "9": issue("CLOSED", blocking=nodes(*(node(n) for n in range(10, 16)))),
-                "10": issue("OPEN", blockedBy=nodes(node(9, "CLOSED")), parent=parent_ref(50)),
-                "11": issue("OPEN", blockedBy=nodes(node(9, "CLOSED")), parent=parent_ref(50)),
+                "10": issue("OPEN", ["needs-triage"], blockedBy=nodes(node(9, "CLOSED")), parent=parent_ref(50)),
+                "11": issue("OPEN", ["needs-triage"], blockedBy=nodes(node(9, "CLOSED")), parent=parent_ref(50)),
                 "12": issue("OPEN", blockedBy=nodes(node(9, "CLOSED")), parent=parent_ref(50)),
-                "13": issue("OPEN", blockedBy=nodes(node(9, "CLOSED")), parent=parent_ref(50)),
-                "14": issue("OPEN", blockedBy=nodes(node(9, "CLOSED")), parent=parent_ref(50)),
-                "15": issue("OPEN", blockedBy=nodes(node(9, "CLOSED")), parent=parent_ref(51)),
+                "13": issue("OPEN", ["needs-triage"], blockedBy=nodes(node(9, "CLOSED")), parent=parent_ref(50)),
+                "14": issue("OPEN", ["needs-triage"], blockedBy=nodes(node(9, "CLOSED")), parent=parent_ref(50)),
+                "15": issue("OPEN", ["needs-triage"], blockedBy=nodes(node(9, "CLOSED")), parent=parent_ref(51)),
                 "50": {"body": "Approved: #10-#11, #13\nApproved: #14"},
                 "51": {"body": "No approval line"},
             }
@@ -392,12 +403,16 @@ class Command(unittest.TestCase):
                 ["ready-for-agent"],
                 number,
             )
-        for number in ("12", "15"):
-            self.assertEqual(final["o/r"][number]["labels"], [], number)
+        self.assertEqual([label["name"] for label in final["o/r"]["12"]["labels"]], [])
+        self.assertEqual([label["name"] for label in final["o/r"]["15"]["labels"]], ["needs-triage"])
 
-    def test_holding_labels_skip_candidate(self):
-        cases = [[label] for label in sorted(pr_land.HOLDING_LABELS)]
-        cases.append(sorted(pr_land.HOLDING_LABELS))
+    def test_only_exact_needs_triage_is_released(self):
+        cases = [
+            [], ["planned"], ["needs-info"], ["needs-design"], ["ready-for-human"],
+            ["wontfix"], ["ready-for-agent"], ["in-progress"],
+            ["needs-triage", "planned"], ["needs-triage", "enhancement", "ready-for-human"],
+            ["enhancement"],
+        ]
         for labels in cases:
             issues = {
                 "o/r": {
@@ -413,30 +428,43 @@ class Command(unittest.TestCase):
             done, log, final = self.land(refs=[ref(9)], issues=issues)
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual([label["name"] for label in final["o/r"]["10"]["labels"]], labels)
-            self.assertFalse([line for line in log if "issue edit 10" in line], (labels, log))
+            self.assertFalse([line for line in log if "labels" in line and "issues/10/" in line], (labels, log))
+
+    def test_unlabeled_approved_candidate_is_skipped(self):
+        issues = {
+            "o/r": {
+                "9": issue("CLOSED", blocking=nodes(node(10))),
+                "10": issue("OPEN", ["enhancement"], blockedBy=nodes(node(9, "CLOSED")), parent=parent_ref(50)),
+                "50": {"body": "Approved: #10"},
+            }
+        }
+        done, log, final = self.land(refs=[ref(9)], issues=issues)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([label["name"] for label in final["o/r"]["10"]["labels"]], ["enhancement"])
+        self.assertFalse([line for line in log if "issues/10/" in line], log)
 
     def test_open_blocker_skips_but_all_closed_and_absent_mark(self):
         issues = {
             "o/r": {
                 "9": issue("CLOSED", blocking=nodes(node(10), node(11), node(12), node(13))),
                 "10": issue(
-                    "OPEN",
+                    "OPEN", ["needs-triage"],
                     blockedBy=nodes(node(9, "CLOSED"), node(99, "OPEN")),
                     parent=parent_ref(50),
                 ),
                 "11": issue(
-                    "OPEN",
+                    "OPEN", ["needs-triage"],
                     blockedBy=nodes(node(9, "CLOSED"), node(98, "CLOSED")),
                     parent=parent_ref(50),
                 ),
-                "12": issue("OPEN", blockedBy=nodes(), parent=parent_ref(50)),
-                "13": issue("OPEN", parent=parent_ref(50)),
+                "12": issue("OPEN", ["needs-triage"], blockedBy=nodes(), parent=parent_ref(50)),
+                "13": issue("OPEN", ["needs-triage"], parent=parent_ref(50)),
                 "50": {"body": "Approved: #10-#13"},
             }
         }
         done, log, final = self.land(refs=[ref(9)], issues=issues)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(final["o/r"]["10"]["labels"], [])
+        self.assertEqual([label["name"] for label in final["o/r"]["10"]["labels"]], ["needs-triage"])
         for number in ("11", "12", "13"):
             self.assertEqual(
                 [label["name"] for label in final["o/r"][number]["labels"]],
@@ -486,12 +514,12 @@ class Command(unittest.TestCase):
                 "9": issue("CLOSED", ["in-progress"], blocking=nodes(node(10))),
                 "20": issue("CLOSED", ["planned"], blocking=nodes(node(10), node(11))),
                 "10": issue(
-                    "OPEN",
+                    "OPEN", ["needs-triage"],
                     blockedBy=nodes(node(9, "CLOSED"), node(20, "CLOSED")),
                     parent=parent_ref(50),
                 ),
                 "11": issue(
-                    "OPEN",
+                    "OPEN", ["needs-triage"],
                     blockedBy=nodes(node(20, "CLOSED")),
                     parent=parent_ref(50),
                 ),
@@ -502,10 +530,10 @@ class Command(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual([label["name"] for label in final["o/r"]["10"]["labels"]], ["ready-for-agent"])
         self.assertEqual([label["name"] for label in final["o/r"]["11"]["labels"]], ["ready-for-agent"])
-        adds = [line for line in log if "--add-label" in line]
-        self.assertEqual(adds, [
-            "own issue edit 10 --repo o/r --add-label ready-for-agent",
-            "own issue edit 11 --repo o/r --add-label ready-for-agent",
+        writes = [line for line in log if "issues/" in line and line.endswith("/labels --input -")]
+        self.assertEqual(writes, [
+            "own api --method PUT repos/o/r/issues/10/labels --input -",
+            "own api --method PUT repos/o/r/issues/11/labels --input -",
         ])
 
     def test_cross_repo_candidate_uses_its_repository(self):
@@ -518,7 +546,7 @@ class Command(unittest.TestCase):
             },
             "up/other": {
                 "12": issue(
-                    "OPEN", ["scope:x"],
+                    "OPEN", ["scope:x", "needs-triage"],
                     blockedBy=nodes(node(9, "CLOSED", url="https://github.com/o/r/issues/9")),
                     parent=parent_ref(5, "https://github.com/up/other/issues/5"),
                 ),
@@ -532,7 +560,7 @@ class Command(unittest.TestCase):
             ["scope:x", "ready-for-agent"],
         )
         self.assertIn(
-            "own issue edit 12 --repo up/other --add-label ready-for-agent",
+            "own api --method PUT repos/up/other/issues/12/labels --input -",
             log,
         )
 
@@ -541,7 +569,7 @@ class Command(unittest.TestCase):
             "o/r": {
                 "9": issue("CLOSED", blocking=nodes(node(10))),
                 "10": issue(
-                    "OPEN",
+                    "OPEN", ["needs-triage"],
                     blockedBy=nodes(node(9, "CLOSED")),
                     parent=parent_ref(50),
                 ),
@@ -554,7 +582,7 @@ class Command(unittest.TestCase):
         self.assertIn("o/r#10", done.stderr)
         self.assertIn("label update refused", done.stderr)
         self.assertNotIn("Traceback", done.stderr)
-        self.assertEqual(final["o/r"]["10"]["labels"], [])
+        self.assertEqual([label["name"] for label in final["o/r"]["10"]["labels"]], ["needs-triage"])
         self.assertTrue(log[-1].endswith("/git/refs/heads/feat/x"), log[-1])
 
     def test_closed_label_failure_still_marks_unblocked_candidate(self):
@@ -562,7 +590,7 @@ class Command(unittest.TestCase):
             "o/r": {
                 "9": issue("CLOSED", ["in-progress"], blocking=nodes(node(10))),
                 "10": issue(
-                    "OPEN",
+                    "OPEN", ["needs-triage"],
                     blockedBy=nodes(node(9, "CLOSED")),
                     parent=parent_ref(50),
                 ),

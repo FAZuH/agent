@@ -49,21 +49,24 @@ metadata:
    # write the draft to "$body"
    test -s "$body" && scripts/issue-create --repo <owner/repo> \
      --title "<title>" --body-file "$body" \
-     --label "<type>" --label "<scope>"
+     --state "needs-triage" --label "<type>" --label "<scope>"
    rm "$body"
    ```
 
-   Labels come from the shared status list (`scripts/status-labels list`) and
-   from labels the repo has (`gh label list -R <repo>`). The script refuses a
-   label the repo lacks, refuses `planned` with `ready-for-agent`, and applies
-   `needs-triage` when no status label is given. Triage only when asked. Pass
-   `ready-for-agent` only after the maintainer approves in writing, and never
-   from a template. When the issue clearly belongs to one scope (a subsystem,
-   tool or feature name such as `zubot`), prefer the matching scope label. If
-   no matching scope label exists, ask the user with the prompt tool whether to
-   create one (propose name, description, color); create it only on approval.
-   Link parents and blockers with `--parent` and `--blocked-by` as that tracker
-   doc says. `--dry-run` prints the command and creates nothing; the script
-   prints the new issue URL.
+   Pass exactly one status with `--state`; there is no default, and a call
+   without a status fails. A shared status name passed to `--label` is
+   translated to `--state` for the legacy form. Use `--state needs-triage` when
+   nobody has judged the issue yet, and triage only when asked. Pass
+   `--state ready-for-agent` only after the maintainer approves in writing,
+   and never from a template. `--label` carries non-status labels such as type
+   and scope, from labels the repo has (`gh label list -R <repo>`). The script
+   refuses a label the repo lacks and refuses more than one status label. When
+   the issue clearly belongs to one scope (a subsystem, tool or feature name
+   such as `zubot`), prefer the matching scope label. If no matching scope
+   label exists, ask the user with the prompt tool whether to create one
+   (propose name, description, color); create it only on approval. Link
+   parents and blockers with `--parent` and `--blocked-by` as that tracker doc
+   says. `--dry-run` prints the command and creates nothing; the script prints
+   the new issue URL.
 
 7. **Report** the number and URL.
