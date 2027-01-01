@@ -101,6 +101,27 @@ ALLOWLISTED_IGNORED = (
 )
 PROTECTED_BRANCHES = frozenset({"main", "master", "deploy"})
 PR_WATCH_USAGE = "Usage: pr-watch [<pr-number>|<pr-url>] [--timeout DURATION]"
+WORKTREE_HELP = (
+    "Usage: gh-agent worktree cleanup [DIR]\n"
+    "       gh-agent worktree cleanup [--directory DIR | --all [--root DIR]] [--apply]\n"
+    "\n"
+    "Remove merged local worktrees and branches; dry-run unless --apply is given.\n"
+)
+WORKTREE_CLEANUP_HELP = (
+    "Usage: gh-agent worktree cleanup [DIR] [--directory DIR | --all [--root DIR]] [--apply]\n"
+    "\n"
+    "Default target is the current checkout. --directory or a positional DIR targets one\n"
+    "repository; --all scans repositories and worktrees under --root DIR (default ~/Projects).\n"
+    "Dry-run by default; --apply removes clean merged worktrees then branches.\n"
+    "Keep reasons include in-use processes or OpenCode sessions and existing safety guards.\n"
+    "\n"
+    "Options:\n"
+    "  --directory DIR  repository directory to clean\n"
+    "  --all            scan repositories under --root\n"
+    "  --root DIR       root directory for --all (default ~/Projects)\n"
+    "  --apply          remove instead of only reporting\n"
+    "  --help, -h       show this help\n"
+)
 DEFAULT_TIMEOUT = "30m"
 ATTACH_TEXT = "listening for events"
 DURATION_UNITS = {
@@ -2614,6 +2635,93 @@ def path_size(path):
     return total
 
 
+def process_cwd_pids(path):
+    pids = []
+    proc = Path("/proc")
+    try:
+        entries = list(proc.iterdir())
+    except OSError:
+        return pids
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            cwd = os.readlink(entry / "cwd")
+        except OSError:
+            continue
+        if not cwd or not cwd.startswith("/"):
+            continue
+        if cwd.endswith(" (deleted)"):
+            cwd = cwd[: -len(" (deleted)")]
+        try:
+            resolved = Path(cwd).resolve()
+        except OSError:
+            continue
+        if path_within(resolved, path):
+            pids.append(int(entry.name))
+    pids.sort()
+    return pids
+
+
+def opencode_session_directories(cwd):
+    binary = shutil.which("opencode")
+    if binary is None:
+        return None
+    try:
+        done = subprocess.run(
+            [binary, "session", "list", "--format", "json", "--max-count", "10000"],
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    try:
+        entries = json.loads(done.stdout)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(entries, list):
+        return None
+    sessions = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        session_id = entry.get("id")
+        directory = entry.get("directory")
+        if (
+            isinstance(session_id, str)
+            and session_id
+            and isinstance(directory, str)
+            and directory
+        ):
+            sessions.append((session_id, directory))
+    return sessions
+
+
+def session_using_path(path, sessions):
+    if not sessions:
+        return None
+    for session_id, directory in sessions:
+        if path_within(directory, path):
+            return session_id
+    return None
+
+
+def worktree_in_use_reason(path, sessions):
+    pids = process_cwd_pids(path)
+    if pids:
+        label = "process" if len(pids) == 1 else "processes"
+        return f"in use by {label} " + ", ".join(str(pid) for pid in pids)
+    session_id = session_using_path(path, sessions)
+    if session_id is not None:
+        return f"in use by session {session_id}"
+    return None
+
+
 def ignored_entry_allowlisted(entry_path):
     parts = [part for part in entry_path.strip("/").split("/") if part and part != "."]
     return any(part in ALLOWLISTED_IGNORED for part in parts)
@@ -2869,6 +2977,9 @@ def cleanup_pr_merge_local(pr, repo, head_sha, merged_sha, disabled):
             return keep("worktree contains cwd")
         if common is not None and common.name == ".git" and Path(path).resolve() == Path(main_root).resolve():
             return keep("main checkout")
+        in_use = worktree_in_use_reason(path, opencode_session_directories(main_root))
+        if in_use:
+            return keep(in_use)
         state = worktree_checks(path)
         info["ignored_paths"] = state["ignored_paths"]
         info["ignored_size"] = state["ignored_size"]
@@ -3138,6 +3249,7 @@ def cleanup_repo(repo_dir, apply, invoking, under_root=None):
         if branch:
             branch_to_worktrees.setdefault(branch, []).append(record)
     gh_lookup = {"failed": False, "slug_warned": False, "cache": {}}
+    sessions = {"loaded": False, "value": None}
 
     def merged_proof(branch, tip):
         if default_branch:
@@ -3195,6 +3307,13 @@ def cleanup_repo(repo_dir, apply, invoking, under_root=None):
             reason = "current branch"
         elif len(branch_to_worktrees.get(branch, [])) > 1:
             reason = "branch checked out in another worktree"
+        if reason is None and branch:
+            if sessions["loaded"] is False:
+                sessions["value"] = opencode_session_directories(main_root)
+                sessions["loaded"] = True
+            in_use = worktree_in_use_reason(path, sessions["value"])
+            if in_use:
+                reason = in_use
         if reason is None and branch:
             checks = worktree_checks(path)
             ignored_info = checks
@@ -3306,11 +3425,16 @@ def cleanup_item_line(item):
         return f"{prog}: removed {target}"
     if item.get("action") == "keep":
         return f"{prog}: keep {target}: {item.get('reason')}{cleanup_ignored_note(item)}"
-    return f"{prog}: {item['action']} {target}{cleanup_ignored_note(item)}"
+    action = item["action"]
+    if item.get("status") == "would-remove" and not action.startswith("would "):
+        action = "would " + action
+    return f"{prog}: {action} {target}{cleanup_ignored_note(item)}"
 
 
 def cmd_worktree_cleanup(ctx, tokens):
     ctx.action = "worktree.cleanup"
+    if any(token in ("-h", "--help") for token in tokens):
+        return Result(ctx.action, data={"usage": WORKTREE_CLEANUP_HELP}, text=WORKTREE_CLEANUP_HELP)
     flags, positionals = parse_flags(
         tokens,
         {
@@ -5466,6 +5590,8 @@ def dispatch(ctx, tokens):
             usage("expected: api get <path>")
         return cmd_api_get(ctx, rest[1:])
     if group == "worktree":
+        if rest and rest[0] in ("-h", "--help"):
+            return Result("worktree.help", data={"usage": WORKTREE_HELP}, text=WORKTREE_HELP)
         if not rest or rest[0] != "cleanup":
             usage("expected: worktree cleanup [--directory DIR] [--all] [--root DIR] [--apply]")
         return cmd_worktree_cleanup(ctx, rest[1:])
