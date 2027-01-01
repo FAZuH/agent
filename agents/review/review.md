@@ -209,10 +209,10 @@ findings and verification outcome together in one combined verdict.
   ONLY `.agents/skills/verify-*` on its own branch created from the default
   branch in a temporary worktree under `/tmp/opencode/**`, never in the PR
   under review, the reviewer worktree, or the PR's branch. Commit, push the
-  branch as FAZuH, and open its PR with `gh pr create` after @report-hygiene.
+  branch as FAZuH, and open its PR with `gh-agent pr create` after @report-hygiene.
   Remove the temporary worktree when done.
-- A fix that removes or loosens a check gets the `ready-for-human` label
-  (FAZuH merges); other fixes follow normal review and merge. The tool PR gets
+- A fix that removes or loosens a check gets the `ready-for-human` hold
+  (`gh-agent pr hold <pr>`; FAZuH merges); other fixes follow normal review and merge. The tool PR gets
   its own separate reviewer like any other PR.
 - Return `BLOCKED` for the commit under review and attach the tool-fix PR link
   only when the gap stops checking a touched feature; until the fix lands, rerun

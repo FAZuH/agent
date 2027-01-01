@@ -39,7 +39,7 @@ Commit reviewed work to the local `deploy` branch, then run `./sync.sh deploy`. 
 - [Skills](docs/skills.md): repo, external, and bonus skills, one line each
 - [Skill Guide](docs/skill-guide.md): which skills to load at each phase of a change
 - [Agents](docs/agents.md): all 12 agent definitions, by role
-- [GitHub Bot MCP](docs/github-bot-mcp.md): shared bot MCP container, token relay, creation guard, and troubleshooting
+- [GitHub Bot MCP](docs/github-bot-mcp.md): legacy bot MCP container, token relay, creation guard, and troubleshooting; replaced by `gh-agent` and removed in migration step 5
 - [Plugins](plugins/): the OpenCode plugins, one README per plugin directory; command definitions live in `commands/`
 - [Commit and Changelog](docs/dev/commit-changelog.md): how this repository writes commits and changelog entries
 - [Commit Scopes](docs/dev/commit-scopes.md): the closed vocabulary of Conventional Commit scopes

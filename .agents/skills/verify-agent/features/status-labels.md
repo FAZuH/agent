@@ -1,40 +1,28 @@
 # Status labels
 
-One shared set of eight GitHub status labels across active repos. `scripts/status-labels` owns the names, descriptions, and colors.
+One shared set of eight GitHub status labels across active repos. `scripts/status-labels` owns the names, descriptions, and colors; `gh-agent` imports them and enforces the issue state machine.
 
 ## Sub-features
 
-- `status-labels-list`: prints the canonical labels, or JSON with `--json`.
-- `status-labels-sync`: creates or updates only the eight shared labels in each
-  given repo, leaves other labels alone, skips archived repos, and keeps going
-  after a per-repo failure. `--dry-run` reads labels but writes nothing.
-- `issue-create`: `scripts/issue-create` is an alias over `gh-agent issue
-  create`; it requires an explicit `--state` (no default; a single status
-  `--label` becomes `--state`), never adds `ready-for-agent` implicitly,
-  refuses more than one status label (including `planned` with
-  `ready-for-agent`), and validates labels against the repo.
-- `pr-land-cleanup`: after a merge, `scripts/pr-land` removes all shared status
-  labels from linked issues in `CLOSED` state, leaves type/scope labels alone,
-  and replaces labels with `ready-for-agent` (plus non-state labels) on open
-  approved sub-issues that the closed ones unblocked only when their only
-  status label is `needs-triage`; unlabeled, other-status, already-ready, or
-  blocked sub-issues are skipped. Cleanup is best-effort and branch deletion
-  still runs.
-- `claim-release`: agent-side skills set `in-progress` when an issue's Board
-  task is claimed and remove it on release, fail, or block; complete leaves
-  labels to `pr-land`, and the Board server never writes GitHub.
+- `status-labels-list`: `scripts/status-labels list [--json]` and `gh-agent labels list` print the canonical labels.
+- `status-labels-sync`: `gh-agent labels sync [--dry-run] [repo...]` (or the `scripts/status-labels sync` CLI) creates or updates only the eight shared labels in each repo, leaves other labels alone, skips archived repos, and keeps going after a per-repo failure. `--dry-run` reads labels but writes nothing.
+- `gh-agent-status`: `gh-agent issue create --state` requires exactly one of seven non-`in-progress` states (no default; never adds `needs-triage` implicitly); `gh-agent issue status set` replaces all eight status labels in one full-array API write and verifies the readback; `gh-agent issue status validate <n>...` and `normalize <n>...` repair `no_state`, `multiple_state`, and `state_on_closed`; `gh-agent issue open <n>` sets the state in the same issue update. Status labels are refused in `--label`/`--add-label`/`--remove-label`.
+- `claim-release`: agent-side skills claim with `gh-agent issue claim <n>` after claiming the Board task (`ready-for-agent` -> `in-progress`), release with `gh-agent issue release <n>` (`in-progress` -> `ready-for-agent`; `--to ready-for-human` hands off); `renew` changes no label, `complete` leaves labels to merge and closeout, and the Board server never writes GitHub. Board keeps an active task for `ready-for-agent` or `in-progress`; zero or multiple state labels leave the task unchanged.
+- `pr-merge-cleanup`: after a merge, `gh-agent pr merge` (compatibility alias `scripts/pr-land` during migration) removes all shared status labels from linked issues in `CLOSED` state, leaves type/scope labels alone, and replaces labels with `ready-for-agent` (plus non-state labels) on open approved sub-issues that the closed ones unblocked only when their only status label is `needs-triage`; unlabeled, other-status, already-ready, or blocked sub-issues are skipped. `gh-agent issue close <n>` and `gh-agent issue closeout <n> --resolved` do the same on close; `gh-agent issue approvals sync --parent <n>` reruns the release. Cleanup is best-effort and branch deletion still runs.
+- `pr-markers`: `gh-agent pr hold <n>`/`--clear` toggles `ready-for-human` on a PR (a hold, not an issue state); `gh-agent pr allow <n>`/`--revoke` toggles `ready-for-agent` on someone else's PR; `pr create` adds the hold when a linked issue is `needs-design`.
+- `compatibility-aliases`: `scripts/issue-create`, `scripts/pr-land`, `scripts/github-bot-review`, and `scripts/pr-watch` remain aliases over `gh-agent` during migration and retire after the deprecation window.
 
 ## How to get to it (user POV)
 
-- Run `python3 scripts/status-labels list`, or
-  `python3 scripts/status-labels sync --dry-run <owner/repo>...`.
+- Run `python3 scripts/status-labels list`, `gh-agent labels list`, or
+  `gh-agent labels sync --dry-run <owner/repo>...`.
 
 ## Driving it with control-agent
 
 No server: `control-agent` is not used.
 
 ```sh
-./dev.sh ci-python
+./dev.sh ci
 python3 scripts/status-labels-test.py
 python3 scripts/issue-create-test.py
 python3 scripts/gh-agent-test.py
@@ -59,21 +47,23 @@ reports no failure.
   `gh search code "ready-for-human" --owner FAZuH` finds only some.
 - `sync` returns 1 when any repo fails (including a missing `gh`) and 2 for bad
   usage. Archived repos are skipped without failing the run.
-- `scripts/issue-create`, `scripts/gh-agent`, and `scripts/pr-land` load
-  `scripts/status-labels` as a sibling; keep them together on flat deploy.
+- `scripts/status-labels`, `scripts/gh-agent`, and the compatibility aliases
+  load `scripts/status-labels` as a sibling; keep them together on flat deploy.
   Missing status labels are refused with a pointer to
   `gh-agent labels sync <repo>`.
-- `pr-land` cleans only issues in `CLOSED` state from
+- `gh-agent pr merge` cleans only issues in `CLOSED` state from
   `closingIssuesReferences`; open linked issues keep their labels. Read/edit
   failures are reported and do not skip branch deletion.
 - `gh label list` defaults to 30 labels sorted by creation date; existence
   checks need `--limit 1000` (or `--search <label> --limit 1000`).
 - `gh issue view --json blocking,blockedBy,parent` nodes carry `number`,
-  `state`, `url` (and `id`/`title`), with no `repository`, so `pr-land` parses
-  the repo from the URL; `parent` carries `url` too.
-- The issue lifecycle diagram lives in two places: inline in
-  `docs/agents/triage-labels.md` and as `docs/diagrams/issue-lifecycle.mmd`
-  with its rendered PNG. Keep both in sync, or replace one with a link.
+  `state`, `url` (and `id`/`title`), with no `repository`, so `gh-agent` and
+  `pr-land` parse the repo from the URL; `parent` carries `url` too.
+- The issue lifecycle diagram lives at `docs/diagrams/issue-lifecycle.mmd`
+  with its rendered PNG, linked from `docs/agents/triage-labels.md`.
+  `scripts/gh-agent` holds the transition table; `gh-agent-model-test.py`
+  checks its internal edges, not the docs diagram, so update the diagram with
+  any table change.
 - `gh-deploy` sets labels and app access only; it does not create or manage
   branch rulesets or branch protection.
 - A closeout or approvals implementation marks ready only issues whose parent
@@ -83,9 +73,9 @@ reports no failure.
   and skips unlabeled, other-status, already-ready, or blocked sub-issues,
   matching `docs/agents/triage-labels.md`, `scripts/pr-land`, and
   `gh-agent issue closeout`.
-- `pr-land` requires a ZuBot Jr approval at the head commit and every existing
-  check passed. A PR with no rollup checks and no suite check runs passes and
-  prints the no-checks note on stderr for merge and `--check`; failed or
-  pending checks, and an Actions suite that never started (0 check runs with a
-  failing or pending result), still refuse, while a skipped or neutral 0-run
-  suite passes.
+- `gh-agent pr merge` (alias `pr-land`) requires a ZuBot Jr approval at the
+  head commit, no `ready-for-human` hold, and every existing check passed. A PR
+  with no rollup checks and no suite check runs passes and prints the no-checks
+  note on stderr for merge and `--check`; failed or pending checks, and an
+  Actions suite that never started (0 check runs with a failing or pending
+  result), still refuse, while a skipped or neutral 0-run suite passes.

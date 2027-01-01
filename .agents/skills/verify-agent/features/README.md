@@ -11,7 +11,7 @@ One file per user-facing feature. Read the matching one before driving.
 | [Prompts](prompt.md) | `plugins/prompt/`, `plugins-rune/prompt/` | yes |
 | [Offline provider](offline-provider.md) | `scripts/fake-provider`, `tests/fixtures/` | yes (fake provider) |
 | [Rune settings GUI](rune-settings-gui.md) | `plugins-rune/`, `skills/ocv2/rune-ui-verify/` | no (script server for RPC) |
-| [Status labels](status-labels.md) | `scripts/status-labels`, `scripts/status-labels-test.py`, `scripts/gh-agent`, `scripts/gh-agent-test.py`, `scripts/gh-agent-model-test.py`, `scripts/issue-create`, `scripts/issue-create-test.py`, `scripts/pr-land`, `scripts/pr-land-test.py`, `scripts/pr-watch`, `scripts/pr-watch-test.py`, `scripts/github-bot-review`, `scripts/github-bot-review-test.py`, `docs/agents/triage-labels.md`, `docs/agents/issue-tracker.md`, `docs/diagrams/issue-lifecycle.mmd`, `skills/workflow/gh-deploy/`, `skills/workflow/issue-create/`, `skills/workflow/issue-lifecycle/`, `skills/workflow/pr-watchmerge/`, `skills/orchestration/agent-board/` | no |
+| [Status labels](status-labels.md) | `scripts/status-labels`, `scripts/status-labels-test.py`, `scripts/gh-agent`, `scripts/gh-agent-test.py`, `scripts/gh-agent-model-test.py`, `scripts/issue-create`, `scripts/issue-create-test.py`, `scripts/pr-land`, `scripts/pr-land-test.py`, `scripts/pr-watch`, `scripts/pr-watch-test.py`, `scripts/github-bot-review`, `scripts/github-bot-review-test.py`, `docs/agents/triage-labels.md`, `docs/agents/issue-tracker.md`, `docs/diagrams/issue-lifecycle.mmd`, `docs/skills.md`, `docs/agents.md`, `docs/skill-guide.md`, `instructions/global-instruction.md`, `AGENTS.md`, `skills/workflow/gh-deploy/`, `skills/workflow/issue-create/`, `skills/workflow/issue-lifecycle/`, `skills/workflow/pr-watchmerge/`, `skills/orchestration/agent-board/` | no |
 | [Local CI](local-ci.md) | `.github/workflows/ci.yml`, `.github/workflows/ci-scheduled.yml`, `dev.sh` | no |
 
 Not mapped: `dispatch`, `tell`, `announce`, `desktop-ask`, `instructions/`
@@ -31,4 +31,4 @@ append, no cap. Correct the rest of the map when features change. The repo's
 review session (`repo-reviewer`, one per repo) maintains the map through small
 batched PRs, opened with `gh` as FAZuH, each
 reviewed by a fresh `review` subagent that did not write the map, posted as
-ZuBot Jr, and merged with `pr-land`; never a direct-to-main merge, no lock tool.
+ZuBot Jr, and merged with `gh-agent pr merge`; never a direct-to-main merge, no lock tool.

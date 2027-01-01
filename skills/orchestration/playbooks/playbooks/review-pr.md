@@ -14,7 +14,7 @@ before each review, gives the PR a fresh `review` subagent and sends later
 rounds of that same PR to that subagent (session id kept by hand in
 `.scratch/review/notes.md`; a new subagent only for a new PR, an unusable
 recorded one, or work it wrote; no specialists or parallel verification), and
-posts the single combined verdict as ZuBot Jr. PR leads never spawn reviewers
+posts the single combined verdict as ZuBot Jr through `gh-agent pr review`. PR leads never spawn reviewers
 and never post verdicts.
 Each round still reviews the current PR head, and a subagent never reviews work
 it wrote. The reviewer reads the diff and code and runs the repo's
@@ -32,7 +32,7 @@ features change. The reviewer returns lessons and feature-map mismatches for
 the repo's review session to record. The review session maintains the map
 through small batched PRs, each reviewed by a fresh `review` subagent that did
 not write the map, posts the single verdict as ZuBot Jr, and merges with
-`pr-land`; never a direct-to-main merge and no lock tool. An unchanged prior `BLOCKED`
+`gh-agent pr merge`; never a direct-to-main merge and no lock tool. An unchanged prior `BLOCKED`
 verification reason is carried over, never `PASS`; a changed reason runs
 verification again. Look for the Board's auto-created review task and wait
 briefly; only if none appears, the author creates one unowned in channel
@@ -47,12 +47,12 @@ nobody else reviews it.
 ```mermaid
 flowchart TD
   opened([own PR is open]) --> review["review flow<br/>Board task in channel projects/&lt;repo&gt;/prs"]:::sub
-  review -->|approved, checks green or none| land["pr-land<br/>then @issue-lifecycle"]:::main
+  review -->|approved, checks green or none| land["gh-agent pr merge<br/>then @issue-lifecycle"]:::main
   review -->|approved, check failed| fix["fix<br/>who wrote it, push once"]:::sub
   review -->|changes requested| judge["judge each point<br/>try it yourself"]:::main
   judge -->|right| fix
   judge -->|wrong| answer["answer on the PR<br/>with the proof"]:::main
-  judge -->|product choice| ask["ask<br/>label ready-for-human"]:::user
+  judge -->|product choice| ask["ask<br/>pr hold"]:::user
   ask --> fix
   fix --> review
   answer --> review
@@ -99,7 +99,7 @@ flowchart TD
   under scheduled-only CI), reads the feature map from the default branch as
   memory, and returns one combined verdict with must-fix findings and
   verification results, plus lessons and feature-map mismatches. The review
-  session posts that one verdict as ZuBot Jr,
+  session posts that one verdict as ZuBot Jr through `gh-agent pr review`,
   records lessons and mismatches through map maintenance (small batched PRs
   reviewed by a fresh `review` subagent in temporary `/tmp/opencode` worktrees;
   never a direct-to-main merge, no lock tool), and completes the task. Never spawn a second
@@ -108,19 +108,22 @@ flowchart TD
   (`.scratch/review/verify.md` skip or the reviewer reports no tool), the
   verdict says verification was skipped.
 - **fix**: resume the subagent that wrote the code.
-- **answer**: `github-bot-review <owner/repo> <pr> --body-file <file>`.
+- **answer**: `gh-agent pr review <pr> --event COMMENT --body-file <file>` (or `gh-agent pr comment <pr> --body-file <file>`). The wrapper verifies the author is `zubot-jr[bot]`.
 - **back to review**: every push makes the approval void, also a small one. A
   push to a PR on Agent Board makes a new task by itself, so go on as in
   **review**; the repo's review session sends the re-review to the same PR's
   `review` subagent with the earlier verdict and findings and carries an
   unchanged `BLOCKED` over. An answer without a push makes none: post it in the
   old task's thread, which wakes its claim holder.
-- **ask**: also when the same point comes back a third time. Remove the label once
-  the user has decided, unless they want to merge it themselves.
-- **pr-land**: `pr-land <owner/repo> <pr>` is the only way to merge a PR. It
-  checks the approval, any checks that exist (none is normal under
-  scheduled-only CI, where it prints a note) and the label, and says what is
-  missing. `--check` only looks. Never go around a refusal. A FAZuH request
+- **ask**: also when the same point comes back a third time. `gh-agent pr hold
+  <pr>` holds the PR; clear it with `gh-agent pr hold <pr> --clear` once the user
+  has decided, unless they want to merge it themselves.
+- **`gh-agent pr merge`**: `gh-agent --repo <owner/repo> pr merge <pr>` is the
+  only way to merge a PR (compatibility alias `pr-land <owner/repo> <pr>`
+  remains during migration). It checks the approval, any checks that exist
+  (none is normal under scheduled-only CI, where it prints a note) and the
+  `ready-for-human` hold, and says what is missing. `--check` only looks.
+  Never go around a refusal. A FAZuH request
   that itself uses `direct` ("push to main", "no PR") makes no PR: it skips
   review and verify, checks the commits hold only
   the asked change, pushes/merges to the default branch without force-push, and

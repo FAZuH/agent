@@ -1,79 +1,108 @@
 # Issue tracker: GitHub
 
 Issues and published specs live in GitHub Issues for `FAZuH/agent`.
-Use the `gh` CLI as FAZuH from this repository for issue creation, reads,
-label edits, body updates, and close. Comments go out as ZuBot Jr via the
-`github-bot` MCP tools or a token-minted `gh api` call (`GH_TOKEN="$token"`,
-token from `zubot-token`). After posting, verify the author is
-`zubot-jr[bot]`.
+Use `gh-agent` for issue and PR operations: reads, creation, edits, labels,
+relations, state transitions, comments, closes, CI, and merges. `gh-agent`
+runs FAZuH writes as FAZuH and comments, reviews, and merges as ZuBot Jr, and
+enforces one status label on every open issue (see
+[Triage labels](triage-labels.md)).
 
 This configuration overrides older local-tracker instructions.
 `.scratch/` holds working records, not tracker issues.
+`scripts/issue-create`, `scripts/pr-land`, `scripts/github-bot-review`, and
+`scripts/pr-watch` are compatibility aliases during migration; prefer
+`gh-agent`. The `github-ro` and `github-bot` MCP servers are replaced by
+`gh-agent` and removed in migration step 5; do not use them for operations
+`gh-agent` covers.
 
 ## Target
 
-Before the first issue creation in a session, run:
-`gh repo view --json nameWithOwner,url`
-
-The target must be `FAZuH/agent`.
-If it differs, stop and confirm the target.
+Before the first issue creation in a session, run `gh-agent repo view` and
+confirm the repo is `FAZuH/agent`. If it differs, stop and confirm the target.
 Never publish into the upstream skills repository.
 
 ## Operations
 
-- Create: `scripts/issue-create --repo FAZuH/agent --title "..." --body-file <file> --state <status>`
+- Create: `gh-agent --repo FAZuH/agent issue create --title "..." --body-file <file> --state <status>`
   from a `FAZuH/agent` checkout. Pass exactly one status with `--state`; there
-  is no default, and a call without a status fails. `--state needs-triage` is
-  for an issue nobody has judged yet. It applies only labels from the shared
-  status list and labels the repo has. Supply multiline content from a file.
-- Read: `gh issue view <number> --json number,title,body,labels,comments`.
-- List: `gh issue list --state open --json number,title,body,labels,comments`.
-  Add label and state filters as needed.
-- Comment: post as ZuBot Jr via the `github-bot` MCP tools, or mint a
-  token with `zubot-token` and call
-  `GH_TOKEN="$token" gh api --method POST repos/FAZuH/agent/issues/<number>/comments -f body="..."`.
-  Never plain `gh issue comment` (posts as FAZuH). Verify the author with
-  `gh api repos/FAZuH/agent/issues/<number>/comments --jq '.[-1].user.login'`
-  (expect `zubot-jr[bot]`; `gh issue view` prints `zubot-jr`).
+  is no default and a call without a status fails. `--state needs-triage` is
+  for an issue nobody has judged yet; `--state ready-for-agent` only after the
+  maintainer approves in writing; `--state in-progress` is refused (use
+  `issue claim`). `--label` takes non-status labels only, and the repo must
+  have them; supply multiline content from a file. Add relations with
+  `--parent`, `--blocked-by`, and `--blocking`.
+- Read: `gh-agent --repo FAZuH/agent issue view <number> --comments`
+  (`--json` for structured output).
+- List: `gh-agent --repo FAZuH/agent issue list --state open` with `--label`
+  and `--search` filters as needed.
+- Comment: `gh-agent --repo FAZuH/agent issue comment <number> --body-file <file>`.
+  It posts as ZuBot Jr and verifies the author is `zubot-jr[bot]`. Never plain
+  `gh issue comment` (posts as FAZuH).
+- Edit: `gh-agent --repo FAZuH/agent issue edit <number> --body-file <file>`
+  (or `--body`). Non-status labels use `--add-label` and `--remove-label`; a
+  status label in label flags is refused. Status changes use
+  `gh-agent issue status set <number> <state>` or a dedicated transition below;
+  never edit a status label by hand.
+- Labels: `gh-agent labels list` shows the eight canonical status labels;
+  `gh-agent labels sync <owner/repo>...` creates or updates them in a repo and
+  leaves other labels alone.
 - Issue and comment bodies: reference Agent Board threads by number only
   (`board:14`); never paste contents, names, or topology.
-- Add a label: `gh issue edit <number> --add-label "..."`.
-- Remove a label: `gh issue edit <number> --remove-label "..."`.
-- Close: post the outcome as ZuBot Jr via the `github-bot` MCP tools or
-  token-minted `gh api` (see Comment), never plain `gh issue comment`.
-  Fetch the body with `gh issue view <number> --json body`.
-  Convert unchecked acceptance criteria with `sed 's/^- \[ \]/- [x]/'`.
-  Write the updated body with `gh issue edit <number> --body-file -`
-  using a quoted heredoc.
-  Re-fetch the body. Verify every criterion is `- [x]` and nothing else changed.
-  Then run `gh issue close <number>` as FAZuH.
-
-Do not rely on `gh issue close --comment` for an already-closed issue.
-It can discard the comment.
+- Close: `gh-agent --repo FAZuH/agent issue closeout <number> --pr <pr> --merge-commit <sha> --resolved`
+  posts the closeout comment as ZuBot Jr, ticks verified criteria, closes with
+  the state labels removed in the same update, and releases approved unblocked
+  sub-issues. Use `--partial` to comment only and keep the issue open. For a
+  manual close, edit the body with `gh-agent issue edit --body-file` only after
+  verifying the criteria, then run `gh-agent issue close <number>` (add
+  `--tick-criteria` when criteria remain; `--not-planned` for not planned).
+  `issue close` removes all eight status labels in the same issue update.
+  Do not rely on `gh issue close --comment` for an already-closed issue; it can
+  discard the comment.
 
 ## Relationships
 
-Create a child with `scripts/issue-create --state <status> --parent <parent> ...`.
+Create a child with
+`gh-agent issue create --state <status> --parent <parent> ...`.
 Link an existing child with
-`gh issue edit <parent> --add-sub-issue <child>`.
-
+`gh-agent issue relation add <child> --parent <parent>`.
 Create dependencies with
-`scripts/issue-create --state <status> --blocked-by <blocker>,<blocker> ...`.
+`gh-agent issue create --state <status> --blocked-by <blocker>,<blocker> ...`.
 Add an existing dependency with
-`gh issue edit <child> --add-blocked-by <blocker>`.
+`gh-agent issue relation add <child> --blocked-by <blocker>`.
+Remove them with `gh-agent issue relation remove`.
 
 If relationships are unavailable, put `Part of #<parent>` and
-`Blocked by: #<n>, #<n>` at the top of the child body.
+`Blocked by: #<n>, #<n>` at the top of the child body with
+`gh-agent issue edit`.
 Also list children in the parent's task list.
 An issue is unblocked only when every blocker is closed. After a blocker
-closes, `pr-land` marks an approved, now-unblocked sub-issue `ready-for-agent`
-when the candidate is OPEN and its only status label is `needs-triage`; manual
-closeout does the same. Approval is the parent body's `Approved:` line (see
-[Triage labels](triage-labels.md)).
+closes, `gh-agent pr merge` cleanup, `gh-agent issue close` cleanup, or
+`gh-agent issue approvals sync --parent <parent>` marks an approved,
+now-unblocked sub-issue `ready-for-agent` when the candidate is OPEN, its only
+status label is `needs-triage`, and every blocker is CLOSED. Other states are
+skipped; only a maintainer moves them. Approval is the parent body's
+`Approved:` line (see [Triage labels](triage-labels.md)).
 
-Before starting a `ready-for-agent` issue, check its open blockers. Skip a
-blocked issue. If a blocker appears during work, pause and remove
-`in-progress` until the blocker closes.
+Before starting a `ready-for-agent` issue, check its open blockers with
+`gh-agent issue view <number>` and skip a blocked issue. Claim the issue's
+Board task, then run `gh-agent issue claim <number>` to move it to
+`in-progress`. If a blocker appears during work, pause and run
+`gh-agent issue release <number>`. Release to `ready-for-human` with
+`gh-agent issue release <number> --to ready-for-human`.
+
+Invalid or out-of-band states are repaired with
+`gh-agent issue status validate <number>...` and
+`gh-agent issue status normalize <number>... [--state <state>]`. Reopen with
+`gh-agent issue open <number> [--state <state>]` (default `needs-triage`).
+
+## Outside the wrapper
+
+Agent Board tools (`board_*`), `git` branch/commit/push/worktree, repo/fork
+creation and settings, secrets/variables, releases, workflow files and
+rulesets, auth login, `reviewer-home`, `gh-deploy`, and `gh-fork-setup` keep
+raw `gh` or their own tools. Raw `gh` is also allowed when the wrapper lacks a
+needed operation. Raw `gh` issue/PR writes are discouraged and outside the
+single-state guarantee.
 
 ## Pull requests as a triage surface
 

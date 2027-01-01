@@ -5,6 +5,9 @@ points you or an agent load first.
 
 Deploy links them flat as `skills/<name>/` into the config dir. Skill IDs are
 path-derived, so the category directory never reaches the installed name.
+GitHub issue, PR, and CI operations use the `gh-agent` script; see
+[Issue tracker](agents/issue-tracker.md) for its command surface and the raw
+`gh` exceptions.
 
 - **Orchestration**: controls, delegates, tracks, and finishes agent work
 - **Workflow**: repeatable procedures with a defined process
@@ -37,12 +40,12 @@ path-derived, so the category directory never reaches the installed name.
 - **[changelog](../skills/workflow/changelog/SKILL.md)**: Create or update the changelog for the next version.
 - **[codebase-audit](../skills/workflow/codebase-audit/SKILL.md)**: Sweep a repository for broken, inconsistent, inefficient, or dead material and report findings by severity.
 - **[commit](../skills/workflow/commit/SKILL.md)**: Plan commit grouping and propose conventional commit messages.
-- **[gh-deploy](../skills/workflow/gh-deploy/SKILL.md)**: Put a repo on GitHub and set it up the way the other skills expect: leak check, first push, labels, and app access. Also for existing repos; does not create or manage branch rulesets.
+- **[gh-deploy](../skills/workflow/gh-deploy/SKILL.md)**: Put a repo on GitHub and set it up the way the other skills expect: leak check, first push, `gh-agent labels sync`, and app access. Also for existing repos; does not create or manage branch rulesets.
 - **[gh-fork-setup](../skills/workflow/gh-fork-setup/SKILL.md)**: Fork a GitHub repo from a local path or URL, keep the source as `upstream`, set the fork as `origin`, and make `origin` the default for tracking and pushes.
-- **[issue-create](../skills/workflow/issue-create/SKILL.md)**: Create a GitHub issue with a plain title, a short body, and shared status labels, after a duplicate search.
-- **[issue-lifecycle](../skills/workflow/issue-lifecycle/SKILL.md)**: Own an issue's `in-progress` label and its post-merge closeout comment and close.
-- **[pr-create](../skills/workflow/pr-create/SKILL.md)**: Create a pull request using the repository's standards and template.
-- **[pr-watchmerge](../skills/workflow/pr-watchmerge/SKILL.md)**: Watch pull request checks, merge once they pass, then close out the issues the PR resolved.
+- **[issue-create](../skills/workflow/issue-create/SKILL.md)**: Create a GitHub issue through `gh-agent` with a plain title, a short body, explicit `--state`, and non-status labels, after a duplicate search.
+- **[issue-lifecycle](../skills/workflow/issue-lifecycle/SKILL.md)**: Own an issue's state through `gh-agent` (`claim`, `release`, `status set`, closeout) and its post-merge closeout comment and close.
+- **[pr-create](../skills/workflow/pr-create/SKILL.md)**: Create a pull request through `gh-agent pr create` using the repository's standards and template.
+- **[pr-watchmerge](../skills/workflow/pr-watchmerge/SKILL.md)**: Watch a pull request with `gh-agent` (`pr watch`, `pr checks`, `ci run watch`), merge with `pr merge` once reviewed and checks pass or are absent, then close out the issues the PR resolved.
 - **[setup-dev-docs](../skills/workflow/setup-dev-docs/SKILL.md)**: Bootstrap, audit, or update durable `docs/dev/` documentation.
 - **[unattended](../skills/workflow/unattended/SKILL.md)**: Keep going until all nonblocking tasks are exhausted and route every user decision to the prompts plugin.
 

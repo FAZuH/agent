@@ -21,7 +21,8 @@ End state checked before this skill reports done:
 | `remote.pushDefault` | `origin` |
 
 Scope: fork and remote wiring only. Other instructions in the same prompt own
-work after these checks pass.
+work after these checks pass. Fork, remote, and auth setup are outside
+`gh-agent`; raw `gh` is the documented exception here.
 
 ## 1. Resolve the source repo
 

@@ -16,7 +16,7 @@ flowchart TD
   pr --> review["review<br/>review-pr playbook"]:::sub
   review -->|needs fix| fix
   review -->|needs decision| cause
-  review -->|approved| land["land<br/>pr-land"]:::main
+  review -->|approved| land["land<br/>gh-agent pr merge"]:::main
   classDef main fill:#86efac,stroke:#16a34a,color:#052e16
   classDef sub fill:#fca5a5,stroke:#dc2626,color:#450a0a
   classDef user fill:#fde68a,stroke:#d97706,color:#451a03
@@ -36,7 +36,7 @@ flowchart TD
   failing before the fix and passing after.
 - **verify**: put before and after next to each other in the PR.
 - **review**: read `playbooks/review-pr.md` when the PR is open.
-- **land**: `pr-land` after an approved PR. A FAZuH direct-to-main request in
+- **land**: `gh-agent pr merge <pr>` after an approved PR. A FAZuH direct-to-main request in
   @ship (`direct`, "push to main", "no PR") skips PR, review, and verify,
   checks the commits hold only the asked change, pushes/merges to the default
   branch without force-push, reports the commit hashes, and runs @issue-lifecycle

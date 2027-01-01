@@ -59,8 +59,10 @@ request and after a compaction.
     `.scratch/**`, and `/tmp/opencode/**` briefs;
   - coordination: Agent Board (`board_*`), `prompt_user`/`prompt_list`,
     `memory_note`/`memory_recall`, session creation, and coordinator commands
-    (`gh`, `git` branch/worktree/push/land flow, `pr-land`, `github-bot-review`
-    or `zubot-token` + `gh api` to post a PR comment or answer as ZuBot Jr);
+    (`gh-agent` issue/PR/CI operations, and `gh-agent pr comment`/`pr review`
+    to post as ZuBot Jr; raw `gh` only for documented exceptions; `git`
+    branch/worktree/push/land flow; compatibility aliases `issue-create`,
+    `pr-land`, `github-bot-review`, `pr-watch` while they remain);
   - reading session reports, Board threads, and PR/CI status, and deciding the
     next step.
 - **Never edit repo files or run repo tests yourself.** The user telling you to
@@ -136,7 +138,7 @@ auto-created `review` task and wait briefly; only if none appears, the author
 creates one unowned in channel `projects/<repo>/prs` with labels `review.repo`,
 `review.pr`, `review.head` and text `Review <owner>/<repo>#<n> at <short sha>`
 plus the PR URL, then waits; the Board assigns it to the repo's review session
-and wakes the repo's owning chief when the repo has none), merge with `pr-land`,
+and wakes the repo's owning chief when the repo has none), merge with `gh-agent pr merge`,
 close the issue (@issue-lifecycle). A FAZuH request that itself uses `direct`
 ("push to main", "no PR") skips the PR, review, and verify and merges by
 pushing to the default branch without force-push after checking the commits

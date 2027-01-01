@@ -13,6 +13,7 @@ Personal OpenCode setup. This repo is the source of truth. Install, deploy, and 
 
 ## Rules
 
+- GitHub issue, PR, label, and CI operations use `gh-agent`; raw `gh` is only for the exceptions listed in [Issue tracker](docs/agents/issue-tracker.md).
 - Render Mermaid diagrams with `scripts/opencode-diagram.sh` (installed as `opencode-diagram.sh`), not `mmdc` or another renderer.
 - A symlink in a managed config dir is repo-managed; a real file is machine-private. Never hand-edit repo-managed items or their links under `~/.config/opencode/` and `~/.local/bin/`. Fix the repo, then deploy.
 - External skills in `~/.agents/skills/` are upstream-owned. Never edit them in place. Change upstream or reinstall. This repo's `skills/` are the only skills to edit.

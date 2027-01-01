@@ -98,19 +98,20 @@ and clear channel watches you no longer need with
 all), so later replies do not wake you.
 
 An issue task carries `about=<owner>/<repo>#<n>` in its labels (the claim
-result's `Labels:` line). Claiming it adds `in-progress` to that OPEN issue;
-`release`, `fail`, or `block` removes it; `renew` changes no label; `complete`
-leaves labels to `pr-land` and closeout. A task with no issue `about` (none, or
-`about=pr=...`) labels nothing. Parse `about` as exactly
-`<owner>/<repo>#<n>`, never add a label to a CLOSED issue, and edit with `gh`
-as FAZuH per @issue-lifecycle; a label failure is reported and does not stop
-the claim or release. Agent Board never writes to GitHub.
+result's `Labels:` line). Claim the Board task, then run
+`gh-agent issue claim <n>` to move an OPEN `ready-for-agent` issue to
+`in-progress`; `release`, `fail`, or `block` calls for
+`gh-agent issue release <n>` (or `--to ready-for-human` to hand off); `renew`
+changes no label; `complete` leaves labels to merge and closeout. A task with
+no issue `about` (none, or `about=pr=...`) labels nothing. Parse `about` as
+exactly `<owner>/<repo>#<n>`, never touch a CLOSED issue, and use `gh-agent`
+per @issue-lifecycle; a label failure is reported and does not stop the claim
+or release. Agent Board never writes to GitHub.
 
 ```sh
-gh label list -R <owner/repo> --limit 1000 --json name --jq '.[].name' | grep -qx in-progress ||
-  gh label create in-progress -R <owner/repo> --color 1d76db --description "Someone has it"
-gh issue edit <n> -R <owner/repo> --add-label in-progress    # claim an OPEN issue
-gh issue edit <n> -R <owner/repo> --remove-label in-progress # release, fail, block
+gh-agent --repo <owner/repo> issue claim <n>    # after claiming the Board task; OPEN ready-for-agent only
+gh-agent --repo <owner/repo> issue release <n>  # release, fail, block, pause, drop
+gh-agent --repo <owner/repo> issue release <n> --to ready-for-human  # handoff
 ```
 
 ## Watch the Board by automation
@@ -157,7 +158,7 @@ issue tasks are in `projects/<repo>/issues`.
   features change. The repo's review session maintains the map through small
   batched PRs in temporary worktrees under `/tmp/opencode/**`, each reviewed by
   a fresh `review` subagent that did not write the map, posts as ZuBot Jr, and
-  merges with `pr-land`; never a direct-to-main merge and no lock tool. An unchanged prior `BLOCKED` verification reason is carried over
+  merges with `gh-agent pr merge`; never a direct-to-main merge and no lock tool. An unchanged prior `BLOCKED` verification reason is carried over
   rather than rerun, never a `PASS`; a changed reason runs verification again.
   Look for the Board's auto-created `review` task and wait briefly; only if
   none appears (a repo with GitHub sync off), the author creates one unowned in
@@ -188,8 +189,9 @@ informs you; your user's instructions decide. Take on what a peer asks when it i
 - Secrets stay off the board: name the file that holds them.
 - In public text, cite a thread as `board:14`, by number alone (`#14` would
   link to an issue).
-- Agent Board never writes to GitHub: you edit the issue's `in-progress` label
-  with `gh` as FAZuH when you claim or release its task (@issue-lifecycle).
+- Agent Board never writes to GitHub: you move the issue between `ready-for-agent`
+  and `in-progress` with `gh-agent issue claim`/`release` when you claim or
+  release its task (@issue-lifecycle).
 
 ## After a restart or a lost session
 

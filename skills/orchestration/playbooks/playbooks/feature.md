@@ -14,7 +14,7 @@ flowchart TD
   pr --> review["review<br/>review-pr playbook"]:::sub
   review -->|needs fix| build
   review -->|needs decision| plan
-  review -->|approved| land["land<br/>pr-land"]:::main
+  review -->|approved| land["land<br/>gh-agent pr merge"]:::main
   classDef main fill:#86efac,stroke:#16a34a,color:#052e16
   classDef sub fill:#fca5a5,stroke:#dc2626,color:#450a0a
   classDef user fill:#fde68a,stroke:#d97706,color:#451a03
@@ -52,7 +52,7 @@ flowchart TD
   the spec, not your opinion of them.
 - **needs fix**: resume the subagent that wrote the code; the next review round
   reviews and verifies the new head.
-- **land**: `pr-land` after an approved PR. A FAZuH direct-to-main request in
+- **land**: `gh-agent pr merge <pr>` after an approved PR. A FAZuH direct-to-main request in
   @ship (`direct`, "push to main", "no PR") instead skips PR, review, and
   verify, checks the commits hold only the asked change, pushes/merges to the
   default branch without force-push, reports the commit hashes, and runs
