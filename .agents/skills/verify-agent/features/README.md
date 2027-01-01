@@ -29,6 +29,6 @@ from the default branch (`main`, else `origin/main`), never the PR head, so a PR
 cannot change what judges it. `Gotchas` sections hold appended review lessons;
 append, no cap. Correct the rest of the map when features change. The repo's
 review session (`repo-reviewer`, one per repo) maintains the map through small
-batched PRs, opened with `gh` as FAZuH, each
+batched PRs, opened with `gh-agent pr create` as FAZuH, each
 reviewed by a fresh `review` subagent that did not write the map, posted as
 ZuBot Jr, and merged with `gh-agent pr merge`; never a direct-to-main merge, no lock tool.

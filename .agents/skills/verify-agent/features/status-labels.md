@@ -71,11 +71,16 @@ reports no failure.
   only status label is `needs-triage` with all blockers closed: it replaces
   their labels with `ready-for-agent` plus any non-state labels in one write,
   and skips unlabeled, other-status, already-ready, or blocked sub-issues,
-  matching `docs/agents/triage-labels.md`, `scripts/pr-land`, and
-  `gh-agent issue closeout`.
+  matching `docs/agents/triage-labels.md`, `scripts/pr-land`, and `gh-agent`
+  (`issue closeout`, `issue close`, `issue approvals sync`).
 - `gh-agent pr merge` (alias `pr-land`) requires a ZuBot Jr approval at the
   head commit, no `ready-for-human` hold, and every existing check passed. A PR
   with no rollup checks and no suite check runs passes and prints the no-checks
   note on stderr for merge and `--check`; failed or pending checks, and an
   Actions suite that never started (0 check runs with a failing or pending
   result), still refuse, while a skipped or neutral 0-run suite passes.
+- GitHub `GET repos/{repo}/pulls/{n}` carries both `user` (the PR author) and
+  `merged_by` (who merged). Merge verification must read `merged_by`; fakes
+  need `user` too so a regression to reading `user` fails.
+- The `pr-watch` compatibility alias exits 4 on a failed `gh` call; the
+  pre-alias script exited 2.
