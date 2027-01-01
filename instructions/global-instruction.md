@@ -89,6 +89,10 @@ saying so. Routine merges and closures need no `prompt_user` sign-off.
 
 Anything leaving the machine (commit, PR, issue, doc, comment, report, screenshot, log) → load @report-hygiene and pass its check first; Agent Board threads are cited publicly by number only (`board:14`), never contents, names, or topology.
 
+## Diagrams
+
+Render Mermaid diagrams with `opencode-diagram.sh` (`opencode-diagram.sh diagram.mmd` writes `diagram.png` beside it; `--help` lists `--light`, `--scale`, and the svg/html types). Do not call `mmdc`, another Mermaid CLI, or a custom renderer in its place.
+
 ## Friction
 
 File friction immediately (dead-end tool call, broken link, confusing setup, flaky command, misleading error); defer environment fixes to session end. Papercuts is the friction log — CLI and MCP (`papercuts_add`/`papercuts_list`/`papercuts_resolve`); `papercuts schema` is the contract. Tools absent → note it, keep working.

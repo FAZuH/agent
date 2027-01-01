@@ -44,6 +44,14 @@ class EndOfTurnFooterTest(unittest.TestCase):
         )
 
 
+class DiagramRuleTest(unittest.TestCase):
+    def test_global_instruction_requires_the_opencode_diagram_renderer(self):
+        instruction = (Path(__file__).parent.parent / "instructions/global-instruction.md").read_text()
+        diagrams = instruction.split("## Diagrams", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("opencode-diagram.sh", diagrams)
+        self.assertIn("Do not call `mmdc`", diagrams)
+
+
 class JsoncTest(unittest.TestCase):
     def test_loads_jsonc_with_comments_and_trailing_commas(self):
         data = oi.loads_jsonc(CONFIG)
