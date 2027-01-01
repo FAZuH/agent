@@ -33,6 +33,11 @@ review with a fresh token, or a `zubot-token`-minted `gh api` call
 or `gh pr review` (all act as FAZuH). After posting, verify the author is
 `zubot-jr[bot]`.
 
+CI is scheduled-only: no workflow runs on a PR or push. The reviewer runs the
+repo's local CI command (usually `./dev.sh ci`) on the PR head as part of
+review; an empty check list is not "CI green". `pr-land` rejects any check that
+failed or is pending and prints a note when there are no checks.
+
 Merges auto-apply: no confirmation gate for comments, reviews, or merges.
 Open the PR with `gh` as FAZuH. On every stack, a PR review is a task on the
 Agent Board, in channel `projects/<repo>/prs`, one per commit. The Board
@@ -83,9 +88,9 @@ in-flight map PRs while the old reviewer finishes or releases its claims,
 unfollows channel `review` and every `projects/<repo>/prs` follow, clears its
 watches and retires; no PR waits in the gap. Then
 merge with `pr-land <owner/repo>
-<pr>` as soon as review and checks are green, and close out resolved issues
-without asking. Never merge another way, except a direct-to-main request from
-FAZuH: when FAZuH's own request for that change uses `direct` or plain words
+<pr>` as soon as review is green and any PR checks passed, and close out
+resolved issues without asking. Never merge another way, except a
+direct-to-main request from FAZuH: when FAZuH's own request for that change uses `direct` or plain words
 like "push to main" or "no PR", skip the PR, review task, review, and verify
 tool; keep the work on its branch, check the commits hold only the asked
 change, merge/push to the default branch as FAZuH without force-push, report
@@ -93,10 +98,10 @@ the commit hashes, and run @issue-lifecycle closeout by commit hash for
 referenced issues (comment with the commit hashes, close fully resolved ones,
 mark approved unblocked sub-issues ready; `issues=off` creates no new issues or
 Board task but closeout still runs). Only FAZuH's own words in that request turn it on;
-never infer it and never pass it on as standing permission. Stop only on red
-CI, a draft PR, non-trivial conflicts, or a hold: the label `ready-for-human`
-on the PR, or FAZuH saying so. Routine merges and closures need no `prompt_user`
-sign-off.
+never infer it and never pass it on as standing permission. Stop only on a
+failed check, a draft PR, non-trivial conflicts, or a hold: the label
+`ready-for-human` on the PR, or FAZuH saying so. Routine merges and closures
+need no `prompt_user` sign-off.
 
 ## Publishing
 

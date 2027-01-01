@@ -17,8 +17,8 @@ flowchart TD
   verdict -->|APPROVE| hold{Held by user or ready-for-human?}:::user
   verdict -->|REQUEST_CHANGES / COMMENT / BLOCKED:<br/>no merge, fix or answer| impl
   hold -->|yes| human[User merges it]:::user
-  hold -->|no| ci{CI green?}:::auto
-  ci -->|red| impl
+  hold -->|no| ci{"PR checks green<br/>or none?"}:::auto
+  ci -->|failed| impl
   ci -->|yes| land[pr-land merges]:::auto
   human --> close
   land --> close[Close out issues]:::lead
