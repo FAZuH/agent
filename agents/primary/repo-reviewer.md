@@ -261,15 +261,18 @@ through small batched PRs:
 - Run repo git commands with the shell `workdir` option set to the temporary
   worktree (not `git -C` or `cd &&`, which do not match `git <subcommand> *`).
   Fetch the default branch and read the feature map with
-  `git show origin/<default>:<path>`. Remove the temporary worktree with
-  `git worktree remove` when the PR no longer needs it; run `git worktree prune`
-  after a failed removal.
+  `git show origin/<default>:<path>`. The clean merged temporary worktree is
+  removed automatically by `gh-agent pr merge` after the merge; if cleanup
+  keeps it (dirty, protected, or merged with `--no-worktree-cleanup`), remove
+  it with `git worktree remove` and run `git worktree prune` after a failed
+  removal.
 - Use a fresh `review` subagent that did not write the map for the verdict;
   never reuse a PR's reviewer session for a map PR. The reviewer returns
   findings and one verdict; you post the single verdict as ZuBot Jr.
 - After the verdict and any PR checks passing (no checks is normal under
-  scheduled-only CI), merge the map PR with `gh-agent pr merge <pr>`; then remove the
-  temporary worktree.
+  scheduled-only CI), merge the map PR with `gh-agent pr merge <pr>`; its
+  automatic local cleanup removes the temporary worktree and branch when the
+  guards pass (use `--no-worktree-cleanup` only if you need manual removal).
 - Append lessons to the affected feature's Gotchas; no cap. Correct the rest of
   the map when features change.
 
