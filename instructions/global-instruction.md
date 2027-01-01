@@ -88,8 +88,11 @@ without asking. Never merge another way, except a direct-to-main request from
 FAZuH: when FAZuH's own request for that change uses `direct` or plain words
 like "push to main" or "no PR", skip the PR, review task, review, and verify
 tool; keep the work on its branch, check the commits hold only the asked
-change, merge/push to the default branch as FAZuH without force-push, and
-report the commit hashes. Only FAZuH's own words in that request turn it on;
+change, merge/push to the default branch as FAZuH without force-push, report
+the commit hashes, and run @issue-lifecycle closeout by commit hash for
+referenced issues (comment with the commit hashes, close fully resolved ones,
+mark approved unblocked sub-issues ready; `issues=off` creates no new issues or
+Board task but closeout still runs). Only FAZuH's own words in that request turn it on;
 never infer it and never pass it on as standing permission. Stop only on red
 CI, a draft PR, non-trivial conflicts, or a hold: the label `ready-for-human`
 on the PR, or FAZuH saying so. Routine merges and closures need no `prompt_user`

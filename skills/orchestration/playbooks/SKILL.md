@@ -35,8 +35,8 @@ For other work use the playbook in @poteto-mode's `playbooks/`, after loading
   on the answer continues.
 - Normal flow opens a PR and gets its review. Only a FAZuH request that itself
   uses `direct` or plain words like "push to main"/"no PR" skips the PR, review,
-  and verify for a direct-to-main merge (@ship); never infer it or carry it as
-  standing permission.
+  and verify for a direct-to-main merge (@ship, which still closes out referenced
+  issues by commit hash); never infer it or carry it as standing permission.
 
 ## Write one
 

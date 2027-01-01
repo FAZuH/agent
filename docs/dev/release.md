@@ -34,7 +34,8 @@ manual recovery.
 before it) and `_release-publish.yml` (steps 3 to 8). The language modules use
 the same two workflows.
 
-The ruleset rejects direct pushes to `main` from CI, so the release commit
+The ruleset rejects all direct pushes to `main` outside a bypass actor (FAZuH's
+account is the user bypass for direct-to-main requests), so the release commit
 reaches `main` through that PR. Merge it with a merge commit: a squash or rebase
 leaves the tagged commit out of `main`'s history, and the next release refuses
 to start while the latest tag is not reachable from `main`. The same guard

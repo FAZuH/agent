@@ -140,8 +140,10 @@ and wakes the repo's owning chief when the repo has none), merge with `pr-land`,
 close the issue (@issue-lifecycle). A FAZuH request that itself uses `direct`
 ("push to main", "no PR") skips the PR, review, and verify and merges by
 pushing to the default branch without force-push after checking the commits
-hold only the asked change and reporting the commit hashes; never infer it or
-pass it on as standing permission.
+hold only the asked change, reporting the commit hashes, and running
+@issue-lifecycle closeout by commit hash for referenced issues (`issues=off`
+creates no new issues or Board task, but closeout still runs); never infer it
+or pass it on as standing permission.
 
 - **Go comes from the user**: an order, an approval, or a queue they approved.
   An idea without a go is an item in the backlog.

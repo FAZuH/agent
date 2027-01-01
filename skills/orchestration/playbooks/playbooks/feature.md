@@ -55,6 +55,7 @@ flowchart TD
 - **land**: `pr-land` after an approved PR. A FAZuH direct-to-main request in
   @ship (`direct`, "push to main", "no PR") instead skips PR, review, and
   verify, checks the commits hold only the asked change, pushes/merges to the
-  default branch without force-push, and reports the commit hashes; never infer
+  default branch without force-push, reports the commit hashes, and runs
+  @issue-lifecycle closeout by commit hash for referenced issues; never infer
   it or carry it on as standing permission.
 - The same finding comes back a third time: the plan is wrong. Go to **plan**.

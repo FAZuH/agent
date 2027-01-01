@@ -162,7 +162,7 @@ flowchart LR
 - **contact-sheet** (external): turn a before/after screen recording into annotated keyframe sheets and diff triptychs — the evidence a PR's Before/After section attaches.
 - **pr-watchmerge**: watch the checks, merge when they pass, then close out the issues the PR resolved.
 - **issue-create**: file one issue, with a plain title, a short body, and shared status labels.
-- **ship**: plan to GitHub issue(s) to worktree(s), then PR, merge on green, and worktree close; a FAZuH direct request (`direct`, "push to main", "no PR") skips PR, review, and verify for a direct-to-main merge. Pick a start and a stop point.
+- **ship**: plan to GitHub issue(s) to worktree(s), then PR, merge on green, and worktree close; a FAZuH direct request (`direct`, "push to main", "no PR") skips PR, review, and verify for a direct-to-main merge and closes out referenced issues by commit hash. Pick a start and a stop point.
 - **resolving-merge-conflicts**: the mechanics of an in-progress merge or rebase.
 - **issue-lifecycle**: label issues in progress; after the merge, comment and close the resolved ones.
 

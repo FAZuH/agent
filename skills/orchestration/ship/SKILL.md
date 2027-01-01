@@ -59,7 +59,11 @@ resolved set in one line before any work.
      default branch and push it as FAZuH (`git push origin <default>`); never
      force-push, and if the default branch moved, integrate its new commits and
      retry. GitHub's ruleset allows FAZuH's bypass. Report the commit hashes,
-     then @worktree close and delete the branch. Stop at merged.
+     then run @issue-lifecycle closeout by commit hash for referenced issues
+     (comment each with the commit hashes, close fully resolved ones, mark
+     approved unblocked sub-issues ready; `issues=off` creates no new issues or
+     Board task, but closeout still runs for referenced issues). Then @worktree
+     close and delete the branch. Stop at merged.
    - Otherwise:
      1. @pr-create, with `Closes #N` per resolved issue when issues are on.
      2. `review-pr` in @playbooks, up to the approval: an independent reviewer's
@@ -80,8 +84,9 @@ resolved set in one line before any work.
 - `direct` comes only from FAZuH's own words in that request (`direct`, "push
   to main", "no PR"); never infer it and never carry it as standing permission.
   A direct merge skips PR, review task, review, and the verify tool; it still
-  checks the commits hold only the asked change, never force-pushes, and reports
-  the commit hashes.
+  checks the commits hold only the asked change, never force-pushes, reports
+  the commit hashes, and runs @issue-lifecycle closeout by commit hash for
+  referenced issues (even with `issues=off`).
 - For a code PR, step 6 waits for repo checks; the reviewer verifies the PR
   head. No separate pre-PR @verify-change evidence is required.
 - @report-hygiene before publishing any issue or PR.
