@@ -73,3 +73,9 @@ reports no failure.
   matches (repo and number), and skips candidates already carrying
   `ready-for-agent` or a holding label, matching `docs/agents/triage-labels.md`
   and `scripts/pr-land`.
+- `pr-land` requires a ZuBot Jr approval at the head commit and every existing
+  check passed. A PR with no rollup checks and no suite check runs passes and
+  prints the no-checks note on stderr for merge and `--check`; failed or
+  pending checks, and an Actions suite that never started (0 check runs with a
+  failing or pending result), still refuse, while a skipped or neutral 0-run
+  suite passes.
