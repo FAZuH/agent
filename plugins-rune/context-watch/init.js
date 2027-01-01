@@ -458,7 +458,7 @@ function entryNextSentences(entry, now, options) {
     }
     if (isFull(entry)) {
         if (working) {
-            sentences.push(willCompact(entry) ? "Full. Compacts when this turn ends." : "Full.");
+            sentences.push(willCompact(entry) ? "Full. Compacts at the next step boundary." : "Full.");
         } else if (armed) {
             if (remaining !== null && remaining <= 0) sentences.push("Full. Compacts any moment now.");
             else {

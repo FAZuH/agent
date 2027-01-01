@@ -56,8 +56,8 @@ opens the Context Watch settings page.
   own row, also starting with **Subagent**, with its project. A subagent never
   shows an own-settings label.
 - **What happens next**: failed says **The last turn failed.**; full working says
-  **Full. Compacts when this turn ends.** when the effective gates allow it and
-  **Full.** otherwise; full idle with no timer says **Full, and no compact is
+  **Full. Compacts at the next step boundary.** when the effective gates allow
+  it and **Full.** otherwise; full idle with no timer says **Full, and no compact is
   scheduled.** The snapshot's `thresholdCompact` and `compactSubagents` fields
   are preferred; when an older server omits them, the panel falls back to the
   effective settings from `getSettings`/`getSessionSettings` (global plus
@@ -170,7 +170,8 @@ session the controls are disabled.
     follows the model's prompt cache lifetime and `0` disables Idle Compact.
     Blank and negative values are rejected.
   - `idleCompactMinTokens` (**Minimum context**, default `200000`), the minimum
-    context token count above which a turn ending arms Idle Compact. Blank and
+    context token count above which Idle Compact can run: the timer arms at a
+    turn end and a step boundary checks the idle due. Blank and
     negative values are rejected.
   - `idleCompactSubagents` (**Compact idle subagents**), a switch (default
     off) that allows Idle Compact on subagent sessions; when off,
