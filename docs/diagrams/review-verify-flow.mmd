@@ -18,5 +18,5 @@ flowchart TD
   combine["combine must-fix findings (if any)<br/>and verification result into one verdict"]
   combine --> verdict["one combined verdict/findings +<br/>lessons and feature-map mismatches<br/>APPROVE - no must-fix and PASS or skipped no tool<br/>REQUEST_CHANGES - must-fix or FAIL<br/>COMMENT - BLOCKED or tool fix pending or carried over"]
   verdict --> post["repo's review session posts the single<br/>verdict as ZuBot Jr (review never posts)"]
-  post --> record["repo's review session records lessons/<br/>mismatches in the feature map Gotchas via<br/>small batched PRs reviewed by a fresh<br/>review subagent (no direct push, no lock tool)"]
+  post --> record["repo's review session records lessons/<br/>mismatches in the feature map Gotchas via<br/>small batched PRs reviewed by a fresh<br/>review subagent (never direct-to-main, no lock tool)"]
   record --> done([complete the Board task with verdict and link])

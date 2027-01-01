@@ -36,3 +36,8 @@ flowchart TD
   failing before the fix and passing after.
 - **verify**: put before and after next to each other in the PR.
 - **review**: read `playbooks/review-pr.md` when the PR is open.
+- **land**: `pr-land` after an approved PR. A FAZuH direct-to-main request in
+  @ship (`direct`, "push to main", "no PR") skips PR, review, and verify,
+  checks the commits hold only the asked change, pushes/merges to the default
+  branch without force-push, and reports the commit hashes; never infer it or
+  carry it on as standing permission.

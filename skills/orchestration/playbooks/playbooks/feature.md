@@ -52,4 +52,9 @@ flowchart TD
   the spec, not your opinion of them.
 - **needs fix**: resume the subagent that wrote the code; the next review round
   reviews and verifies the new head.
+- **land**: `pr-land` after an approved PR. A FAZuH direct-to-main request in
+  @ship (`direct`, "push to main", "no PR") instead skips PR, review, and
+  verify, checks the commits hold only the asked change, pushes/merges to the
+  default branch without force-push, and reports the commit hashes; never infer
+  it or carry it on as standing permission.
 - The same finding comes back a third time: the plan is wrong. Go to **plan**.

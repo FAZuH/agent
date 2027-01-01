@@ -137,7 +137,11 @@ creates one unowned in channel `projects/<repo>/prs` with labels `review.repo`,
 `review.pr`, `review.head` and text `Review <owner>/<repo>#<n> at <short sha>`
 plus the PR URL, then waits; the Board assigns it to the repo's review session
 and wakes the repo's owning chief when the repo has none), merge with `pr-land`,
-close the issue (@issue-lifecycle).
+close the issue (@issue-lifecycle). A FAZuH request that itself uses `direct`
+("push to main", "no PR") skips the PR, review, and verify and merges by
+pushing to the default branch without force-push after checking the commits
+hold only the asked change and reporting the commit hashes; never infer it or
+pass it on as standing permission.
 
 - **Go comes from the user**: an order, an approval, or a queue they approved.
   An idea without a go is an item in the backlog.

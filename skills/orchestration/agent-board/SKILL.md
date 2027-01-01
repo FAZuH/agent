@@ -157,7 +157,7 @@ issue tasks are in `projects/<repo>/issues`.
   features change. The repo's review session maintains the map through small
   batched PRs in temporary worktrees under `/tmp/opencode/**`, each reviewed by
   a fresh `review` subagent that did not write the map, posts as ZuBot Jr, and
-  merges with `pr-land`; no direct pushes and no lock tool. An unchanged prior `BLOCKED` verification reason is carried over
+  merges with `pr-land`; never a direct-to-main merge and no lock tool. An unchanged prior `BLOCKED` verification reason is carried over
   rather than rerun, never a `PASS`; a changed reason runs verification again.
   Look for the Board's auto-created `review` task and wait briefly; only if
   none appears (a repo with GitHub sync off), the author creates one unowned in
@@ -166,7 +166,10 @@ issue tasks are in `projects/<repo>/issues`.
   URL, and waits;
   the Board assigns it to the repo's review session. The author never spawns a
   reviewer or posts a verdict, and if the repo's review session is down its PRs
-  wait. Review sessions never follow `projects/<repo>/prs` or the
+  wait. A FAZuH request that itself uses `direct` ("push to main", "no PR") makes
+  no PR and so has no review task: it skips review and verify and merges by
+  pushing to the default branch without force-push (@ship). Review sessions
+  never follow `projects/<repo>/prs` or the
   `projects/<repo>/` prefix: channel followers wake for tasks assigned to other
   sessions. A task not for this repo is not yours to review. A task canceled
   under you means the commit is outdated: drop it.

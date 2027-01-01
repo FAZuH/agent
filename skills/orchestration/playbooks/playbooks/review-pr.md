@@ -29,7 +29,7 @@ features change. The reviewer returns lessons and feature-map mismatches for
 the repo's review session to record. The review session maintains the map
 through small batched PRs, each reviewed by a fresh `review` subagent that did
 not write the map, posts the single verdict as ZuBot Jr, and merges with
-`pr-land`; no direct pushes and no lock tool. An unchanged prior `BLOCKED`
+`pr-land`; never a direct-to-main merge and no lock tool. An unchanged prior `BLOCKED`
 verification reason is carried over, never `PASS`; a changed reason runs
 verification again. Look for the Board's auto-created review task and wait
 briefly; only if none appears, the author creates one unowned in channel
@@ -97,7 +97,7 @@ flowchart TD
   mismatches. The review session posts that one verdict as ZuBot Jr,
   records lessons and mismatches through map maintenance (small batched PRs
   reviewed by a fresh `review` subagent in temporary `/tmp/opencode` worktrees;
-  no direct pushes, no lock tool), and completes the task. Never spawn a second
+  never a direct-to-main merge, no lock tool), and completes the task. Never spawn a second
   reviewer for a claimed task; wait for the verdict.
   Verify the author is `zubot-jr[bot]`. If the repo has no verification tool
   (`.scratch/review/verify.md` skip or the reviewer reports no tool), the
@@ -112,6 +112,9 @@ flowchart TD
   old task's thread, which wakes its claim holder.
 - **ask**: also when the same point comes back a third time. Remove the label once
   the user has decided, unless they want to merge it themselves.
-- **pr-land**: `pr-land <owner/repo> <pr>` is the only way to merge. It checks the
+- **pr-land**: `pr-land <owner/repo> <pr>` is the only way to merge a PR. It checks the
   approval, CI and the label, and says what is missing. `--check` only looks. Never
-  go around a refusal.
+  go around a refusal. A FAZuH request that itself uses `direct` ("push to main",
+  "no PR") makes no PR: it skips review and verify, checks the commits hold only
+  the asked change, pushes/merges to the default branch without force-push, and
+  reports the commit hashes; never infer it or carry it on as standing permission.

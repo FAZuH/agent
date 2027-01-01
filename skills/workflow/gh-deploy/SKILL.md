@@ -81,8 +81,10 @@ GH_TOKEN="$(zubot-token)" gh api --paginate installation/repositories \
 ## 6. Protect `main`
 
 [`scripts/protect-main`](scripts/protect-main) makes GitHub refuse a merge
-without an approval of the latest code, and any direct push. An approval by the
-review app counts. Do this last: from here on every change needs a PR.
+without an approval of the latest code, and direct pushes outside a ruleset
+bypass. An approval by the review app counts. Do this last: from here on every
+change follows the PR flow, except a FAZuH direct-to-main request in @ship
+(`direct`, "push to main", "no PR").
 
 1. **The review app is installed.** Run the check in step 5. No output: stop and
    ask the user to install it. Nobody can approve their own PR, so without the app
@@ -101,7 +103,9 @@ review app counts. Do this last: from here on every change needs a PR.
    changelog? `rg -n 'git push' .github/workflows`, then see whose token it uses:
    - A GitHub App's (`create-github-app-token`): add `--bypass-app <app id>`. The
      id is on the app's settings page; ZuBot Jr's is `6260445`. `pr-land` still
-     asks for the review, and the owner's own `gh` still cannot go around it.
+     asks for the review; FAZuH's own account can bypass via the ruleset admin
+     bypass only for an explicit direct-to-main request in @ship, and ZuBot Jr
+     or other non-admin tokens cannot.
    - `GITHUB_TOKEN` or a personal token: stop. GitHub cannot let the first skip
      the rule, and the second would let the owner's `gh` skip it too. Move the push
      to an app token first, or leave the repo without the rule and say so.
@@ -113,7 +117,8 @@ review app counts. Do this last: from here on every change needs a PR.
    ```
 
 Exit 3 means GitHub enforces no rules on this repo: a private one on a free plan.
-Tell the user that `pr-land` is then the only gate.
+Tell the user that `pr-land` is then the only gate for PRs; a FAZuH `direct`
+request still goes through @ship.
 
 Done when the script prints the rules GitHub applies, and the next PR shows
 `REVIEW_REQUIRED`:

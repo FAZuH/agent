@@ -60,8 +60,8 @@ Review memory is the verify skill's feature map
 (`.agents/skills/verify-<app>/features/`), read from the default branch;
 there is no optmem review memory. Lessons go to the feature's Gotchas; append,
 no cap. The rest of the map is corrected when features change. The repo's
-review session maintains the map through small batched PRs, never direct pushes
-and no lock tool: each map PR is opened with `gh` as FAZuH, gets its verdict
+review session maintains the map through small batched PRs, never a
+direct-to-main merge and no lock tool: each map PR is opened with `gh` as FAZuH, gets its verdict
 from a fresh `review` subagent that did not write the map, is posted as ZuBot
 Jr by the repo's review session, and merges with `pr-land`. Follow `review-pr`
 in @playbooks. An author session never spawns a reviewer, never posts a
@@ -84,9 +84,16 @@ unfollows channel `review` and every `projects/<repo>/prs` follow, clears its
 watches and retires; no PR waits in the gap. Then
 merge with `pr-land <owner/repo>
 <pr>` as soon as review and checks are green, and close out resolved issues
-without asking. Never merge another way. Stop only on red CI, a draft PR,
-non-trivial conflicts, or a hold: the label `ready-for-human` on the PR, or FAZuH
-saying so. Routine merges and closures need no `prompt_user` sign-off.
+without asking. Never merge another way, except a direct-to-main request from
+FAZuH: when FAZuH's own request for that change uses `direct` or plain words
+like "push to main" or "no PR", skip the PR, review task, review, and verify
+tool; keep the work on its branch, check the commits hold only the asked
+change, merge/push to the default branch as FAZuH without force-push, and
+report the commit hashes. Only FAZuH's own words in that request turn it on;
+never infer it and never pass it on as standing permission. Stop only on red
+CI, a draft PR, non-trivial conflicts, or a hold: the label `ready-for-human`
+on the PR, or FAZuH saying so. Routine merges and closures need no `prompt_user`
+sign-off.
 
 ## Publishing
 

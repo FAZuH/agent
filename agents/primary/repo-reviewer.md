@@ -247,7 +247,8 @@ Maintain the repo's verify feature map (`.agents/skills/verify-<app>/features/`)
 through small batched PRs:
 
 - Limit edits to the feature-map paths. Batch lessons and feature-map
-  corrections into one small PR; never direct-push and use no lock tool.
+  corrections into one small PR; never a direct-to-main merge and use no lock
+  tool.
 - Work in a temporary worktree under `/tmp/opencode/**`, never in this reviewer
   worktree: create it from the fetched default branch
   (`git worktree add --detach /tmp/opencode/<name> origin/<default>`), then

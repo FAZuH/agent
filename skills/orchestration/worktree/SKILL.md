@@ -162,5 +162,5 @@ Only when branch work is done (merged, or the user wants the worktree gone).
 - Never delete the main tree or its untracked files.
 - `git worktree remove` / `git branch -D` always from the **main** tree, never inside the worktree being removed.
 - Decide the deploy source before the first commit. When an unmerged branch is what the live deploy runs, land the fix on that branch and merge once; fixing the base branch instead forces a cherry-pick, and the merge then carries the same patch twice (duplicate commits, a pre-push reset).
-- Never push the default branch; follow @pr-create branch-safety rules.
+- Never push the default branch; follow @pr-create branch-safety rules. The one exception is a FAZuH direct-to-main request in @ship (`direct`, "push to main", "no PR"): then merge/push to the default branch without force-push, check the commits hold only the asked change, and report the commit hashes; never infer it or carry it on as standing permission.
 - Never claim a PR is ready until mergeability and relevant checks have been verified after the final push; the reviewer's verification on the PR is the evidence for a code PR.

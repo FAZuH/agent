@@ -22,4 +22,4 @@ append, no cap. Correct the rest of the map when features change. The repo's
 review session (`repo-reviewer`, one per repo) maintains the map through small
 batched PRs, opened with `gh` as FAZuH, each
 reviewed by a fresh `review` subagent that did not write the map, posted as
-ZuBot Jr, and merged with `pr-land`; no direct pushes, no lock tool.
+ZuBot Jr, and merged with `pr-land`; never a direct-to-main merge, no lock tool.
