@@ -22,7 +22,6 @@ orchestrator routes work to.
 - **[malware-check](../agents/review/malware-check.md)**: scans repositories for malware and malicious code patterns.
 - **[pii-check](../agents/review/pii-check.md)**: scans repositories for PII, leaked secrets, and provenance leaks.
 - **[advisor](../agents/review/advisor.md)**: strong-model design advisor for direction, ideas, and UI prototypes. Direction, not a plan; never edits repo files. Its model comes from the `advisor` entry in live `opencode.json`, not from frontmatter.
-- **[critique](../agents/review/critique.md)**: fresh-context critic that applies a brief's checklist to an artifact. Findings only, no fixes; no model override, so it inherits the session model.
 
 ## Review memory
 
