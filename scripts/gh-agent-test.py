@@ -737,7 +737,7 @@ def pull_suite(conclusion="success", runs=1, app="github-actions", status="compl
 
 
 class Harness(unittest.TestCase):
-    def invoke(self, *args, fixture=None, with_gh=True, mint=True, helper=None, stdin_text=None, cwd_root=False, script=None):
+    def invoke(self, *args, fixture=None, with_gh=True, mint=True, helper=None, stdin_text=None, cwd_root=False, cwd_path=None, script=None):
         with tempfile.TemporaryDirectory() as root_name:
             root = Path(root_name)
             (root / "state.json").write_text(json.dumps(fixture if fixture is not None else base_state()))
@@ -758,7 +758,9 @@ class Harness(unittest.TestCase):
                 env["PATH"] = f"{root}:/usr/bin:/bin"
             else:
                 env["PATH"] = "/nonexistent"
-            if cwd_root:
+            if cwd_path is not None:
+                cwd = str(cwd_path)
+            elif cwd_root:
                 cwd = str(root)
             else:
                 cwd = str(Path(__file__).parent)
@@ -2291,6 +2293,357 @@ class PrReviewChecksMerge(Harness):
         )
         self.assertEqual(done.returncode, 1, done.stderr)
 
+
+class PrMergeLocalCleanup(Harness):
+    def git(self, *args, cwd, check=True):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        done = subprocess.run(
+            ["git", *args], cwd=str(cwd), env=env, capture_output=True, text=True, check=False
+        )
+        if check and done.returncode != 0:
+            self.fail(f"git {' '.join(args)} failed: {done.stderr}")
+        return done.stdout.strip()
+
+    def set_up_repo(self, origin="https://github.com/o/r.git"):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        root = Path(holder.name)
+        repo = root / "repo"
+        repo.mkdir()
+        self.git("init", "-q", cwd=repo)
+        self.git("config", "user.email", "t@e.st", cwd=repo)
+        self.git("config", "user.name", "t", cwd=repo)
+        self.git("config", "commit.gpgsign", "false", cwd=repo)
+        (repo / ".gitignore").write_text("node_modules/\n__pycache__/\n.scratch/\n.env\n")
+        (repo / "a.txt").write_text("a\n")
+        self.git("add", "-A", cwd=repo)
+        self.git("commit", "-qm", "init", cwd=repo)
+        self.git("branch", "-M", "main", cwd=repo)
+        self.git("remote", "add", "origin", origin, cwd=repo)
+        return root, repo
+
+    def sha(self, repo, ref="HEAD"):
+        return self.git("rev-parse", ref, cwd=repo)
+
+    def merge_fixture(self, head, branch="feat/x", pr_fields=None, **extra):
+        fixture = base_state(
+            prs={"o/r": {"7": pull(headRefOid=head, headRefName=branch, **(pr_fields or {}))}},
+            pr_reviews=[[pull_review(commit=head)]],
+            pr_suites=[{"check_suites": [pull_suite()]}],
+        )
+        fixture.update(extra)
+        return fixture
+
+    def worktree(self, root, repo, branch="feat/x", name=None):
+        path = root / (name or f"wt-{branch.replace('/', '-')}")
+        self.git("worktree", "add", "-q", "-b", branch, str(path), cwd=repo)
+        return path
+
+    def test_pr_merge_removes_clean_worktree_and_branch_with_allowlisted_ignores(self):
+        root, repo = self.set_up_repo()
+        path = self.worktree(root, repo)
+        (path / "node_modules" / "pkg").mkdir(parents=True)
+        (path / "node_modules" / "pkg" / "a.js").write_text("abc")
+        (path / "__pycache__").mkdir()
+        (path / "__pycache__" / "a.pyc").write_text("xy")
+        head = self.sha(repo, "feat/x")
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7",
+            fixture=self.merge_fixture(head), cwd_path=repo,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)
+        cleanup = payload["data"]["worktree_cleanup"]
+        self.assertTrue(cleanup["attempted"])
+        self.assertTrue(cleanup["worktree_removed"])
+        self.assertTrue(cleanup["branch_deleted"])
+        self.assertEqual(cleanup["branch"], "feat/x")
+        self.assertEqual(cleanup["worktree"], str(path))
+        ignored = {entry["path"]: entry for entry in cleanup["ignored_paths"]}
+        self.assertEqual(set(ignored), {"__pycache__/", "node_modules/"})
+        self.assertTrue(all(entry["allowlisted"] for entry in ignored.values()))
+        self.assertEqual(cleanup["ignored_size"], 5)
+        self.assertFalse(path.exists())
+        self.assertEqual(self.git("branch", "--list", "feat/x", cwd=repo), "")
+        main_head = self.sha(repo)
+        self.git("branch", "feat/human", cwd=repo)
+        human, _, _ = self.invoke(
+            "--repo", "o/r", "pr", "merge", "7",
+            fixture=self.merge_fixture(main_head, branch="feat/human"),
+            cwd_path=repo,
+        )
+        self.assertEqual(human.returncode, 0, human.stderr)
+        self.assertIn("removed local branch feat/human", human.stdout)
+
+    def test_pr_merge_removes_branch_only(self):
+        root, repo = self.set_up_repo()
+        self.git("checkout", "-q", "-b", "feat/x", cwd=repo)
+        head = self.sha(repo)
+        self.git("checkout", "-q", "main", cwd=repo)
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7",
+            fixture=self.merge_fixture(head), cwd_path=repo,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        cleanup = self.json_of(done)["data"]["worktree_cleanup"]
+        self.assertTrue(cleanup["attempted"])
+        self.assertFalse(cleanup["worktree_removed"])
+        self.assertTrue(cleanup["branch_deleted"])
+        self.assertIsNone(cleanup["worktree"])
+        self.assertEqual(self.git("branch", "--list", "feat/x", cwd=repo), "")
+
+    def test_pr_merge_keeps_dirty_and_untracked_worktrees(self):
+        for kind in ("dirty", "untracked"):
+            root, repo = self.set_up_repo()
+            path = self.worktree(root, repo)
+            if kind == "dirty":
+                (path / "a.txt").write_text("changed\n")
+            else:
+                (path / "new.txt").write_text("new\n")
+            head = self.sha(repo, "feat/x")
+            done, _, _ = self.invoke(
+                "--json", "--repo", "o/r", "pr", "merge", "7",
+                fixture=self.merge_fixture(head), cwd_path=repo,
+            )
+            self.assertEqual(done.returncode, 0, (kind, done.stderr))
+            payload = self.json_of(done)
+            cleanup = payload["data"]["worktree_cleanup"]
+            self.assertTrue(cleanup["attempted"])
+            self.assertFalse(cleanup["branch_deleted"])
+            self.assertFalse(cleanup["worktree_removed"])
+            self.assertEqual(cleanup["reason"], "dirty worktree")
+            self.assertTrue(path.exists())
+            self.assertNotEqual(self.git("branch", "--list", "feat/x", cwd=repo), "")
+            self.assertTrue(any("kept local worktree" in warning for warning in payload["warnings"]))
+
+    def test_pr_merge_keeps_non_allowlisted_ignored_files_and_reports_paths(self):
+        root, repo = self.set_up_repo()
+        path = self.worktree(root, repo)
+        (path / "node_modules").mkdir()
+        (path / "node_modules" / "a.js").write_text("abc")
+        (path / ".scratch").mkdir()
+        (path / ".scratch" / "note.md").write_text("keep me")
+        (path / ".env").write_text("secret")
+        head = self.sha(repo, "feat/x")
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7",
+            fixture=self.merge_fixture(head), cwd_path=repo,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)
+        cleanup = payload["data"]["worktree_cleanup"]
+        self.assertFalse(cleanup["branch_deleted"])
+        self.assertIn(".scratch/", cleanup["reason"])
+        self.assertIn(".env", cleanup["reason"])
+        entries = {entry["path"]: entry for entry in cleanup["ignored_paths"]}
+        self.assertFalse(entries[".scratch/"]["allowlisted"])
+        self.assertFalse(entries[".env"]["allowlisted"])
+        self.assertTrue(entries["node_modules/"]["allowlisted"])
+        self.assertEqual(cleanup["ignored_size"], 3 + 7 + 6)
+        self.assertTrue((path / ".scratch" / "note.md").exists())
+        self.assertTrue(path.exists())
+        self.assertTrue(
+            any("ignored files not rebuildable" in warning for warning in payload["warnings"])
+        )
+
+    def test_pr_merge_keeps_unmerged_and_wrong_local_head(self):
+        root, repo = self.set_up_repo()
+        path = self.worktree(root, repo)
+        local_tip = self.sha(repo, "feat/x")
+        head = "b" * 40
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7",
+            fixture=self.merge_fixture(head), cwd_path=repo,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        cleanup = self.json_of(done)["data"]["worktree_cleanup"]
+        self.assertFalse(cleanup["branch_deleted"])
+        self.assertEqual(cleanup["reason"], "unmerged")
+        self.assertTrue(path.exists())
+        self.assertNotEqual(local_tip, head)
+        self.assertNotEqual(self.git("branch", "--list", "feat/x", cwd=repo), "")
+
+    def test_pr_merge_merged_proof_by_merge_commit_ancestry(self):
+        root, repo = self.set_up_repo()
+        self.git("checkout", "-q", "-b", "feat/x", cwd=repo)
+        (repo / "b.txt").write_text("b\n")
+        self.git("add", "b.txt", cwd=repo)
+        self.git("commit", "-qm", "feature", cwd=repo)
+        feature = self.sha(repo)
+        self.git("checkout", "-q", "main", cwd=repo)
+        (repo / "c.txt").write_text("c\n")
+        self.git("add", "c.txt", cwd=repo)
+        self.git("commit", "-qm", "mainline", cwd=repo)
+        mainline = self.sha(repo)
+        self.git("merge", "--no-ff", "-m", "merge feature", "feat/x", cwd=repo)
+        merge_commit = self.sha(repo)
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7",
+            fixture=self.merge_fixture(mainline, merge_sha=merge_commit),
+            cwd_path=repo,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        cleanup = self.json_of(done)["data"]["worktree_cleanup"]
+        self.assertTrue(cleanup["branch_deleted"])
+        self.assertEqual(self.git("branch", "--list", "feat/x", cwd=repo), "")
+        self.assertNotEqual(feature, mainline)
+
+    def test_pr_merge_protects_main_deploy_locked_and_current_branch(self):
+        for branch in ("main", "deploy"):
+            root, repo = self.set_up_repo()
+            if branch == "deploy":
+                self.git("checkout", "-q", "-b", "deploy", cwd=repo)
+            head = self.sha(repo, branch)
+            done, _, _ = self.invoke(
+                "--json", "--repo", "o/r", "pr", "merge", "7",
+                fixture=self.merge_fixture(head, branch=branch), cwd_path=repo,
+            )
+            self.assertEqual(done.returncode, 0, (branch, done.stderr))
+            cleanup = self.json_of(done)["data"]["worktree_cleanup"]
+            self.assertFalse(cleanup["branch_deleted"])
+            self.assertIn("protected branch", cleanup["reason"])
+            self.assertNotEqual(self.git("branch", "--list", branch, cwd=repo), "")
+
+        root, repo = self.set_up_repo()
+        path = self.worktree(root, repo)
+        self.git("worktree", "lock", str(path), cwd=repo)
+        head = self.sha(repo, "feat/x")
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7",
+            fixture=self.merge_fixture(head), cwd_path=repo,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        cleanup = self.json_of(done)["data"]["worktree_cleanup"]
+        self.assertEqual(cleanup["reason"], "locked worktree")
+        self.assertTrue(path.exists())
+        self.assertNotEqual(self.git("branch", "--list", "feat/x", cwd=repo), "")
+        self.git("worktree", "unlock", str(path), cwd=repo)
+
+        root, repo = self.set_up_repo()
+        path = self.worktree(root, repo)
+        head = self.sha(repo, "feat/x")
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7",
+            fixture=self.merge_fixture(head), cwd_path=path,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        cleanup = self.json_of(done)["data"]["worktree_cleanup"]
+        self.assertEqual(cleanup["reason"], "current branch")
+        self.assertTrue(path.exists())
+
+    def test_pr_merge_leaves_detached_reviewer_home_alone(self):
+        root, repo = self.set_up_repo()
+        detached = root / "reviewer-home"
+        self.git("worktree", "add", "-q", "--detach", str(detached), "main", cwd=repo)
+        path = self.worktree(root, repo)
+        head = self.sha(repo, "feat/x")
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7",
+            fixture=self.merge_fixture(head), cwd_path=repo,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        cleanup = self.json_of(done)["data"]["worktree_cleanup"]
+        self.assertTrue(cleanup["branch_deleted"])
+        self.assertFalse(path.exists())
+        self.assertTrue(detached.exists())
+        self.assertIn(str(detached), self.git("worktree", "list", cwd=repo))
+
+    def test_pr_merge_skips_origin_mismatch_cross_repo_and_opt_out(self):
+        root, repo = self.set_up_repo(origin="https://github.com/other/repo.git")
+        path = self.worktree(root, repo)
+        head = self.sha(repo, "feat/x")
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7",
+            fixture=self.merge_fixture(head), cwd_path=repo,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)
+        cleanup = payload["data"]["worktree_cleanup"]
+        self.assertFalse(cleanup["attempted"])
+        self.assertEqual(cleanup["reason"], "origin mismatch")
+        self.assertTrue(path.exists())
+        self.assertFalse(any("local" in warning for warning in payload["warnings"]))
+
+        root, repo = self.set_up_repo()
+        path = self.worktree(root, repo)
+        head = self.sha(repo, "feat/x")
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7",
+            fixture=self.merge_fixture(head, pr_fields={"isCrossRepository": True}), cwd_path=repo,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        cleanup = self.json_of(done)["data"]["worktree_cleanup"]
+        self.assertFalse(cleanup["attempted"])
+        self.assertEqual(cleanup["reason"], "cross-repository")
+        self.assertTrue(path.exists())
+
+        root, repo = self.set_up_repo()
+        path = self.worktree(root, repo)
+        head = self.sha(repo, "feat/x")
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7", "--no-worktree-cleanup",
+            fixture=self.merge_fixture(head), cwd_path=repo,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)
+        cleanup = payload["data"]["worktree_cleanup"]
+        self.assertFalse(cleanup["attempted"])
+        self.assertEqual(cleanup["reason"], "disabled")
+        self.assertTrue(path.exists())
+
+        root, repo = self.set_up_repo()
+        head = self.sha(repo)
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7",
+            fixture=self.merge_fixture(head, branch="feat/missing"), cwd_path=repo,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        cleanup = self.json_of(done)["data"]["worktree_cleanup"]
+        self.assertFalse(cleanup["attempted"])
+        self.assertEqual(cleanup["reason"], "no local branch")
+
+    def test_pr_merge_cleanup_failures_do_not_fail_the_merge(self):
+        root, repo = self.set_up_repo()
+        self.git("checkout", "-q", "-b", "feat/x", cwd=repo)
+        head = self.sha(repo)
+        self.git("checkout", "-q", "main", cwd=repo)
+        lock = repo / ".git" / "refs" / "heads" / "feat" / "x.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text("")
+        done, _, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7",
+            fixture=self.merge_fixture(head), cwd_path=repo,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)
+        cleanup = payload["data"]["worktree_cleanup"]
+        self.assertEqual(payload["data"]["merged_sha"], "c" * 40)
+        self.assertFalse(cleanup["branch_deleted"])
+        self.assertEqual(cleanup["reason"], "branch delete failed")
+        self.assertTrue(any("could not delete local branch" in warning for warning in payload["warnings"]))
+        self.assertNotEqual(self.git("branch", "--list", "feat/x", cwd=repo), "")
+        lock.unlink()
+
+        root, repo = self.set_up_repo()
+        path = self.worktree(root, repo)
+        head = self.sha(repo, "feat/x")
+        os.chmod(root, 0o555)
+        try:
+            done, _, _ = self.invoke(
+                "--json", "--repo", "o/r", "pr", "merge", "7",
+                fixture=self.merge_fixture(head), cwd_path=repo,
+            )
+        finally:
+            os.chmod(root, 0o755)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)
+        cleanup = payload["data"]["worktree_cleanup"]
+        self.assertEqual(cleanup["reason"], "worktree remove failed")
+        self.assertFalse(cleanup["worktree_removed"])
+        self.assertFalse(cleanup["branch_deleted"])
+        self.assertTrue(path.exists())
+        self.assertNotEqual(self.git("branch", "--list", "feat/x", cwd=repo), "")
+        self.assertTrue(any("worktree remove failed" in warning for warning in payload["warnings"]))
 
 class CiCommands(Harness):
     def test_ci_runs_list_and_run_view(self):
