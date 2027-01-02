@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Tests for gh-agent worktree cleanup: merged proofs, safety guards, ignored files."""
+"""Tests for gh-agent worktree cleanup: named targets, safety guards, ignored files."""
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -204,11 +205,31 @@ class SweepHarness(unittest.TestCase):
                     log.append(json.loads(line))
         return done, log
 
+    def cleanup(self, target=None, *extra, directory=None, apply=False, cwd=None,
+                json_mode=True, gh_state=None):
+        argv = []
+        if json_mode:
+            argv.append("--json")
+        argv.extend(["worktree", "cleanup"])
+        if target is not None:
+            argv.append(str(target))
+        argv.extend(str(arg) for arg in extra)
+        if directory is not None:
+            argv.extend(["--directory", str(directory)])
+        if apply:
+            argv.append("--apply")
+        return self.invoke(*argv, cwd=cwd, gh_state=gh_state)
+
     def json_of(self, done):
         try:
             return json.loads(done.stdout)
         except json.JSONDecodeError as error:
             self.fail(f"stdout is not JSON: {done.stdout!r} stderr={done.stderr!r} ({error})")
+
+    def single_item(self, payload):
+        items = payload["data"]["items"]
+        self.assertEqual(len(items), 1, items)
+        return items[0]
 
     def make_repo(self, name="repo", origin_slug="o/r", default="main"):
         bare = self.root / f"{name}-origin.git"
@@ -263,6 +284,12 @@ class SweepHarness(unittest.TestCase):
             self.git("worktree", "add", "-q", str(path), branch, cwd=repo)
         return path
 
+    def merge_file_in_worktree(self, path, name, content="x\n"):
+        (path / name).write_text(content)
+        self.git("add", name, cwd=path)
+        self.git("commit", "-qm", f"change {name}", cwd=path)
+        return self.sha(path)
+
     def merged_worktree(self, repo, branch, name=None):
         self.branch_from_main(repo, branch, merge=True)
         return self.add_worktree(repo, branch, name=name)
@@ -271,18 +298,40 @@ class SweepHarness(unittest.TestCase):
         self.branch_from_main(repo, branch, merge=True)
         return branch
 
-    def items_by_branch(self, payload):
-        result = {}
-        for item in payload["data"]["items"]:
-            if item.get("branch"):
-                result[item["branch"]] = item
-            elif item.get("path"):
-                result[item["path"]] = item
-        return result
 
+class WorktreeCleanupTarget(SweepHarness):
+    def test_no_target_errors_with_usage_and_deletes_nothing(self):
+        repo = self.make_repo()
+        path = self.merged_worktree(repo, "feat/done")
+        branch = self.merged_branch(repo, "feat/done-branch")
+        done, _ = self.cleanup(None, json_mode=False, apply=True)
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertIn("requires a branch or worktree path", done.stderr)
+        self.assertIn("gh-agent worktree cleanup <branch|path>", done.stderr)
+        self.assertIn("--directory", done.stderr)
+        self.assertIn("--apply", done.stderr)
+        self.assertTrue(path.exists())
+        self.assertNotEqual(self.git("branch", "--list", "feat/done", cwd=repo), "")
+        self.assertNotEqual(self.git("branch", "--list", branch, cwd=repo), "")
 
-class Sweep(SweepHarness):
-    def test_dry_run_default_lists_merged_worktree_and_ignored_paths_without_mutation(self):
+        done, _ = self.cleanup(None, apply=True)
+        self.assertEqual(done.returncode, 2, done.stderr)
+        payload = self.json_of(done)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["error"]["code"], "usage")
+        self.assertIn("gh-agent worktree cleanup <branch|path>", payload["error"]["message"])
+        self.assertTrue(path.exists())
+        self.assertNotEqual(self.git("branch", "--list", "feat/done", cwd=repo), "")
+
+        done, _ = self.invoke(
+            "--json", "worktree", "cleanup", "--directory", str(repo), "--apply",
+        )
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertEqual(self.json_of(done)["error"]["code"], "usage")
+        self.assertTrue(path.exists())
+        self.assertNotEqual(self.git("branch", "--list", "feat/done", cwd=repo), "")
+
+    def test_named_branch_dry_run_and_apply_removes_only_target(self):
         repo = self.make_repo()
         path = self.merged_worktree(repo, "feat/done")
         (path / "node_modules" / "pkg").mkdir(parents=True)
@@ -291,9 +340,10 @@ class Sweep(SweepHarness):
         (path / "__pycache__" / "a.pyc").write_text("xy")
         (path / "src" / "__pycache__").mkdir()
         (path / "src" / "__pycache__" / "b.pyc").write_text("1234")
-        done, log = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo),
-        )
+        other = self.merged_worktree(repo, "feat/other")
+        other_branch = self.merged_branch(repo, "feat/other-branch")
+        detached = self.add_worktree(repo, None, name="detached", detached_ref="main")
+        done, log = self.cleanup("feat/done", directory=repo)
         self.assertEqual(done.returncode, 0, done.stderr)
         payload = self.json_of(done)
         self.assertTrue(payload["ok"])
@@ -301,7 +351,8 @@ class Sweep(SweepHarness):
         self.assertEqual(payload["action"], "worktree.cleanup")
         self.assertFalse(payload["data"]["apply"])
         self.assertEqual(payload["data"]["counts"]["remove"], 1)
-        item = self.items_by_branch(payload)["feat/done"]
+        item = self.single_item(payload)
+        self.assertEqual(item["branch"], "feat/done")
         self.assertEqual(item["action"], "remove worktree+branch")
         self.assertEqual(item["status"], "would-remove")
         self.assertEqual(item["path"], str(path))
@@ -310,34 +361,27 @@ class Sweep(SweepHarness):
         self.assertTrue(all(entry["allowlisted"] for entry in ignored.values()))
         self.assertEqual(item["ignored_size"], 9)
         self.assertTrue(path.exists())
+        self.assertTrue(other.exists())
+        self.assertTrue(detached.exists())
         self.assertNotEqual(self.git("branch", "--list", "feat/done", cwd=repo), "")
+        self.assertNotEqual(self.git("branch", "--list", "feat/other", cwd=repo), "")
+        self.assertNotEqual(self.git("branch", "--list", other_branch, cwd=repo), "")
         self.assertEqual(log, [])
 
-        human, _ = self.invoke(
-            "worktree", "cleanup", "--directory", str(repo),
-        )
+        human, _ = self.cleanup("feat/done", directory=repo, json_mode=False)
         self.assertEqual(human.returncode, 0, human.stderr)
         self.assertIn("worktree cleanup (dry-run)", human.stdout)
         self.assertIn("would remove worktree+branch feat/done", human.stdout)
         self.assertIn("node_modules/ (3 bytes)", human.stdout)
         self.assertIn("total 9 bytes", human.stdout)
 
-    def test_apply_removes_merged_worktree_and_branch_including_allowlisted_ignores(self):
-        repo = self.make_repo()
-        path = self.merged_worktree(repo, "feat/done")
-        (path / "node_modules" / "pkg").mkdir(parents=True)
-        (path / "node_modules" / "pkg" / "a.js").write_text("abc")
-        (path / "__pycache__").mkdir()
-        (path / "__pycache__" / "a.pyc").write_text("xy")
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo), "--apply",
-        )
+        done, _ = self.cleanup("feat/done", directory=repo, apply=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         payload = self.json_of(done)
         self.assertFalse(payload["dry_run"])
         self.assertTrue(payload["data"]["apply"])
         self.assertTrue(payload["changed"])
-        item = self.items_by_branch(payload)["feat/done"]
+        item = self.single_item(payload)
         self.assertEqual(item["status"], "removed")
         self.assertTrue(item["worktree_removed"])
         self.assertTrue(item["branch_deleted"])
@@ -345,71 +389,203 @@ class Sweep(SweepHarness):
         self.assertEqual(payload["data"]["counts"]["failed"], 0)
         self.assertFalse(path.exists())
         self.assertEqual(self.git("branch", "--list", "feat/done", cwd=repo), "")
-        human, _ = self.invoke(
-            "worktree", "cleanup", "--directory", str(repo), "--apply",
-        )
-        self.assertEqual(human.returncode, 0, human.stderr)
-        self.assertIn("keep main", human.stdout)
+        self.assertTrue(other.exists())
+        self.assertTrue(detached.exists())
+        self.assertNotEqual(self.git("branch", "--list", "feat/other", cwd=repo), "")
+        self.assertNotEqual(self.git("branch", "--list", other_branch, cwd=repo), "")
 
-    def test_apply_removes_branch_only_merged_branch(self):
+    def test_named_branch_without_worktree_removes_only_branch(self):
         repo = self.make_repo()
         self.merged_branch(repo, "feat/merged-only")
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo),
-        )
+        keep = self.merged_branch(repo, "feat/keep")
+        done, _ = self.cleanup("feat/merged-only", directory=repo)
         self.assertEqual(done.returncode, 0, done.stderr)
-        item = self.items_by_branch(self.json_of(done))["feat/merged-only"]
+        item = self.single_item(self.json_of(done))
         self.assertEqual(item["action"], "remove branch")
+        self.assertEqual(item["status"], "would-remove")
         self.assertIsNone(item["path"])
         self.assertNotEqual(self.git("branch", "--list", "feat/merged-only", cwd=repo), "")
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo), "--apply",
-        )
+        done, _ = self.cleanup("feat/merged-only", directory=repo, apply=True)
         self.assertEqual(done.returncode, 0, done.stderr)
-        item = self.items_by_branch(self.json_of(done))["feat/merged-only"]
+        item = self.single_item(self.json_of(done))
         self.assertEqual(item["status"], "removed")
         self.assertTrue(item["branch_deleted"])
+        self.assertFalse(item["worktree_removed"])
         self.assertEqual(self.git("branch", "--list", "feat/merged-only", cwd=repo), "")
+        self.assertNotEqual(self.git("branch", "--list", keep, cwd=repo), "")
 
-    def test_squash_merged_via_pr_head_removed_and_closed_or_wrong_head_kept(self):
+    def test_named_worktree_path_attached_branch_removes_worktree_and_branch(self):
         repo = self.make_repo()
-        squash_tip = self.branch_from_main(repo, "feat/squash")
-        squash_path = self.add_worktree(repo, "feat/squash")
-        closed_tip = self.branch_from_main(repo, "feat/closed")
-        self.add_worktree(repo, "feat/closed")
-        wrong_tip = self.branch_from_main(repo, "feat/wrong")
-        self.add_worktree(repo, "feat/wrong")
-        state = {
-            "merged": [
-                {"branch": "feat/squash", "oid": squash_tip},
-                {"branch": "feat/wrong", "oid": "e" * 40},
-            ],
-            "closed": [{"branch": "feat/closed", "oid": closed_tip}],
-        }
-        done, log = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo), gh_state=state,
-        )
+        path = self.merged_worktree(repo, "feat/path")
+        other = self.merged_worktree(repo, "feat/other")
+        done, _ = self.cleanup(str(path), directory=repo)
         self.assertEqual(done.returncode, 0, done.stderr)
-        items = self.items_by_branch(self.json_of(done))
-        self.assertEqual(items["feat/squash"]["action"], "remove worktree+branch")
-        self.assertEqual(items["feat/closed"]["action"], "keep")
-        self.assertEqual(items["feat/closed"]["reason"], "unmerged")
-        self.assertEqual(items["feat/wrong"]["action"], "keep")
-        self.assertEqual(items["feat/wrong"]["reason"], "unmerged")
-        self.assertTrue(any(call[:2] == ["pr", "list"] for call in log))
-        self.assertNotEqual(wrong_tip, "e" * 40)
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo), "--apply",
-        )
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["action"], "remove worktree+branch")
+        self.assertEqual(item["path"], str(path))
+        self.assertEqual(item["branch"], "feat/path")
+        self.assertEqual(item["status"], "would-remove")
+        done, _ = self.cleanup(str(path), directory=repo, apply=True)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertFalse(squash_path.exists())
-        self.assertEqual(self.git("branch", "--list", "feat/squash", cwd=repo), "")
-        self.assertTrue((self.projects / "repo-wt" / "feat-closed").exists())
-        self.assertNotEqual(self.git("branch", "--list", "feat/closed", cwd=repo), "")
-        self.assertTrue((self.projects / "repo-wt" / "feat-wrong").exists())
-        self.assertNotEqual(self.git("branch", "--list", "feat/wrong", cwd=repo), "")
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["status"], "removed")
+        self.assertTrue(item["worktree_removed"])
+        self.assertTrue(item["branch_deleted"])
+        self.assertFalse(path.exists())
+        self.assertEqual(self.git("branch", "--list", "feat/path", cwd=repo), "")
+        self.assertTrue(other.exists())
+        self.assertNotEqual(self.git("branch", "--list", "feat/other", cwd=repo), "")
 
-    def test_dirty_and_untracked_worktrees_kept(self):
+    def test_named_detached_worktree_saved_by_local_branch_removed_no_branch_deleted(self):
+        repo = self.make_repo()
+        tip = self.branch_from_main(repo, "feat/saved")
+        path = self.add_worktree(repo, None, name="detached-saved", detached_ref=tip)
+        other = self.add_worktree(repo, None, name="detached-other", detached_ref="main")
+        done, _ = self.cleanup(str(path), directory=repo)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertIsNone(item["branch"])
+        self.assertEqual(item["action"], "remove worktree")
+        self.assertEqual(item["status"], "would-remove")
+        human, _ = self.cleanup(str(path), directory=repo, json_mode=False)
+        self.assertEqual(human.returncode, 0, human.stderr)
+        self.assertIn("would remove worktree " + str(path), human.stdout)
+        done, _ = self.cleanup(str(path), directory=repo, apply=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["status"], "removed")
+        self.assertTrue(item["worktree_removed"])
+        self.assertFalse(item["branch_deleted"])
+        self.assertFalse(path.exists())
+        self.assertTrue(other.exists())
+        self.assertNotEqual(self.git("branch", "--list", "feat/saved", cwd=repo), "")
+        self.assertNotEqual(self.git("branch", "--list", "main", cwd=repo), "")
+        self.assertNotEqual(self.git("rev-parse", "feat/saved", cwd=repo), "")
+
+    def test_named_detached_worktree_saved_by_remote_tracking_ref_removed(self):
+        repo = self.make_repo()
+        tip = self.branch_from_main(repo, "feat/remote")
+        self.git("push", "-q", "origin", "feat/remote", cwd=repo)
+        self.git("fetch", "-q", "origin", cwd=repo)
+        self.git("branch", "-D", "feat/remote", cwd=repo)
+        path = self.add_worktree(repo, None, name="detached-remote", detached_ref=tip)
+        done, _ = self.cleanup(str(path), directory=repo)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["action"], "remove worktree")
+        done, _ = self.cleanup(str(path), directory=repo, apply=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["status"], "removed")
+        self.assertFalse(path.exists())
+        self.assertEqual(self.git("branch", "--list", "feat/remote", cwd=repo), "")
+        self.assertEqual(
+            self.git("rev-parse", "--verify", "refs/remotes/origin/feat/remote", cwd=repo),
+            tip,
+        )
+
+    def test_named_detached_worktree_unsaved_head_kept(self):
+        repo = self.make_repo()
+        path = self.add_worktree(repo, None, name="detached-unsaved", detached_ref="main")
+        head = self.merge_file_in_worktree(path, "local-only.txt", "not pushed\n")
+        self.assertNotEqual(head, self.sha(repo, "main"))
+        done, _ = self.cleanup(str(path), directory=repo)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["action"], "keep")
+        self.assertEqual(item["status"], "kept")
+        self.assertEqual(item["reason"], "detached HEAD not saved elsewhere")
+        done, _ = self.cleanup(str(path), directory=repo, apply=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["reason"], "detached HEAD not saved elsewhere")
+        self.assertTrue(path.exists())
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=path), head)
+        self.assertEqual(self.git("branch", "--list", "feat/unsaved", cwd=repo), "")
+
+    def test_named_detached_worktree_guards_keep_targets(self):
+        repo = self.make_repo()
+        cases = {}
+        for name in ("dirty", "untracked", "ignored", "process", "session", "locked"):
+            cases[name] = self.add_worktree(repo, None, name=f"detached-{name}", detached_ref="main")
+        reviewer = self.add_worktree(repo, None, name="reviewer-home", detached_ref="main")
+        (cases["dirty"] / "a.txt").write_text("changed\n")
+        (cases["untracked"] / "new.txt").write_text("new\n")
+        (cases["ignored"] / ".scratch").mkdir()
+        (cases["ignored"] / ".scratch" / "notes.md").write_text("notes")
+        (cases["ignored"] / ".env").write_text("x\n")
+        proc = self.spawn_process_in(cases["process"])
+        self.install_fake_opencode([
+            {"id": "ses_detached", "directory": str(cases["session"]), "title": "detached"},
+        ])
+        self.git("worktree", "lock", str(cases["locked"]), cwd=repo)
+
+        expectations = {
+            "dirty": "dirty worktree",
+            "untracked": "dirty worktree",
+            "ignored": "ignored files not rebuildable",
+            "process": "in use by process " + str(proc.pid),
+            "session": "in use by session ses_detached",
+            "locked": "locked worktree",
+        }
+        for name, reason in expectations.items():
+            done, _ = self.cleanup(str(cases[name]), directory=repo, apply=True)
+            self.assertEqual(done.returncode, 0, (name, done.stderr))
+            item = self.single_item(self.json_of(done))
+            self.assertEqual(item["action"], "keep", name)
+            self.assertEqual(item["status"], "kept", name)
+            self.assertIn(reason, item["reason"], name)
+            self.assertTrue(cases[name].exists(), name)
+        item = self.single_item(self.json_of(self.cleanup(str(cases["ignored"]), directory=repo)[0]))
+        needles = (".scratch/", ".env")
+        for needle in needles:
+            self.assertIn(needle, item["reason"])
+        entries = {entry["path"]: entry for entry in item["ignored_paths"]}
+        self.assertFalse(entries[".scratch/"]["allowlisted"])
+        self.assertFalse(entries[".env"]["allowlisted"])
+
+        done, _ = self.cleanup(str(reviewer), directory=repo, apply=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["reason"], "reviewer-home worktree")
+        self.assertTrue(reviewer.exists())
+        self.assertNotEqual(self.git("branch", "--list", "main", cwd=repo), "")
+
+    def test_detached_non_target_worktree_never_swept(self):
+        repo = self.make_repo()
+        detached = self.add_worktree(repo, None, name="detached", detached_ref="main")
+        target = self.merged_worktree(repo, "feat/target")
+        other = self.merged_worktree(repo, "feat/other")
+        done, _ = self.cleanup("feat/target", directory=repo, apply=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["status"], "removed")
+        self.assertFalse(target.exists())
+        self.assertTrue(detached.exists())
+        self.assertTrue(other.exists())
+        self.assertNotEqual(self.git("branch", "--list", "feat/other", cwd=repo), "")
+
+    def test_unmerged_branch_and_worktree_kept(self):
+        repo = self.make_repo()
+        self.branch_from_main(repo, "feat/wip")
+        path = self.add_worktree(repo, "feat/wip")
+        done, _ = self.cleanup("feat/wip", directory=repo, apply=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["action"], "keep")
+        self.assertEqual(item["reason"], "unmerged")
+        self.assertTrue(path.exists())
+        self.assertNotEqual(self.git("branch", "--list", "feat/wip", cwd=repo), "")
+
+        self.branch_from_main(repo, "feat/wip-branch")
+        done, _ = self.cleanup("feat/wip-branch", directory=repo, apply=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["action"], "keep")
+        self.assertEqual(item["reason"], "unmerged")
+        self.assertNotEqual(self.git("branch", "--list", "feat/wip-branch", cwd=repo), "")
+
+    def test_dirty_and_untracked_worktree_targets_kept(self):
         repo = self.make_repo()
         dirty = self.merged_worktree(repo, "feat/dirty")
         (dirty / "a.txt").write_text("changed\n")
@@ -417,23 +593,24 @@ class Sweep(SweepHarness):
         (dirty / "node_modules" / "a.js").write_text("abc")
         untracked = self.merged_worktree(repo, "feat/untracked")
         (untracked / "new.txt").write_text("new\n")
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo), "--apply",
-        )
+        done, _ = self.cleanup("feat/dirty", directory=repo, apply=True)
         self.assertEqual(done.returncode, 0, done.stderr)
-        items = self.items_by_branch(self.json_of(done))
-        self.assertEqual(items["feat/dirty"]["action"], "keep")
-        self.assertEqual(items["feat/dirty"]["reason"], "dirty worktree")
-        dirty_ignored = {entry["path"]: entry for entry in items["feat/dirty"]["ignored_paths"]}
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["action"], "keep")
+        self.assertEqual(item["reason"], "dirty worktree")
+        dirty_ignored = {entry["path"]: entry for entry in item["ignored_paths"]}
         self.assertEqual(set(dirty_ignored), {"node_modules/"})
-        self.assertEqual(items["feat/dirty"]["ignored_size"], 3)
-        self.assertEqual(items["feat/untracked"]["reason"], "dirty worktree")
+        self.assertEqual(item["ignored_size"], 3)
+        done, _ = self.cleanup("feat/untracked", directory=repo, apply=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["reason"], "dirty worktree")
         self.assertTrue(dirty.exists())
         self.assertTrue(untracked.exists())
         self.assertNotEqual(self.git("branch", "--list", "feat/dirty", cwd=repo), "")
         self.assertNotEqual(self.git("branch", "--list", "feat/untracked", cwd=repo), "")
 
-    def test_non_allowlisted_ignored_paths_keep_worktree_and_report(self):
+    def test_non_allowlisted_ignored_paths_keep_target_and_report(self):
         repo = self.make_repo()
         path = self.merged_worktree(repo, "feat/private")
         (path / ".scratch").mkdir()
@@ -443,11 +620,9 @@ class Sweep(SweepHarness):
         (path / "evals" / "out.json").write_text("{}")
         (path / "build").mkdir()
         (path / "build" / "out.o").write_text("bin")
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo),
-        )
+        done, _ = self.cleanup("feat/private", directory=repo)
         self.assertEqual(done.returncode, 0, done.stderr)
-        item = self.items_by_branch(self.json_of(done))["feat/private"]
+        item = self.single_item(self.json_of(done))
         self.assertEqual(item["action"], "keep")
         self.assertIn("ignored files not rebuildable", item["reason"])
         for needle in (".scratch/", ".env", "evals/", "build/"):
@@ -456,152 +631,160 @@ class Sweep(SweepHarness):
         self.assertFalse(entries[".scratch/"]["allowlisted"])
         self.assertFalse(entries[".env"]["allowlisted"])
         self.assertEqual(item["ignored_size"], 5 + 2 + 2 + 3)
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo), "--apply",
-        )
+        done, _ = self.cleanup("feat/private", directory=repo, apply=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue(path.exists())
         self.assertEqual((path / ".scratch" / "notes.md").read_text(), "notes")
         self.assertEqual((path / ".env").read_text(), "x\n")
         self.assertNotEqual(self.git("branch", "--list", "feat/private", cwd=repo), "")
 
-    def test_unmerged_branch_and_worktree_kept(self):
-        repo = self.make_repo()
-        self.branch_from_main(repo, "feat/wip")
-        path = self.add_worktree(repo, "feat/wip")
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo), "--apply",
-        )
-        self.assertEqual(done.returncode, 0, done.stderr)
-        item = self.items_by_branch(self.json_of(done))["feat/wip"]
-        self.assertEqual(item["action"], "keep")
-        self.assertEqual(item["reason"], "unmerged")
-        self.assertTrue(path.exists())
-        self.assertNotEqual(self.git("branch", "--list", "feat/wip", cwd=repo), "")
-
-    def test_protected_main_deploy_origin_default_and_current_checkout(self):
+    def test_protected_main_deploy_origin_default_and_main_checkout(self):
         repo = self.make_repo()
         self.git("branch", "deploy", "main", cwd=repo)
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo),
-        )
+        done, _ = self.cleanup("main", directory=repo)
         self.assertEqual(done.returncode, 0, done.stderr)
-        items = self.items_by_branch(self.json_of(done))
-        self.assertEqual(items["main"]["reason"], "main checkout")
-        self.assertEqual(items["deploy"]["action"], "keep")
-        self.assertIn("protected branch (deploy)", items["deploy"]["reason"])
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["action"], "keep")
+        self.assertEqual(item["reason"], "main checkout")
+        done, _ = self.cleanup("deploy", directory=repo)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["action"], "keep")
+        self.assertIn("protected branch (deploy)", item["reason"])
+        done, _ = self.cleanup(str(repo))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["action"], "keep")
+        self.assertEqual(item["reason"], "main checkout")
 
         root = self.make_repo(name="dflt", origin_slug="o/dflt")
         self.git("push", "-q", "origin", "main:release", cwd=root)
         self.git("fetch", "-q", "origin", cwd=root)
         self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/release", cwd=root)
         self.git("branch", "release", "main", cwd=root)
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(root),
-        )
+        done, _ = self.cleanup("release", directory=root)
         self.assertEqual(done.returncode, 0, done.stderr)
         payload = self.json_of(done)
         self.assertEqual(payload["data"]["repos"][0]["default_branch"], "release")
-        items = self.items_by_branch(payload)
-        self.assertEqual(items["release"]["action"], "keep")
-        self.assertIn("protected branch (release)", items["release"]["reason"])
+        item = self.single_item(payload)
+        self.assertEqual(item["action"], "keep")
+        self.assertIn("protected branch (release)", item["reason"])
 
-        repo = self.make_repo(name="current")
+    def test_worktree_containing_cwd_kept(self):
+        repo = self.make_repo()
         path = self.merged_worktree(repo, "feat/cwd")
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", cwd=path,
-        )
+        done, _ = self.cleanup("feat/cwd", directory=repo, cwd=path)
         self.assertEqual(done.returncode, 0, done.stderr)
-        items = self.items_by_branch(self.json_of(done))
-        self.assertEqual(items["feat/cwd"]["action"], "keep")
-        self.assertEqual(items["feat/cwd"]["reason"], "worktree contains cwd")
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["action"], "keep")
+        self.assertEqual(item["reason"], "worktree contains cwd")
         self.assertTrue(path.exists())
+        self.assertNotEqual(self.git("branch", "--list", "feat/cwd", cwd=repo), "")
 
-    def test_detached_reviewer_home_and_locked_worktrees_kept(self):
+    def test_reviewer_home_locked_and_prunable_kept_and_free_removed(self):
         repo = self.make_repo()
         reviewer = self.add_worktree(repo, None, name="reviewer-home", detached_ref="main")
-        detached = self.add_worktree(repo, None, name="detached", detached_ref="main")
         locked = self.merged_worktree(repo, "feat/locked")
         self.git("worktree", "lock", str(locked), cwd=repo)
-        free = self.merged_worktree(repo, "feat/free")
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo), "--apply",
-        )
+        prunable = self.merged_worktree(repo, "feat/prunable")
+        shutil.rmtree(prunable)
+        done, _ = self.cleanup(str(reviewer), directory=repo, apply=True)
         self.assertEqual(done.returncode, 0, done.stderr)
-        payload = self.json_of(done)
-        by_path = {item["path"]: item for item in payload["data"]["items"] if item.get("path")}
-        self.assertEqual(by_path[str(reviewer)]["action"], "keep")
-        self.assertEqual(by_path[str(reviewer)]["reason"], "reviewer-home worktree")
-        self.assertEqual(by_path[str(detached)]["action"], "keep")
-        self.assertEqual(by_path[str(detached)]["reason"], "detached worktree")
-        self.assertEqual(by_path[str(locked)]["action"], "keep")
-        self.assertEqual(by_path[str(locked)]["reason"], "locked worktree")
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["reason"], "reviewer-home worktree")
+        done, _ = self.cleanup("feat/locked", directory=repo, apply=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["reason"], "locked worktree")
+        done, _ = self.cleanup(str(prunable), directory=repo, apply=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["action"], "keep")
+        self.assertEqual(item["reason"], "prunable worktree")
         self.assertTrue(reviewer.exists())
-        self.assertTrue(detached.exists())
         self.assertTrue(locked.exists())
         self.assertNotEqual(self.git("branch", "--list", "feat/locked", cwd=repo), "")
+        self.assertNotEqual(self.git("branch", "--list", "feat/prunable", cwd=repo), "")
+
+        free = self.merged_worktree(repo, "feat/free")
+        done, _ = self.cleanup("feat/free", directory=repo, apply=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["status"], "removed")
         self.assertFalse(free.exists())
         self.assertEqual(self.git("branch", "--list", "feat/free", cwd=repo), "")
 
-    def test_all_scans_root_and_reports_unregistered_worktree_directory(self):
-        repo1 = self.make_repo(name="repo1")
-        repo2 = self.make_repo(name="repo2", origin_slug="o/r2")
-        path1 = self.merged_worktree(repo1, "feat/one")
-        self.merged_worktree(repo2, "feat/two")
-        leftover = self.projects / "repo1-wt" / "leftover"
-        leftover.mkdir(parents=True)
-        (leftover / ".git").write_text("gitdir: /nonexistent\n")
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--all", "--root", str(self.projects),
-        )
-        self.assertEqual(done.returncode, 0, done.stderr)
-        payload = self.json_of(done)
-        self.assertEqual(payload["data"]["counts"]["repos"], 2)
-        self.assertEqual(payload["data"]["repo"], None)
-        by_branch = self.items_by_branch(payload)
-        self.assertEqual(by_branch["feat/one"]["action"], "remove worktree+branch")
-        self.assertEqual(by_branch["feat/two"]["action"], "remove worktree+branch")
-        leftover_item = by_branch[str(leftover)]
-        self.assertEqual(leftover_item["action"], "keep")
-        self.assertEqual(leftover_item["reason"], "unregistered worktree directory")
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--all", "--root", str(self.projects), "--apply",
-        )
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertFalse(path1.exists())
-        self.assertTrue(leftover.exists())
-        self.assertEqual((leftover / ".git").read_text(), "gitdir: /nonexistent\n")
-
-    def test_fetch_failure_warns_and_uses_local_refs(self):
+    def test_squash_merged_via_pr_head_removed_closed_or_wrong_head_kept(self):
         repo = self.make_repo()
-        path = self.merged_worktree(repo, "feat/localrefs")
-        self.git("remote", "set-url", "origin", str(self.root / "missing-origin.git"), cwd=repo)
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo), "--apply",
-        )
+        squash_tip = self.branch_from_main(repo, "feat/squash")
+        squash_path = self.add_worktree(repo, "feat/squash")
+        closed_tip = self.branch_from_main(repo, "feat/closed")
+        closed_path = self.add_worktree(repo, "feat/closed")
+        wrong_tip = self.branch_from_main(repo, "feat/wrong")
+        wrong_path = self.add_worktree(repo, "feat/wrong")
+        state = {
+            "merged": [
+                {"branch": "feat/squash", "oid": squash_tip},
+                {"branch": "feat/wrong", "oid": "e" * 40},
+            ],
+            "closed": [{"branch": "feat/closed", "oid": closed_tip}],
+        }
+        done, log = self.cleanup("feat/squash", directory=repo, gh_state=state)
         self.assertEqual(done.returncode, 0, done.stderr)
-        payload = self.json_of(done)
-        self.assertEqual(payload["data"]["repos"][0]["fetch"], "failed")
-        self.assertTrue(any("git fetch --prune origin failed" in w for w in payload["warnings"]))
-        self.assertEqual(self.items_by_branch(payload)["feat/localrefs"]["status"], "removed")
-        self.assertFalse(path.exists())
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["action"], "remove worktree+branch")
+        self.assertTrue(any(call[:2] == ["pr", "list"] for call in log))
+        done, _ = self.cleanup("feat/closed", directory=repo, apply=True, gh_state=state)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["action"], "keep")
+        self.assertEqual(item["reason"], "unmerged")
+        done, _ = self.cleanup("feat/wrong", directory=repo, apply=True, gh_state=state)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["action"], "keep")
+        self.assertEqual(item["reason"], "unmerged")
+        done, _ = self.cleanup("feat/squash", directory=repo, apply=True, gh_state=state)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["status"], "removed")
+        self.assertFalse(squash_path.exists())
+        self.assertEqual(self.git("branch", "--list", "feat/squash", cwd=repo), "")
+        self.assertTrue(closed_path.exists())
+        self.assertNotEqual(self.git("branch", "--list", "feat/closed", cwd=repo), "")
+        self.assertTrue(wrong_path.exists())
+        self.assertNotEqual(self.git("branch", "--list", "feat/wrong", cwd=repo), "")
+        self.assertNotEqual(wrong_tip, "e" * 40)
 
     def test_gh_failure_warns_and_falls_back_to_ancestry_only(self):
         repo = self.make_repo()
         tip = self.branch_from_main(repo, "feat/squash")
         path = self.add_worktree(repo, "feat/squash")
-        done, log = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo),
+        done, log = self.cleanup(
+            "feat/squash", directory=repo,
             gh_state={"merged": [{"branch": "feat/squash", "oid": tip}], "fail": True},
         )
         self.assertEqual(done.returncode, 0, done.stderr)
         payload = self.json_of(done)
         self.assertTrue(any("gh pr list failed for o/r" in w for w in payload["warnings"]))
-        item = self.items_by_branch(payload)["feat/squash"]
+        item = self.single_item(payload)
         self.assertEqual(item["action"], "keep")
         self.assertEqual(item["reason"], "unmerged")
         self.assertTrue(path.exists())
         self.assertTrue(any(call[:2] == ["pr", "list"] for call in log))
+
+    def test_fetch_failure_warns_and_uses_local_refs(self):
+        repo = self.make_repo()
+        path = self.merged_worktree(repo, "feat/localrefs")
+        self.git("remote", "set-url", "origin", str(self.root / "missing-origin.git"), cwd=repo)
+        done, _ = self.cleanup("feat/localrefs", directory=repo, apply=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)
+        self.assertEqual(payload["data"]["repos"][0]["fetch"], "failed")
+        self.assertTrue(any("git fetch --prune origin failed" in w for w in payload["warnings"]))
+        item = self.single_item(payload)
+        self.assertEqual(item["status"], "removed")
+        self.assertFalse(path.exists())
 
     def test_submodule_uninitialized_removed_ignored_checked_recursively(self):
         sub = self.root / "subsrc"
@@ -621,83 +804,134 @@ class Sweep(SweepHarness):
         self.git("push", "-q", "origin", "main", cwd=repo)
         self.git("fetch", "-q", "origin", cwd=repo)
 
+        paths = {}
         uninit_path = self.merged_worktree(repo, "feat/subuninit")
+        paths["feat/subuninit"] = uninit_path
         clean_path = self.merged_worktree(repo, "feat/subclean")
+        paths["feat/subclean"] = clean_path
         self.git("-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive", cwd=clean_path)
         cache_path = self.merged_worktree(repo, "feat/subcache")
+        paths["feat/subcache"] = cache_path
         self.git("-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive", cwd=cache_path)
         (cache_path / "sub" / "__pycache__").mkdir()
         (cache_path / "sub" / "__pycache__" / "a.pyc").write_text("xy")
         env_path = self.merged_worktree(repo, "feat/subenv")
+        paths["feat/subenv"] = env_path
         self.git("-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive", cwd=env_path)
         (env_path / "sub" / ".env").write_text("secret")
         (env_path / "sub" / "node_modules").mkdir()
         (env_path / "sub" / "node_modules" / "a.js").write_text("abc")
         dirty_path = self.merged_worktree(repo, "feat/subdirty")
+        paths["feat/subdirty"] = dirty_path
         self.git("-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive", cwd=dirty_path)
         (dirty_path / "sub" / "s.txt").write_text("changed\n")
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo),
-        )
+
+        for branch in ("feat/subuninit", "feat/subclean", "feat/subcache"):
+            done, _ = self.cleanup(branch, directory=repo, apply=True)
+            self.assertEqual(done.returncode, 0, (branch, done.stderr))
+            item = self.single_item(self.json_of(done))
+            self.assertEqual(item["action"], "remove worktree+branch", branch)
+            self.assertEqual(item["status"], "removed", branch)
+            self.assertFalse(paths[branch].exists(), branch)
+
+        done, _ = self.cleanup("feat/subenv", directory=repo, apply=True)
         self.assertEqual(done.returncode, 0, done.stderr)
-        items = self.items_by_branch(self.json_of(done))
-        self.assertEqual(items["feat/subuninit"]["action"], "remove worktree+branch")
-        self.assertEqual(items["feat/subclean"]["action"], "remove worktree+branch")
-        cache_ignored = {
-            entry["path"]: entry for entry in items["feat/subcache"]["ignored_paths"]
-        }
-        self.assertTrue(cache_ignored["sub/__pycache__/"]["allowlisted"])
-        self.assertEqual(items["feat/subcache"]["action"], "remove worktree+branch")
-        self.assertEqual(items["feat/subenv"]["action"], "keep")
-        self.assertIn("sub/.env", items["feat/subenv"]["reason"])
-        env_ignored = {entry["path"]: entry for entry in items["feat/subenv"]["ignored_paths"]}
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["action"], "keep")
+        self.assertIn("sub/.env", item["reason"])
+        env_ignored = {entry["path"]: entry for entry in item["ignored_paths"]}
         self.assertFalse(env_ignored["sub/.env"]["allowlisted"])
         self.assertTrue(env_ignored["sub/node_modules/"]["allowlisted"])
-        self.assertEqual(items["feat/subenv"]["ignored_size"], 6 + 3)
-        self.assertEqual(items["feat/subdirty"]["action"], "keep")
-        self.assertEqual(items["feat/subdirty"]["reason"], "dirty submodule")
-
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo), "--apply",
-        )
-        self.assertEqual(done.returncode, 0, done.stderr)
-        items = self.items_by_branch(self.json_of(done))
-        self.assertEqual(items["feat/subuninit"]["status"], "removed")
-        self.assertEqual(items["feat/subclean"]["status"], "removed")
-        self.assertEqual(items["feat/subcache"]["status"], "removed")
-        self.assertFalse(uninit_path.exists())
-        self.assertFalse(clean_path.exists())
-        self.assertFalse(cache_path.exists())
-        self.assertEqual(items["feat/subenv"]["status"], "kept")
+        self.assertEqual(item["ignored_size"], 6 + 3)
         self.assertTrue(env_path.exists())
         self.assertEqual((env_path / "sub" / ".env").read_text(), "secret")
         self.assertNotEqual(self.git("branch", "--list", "feat/subenv", cwd=repo), "")
-        self.assertEqual(items["feat/subdirty"]["status"], "kept")
+
+        done, _ = self.cleanup("feat/subdirty", directory=repo, apply=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["action"], "keep")
+        self.assertEqual(item["reason"], "dirty submodule")
         self.assertTrue(dirty_path.exists())
         self.assertNotEqual(self.git("branch", "--list", "feat/subdirty", cwd=repo), "")
+
+        cache_ignored = None
+        cache_path = self.merged_worktree(repo, "feat/subcache2")
+        self.git("-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive", cwd=cache_path)
+        (cache_path / "sub" / "__pycache__").mkdir()
+        (cache_path / "sub" / "__pycache__" / "a.pyc").write_text("xy")
+        done, _ = self.cleanup("feat/subcache2", directory=repo)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        cache_ignored = {entry["path"]: entry for entry in item["ignored_paths"]}
+        self.assertTrue(cache_ignored["sub/__pycache__/"]["allowlisted"])
+        self.assertEqual(item["action"], "remove worktree+branch")
 
     def test_apply_failure_reports_item_continues_and_exits_4(self):
         repo = self.make_repo()
         self.git("branch", "feat/lockfail", "main", cwd=repo)
-        self.git("branch", "feat/ok", "main", cwd=repo)
+        self.git("branch", "feat/untouched", "main", cwd=repo)
         lock = repo / ".git" / "refs" / "heads" / "feat" / "lockfail.lock"
         lock.parent.mkdir(parents=True, exist_ok=True)
         lock.write_text("")
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo), "--apply",
-        )
+        done, _ = self.cleanup("feat/lockfail", directory=repo, apply=True)
         self.assertEqual(done.returncode, 4, done.stderr)
         payload = self.json_of(done)
         self.assertFalse(payload["ok"])
         self.assertEqual(payload["error"]["code"], "worktree_cleanup_failed")
-        items = self.items_by_branch(payload)
-        self.assertEqual(items["feat/lockfail"]["status"], "failed")
-        self.assertIn("git branch -D failed", items["feat/lockfail"]["error"])
-        self.assertEqual(items["feat/ok"]["status"], "removed")
+        item = self.single_item(payload)
+        self.assertEqual(item["status"], "failed")
+        self.assertIn("git branch -D failed", item["error"])
         self.assertEqual(payload["data"]["counts"]["failed"], 1)
-        self.assertEqual(payload["data"]["counts"]["removed"], 1)
+        self.assertEqual(payload["data"]["counts"]["removed"], 0)
         self.assertNotEqual(self.git("branch", "--list", "feat/lockfail", cwd=repo), "")
-        self.assertEqual(self.git("branch", "--list", "feat/ok", cwd=repo), "")
+        self.assertNotEqual(self.git("branch", "--list", "feat/untouched", cwd=repo), "")
+
+    def test_usage_errors_target_resolution_and_removed_sweep_flags(self):
+        repo = self.make_repo()
+        path = self.merged_worktree(repo, "feat/pos")
+        cases = [
+            (self.root, ["worktree"]),
+            (self.root, ["worktree", "cleanup"]),
+            (self.root, ["worktree", "cleanup", "--apply"]),
+            (self.root, ["worktree", "cleanup", "--directory", str(repo)]),
+            (self.root, ["worktree", "cleanup", "--all", "--root", str(self.projects)]),
+            (self.root, ["worktree", "cleanup", "--all", "feat/pos", "--directory", str(repo)]),
+            (self.root, ["worktree", "cleanup", "--root", str(self.projects), "feat/pos"]),
+            (self.root, ["worktree", "cleanup", str(self.root / "missing")]),
+            (self.root, ["worktree", "cleanup", "--directory", str(self.root / "missing"), "feat/pos"]),
+            (self.root, ["worktree", "cleanup", "feat/pos", "feat/pos"]),
+            (self.root, ["worktree", "cleanup", "--directory", str(repo), "feat/missing"]),
+            (self.root, ["worktree", "cleanup", "feat/pos"]),
+        ]
+        for cwd, args in cases:
+            done, _ = self.invoke(*args, cwd=cwd)
+            self.assertEqual(done.returncode, 2, (args, done.stderr))
+        done, _ = self.invoke("worktree", "cleanup", "--all", "--apply", cwd=self.root)
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertIn("unknown flag: --all", done.stderr)
+
+        done, _ = self.invoke("--json", "worktree", "cleanup", "--directory", str(repo), "feat/pos", cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = self.json_of(done)
+        self.assertEqual(payload["data"]["repo"], str(repo))
+        item = self.single_item(payload)
+        self.assertEqual(item["branch"], "feat/pos")
+        self.assertEqual(item["action"], "remove worktree+branch")
+
+        done, _ = self.cleanup("feat/pos", cwd=repo)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.single_item(self.json_of(done))["branch"], "feat/pos")
+
+        done, _ = self.cleanup(str(path), cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.single_item(self.json_of(done))["path"], str(path))
+
+        done, _ = self.cleanup(str(repo), cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["action"], "keep")
+        self.assertEqual(item["reason"], "main checkout")
 
     def test_pr_land_inherits_local_cleanup_and_opt_out(self):
         mint = self.bin / "zubot-token"
@@ -734,77 +968,48 @@ class Sweep(SweepHarness):
                 self.assertNotEqual(self.git("branch", "--list", "feat/x", cwd=repo), "")
             self.assertTrue(any("/merge" in " ".join(call) for call in log))
 
-    def test_usage_errors_positional_directory_and_default_target(self):
-        repo = self.make_repo()
-        self.merged_worktree(repo, "feat/pos")
-        for cwd, args in [
-            (self.root, ["worktree"]),
-            (self.root, ["worktree", "cleanup"]),
-            (self.root, ["worktree", "cleanup", "--all", "--directory", str(repo)]),
-            (self.root, ["worktree", "cleanup", "--root", str(self.projects)]),
-            (self.root, ["worktree", "cleanup", "--all", "--root", str(self.root / "missing")]),
-            (self.root, ["worktree", "cleanup", "--directory", str(self.root / "missing")]),
-            (self.root, ["worktree", "cleanup", str(repo), str(repo)]),
-        ]:
-            done, _ = self.invoke(*args, cwd=cwd)
-            self.assertEqual(done.returncode, 2, (args, done.stderr))
-        done, _ = self.invoke("--json", "worktree", "cleanup", str(repo), cwd=self.root)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        payload = self.json_of(done)
-        self.assertEqual(payload["data"]["repo"], str(repo))
-        self.assertEqual(self.items_by_branch(payload)["feat/pos"]["action"], "remove worktree+branch")
-        done, _ = self.invoke("--json", "worktree", "cleanup", cwd=repo)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(self.json_of(done)["data"]["repo"], str(repo))
-
 
 class WorktreeCleanupGuards(SweepHarness):
-    def test_process_cwd_keeps_clean_merged_worktree_dry_run_and_apply(self):
+    def test_process_cwd_keeps_clean_merged_target_dry_run_and_apply(self):
         repo = self.make_repo()
         path = self.merged_worktree(repo, "feat/process")
         proc = self.spawn_process_in(path)
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo),
-        )
+        done, _ = self.cleanup("feat/process", directory=repo)
         self.assertEqual(done.returncode, 0, done.stderr)
-        item = self.items_by_branch(self.json_of(done))["feat/process"]
+        item = self.single_item(self.json_of(done))
         self.assertEqual(item["action"], "keep")
         self.assertEqual(item["status"], "kept")
         self.assertIn("in use by process", item["reason"])
         self.assertIn(str(proc.pid), item["reason"])
-        human, _ = self.invoke("worktree", "cleanup", "--directory", str(repo))
+        human, _ = self.cleanup("feat/process", directory=repo, json_mode=False)
         self.assertEqual(human.returncode, 0, human.stderr)
         self.assertIn("keep feat/process", human.stdout)
         self.assertIn("in use by process", human.stdout)
         self.assertIn(str(proc.pid), human.stdout)
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo), "--apply",
-        )
+        done, _ = self.cleanup("feat/process", directory=repo, apply=True)
         self.assertEqual(done.returncode, 0, done.stderr)
-        item = self.items_by_branch(self.json_of(done))["feat/process"]
+        item = self.single_item(self.json_of(done))
         self.assertEqual(item["action"], "keep")
         self.assertEqual(item["reason"], "in use by process " + str(proc.pid))
         self.assertTrue(path.exists())
         self.assertNotEqual(self.git("branch", "--list", "feat/process", cwd=repo), "")
 
-    def test_idle_session_directory_keeps_clean_merged_worktree(self):
+    def test_idle_session_directory_keeps_clean_merged_target(self):
         repo = self.make_repo()
         path = self.merged_worktree(repo, "feat/session")
         self.install_fake_opencode([
             {"id": "ses_other", "directory": str(repo), "title": "other"},
             {"id": "ses_idle", "directory": str(path / "src"), "title": "idle"},
         ])
-        done, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo), "--apply",
-        )
+        done, _ = self.cleanup("feat/session", directory=repo, apply=True)
         self.assertEqual(done.returncode, 0, done.stderr)
-        item = self.items_by_branch(self.json_of(done))["feat/session"]
+        item = self.single_item(self.json_of(done))
         self.assertEqual(item["action"], "keep")
         self.assertEqual(item["status"], "kept")
         self.assertEqual(item["reason"], "in use by session ses_idle")
         self.assertTrue(path.exists())
         self.assertNotEqual(self.git("branch", "--list", "feat/session", cwd=repo), "")
-        human, _ = self.invoke("worktree", "cleanup", "--directory", str(repo))
+        human, _ = self.cleanup("feat/session", directory=repo, json_mode=False)
         self.assertEqual(human.returncode, 0, human.stderr)
         self.assertIn("keep feat/session", human.stdout)
         self.assertIn("in use by session ses_idle", human.stdout)
@@ -816,11 +1021,9 @@ class WorktreeCleanupGuards(SweepHarness):
             )
             path = self.merged_worktree(repo, "feat/fail")
             self.install_fake_opencode(exit_code=inner.get("exit_code", 0), raw=inner.get("raw"))
-            done, _ = self.invoke(
-                "--json", "worktree", "cleanup", "--directory", str(repo), "--apply",
-            )
+            done, _ = self.cleanup("feat/fail", directory=repo, apply=True)
             self.assertEqual(done.returncode, 0, (inner, done.stderr))
-            item = self.items_by_branch(self.json_of(done))["feat/fail"]
+            item = self.single_item(self.json_of(done))
             self.assertEqual(item["status"], "removed")
             self.assertFalse(path.exists())
             self.assertEqual(self.git("branch", "--list", "feat/fail", cwd=repo), "")
@@ -839,31 +1042,31 @@ class WorktreeCleanupGuards(SweepHarness):
             self.assertIn(needle, done.stdout)
             self.assertEqual(log, [])
         done, _ = self.invoke("worktree", "cleanup", "--help")
-        for flag in ("--directory", "--all", "--root", "--apply"):
+        self.assertIn("<branch|path>", done.stdout)
+        for flag in ("--directory", "--apply"):
             self.assertIn(flag, done.stdout)
+        for flag in ("--all", "--root"):
+            self.assertNotIn(flag, done.stdout)
         done, _ = self.invoke("--json", "worktree", "cleanup", "--help")
         self.assertEqual(done.returncode, 0, done.stderr)
         payload = self.json_of(done)
         self.assertTrue(payload["ok"])
         self.assertIn("--apply", payload["data"]["usage"])
+        self.assertIn("<branch|path>", payload["data"]["usage"])
 
     def test_branch_only_dry_run_and_apply_wording(self):
         repo = self.make_repo()
         self.merged_branch(repo, "feat/merged-only")
-        dry, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo),
-        )
+        dry, _ = self.cleanup("feat/merged-only", directory=repo)
         self.assertEqual(dry.returncode, 0, dry.stderr)
-        item = self.items_by_branch(self.json_of(dry))["feat/merged-only"]
+        item = self.single_item(self.json_of(dry))
         self.assertEqual(item["action"], "remove branch")
         self.assertEqual(item["status"], "would-remove")
-        human, _ = self.invoke("worktree", "cleanup", "--directory", str(repo))
+        human, _ = self.cleanup("feat/merged-only", directory=repo, json_mode=False)
         self.assertEqual(human.returncode, 0, human.stderr)
         self.assertIn("would remove branch feat/merged-only", human.stdout)
         self.assertNotIn("gh-agent: remove branch", human.stdout)
-        human, _ = self.invoke(
-            "worktree", "cleanup", "--directory", str(repo), "--apply",
-        )
+        human, _ = self.cleanup("feat/merged-only", directory=repo, apply=True, json_mode=False)
         self.assertEqual(human.returncode, 0, human.stderr)
         self.assertIn("removed feat/merged-only", human.stdout)
         self.assertNotIn("would remove", human.stdout)
@@ -872,30 +1075,24 @@ class WorktreeCleanupGuards(SweepHarness):
     def test_worktree_branch_dry_run_apply_wording_and_json_action_stable(self):
         repo = self.make_repo()
         path = self.merged_worktree(repo, "feat/wording")
-        dry, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo),
-        )
+        dry, _ = self.cleanup("feat/wording", directory=repo)
         self.assertEqual(dry.returncode, 0, dry.stderr)
-        item = self.items_by_branch(self.json_of(dry))["feat/wording"]
+        item = self.single_item(self.json_of(dry))
         self.assertEqual(item["action"], "remove worktree+branch")
         self.assertEqual(item["status"], "would-remove")
         self.assertFalse(item["branch_deleted"])
-        human, _ = self.invoke("worktree", "cleanup", "--directory", str(repo))
+        human, _ = self.cleanup("feat/wording", directory=repo, json_mode=False)
         self.assertEqual(human.returncode, 0, human.stderr)
         self.assertIn("would remove worktree+branch feat/wording at " + str(path), human.stdout)
-        human, _ = self.invoke(
-            "worktree", "cleanup", "--directory", str(repo), "--apply",
-        )
+        human, _ = self.cleanup("feat/wording", directory=repo, apply=True, json_mode=False)
         self.assertEqual(human.returncode, 0, human.stderr)
         self.assertIn("removed feat/wording at " + str(path), human.stdout)
         self.assertNotIn("would remove", human.stdout)
         self.assertFalse(path.exists())
         path2 = self.merged_worktree(repo, "feat/wording2")
-        applied, _ = self.invoke(
-            "--json", "worktree", "cleanup", "--directory", str(repo), "--apply",
-        )
+        applied, _ = self.cleanup("feat/wording2", directory=repo, apply=True)
         self.assertEqual(applied.returncode, 0, applied.stderr)
-        item = self.items_by_branch(self.json_of(applied))["feat/wording2"]
+        item = self.single_item(self.json_of(applied))
         self.assertEqual(item["action"], "remove worktree+branch")
         self.assertEqual(item["status"], "removed")
         self.assertFalse(path2.exists())
