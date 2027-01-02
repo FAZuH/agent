@@ -125,7 +125,10 @@ class SweepHarness(unittest.TestCase):
 
     def install_fake_opencode(self, sessions=None, exit_code=0, raw=None):
         state = self.bin / "opencode-sessions.json"
-        state.write_text(raw if raw is not None else json.dumps(sessions or []))
+        if isinstance(raw, (bytes, bytearray)):
+            state.write_bytes(raw)
+        else:
+            state.write_text(raw if raw is not None else json.dumps(sessions or []))
         script = self.bin / "opencode"
         script.write_text(
             "#!/usr/bin/env python3\n"
@@ -133,8 +136,8 @@ class SweepHarness(unittest.TestCase):
             f"if {exit_code}:\n"
             f"    sys.exit({exit_code})\n"
             "root = os.path.dirname(os.path.abspath(__file__))\n"
-            "with open(os.path.join(root, 'opencode-sessions.json')) as handle:\n"
-            "    sys.stdout.write(handle.read())\n"
+            "with open(os.path.join(root, 'opencode-sessions.json'), 'rb') as handle:\n"
+            "    sys.stdout.buffer.write(handle.read())\n"
         )
         script.chmod(0o755)
         return state
@@ -483,6 +486,54 @@ class WorktreeCleanupTarget(SweepHarness):
             self.git("rev-parse", "--verify", "refs/remotes/origin/feat/remote", cwd=repo),
             tip,
         )
+
+    def test_named_detached_worktree_tag_only_commit_kept(self):
+        repo = self.make_repo()
+        self.git("checkout", "-q", "-b", "tmp/tag", cwd=repo)
+        (repo / "tagged.txt").write_text("tagged\n")
+        self.git("add", "tagged.txt", cwd=repo)
+        self.git("commit", "-qm", "tag only", cwd=repo)
+        tip = self.sha(repo)
+        self.git("tag", "tag-only", tip, cwd=repo)
+        self.git("checkout", "-q", "main", cwd=repo)
+        self.git("branch", "-D", "tmp/tag", cwd=repo)
+        path = self.add_worktree(repo, None, name="detached-tag", detached_ref="tag-only")
+        done, _ = self.cleanup(str(path), directory=repo, apply=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["action"], "keep")
+        self.assertEqual(item["reason"], "detached HEAD not saved elsewhere")
+        self.assertTrue(path.exists())
+        self.assertEqual(self.git("rev-parse", "tag-only", cwd=repo), tip)
+
+    def test_branch_named_like_existing_subdirectory_cleans_branch(self):
+        repo = self.make_repo()
+        (repo / "docs" / "api").mkdir(parents=True)
+        (repo / "docs" / "api" / "index.md").write_text("api\n")
+        self.git("add", "-A", cwd=repo)
+        self.git("commit", "-qm", "add docs dir", cwd=repo)
+        self.git("push", "-q", "origin", "main", cwd=repo)
+        self.git("fetch", "-q", "origin", cwd=repo)
+        self.merged_branch(repo, "src")
+        self.merged_branch(repo, "docs/api")
+        for cwd in (repo, self.root):
+            for branch in ("src", "docs/api"):
+                done, _ = self.cleanup(branch, directory=repo, cwd=cwd)
+                self.assertEqual(done.returncode, 0, (cwd, branch, done.stderr))
+                item = self.single_item(self.json_of(done))
+                self.assertEqual(item["action"], "remove branch", (cwd, branch))
+                self.assertEqual(item["branch"], branch)
+        done, _ = self.cleanup("src", directory=repo, cwd=repo, apply=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        item = self.single_item(self.json_of(done))
+        self.assertEqual(item["status"], "removed")
+        self.assertEqual(self.git("branch", "--list", "src", cwd=repo), "")
+        self.assertTrue((repo / "src" / "keep.txt").exists())
+        self.assertTrue((repo / "docs" / "api" / "index.md").exists())
+        done, _ = self.cleanup("docs/api", directory=repo, cwd=repo, apply=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.single_item(self.json_of(done))["status"], "removed")
+        self.assertEqual(self.git("branch", "--list", "docs/api", cwd=repo), "")
 
     def test_named_detached_worktree_unsaved_head_kept(self):
         repo = self.make_repo()
@@ -1015,10 +1066,13 @@ class WorktreeCleanupGuards(SweepHarness):
         self.assertIn("in use by session ses_idle", human.stdout)
 
     def test_session_lookup_failure_is_ignored(self):
-        for inner in ({"exit_code": 1}, {"raw": "not json"}):
-            repo = self.make_repo(
-                name="failrepo" if inner.get("exit_code") else "badjsonrepo"
-            )
+        cases = [
+            ("failrepo", {"exit_code": 1}),
+            ("badjsonrepo", {"raw": "not json"}),
+            ("badutf8repo", {"raw": b"\xff\xfe"}),
+        ]
+        for name, inner in cases:
+            repo = self.make_repo(name=name)
             path = self.merged_worktree(repo, "feat/fail")
             self.install_fake_opencode(exit_code=inner.get("exit_code", 0), raw=inner.get("raw"))
             done, _ = self.cleanup("feat/fail", directory=repo, apply=True)

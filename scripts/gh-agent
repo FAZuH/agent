@@ -2678,7 +2678,7 @@ def opencode_session_directories(cwd):
             timeout=5,
             check=False,
         )
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, ValueError):
         return None
     if done.returncode != 0:
         return None
@@ -3438,13 +3438,10 @@ def resolve_cleanup_target(main_root, records, target):
     expanded = os.path.expanduser(target)
     candidate = Path(os.path.abspath(expanded))
     candidate_top = git_toplevel(candidate) if candidate.is_dir() else None
-    if candidate_top:
-        lookup_path = Path(candidate_top).resolve()
-    else:
-        lookup_path = candidate.resolve()
+    candidate_path = candidate.resolve()
     worktree_record = None
     for record in records:
-        if Path(record["path"]).resolve() == lookup_path:
+        if Path(record["path"]).resolve() == candidate_path:
             worktree_record = record
             break
     has_branch = git_command(
@@ -3456,6 +3453,11 @@ def resolve_cleanup_target(main_root, records, target):
         return "worktree", worktree_record
     if has_branch:
         return "branch", target
+    if candidate_top:
+        lookup_path = Path(candidate_top).resolve()
+        for record in records:
+            if Path(record["path"]).resolve() == lookup_path:
+                return "worktree", record
     if candidate.is_dir() and candidate_top is None:
         usage(f"not a git checkout: {target}")
     if candidate_top is not None:
