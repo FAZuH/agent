@@ -121,27 +121,27 @@ move` across devices fails.
    code, tests, issue, or PR description, is the user's call, not yours.
 
    Explain choices, likely behavior or compatibility impact, and files involved. Never commit, push, or discard either choice until the user answers.
-8. **Finish the worktree.** When the PR is reviewed and verified by the repo's review session, conflict-free, and checks pass, report the PR URL, branch, checks, and what changed, and whether the worktree is safe to remove. Merged work is cleaned automatically by `gh-agent pr merge` (or the sweep below for leftovers); follow the removal section only for what it keeps.
+8. **Finish the worktree.** When the PR is reviewed and verified by the repo's review session, conflict-free, and checks pass, report the PR URL, branch, checks, and what changed, and whether the worktree is safe to remove. Merged work is cleaned automatically by `gh-agent pr merge` (or the named-target cleanup below for leftovers); follow the removal section only for what it keeps.
 
 ## Removing the worktree
 
 Only when branch work is done (merged, or the user wants the worktree gone).
 
 1. **Skip what a merge already satisfied.** The docs update and commit proposal above are no-ops for merged work: re-running them invites "updating" docs for merged work. Left: the summary.
-2. **Let the merge or sweep clean merged work.** Merged local worktrees and branches are cleaned automatically; no hand `git branch -D` is needed.
+2. **Let the merge or named cleanup remove merged work.** Merged local worktrees and branches are cleaned automatically; no hand `git branch -D` is needed.
    - `gh-agent pr merge` removes the PR head branch's local worktree and branch after a confirmed merge when the command runs inside a checkout whose `origin` matches the PR repo and:
      - merged proof: the local branch tip equals the merged PR head sha, or is an ancestor of a locally present merge commit or local `origin/<default>` ref;
      - the worktree is clean (`git status` empty, submodules clean) and every ignored entry is a rebuildable cache in the allowlist (`__pycache__`, `node_modules`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`);
      - the branch is not protected: never `main`, `master`, `deploy` or the repo default branch, the current branch, a branch checked out by another worktree, a detached worktree (`reviewer-home`), a locked worktree, or a worktree containing the cwd.
      - the worktree is not in use: no readable process cwd under `/proc` lies inside it, and no local OpenCode session listed by `opencode session list` has its directory inside it (session lookup missing or failing is skipped, not escalated).
      It keeps and reports anything it cannot prove or clean; `--no-worktree-cleanup` opts out, and `pr-land` inherits this.
-   - For leftovers or work merged elsewhere, run the one-shot sweep. Dry-run is the default (it fetches `origin` once per repo, then lists each action and reason, ignored paths, and total bytes; dry-run says `would remove worktree+branch` / `would remove branch`, `--apply` says `removed`):
+   - For leftovers or work merged elsewhere, clean one named branch or worktree at a time. Dry-run is the default (it fetches `origin` once for the repo, then reports the action, reason, ignored paths, and total bytes; dry-run says `would remove worktree+branch` / `would remove branch` / `would remove worktree`, `--apply` says `removed`):
      ```
-     gh-agent worktree cleanup [--directory DIR] [--all] [--root DIR]
-     gh-agent worktree cleanup [--directory DIR] [--all] [--root DIR] --apply
+     gh-agent worktree cleanup <branch|path> [--directory DIR]
+     gh-agent worktree cleanup <branch|path> [--directory DIR] --apply
      ```
-     `gh-agent worktree cleanup --help` (or `gh-agent worktree --help`) prints usage. Default targets the current checkout's repo; `--directory DIR` (or a positional directory) targets that repo; `--all` scans repos and worktrees under `--root DIR` (default `~/Projects`) and reports unregistered leftover dirs under `*-wt` as kept. It proves merged by ancestry of `origin/<default>` or a merged PR whose head sha matches the local tip (squash/rebase), never by `git branch --merged`/`-d` from a behind checkout. Dirty/untracked worktrees, non-rebuildable ignored files (`.scratch`, `.env`, notes, evals output, unknown paths), unmerged branches, protected branches (`main`, `master`, `deploy`, repo default), current checkout, detached/reviewer-home, locked, cwd-containing, and in-use (process cwd or local OpenCode session directory) worktrees are kept with their reason. `--apply` removes worktree first, then branch, and continues per item; failures exit 4.
-3. **Manual fallback only for discarded or kept work.** When the sweep kept an unmerged or dirty worktree and the user confirms discarding it, remove the worktree from the **main** tree, delete the branch, then verify with `git worktree list` that the worktree is gone and that the untracked main-tree items survived:
+     `gh-agent worktree cleanup --help` (or `gh-agent worktree --help`) prints usage. The target is one local branch name or one worktree path; `--directory DIR` selects the repo (default: the current checkout). It never sweeps other worktrees or branches, and there is no `--all`/`--root`. With no target it exits 2 and deletes nothing. A branch target removes its checked-out worktree (when it has one), then the branch after proving merged by ancestry of `origin/<default>` or a merged PR whose head sha matches the local tip (squash/rebase), never by `git branch --merged`/`-d` from a behind checkout. A detached worktree path target removes only the worktree, when clean, unused, and its HEAD is reachable from a local branch or remote-tracking ref (saved elsewhere), and never deletes a branch. Dirty/untracked worktrees, non-rebuildable ignored files (`.scratch`, `.env`, notes, evals output, unknown paths), unmerged branches, protected branches (`main`, `master`, `deploy`, repo default), main checkout, current checkout, reviewer-home, locked or prunable, cwd-containing, and in-use (process cwd or local OpenCode session directory) targets are kept with their reason. `--apply` removes the worktree first, then the branch; failures exit 4.
+3. **Manual fallback only for discarded or kept work.** When the cleanup kept an unmerged, dirty, or unsaved worktree and the user confirms discarding it, remove the worktree from the **main** tree, delete the branch, then verify with `git worktree list` that the worktree is gone and that the untracked main-tree items survived:
    1. **Remove the worktree** from the main tree:
       ```
       git worktree remove <path>
@@ -168,7 +168,7 @@ Only when branch work is done (merged, or the user wants the worktree gone).
 
 - Always create the worktree from the **main** tree, not from inside another worktree.
 - Never create or edit untracked main-tree items (`.scratch/`) inside the worktree.
-- No removing a worktree with uncommitted work or an unmerged branch without explicit user confirmation. `gh-agent pr merge` and `gh-agent worktree cleanup` keep dirty, untracked, unmerged, non-rebuildable ignored files, in-use worktrees (live process cwd or local OpenCode session), locked/detached worktrees, and protected branches (`main`, `master`, `deploy`, repo default).
+- No removing a worktree with uncommitted work or an unmerged branch without explicit user confirmation. `gh-agent pr merge` and `gh-agent worktree cleanup` keep dirty, untracked, unmerged, non-rebuildable ignored files, in-use worktrees (live process cwd or local OpenCode session), locked worktrees, detached worktrees unless named and already saved elsewhere, and protected branches (`main`, `master`, `deploy`, repo default).
 - Never delete the main tree or its untracked files.
 - `git worktree remove` / `git branch -D` always from the **main** tree, never inside the worktree being removed.
 - Decide the deploy source before the first commit. When an unmerged branch is what the live deploy runs, land the fix on that branch and merge once; fixing the base branch instead forces a cherry-pick, and the merge then carries the same patch twice (duplicate commits, a pre-push reset).

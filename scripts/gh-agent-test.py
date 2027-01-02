@@ -2392,6 +2392,38 @@ class PrMergeLocalCleanup(Harness):
         self.assertIsNone(cleanup["worktree"])
         self.assertEqual(self.git("branch", "--list", "feat/x", cwd=repo), "")
 
+    def test_pr_merge_local_cleanup_leaves_other_merged_worktree_untouched(self):
+        root, repo = self.set_up_repo()
+        path = self.worktree(root, repo)
+        self.git("checkout", "-q", "-b", "feat/other", cwd=repo)
+        (repo / "other.txt").write_text("other\n")
+        self.git("add", "other.txt", cwd=repo)
+        self.git("commit", "-qm", "other", cwd=repo)
+        self.git("checkout", "-q", "main", cwd=repo)
+        self.git("merge", "--no-ff", "-q", "-m", "merge other", "feat/other", cwd=repo)
+        other = root / "wt-other"
+        self.git("worktree", "add", "-q", str(other), "feat/other", cwd=repo)
+        head = self.sha(repo, "feat/x")
+        done, log, _ = self.invoke(
+            "--json", "--repo", "o/r", "pr", "merge", "7",
+            fixture=self.merge_fixture(head), cwd_path=repo,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        cleanup = self.json_of(done)["data"]["worktree_cleanup"]
+        self.assertTrue(cleanup["worktree_removed"])
+        self.assertTrue(cleanup["branch_deleted"])
+        self.assertFalse(path.exists())
+        self.assertEqual(self.git("branch", "--list", "feat/x", cwd=repo), "")
+        self.assertTrue(other.exists())
+        self.assertNotEqual(self.git("branch", "--list", "feat/other", cwd=repo), "")
+        self.assertIn(str(other), self.git("worktree", "list", cwd=repo))
+        deletes = [
+            " ".join(entry["args"]) for entry in log
+            if "--method" in entry["args"] and "DELETE" in entry["args"]
+        ]
+        self.assertTrue(any("refs/heads/feat/x" in call for call in deletes))
+        self.assertFalse(any("feat/other" in call for call in deletes))
+
     def test_pr_merge_keeps_dirty_and_untracked_worktrees(self):
         for kind in ("dirty", "untracked"):
             root, repo = self.set_up_repo()

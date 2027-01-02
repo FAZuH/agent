@@ -101,24 +101,26 @@ ALLOWLISTED_IGNORED = (
 )
 PROTECTED_BRANCHES = frozenset({"main", "master", "deploy"})
 PR_WATCH_USAGE = "Usage: pr-watch [<pr-number>|<pr-url>] [--timeout DURATION]"
+WORKTREE_USAGE = "gh-agent worktree cleanup <branch|path> [--directory DIR] [--apply]"
 WORKTREE_HELP = (
-    "Usage: gh-agent worktree cleanup [DIR]\n"
-    "       gh-agent worktree cleanup [--directory DIR | --all [--root DIR]] [--apply]\n"
+    "Usage: gh-agent worktree cleanup <branch|path> [--directory DIR] [--apply]\n"
     "\n"
-    "Remove merged local worktrees and branches; dry-run unless --apply is given.\n"
+    "Clean up one named branch or worktree; dry-run unless --apply is given.\n"
 )
 WORKTREE_CLEANUP_HELP = (
-    "Usage: gh-agent worktree cleanup [DIR] [--directory DIR | --all [--root DIR]] [--apply]\n"
+    "Usage: gh-agent worktree cleanup <branch|path> [--directory DIR] [--apply]\n"
     "\n"
-    "Default target is the current checkout. --directory or a positional DIR targets one\n"
-    "repository; --all scans repositories and worktrees under --root DIR (default ~/Projects).\n"
-    "Dry-run by default; --apply removes clean merged worktrees then branches.\n"
-    "Keep reasons include in-use processes or OpenCode sessions and existing safety guards.\n"
+    "Clean up one named branch or worktree; dry-run unless --apply is given.\n"
+    "A branch target removes its checked-out worktree (when it has one), then the\n"
+    "branch after proving it merged. A detached worktree path target removes only\n"
+    "that worktree, and only when its HEAD is reachable from a local branch or a\n"
+    "remote-tracking ref. Other worktrees and branches are never swept.\n"
+    "Default repo is the current checkout; --directory DIR targets that checkout.\n"
+    "Refuses main checkout, protected, current, dirty, unmerged, in-use, locked,\n"
+    "reviewer-home, prunable, or unsaved targets and prints the reason.\n"
     "\n"
     "Options:\n"
-    "  --directory DIR  repository directory to clean\n"
-    "  --all            scan repositories under --root\n"
-    "  --root DIR       root directory for --all (default ~/Projects)\n"
+    "  --directory DIR  repository checkout to act in (default: current checkout)\n"
     "  --apply          remove instead of only reporting\n"
     "  --help, -h       show this help\n"
 )
@@ -2676,7 +2678,7 @@ def opencode_session_directories(cwd):
             timeout=5,
             check=False,
         )
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, ValueError):
         return None
     if done.returncode != 0:
         return None
@@ -3196,9 +3198,49 @@ def make_cleanup_item(repo, path, branch, action, reason=None, status=None, igno
     }
 
 
-def cleanup_repo(repo_dir, apply, invoking, under_root=None):
+def branch_merged_proof(main_root, default_branch, origin_slug, branch, tip, gh_lookup, warnings):
+    if default_branch:
+        remote_ref = f"refs/remotes/origin/{default_branch}"
+        if git_sha(main_root, remote_ref) and git_is_ancestor(main_root, tip, remote_ref):
+            return True
+    if gh_lookup["failed"]:
+        return False
+    if origin_slug is None:
+        if not gh_lookup["slug_warned"]:
+            gh_lookup["slug_warned"] = True
+            warnings.append(
+                f"cannot check merged PRs in {main_root}: origin is not a GitHub repository; using ancestry only"
+            )
+        return False
+    if branch not in gh_lookup["cache"]:
+        try:
+            gh_lookup["cache"][branch] = query_merged_pr_oids(origin_slug, branch)
+        except CliError as error:
+            gh_lookup["failed"] = True
+            warnings.append(
+                f"gh pr list failed for {origin_slug}; using ancestry only: {error.message}"
+            )
+            return False
+    return tip.lower() in gh_lookup["cache"][branch]
+
+
+def detached_head_saved(main_root, head_sha):
+    if not head_sha:
+        return False
+    result = git_command(
+        [
+            "for-each-ref", "--contains", head_sha, "--format=%(refname)",
+            "refs/heads", "refs/remotes",
+        ],
+        cwd=main_root,
+    )
+    if result.returncode != 0:
+        return False
+    return bool(result.stdout.strip())
+
+
+def cleanup_target(repo_dir, apply, invoking, kind, target):
     warnings = []
-    items = []
     failures = []
     repo_root = Path(repo_dir).resolve()
     common = git_common_dir(repo_root)
@@ -3208,7 +3250,6 @@ def cleanup_repo(repo_dir, apply, invoking, under_root=None):
         main_root = repo_root
     main_root = str(main_root.resolve())
     worktree_records = parse_worktrees(main_root) or []
-    worktree_paths = [record["path"] for record in worktree_records]
     fetch = git_command(["fetch", "--prune", "origin"], cwd=main_root)
     fetch_status = "ok"
     if fetch.returncode != 0:
@@ -3227,22 +3268,6 @@ def cleanup_repo(repo_dir, apply, invoking, under_root=None):
     protected = set(PROTECTED_BRANCHES)
     if default_branch:
         protected.add(default_branch)
-    branch_rows = []
-    branches_result = git_command(
-        ["for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads"],
-        cwd=main_root,
-    )
-    if branches_result.returncode != 0:
-        warnings.append(
-            f"could not list local branches in {main_root}: {git_failure_detail(branches_result)}"
-        )
-    else:
-        for line in branches_result.stdout.splitlines():
-            if not line.strip():
-                continue
-            name, _, sha = line.partition(" ")
-            if name and SHA40_RE.fullmatch(sha):
-                branch_rows.append((name, sha.lower()))
     branch_to_worktrees = {}
     for record in worktree_records:
         branch = record.get("branch")
@@ -3251,70 +3276,35 @@ def cleanup_repo(repo_dir, apply, invoking, under_root=None):
     gh_lookup = {"failed": False, "slug_warned": False, "cache": {}}
     sessions = {"loaded": False, "value": None}
 
-    def merged_proof(branch, tip):
-        if default_branch:
-            remote_ref = f"refs/remotes/origin/{default_branch}"
-            if git_sha(main_root, remote_ref) and git_is_ancestor(main_root, tip, remote_ref):
-                return True
-        if gh_lookup["failed"]:
-            return False
-        if origin_slug is None:
-            if not gh_lookup["slug_warned"]:
-                gh_lookup["slug_warned"] = True
-                warnings.append(
-                    f"cannot check merged PRs in {main_root}: origin is not a GitHub repository; using ancestry only"
-                )
-            return False
-        if branch not in gh_lookup["cache"]:
-            try:
-                gh_lookup["cache"][branch] = query_merged_pr_oids(origin_slug, branch)
-            except CliError as error:
-                gh_lookup["failed"] = True
-                warnings.append(
-                    f"gh pr list failed for {origin_slug}; using ancestry only: {error.message}"
-                )
-                return False
-        return tip.lower() in gh_lookup["cache"][branch]
-
-    emitted = set()
-    main_resolved = Path(main_root).resolve()
-    for record in worktree_records:
-        if record.get("bare"):
-            continue
+    def evaluate_worktree(record, branch, detached):
         path = record["path"]
-        if under_root is not None and not path_within(path, under_root):
-            continue
-        branch = record.get("branch")
-        if branch:
-            emitted.add(branch)
         ignored_info = None
         reason = None
-        if Path(path).resolve() == main_resolved:
+        if Path(path).resolve() == Path(main_root).resolve():
             reason = "main checkout"
         elif Path(path).name == "reviewer-home":
             reason = "reviewer-home worktree"
         elif record.get("locked"):
             reason = "locked worktree"
-        elif record.get("detached") or not branch:
-            reason = "detached worktree"
         elif record.get("prunable"):
             reason = "prunable worktree"
         elif path_within(cwd, path):
             reason = "worktree contains cwd"
-        elif branch in protected:
-            reason = f"protected branch ({branch})"
-        elif branch == current_branch:
-            reason = "current branch"
-        elif len(branch_to_worktrees.get(branch, [])) > 1:
-            reason = "branch checked out in another worktree"
-        if reason is None and branch:
+        elif not detached:
+            if branch in protected:
+                reason = f"protected branch ({branch})"
+            elif branch == current_branch:
+                reason = "current branch"
+            elif len(branch_to_worktrees.get(branch, [])) > 1:
+                reason = "branch checked out in another worktree"
+        if reason is None:
             if sessions["loaded"] is False:
                 sessions["value"] = opencode_session_directories(main_root)
                 sessions["loaded"] = True
             in_use = worktree_in_use_reason(path, sessions["value"])
             if in_use:
                 reason = in_use
-        if reason is None and branch:
+        if reason is None:
             checks = worktree_checks(path)
             ignored_info = checks
             if not checks["clean"]:
@@ -3322,15 +3312,71 @@ def cleanup_repo(repo_dir, apply, invoking, under_root=None):
                     reason = "ignored files not rebuildable: " + ", ".join(checks["non_allowlisted"])
                 else:
                     reason = checks["reason"] or "dirty worktree"
-            else:
-                tip = git_sha(main_root, f"refs/heads/{branch}")
-                if not tip or not merged_proof(branch, tip):
-                    reason = "unmerged"
-        action = "keep" if reason is not None or not branch else "remove worktree+branch"
-        item = make_cleanup_item(
-            main_root, path, branch, action, reason=reason, ignored=ignored_info
+        if reason is None and not detached:
+            tip = git_sha(main_root, f"refs/heads/{branch}")
+            if not tip or not branch_merged_proof(
+                main_root, default_branch, origin_slug, branch, tip, gh_lookup, warnings
+            ):
+                reason = "unmerged"
+        if reason is None and detached:
+            head = record.get("head") or git_sha(path, "HEAD")
+            if not detached_head_saved(main_root, head):
+                reason = "detached HEAD not saved elsewhere"
+        if reason is not None:
+            action = "keep"
+        elif detached:
+            action = "remove worktree"
+        else:
+            action = "remove worktree+branch"
+        return make_cleanup_item(
+            main_root,
+            path,
+            None if detached else branch,
+            action,
+            reason=reason,
+            ignored=ignored_info,
         )
-        if action != "keep" and apply:
+
+    def evaluate_branch_only(branch):
+        reason = None
+        if branch in protected:
+            reason = f"protected branch ({branch})"
+        elif branch == current_branch:
+            reason = "current branch"
+        elif branch in branch_to_worktrees:
+            paths = ", ".join(record["path"] for record in branch_to_worktrees[branch])
+            reason = f"checked out in worktree {paths}"
+        else:
+            tip = git_sha(main_root, f"refs/heads/{branch}")
+            if not tip or not branch_merged_proof(
+                main_root, default_branch, origin_slug, branch, tip, gh_lookup, warnings
+            ):
+                reason = "unmerged"
+        action = "keep" if reason is not None else "remove branch"
+        return make_cleanup_item(main_root, None, branch, action, reason=reason)
+
+    if kind == "worktree":
+        record = target
+        branch = record.get("branch")
+        detached = bool(record.get("detached")) or not branch
+        item = evaluate_worktree(record, branch, detached)
+    else:
+        branch = target
+        matching = branch_to_worktrees.get(branch, [])
+        if not matching:
+            item = evaluate_branch_only(branch)
+        elif len(matching) > 1:
+            item = make_cleanup_item(
+                main_root, None, branch, "keep",
+                reason="branch checked out in another worktree",
+            )
+        else:
+            item = evaluate_worktree(matching[0], branch, False)
+
+    if item["action"] != "keep" and apply:
+        path = item["path"]
+        branch = item["branch"]
+        if path is not None:
             remove = git_command(["worktree", "remove", "--force", path], cwd=main_root)
             if remove.returncode != 0:
                 item["status"] = "failed"
@@ -3338,32 +3384,19 @@ def cleanup_repo(repo_dir, apply, invoking, under_root=None):
                 failures.append(item)
             else:
                 item["worktree_removed"] = True
-                delete = git_command(["branch", "-D", branch], cwd=main_root)
-                if delete.returncode != 0:
-                    item["status"] = "failed"
-                    item["error"] = "git branch -D failed: " + git_failure_detail(delete)
-                    failures.append(item)
+                if branch:
+                    delete = git_command(["branch", "-D", branch], cwd=main_root)
+                    if delete.returncode != 0:
+                        item["status"] = "failed"
+                        item["error"] = "git branch -D failed: " + git_failure_detail(delete)
+                        failures.append(item)
+                    else:
+                        item["branch_deleted"] = True
+                        item["status"] = "removed"
                 else:
-                    item["branch_deleted"] = True
                     item["status"] = "removed"
-        items.append(item)
-    for name, tip in branch_rows:
-        if name in emitted:
-            continue
-        reason = None
-        if name in protected:
-            reason = f"protected branch ({name})"
-        elif name == current_branch:
-            reason = "current branch"
-        elif name in branch_to_worktrees:
-            paths = ", ".join(record["path"] for record in branch_to_worktrees[name])
-            reason = f"checked out in worktree {paths}"
-        elif not merged_proof(name, tip):
-            reason = "unmerged"
-        action = "keep" if reason is not None else "remove branch"
-        item = make_cleanup_item(main_root, None, name, action, reason=reason)
-        if action != "keep" and apply:
-            delete = git_command(["branch", "-D", name], cwd=main_root)
+        else:
+            delete = git_command(["branch", "-D", branch], cwd=main_root)
             if delete.returncode != 0:
                 item["status"] = "failed"
                 item["error"] = "git branch -D failed: " + git_failure_detail(delete)
@@ -3371,37 +3404,65 @@ def cleanup_repo(repo_dir, apply, invoking, under_root=None):
             else:
                 item["branch_deleted"] = True
                 item["status"] = "removed"
-        items.append(item)
     repo_info = {
         "path": main_root,
         "origin": origin_slug,
         "default_branch": default_branch,
         "fetch": fetch_status,
-        "items": items,
+        "items": [item],
     }
-    return repo_info, worktree_paths, warnings, failures
+    return repo_info, warnings, failures
 
 
-def discover_repos_under(root):
-    repos = []
-    worktree_candidates = []
-    root_path = Path(root).resolve()
-    for dirpath, dirnames, filenames in os.walk(root_path):
-        dirnames[:] = [name for name in dirnames if name != ".git"]
-        current = Path(dirpath)
-        git_entry = current / ".git"
-        if git_entry.is_dir():
-            repos.append(str(current))
-            dirnames[:] = []
-            continue
-        if current.name.endswith("-wt"):
-            for child in sorted(dirnames):
-                child_path = current / child
-                if (child_path / ".git").exists():
-                    worktree_candidates.append(str(child_path))
-        if git_entry.is_file():
-            dirnames[:] = []
-    return repos, worktree_candidates
+def resolve_cleanup_repo_top(directory, target, cwd_top):
+    if directory is not None:
+        expanded = os.path.expanduser(directory)
+        if not os.path.isdir(expanded):
+            usage(f"not a git checkout: {directory}")
+        top = git_toplevel(expanded)
+        if not top:
+            usage(f"not a git checkout: {directory}")
+        return top
+    if cwd_top:
+        return cwd_top
+    expanded_target = os.path.expanduser(target)
+    target_abs = os.path.abspath(expanded_target)
+    if os.path.isdir(target_abs):
+        top = git_toplevel(target_abs)
+        if top:
+            return top
+    usage("not inside a git checkout; pass --directory DIR")
+
+
+def resolve_cleanup_target(main_root, records, target):
+    expanded = os.path.expanduser(target)
+    candidate = Path(os.path.abspath(expanded))
+    candidate_top = git_toplevel(candidate) if candidate.is_dir() else None
+    candidate_path = candidate.resolve()
+    worktree_record = None
+    for record in records:
+        if Path(record["path"]).resolve() == candidate_path:
+            worktree_record = record
+            break
+    has_branch = git_command(
+        ["show-ref", "--verify", "--quiet", f"refs/heads/{target}"], cwd=main_root
+    ).returncode == 0
+    if worktree_record is not None and has_branch:
+        usage(f"ambiguous target {target!r}: both a branch and a worktree path")
+    if worktree_record is not None:
+        return "worktree", worktree_record
+    if has_branch:
+        return "branch", target
+    if candidate_top:
+        lookup_path = Path(candidate_top).resolve()
+        for record in records:
+            if Path(record["path"]).resolve() == lookup_path:
+                return "worktree", record
+    if candidate.is_dir() and candidate_top is None:
+        usage(f"not a git checkout: {target}")
+    if candidate_top is not None:
+        usage(f"worktree is not in this repository: {target}")
+    usage(f"no such branch or worktree: {target}")
 
 
 def cleanup_ignored_note(item):
@@ -3439,88 +3500,40 @@ def cmd_worktree_cleanup(ctx, tokens):
         tokens,
         {
             "--directory": ("directory", "value"),
-            "--all": ("all", "bool"),
-            "--root": ("root", "value"),
             "--apply": ("apply", "bool"),
         },
     )
+    if not positionals:
+        usage(
+            "worktree cleanup requires a branch or worktree path; usage: "
+            + WORKTREE_USAGE
+        )
     if len(positionals) > 1:
-        usage("worktree cleanup takes at most one directory")
-    if positionals and flags["directory"]:
-        usage("pass only one directory, positional or --directory")
-    directory = flags["directory"] or (positionals[0] if positionals else None)
-    if flags["all"] and directory:
-        usage("--all cannot be combined with a directory")
-    if flags["root"] is not None and not flags["all"]:
-        usage("--root requires --all")
+        usage("worktree cleanup takes one branch or worktree path")
+    target = positionals[0]
     apply = bool(flags["apply"]) and not ctx.dry_run
     invoking = {"cwd": os.getcwd(), "common": None, "branch": None}
     cwd_top = git_toplevel()
     if cwd_top:
         invoking["common"] = git_common_dir(cwd_top)
         invoking["branch"] = git_current_branch()
-    warnings = []
-    failures = []
-    repo_infos = []
-    registered_worktrees = set()
-    unregistered_items = []
-    if flags["all"]:
-        root = Path(os.path.expanduser(flags["root"] or "~/Projects"))
-        if not root.is_dir():
-            usage(f"--root is not a directory: {root}")
-        root_resolved = str(root.resolve())
-        candidates, worktree_candidates = discover_repos_under(root_resolved)
-        seen_commons = set()
-        for candidate in candidates:
-            top = git_toplevel(candidate)
-            if not top or Path(top).resolve() != Path(candidate).resolve():
-                continue
-            common = git_common_dir(candidate)
-            key = str(common) if common is not None else str(Path(candidate).resolve())
-            if key in seen_commons:
-                continue
-            seen_commons.add(key)
-            info, worktree_paths, repo_warnings, repo_failures = cleanup_repo(
-                candidate, apply, invoking, under_root=root_resolved
-            )
-            repo_infos.append(info)
-            warnings.extend(repo_warnings)
-            failures.extend(repo_failures)
-            for worktree_path in worktree_paths:
-                registered_worktrees.add(os.path.realpath(worktree_path))
-        for candidate in worktree_candidates:
-            if os.path.realpath(candidate) in registered_worktrees:
-                continue
-            item = make_cleanup_item(
-                None, candidate, None, "keep", reason="unregistered worktree directory", status="kept"
-            )
-            unregistered_items.append(item)
+    repo_top = resolve_cleanup_repo_top(flags["directory"], target, cwd_top)
+    repo_root = Path(repo_top).resolve()
+    common = git_common_dir(repo_root)
+    if common is not None and common.name == ".git":
+        main_root = str(common.parent.resolve())
     else:
-        if directory:
-            expanded = os.path.expanduser(directory)
-            if not os.path.isdir(expanded):
-                usage(f"not a git checkout: {directory}")
-            top = git_toplevel(expanded)
-            if not top:
-                usage(f"not a git checkout: {directory}")
-        else:
-            top = cwd_top
-            if not top:
-                usage("not inside a git checkout; pass --directory DIR or --all")
-        info, _, repo_warnings, repo_failures = cleanup_repo(top, apply, invoking, under_root=None)
-        repo_infos.append(info)
-        warnings.extend(repo_warnings)
-        failures.extend(repo_failures)
-    items = []
-    for info in repo_infos:
-        items.extend(info["items"])
-    items.extend(unregistered_items)
+        main_root = str(repo_root)
+    records = parse_worktrees(main_root) or []
+    kind, target_value = resolve_cleanup_target(main_root, records, target)
+    info, warnings, failures = cleanup_target(repo_top, apply, invoking, kind, target_value)
+    items = info["items"]
     planned_remove = sum(1 for item in items if item["action"] != "keep")
     kept = sum(1 for item in items if item["action"] == "keep")
     removed = sum(1 for item in items if item["status"] == "removed")
     failed = sum(1 for item in items if item["status"] == "failed")
     counts = {
-        "repos": len(repo_infos),
+        "repos": 1,
         "items": len(items),
         "remove": planned_remove,
         "kept": kept,
@@ -3528,8 +3541,8 @@ def cmd_worktree_cleanup(ctx, tokens):
         "failed": failed,
     }
     data = {
-        "repo": repo_infos[0]["path"] if len(repo_infos) == 1 else None,
-        "repos": repo_infos,
+        "repo": info["path"],
+        "repos": [info],
         "items": items,
         "counts": counts,
         "dry_run": not apply,
@@ -3537,16 +3550,14 @@ def cmd_worktree_cleanup(ctx, tokens):
     }
     lines = [
         f"{program_name()}: worktree cleanup{' (dry-run)' if not apply else ''}: "
-        f"{len(repo_infos)} repo(s), {planned_remove} to remove, {kept} kept"
+        f"1 repo(s), {planned_remove} to remove, {kept} kept"
     ]
-    for info in repo_infos:
-        origin = info["origin"] or "unknown"
-        default = info["default_branch"] or "unknown"
-        lines.append(
-            f"{program_name()}: repo {info['path']} (origin {origin}, default {default}, fetch {info['fetch']})"
-        )
-        lines.extend(cleanup_item_line(item) for item in info["items"])
-    lines.extend(cleanup_item_line(item) for item in unregistered_items)
+    origin = info["origin"] or "unknown"
+    default = info["default_branch"] or "unknown"
+    lines.append(
+        f"{program_name()}: repo {info['path']} (origin {origin}, default {default}, fetch {info['fetch']})"
+    )
+    lines.extend(cleanup_item_line(item) for item in items)
     if failures:
         reasons = [
             f"{item.get('branch') or item.get('path')}: {item.get('error')}" for item in failures
@@ -5593,7 +5604,7 @@ def dispatch(ctx, tokens):
         if rest and rest[0] in ("-h", "--help"):
             return Result("worktree.help", data={"usage": WORKTREE_HELP}, text=WORKTREE_HELP)
         if not rest or rest[0] != "cleanup":
-            usage("expected: worktree cleanup [--directory DIR] [--all] [--root DIR] [--apply]")
+            usage("expected: worktree cleanup <branch|path> [--directory DIR] [--apply]")
         return cmd_worktree_cleanup(ctx, rest[1:])
     if group == "pr":
         if not rest:
