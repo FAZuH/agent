@@ -1,7 +1,7 @@
 # Worktree cleanup
 
 Merged local worktrees and branches clean up automatically after a PR merge,
-with a one-shot sweep for leftovers.
+and a named branch or worktree can be cleaned up one at a time.
 
 ## Sub-features
 
@@ -17,23 +17,44 @@ with a one-shot sweep for leftovers.
   `/proc/<pid>/cwd` inside it, or a local OpenCode session directory inside
   it); protects `main`, `master`, `deploy`, repo default, current
   branch, other worktrees, detached/`reviewer-home`, locked, and cwd-containing
-  worktrees. Keeps and warns on anything else; failures never fail the merge.
-  `--no-worktree-cleanup` opts out; `pr-land` inherits the cleanup and flag.
-- `worktree cleanup` sweep: dry-run by default (`--apply` mutates) over the
-  current checkout, `--directory DIR` (or positional), or `--all --root DIR`
-  (default `~/Projects`). Fetches `origin --prune` once per repo (warns and
-  falls back to local refs on failure), proves merged by ancestry of
-  `origin/<default>` or a merged PR with matching head sha via `gh pr list`,
-  applies the same in-use keeps (process cwd or local OpenCode session
-  directory inside the worktree) as `pr merge`, reports unregistered `*-wt`
-  leftover dirs as kept, and applies removals per item (worktree then branch),
-  continuing past failures with exit 4. Dry-run human lines say `would remove
-  worktree+branch` / `would remove branch`; `--apply` says `removed`; JSON
-  actions stay `remove worktree+branch` / `remove branch` with status
-  `would-remove` in dry-run and `removed` after apply. `--help`/`-h` on
-  `worktree` and `worktree cleanup` prints usage and exits 0. JSON data
-  has `repos`, `items`, `counts`, `dry_run`, `apply`; each item carries action,
-  status, reason, ignored paths/size.
+  worktrees. It only ever touches the PR head branch's own worktree and branch;
+  any other clean merged worktree in the repo is left alone. Keeps and warns on
+  anything else; failures never fail the merge. `--no-worktree-cleanup` opts
+  out; `pr-land` inherits the cleanup and flag.
+- `worktree cleanup` named target: `gh-agent worktree cleanup <branch|path>
+  [--directory DIR] [--apply]` cleans up exactly one target and never sweeps
+  other worktrees or branches. There is no `--all`/`--root`, no positional
+  repo directory, and no multi-repo scanning; `--directory DIR` selects the
+  repo (default: the current checkout). With no target it exits 2 with usage
+  naming `<branch|path>` and deletes nothing. Dry-run is the default
+  (`--apply` mutates). The target is a local branch name, or a worktree path
+  (resolved from a subdirectory to its worktree root); a value that is both a
+  branch and a worktree path is a usage error, and an unknown target exits 2.
+  It fetches `origin --prune` once for the repo (warns and falls back to local
+  refs on failure). A branch target that has a checked-out worktree removes
+  that worktree then the branch, with the same guards as the worktree; a branch
+  with no worktree removes only the branch. Both prove merged by ancestry of
+  `origin/<default>` or a merged PR with matching head sha via `gh pr list`.
+  A detached worktree path target is allowed only when it is clean, unused,
+  locked/prunable/reviewer-home/cwd guards pass, and its HEAD is saved
+  elsewhere: contained in any local branch (`refs/heads/*`) or remote-tracking
+  ref (`refs/remotes/*`) in the repo. It then removes only the worktree and
+  never deletes a branch. An unsaved detached HEAD is kept with reason
+  `detached HEAD not saved elsewhere`; non-target detached worktrees are never
+  touched. Guards keep dirty/untracked/submodule-dirty worktrees,
+  non-rebuildable ignored files (`.scratch`, `.env`, notes, evals output,
+  unknown paths), unmerged branches, protected branches (`main`, `master`,
+  `deploy`, repo default), main checkout, current branch, reviewer-home,
+  locked/prunable, cwd-containing, and in-use (process cwd or local OpenCode
+  session directory) targets with their reason. Dry-run human lines say
+  `would remove worktree+branch` / `would remove branch` / `would remove
+  worktree`; `--apply` says `removed`; JSON actions stay `remove
+  worktree+branch` / `remove branch` / `remove worktree` with status
+  `would-remove` in dry-run and `removed` after apply. Removals apply per
+  target (worktree then branch); failures exit 4. `--help`/`-h` on `worktree`
+  and `worktree cleanup` prints usage and exits 0. JSON data has `repo`,
+  `repos`, `items` (one item), `counts`, `dry_run`, `apply`; each item carries
+  action, status, reason, path, branch, ignored paths/size.
 
 ## Driving it
 
@@ -42,9 +63,12 @@ python3 scripts/gh-agent-test.py PrMergeLocalCleanup
 python3 scripts/gh-agent-worktree-test.py
 ```
 
-Both run temp git repos and a fake `gh`; the sweep tests use a local bare
+Both run temp git repos and a fake `gh`; the cleanup tests use a local bare
 origin rewritten from a GitHub-looking URL so `origin` normalization and
-`gh pr list` lookup work without network.
+`gh pr list` lookup work without network. `gh-agent-worktree-test.py` covers
+the no-target error, named branch and worktree targets, detached saved vs
+unsaved HEAD, every refusal reason, `--all`/`--root` rejection, help, and
+`pr merge` leaving other worktrees alone.
 
 ## Gotchas
 
@@ -52,8 +76,14 @@ origin rewritten from a GitHub-looking URL so `origin` normalization and
   tip matching the PR `headRefOid` (`headRefName`, `headRefOid` from the PR
   payload); merge-sha ancestry only works when that commit exists locally, and
   `origin/<default>` ancestry uses existing local refs.
-- Sweep dry-run still runs `git fetch --prune origin` once per repo; removals
-  and ignored-file deletion happen only with `--apply`.
+- Named cleanup dry-run still runs `git fetch --prune origin` once for the
+  repo; removals and ignored-file deletion happen only with `--apply`. A
+  failed fetch warns and falls back to local refs.
+- Saved-elsewhere for a detached worktree is deliberately conservative: `git
+  for-each-ref --contains <head>` over `refs/heads` and `refs/remotes` after
+  the fetch. Tags alone, other detached worktrees, or a merged PR whose head
+  cannot be matched without a branch name do not count, so the target is kept.
+  Cleaning a detached worktree never deletes a branch.
 - Ignored entries are checked component-wise: an entry is rebuildable only if a
   path component is one of the small cache allowlist; `.scratch/`, `.env`,
   notes, evals output, and unknown paths keep the worktree. The same allowlist
