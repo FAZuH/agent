@@ -85,6 +85,6 @@ GH_TOKEN="$(zubot-token)" gh api --paginate installation/repositories \
   `gh secret list -R <repo>`. `GITHUB_TOKEN` is always there and never listed. Give the user a `gh secret set <NAME> -R <repo>` for each missing one, with
   what stops working without it. Values never go on the command line
   (@secrets-argv).
-- `gh run list -R <repo>`: nothing ran for the first push; scheduled CI waits
-  for its schedule and runs only when `main` has a new commit.
+- `gh run list -R <repo>`: nothing ran for the first push; the server-side
+  checker dispatches CI on a new `main` commit, and a dispatch runs full CI.
 - Report the URL, what was set, and what the user still has to do.
