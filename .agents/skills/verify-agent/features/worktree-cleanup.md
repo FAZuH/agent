@@ -28,8 +28,10 @@ and a named branch or worktree can be cleaned up one at a time.
   repo (default: the current checkout). With no target it exits 2 with usage
   naming `<branch|path>` and deletes nothing. Dry-run is the default
   (`--apply` mutates). The target is a local branch name, or a worktree path
-  (resolved from a subdirectory to its worktree root); a value that is both a
-  branch and a worktree path is a usage error, and an unknown target exits 2.
+  (a branch name matching an existing directory inside a checkout resolves to
+  the branch; a subdirectory path resolves to its worktree root only when no
+  branch has that name); a value that is both a branch and an exact worktree
+  path is a usage error, and an unknown target exits 2.
   It fetches `origin --prune` once for the repo (warns and falls back to local
   refs on failure). A branch target that has a checked-out worktree removes
   that worktree then the branch, with the same guards as the worktree; a branch
@@ -104,4 +106,5 @@ unsaved HEAD, every refusal reason, `--all`/`--root` rejection, help, and
   reason names the session id (`in use by session <id>`). It only sees
   sessions the local CLI lists for the project (not child sessions whose
   top-level session is elsewhere), and a missing binary, non-zero exit, bad
-  JSON, or timeout skips the session check with no failure rather than guessing.
+  JSON, timeout, or undecodable output skips the session check with no failure
+  rather than guessing.
