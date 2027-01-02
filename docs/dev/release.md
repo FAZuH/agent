@@ -6,13 +6,13 @@ or `major`). A dispatch from any other ref does nothing, and no push releases
 anything.
 
 The repository needs `.github/workflows/ci.yml` declaring `on: workflow_call`
-(the `tests` job calls it); without it the release cannot start. The shipped
-`ci-scheduled.yml` calls `ci.yml` hourly on `main` when there is a new commit;
-pushes and pull requests do not run CI. Private repositories ship a
-dispatch-only `ci-scheduled.yml`: no GitHub cron runs there, and a server-side
-checker dispatches the workflow on new commits. Where the module's `dev.sh`
-defines `cmd_ci` (Rust, Python, TypeScript and rust-site), run `./dev.sh ci`
-locally to match CI.
+(the `tests` job calls it); without it the release cannot start. There is no
+GitHub cron in any repository: the shipped `ci-scheduled.yml` is
+`workflow_dispatch` only, and a server-side checker dispatches it on new
+commits. A dispatch always runs full CI; pushes and pull requests do not run
+CI. When that dispatch fails on the default branch, the failure notice posts to
+Discord. Where the module's `dev.sh` defines `cmd_ci` (Rust, Python, TypeScript
+and rust-site), run `./dev.sh ci` locally to match CI.
 
 The workflow does not build anything. It:
 
@@ -108,9 +108,9 @@ major one, and everything else is a patch. The preview script is documented in
 
 By default `ci.yml` declares only `on: workflow_call`: no pull request or
 push runs it. The release workflow's `tests` job calls it via `workflow_call`
-on the pre-release commit, and `ci-scheduled.yml` calls it hourly on `main`
-when there is a new commit (private repositories: dispatch-only, no GitHub
-cron, dispatched by a server-side checker). The release commit only changes
+on the pre-release commit, and `ci-scheduled.yml` is `workflow_dispatch` only
+with no GitHub cron: a server-side checker dispatches it on new commits, and a
+dispatch always runs full CI. The release commit only changes
 generated files:
 `CHANGELOG.md`, the `manifest.json` version stamp, a deleted `version.json`,
 the paths listed in `.github/version-files` (version token on marker lines

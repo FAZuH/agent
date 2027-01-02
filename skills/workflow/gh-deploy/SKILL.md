@@ -29,11 +29,11 @@ create or manage branch rulesets or branch protection.
 
 ## 2. CI
 
-Some repos run CI on a schedule, not on pull requests:
-`ci-scheduled.yml` calls `ci.yml` hourly on `main` when there is a new commit,
+Some repos run CI only on manual dispatch from a server-side checker, not on
+pull requests: `ci-scheduled.yml` is `workflow_dispatch` only (no GitHub cron),
 and `./dev.sh ci` runs the same checks locally. PRs have no checks; `gh-agent pr merge`
 rejects only checks that exist. If this machine has a skill for syncing shared
-workflows, load it: it owns those files. Otherwise add a scheduled workflow
+workflows, load it: it owns those files. Otherwise add a dispatch-only workflow
 whose steps match the repo's local CI command.
 
 Done when every `uses: ./` in `.github/workflows` points to a file that exists
