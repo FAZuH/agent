@@ -62,9 +62,9 @@ resolved set in one line before any work.
      (comment each with the commit hashes, close fully resolved ones, mark
      approved unblocked sub-issues ready; `issues=off` creates no new issues or
      Board task, but closeout still runs for referenced issues). Then run
-     `gh-agent worktree cleanup` for the repo (dry-run, then `--apply`) from
-     the main checkout to remove the merged worktree and branch; @worktree
-     close only for what the sweep keeps. Stop at merged.
+     `gh-agent worktree cleanup <branch>` from the main checkout (dry-run, then
+     `--apply`) to remove the merged worktree and branch; @worktree close only
+     for what the cleanup keeps. Stop at merged.
    - Otherwise:
      1. @pr-create, with `Closes #N` per resolved issue when issues are on.
      2. `review-pr` in @playbooks, up to the approval: an independent reviewer's
@@ -77,11 +77,11 @@ resolved set in one line before any work.
         proof, clean worktree with only allowlisted ignored caches, not
         protected, not in use) and warns when it keeps them. `stop=pr` skips this.
      5. `worktree=off`: switch back to the base branch first (`git switch
-        <base>`); the sweep keeps a checked-out branch. Then for leftovers (or
+        <base>`); cleanup keeps a checked-out branch. Then for leftovers (or
         switched `worktree=off` merged branches), run
-        `gh-agent worktree cleanup` from the main checkout (dry-run, then
-        `--apply`). @worktree close only for what the sweep keeps; never delete
-        the default branch or an unmerged branch.
+        `gh-agent worktree cleanup <branch>` for each one from the main
+        checkout (dry-run, then `--apply`). @worktree close only for what the
+        cleanup keeps; never delete the default branch or an unmerged branch.
 
 ## Rules
 
